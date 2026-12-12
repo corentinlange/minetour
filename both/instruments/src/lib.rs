@@ -417,7 +417,9 @@ impl Hooks for Instruments {
     }
 
     fn screen_closing(&self, _: &dyn ClientHost, event: &mut ScreenClosingEvent<'_>) {
-        if event.screen.id == "mod" && client().picking() {
+        // A pick closes the picker from inside `client()`: waiting on the lock
+        // here would freeze the game, and that close isn't a "closed without a pick".
+        if event.screen.id == "mod" && CLIENT.try_lock().is_ok_and(|c| c.picking()) {
             CLOSED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
