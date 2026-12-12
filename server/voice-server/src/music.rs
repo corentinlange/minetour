@@ -1,29 +1,36 @@
-//! Music from YouTube, played where a player stands: they and everyone in
-//! voice range hear it, fading with distance like a voice. Other mods (the
-//! smartphone) call this module; it needs `yt-dlp` and `ffmpeg` on the server.
+//! Music from YouTube for other mods (the smartphone), played from a
+//! [`Source`]: where the player stands by default, or where their phone lies.
+//! They and everyone in voice range hear it, fading with distance like a
+//! voice. It needs `yt-dlp` and `ffmpeg` on the server.
 //!
-//! `yt-dlp` finds the track and streams its audio, `ffmpeg` decodes it to
-//! 48 kHz mono, and a thread per player sends a 20 ms Opus frame every 20 ms
-//! through the voice port, on a channel of its own beside the player's voice.
+//! One `yt-dlp` finds the track, prints what it is and streams its audio into
+//! `ffmpeg`, which decodes it to 48 kHz mono; a thread per player sends a 20 ms
+//! Opus frame every 20 ms through the voice port, on a channel of its own
+//! beside the player's voice.
 //!
 //! [`search`] and [`play`] wait for `yt-dlp` (a second or more): call them
-//! off the server's tick.
-use crate::hub::Hub;
+//! off the server's tick. The other functions return at once.
+use crate::sound::{self, Pace};
 use opus_rs::{Application, OpusEncoder};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
-use std::net::UdpSocket;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+
+pub use crate::sound::Source;
 
 /// 20 ms at 48 kHz, the frame Simple Voice Chat plays.
 pub const FRAME: usize = 960;
-const FRAME_TIME: Duration = Duration::from_millis(20);
 /// The longest a track plays, in seconds.
 pub const MAX_SECONDS: u32 = 15 * 60;
 const RESULTS: usize = 8;
+/// How long `yt-dlp` may take to say what it found.
+const FIND_TIME: Duration = Duration::from_secs(30);
+/// What `yt-dlp` prints for each track: duration, title and address.
+const TRACK_LINE: &str = "%(duration)s\t%(title)s\t%(webpage_url,url)s";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
@@ -34,7 +41,7 @@ pub struct Track {
 
 /// Up to 8 tracks YouTube finds for `query`.
 pub fn search(query: &str) -> Result<Vec<Track>, String> {
-    let tools = MUSIC.tools();
+    let tools = MUSIC.lock().unwrap().tools.clone().unwrap_or_default();
     let query = query.trim();
     if query.is_empty() {
         return Err("rien à chercher".into());
@@ -42,20 +49,98 @@ pub fn search(query: &str) -> Result<Vec<Track>, String> {
     tracks(&tools, &format!("ytsearch{RESULTS}:{query}"))
 }
 
-/// Plays a YouTube link, or the first track found for a search, where
-/// `player` stands, in place of what they were playing.
+/// Plays a YouTube link, or the first track found for a search, from
+/// `player`'s source, in place of what they were playing. Returns once
+/// `yt-dlp` says what it found; the audio starts as it streams in.
 pub fn play(player: u128, query_or_url: &str) -> Result<Track, String> {
-    MUSIC.play(player, query_or_url)
+    play_at(player, query_or_url, 0.0)
+}
+
+/// As [`play`], from `start_seconds` into the track (to follow a video).
+pub fn play_at(player: u128, query_or_url: &str, start_seconds: f64) -> Result<Track, String> {
+    const STOPPED: &str = "le serveur de voix est arrêté";
+    let tools = MUSIC.lock().unwrap().tools.clone().ok_or(STOPPED)?;
+    let target = match Query::of(query_or_url)? {
+        Query::Link(url) => url,
+        Query::Search(words) => format!("ytsearch1:{words}"),
+    };
+    let (track, mut stream) = Stream::open(&tools, &target, start_seconds)?;
+
+    let mut music = MUSIC.lock().unwrap();
+    if music.tools.is_none() {
+        return Err(STOPPED.into());
+    }
+    let run = Arc::new(Run::default());
+    let playing = Playing {
+        track: track.clone(),
+        run: run.clone(),
+    };
+    if let Some(old) = music.playing.insert(player, playing) {
+        old.run.stop.store(true, Ordering::Relaxed);
+    }
+    let settings = music.settings(player);
+    std::thread::Builder::new()
+        .name("voice_server-music".into())
+        .spawn(move || {
+            play_frames(&mut stream.pcm, &run, &settings, tools.volume, |pcm| {
+                send(player, &settings, pcm);
+            });
+            drop(stream);
+            MUSIC.lock().unwrap().finished(player, &run);
+        })
+        .map_err(|e| format!("music thread: {e}"))?;
+    Ok(track)
 }
 
 /// Stops `player`'s music.
 pub fn stop(player: u128) {
-    MUSIC.stop(player);
+    if let Some(playing) = MUSIC.lock().unwrap().playing.remove(&player) {
+        playing.run.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Pauses `player`'s music where it is. The download waits meanwhile: after
+/// a long pause YouTube may have closed it, and the track ends.
+pub fn pause(player: u128) {
+    set_paused(player, true);
+}
+
+/// Goes on with `player`'s music after [`pause`].
+pub fn resume(player: u128) {
+    set_paused(player, false);
+}
+
+/// Whether `player`'s music is paused.
+pub fn paused(player: u128) -> bool {
+    let music = MUSIC.lock().unwrap();
+    music
+        .playing
+        .get(&player)
+        .is_some_and(|p| p.run.paused.load(Ordering::Relaxed))
+}
+
+/// How loud `player`'s music plays, from 0.0 to 1.0 (the default) of the
+/// server's `music_volume`, for this track and the next.
+pub fn set_volume(player: u128, volume: f32) {
+    if volume.is_nan() {
+        return;
+    }
+    let settings = MUSIC.lock().unwrap().settings(player);
+    let volume = volume.clamp(0.0, 1.0);
+    settings.volume.store(volume.to_bits(), Ordering::Relaxed);
+}
+
+/// Where `player`'s music plays from, for this track and the next: the
+/// player by default, or where their phone lies. Set it again as it moves.
+pub fn set_source(player: u128, source: Source) {
+    let settings = MUSIC.lock().unwrap().settings(player);
+    *settings.source.lock().unwrap() = source;
 }
 
 /// What `player` is playing.
 pub fn now_playing(player: u128) -> Option<Track> {
-    MUSIC.now_playing(player)
+    let music = MUSIC.lock().unwrap();
+    Some(music.playing.get(&player)?.track.clone())
 }
 
 /// Where the external programs are, and how loud the music plays.
@@ -77,138 +162,100 @@ impl Default for Tools {
     }
 }
 
-static MUSIC: Music = Music(Mutex::new(None));
-
-/// Set up by the mod when the voice port opens, so music can go out.
-pub fn attach(hub: Arc<Mutex<Hub>>, socket: UdpSocket, tools: Tools) {
-    *MUSIC.0.lock().unwrap() = Some(State {
-        tools,
-        out: Arc::new(Output { hub, socket }),
-        playing: HashMap::new(),
-        sequences: HashMap::new(),
-    });
+/// Set up by the mod when the voice port opens, so music can play.
+pub fn attach(tools: Tools) {
+    MUSIC.lock().unwrap().tools = Some(tools);
 }
 
 /// Stops every track, when the server stops.
 pub fn detach() {
-    if let Some(state) = MUSIC.0.lock().unwrap().take() {
-        for playing in state.playing.values() {
-            playing.stop.store(true, Ordering::Relaxed);
+    let mut music = MUSIC.lock().unwrap();
+    music.tools = None;
+    for (_, playing) in music.playing.drain() {
+        playing.run.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A player left: their music stops and their settings go.
+pub(crate) fn forget(player: u128) {
+    stop(player);
+    MUSIC.lock().unwrap().settings.remove(&player);
+}
+
+static MUSIC: LazyLock<Mutex<Music>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Music {
+    /// None while the voice port is closed.
+    tools: Option<Tools>,
+    playing: HashMap<u128, Playing>,
+    settings: HashMap<u128, Arc<Settings>>,
+}
+
+impl Music {
+    fn settings(&mut self, player: u128) -> Arc<Settings> {
+        let settings = self.settings.entry(player);
+        settings
+            .or_insert_with(|| Arc::new(Settings::new(player)))
+            .clone()
+    }
+
+    /// A track ended by itself: forget it, unless another replaced it.
+    fn finished(&mut self, player: u128, run: &Arc<Run>) {
+        let current = self.playing.get(&player);
+        if current.is_some_and(|p| Arc::ptr_eq(&p.run, run)) {
+            self.playing.remove(&player);
         }
     }
 }
 
-struct Music(Mutex<Option<State>>);
-
-struct State {
-    tools: Tools,
-    out: Arc<Output>,
-    playing: HashMap<u128, Playing>,
-    /// Each player's next frame number: the client drops a frame whose number
-    /// is not past the last it played on that channel, so a new track goes on
-    /// counting from the previous one.
-    sequences: HashMap<u128, Arc<AtomicI64>>,
-}
-
-struct Output {
-    hub: Arc<Mutex<Hub>>,
-    socket: UdpSocket,
+fn set_paused(player: u128, paused: bool) {
+    if let Some(playing) = MUSIC.lock().unwrap().playing.get(&player) {
+        playing.run.paused.store(paused, Ordering::Relaxed);
+    }
 }
 
 struct Playing {
     track: Track,
-    stop: Arc<AtomicBool>,
+    run: Arc<Run>,
 }
 
-impl Music {
-    fn tools(&self) -> Tools {
-        self.0
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map_or_else(Tools::default, |s| s.tools.clone())
-    }
+/// What the other functions tell a playing track.
+#[derive(Default)]
+struct Run {
+    stop: AtomicBool,
+    paused: AtomicBool,
+}
 
-    fn play(&self, player: u128, query: &str) -> Result<Track, String> {
-        let tools = {
-            let state = self.0.lock().unwrap();
-            let state = state.as_ref().ok_or("le serveur de voix est arrêté")?;
-            state.tools.clone()
-        };
-        let source = match Source::of(query)? {
-            Source::Link(url) => url,
-            Source::Search(words) => format!("ytsearch1:{words}"),
-        };
-        let track = tracks(&tools, &source)?
-            .into_iter()
-            .next()
-            .ok_or("aucun résultat")?;
+/// A player's choices, kept from one track to the next.
+struct Settings {
+    /// An f32's bits.
+    volume: AtomicU32,
+    source: Mutex<Source>,
+}
 
-        let mut state = self.0.lock().unwrap();
-        let state = state.as_mut().ok_or("le serveur de voix est arrêté")?;
-        if let Some(old) = state.playing.remove(&player) {
-            old.stop.store(true, Ordering::Relaxed);
-        }
-        let stop = Arc::new(AtomicBool::new(false));
-        let sequence = state.sequences.entry(player).or_default().clone();
-        state.playing.insert(
-            player,
-            Playing {
-                track: track.clone(),
-                stop: stop.clone(),
-            },
-        );
-        let out = state.out.clone();
-        let url = track.url.clone();
-        std::thread::Builder::new()
-            .name("voice_server-music".into())
-            .spawn(move || {
-                if let Err(e) = stream(&tools, &url, &stop, |pcm| {
-                    send(&out, player, pcm, &sequence);
-                }) {
-                    log::warn!("voice server: music: {e}");
-                }
-                MUSIC.finished(player, &stop);
-            })
-            .map_err(|e| format!("music thread: {e}"))?;
-        Ok(track)
-    }
-
-    fn stop(&self, player: u128) {
-        if let Some(state) = self.0.lock().unwrap().as_mut()
-            && let Some(playing) = state.playing.remove(&player)
-        {
-            playing.stop.store(true, Ordering::Relaxed);
+impl Settings {
+    fn new(player: u128) -> Self {
+        Self {
+            volume: AtomicU32::new(1.0f32.to_bits()),
+            source: Mutex::new(Source::Player(player)),
         }
     }
 
-    /// A track ended by itself: forget it, unless another replaced it.
-    fn finished(&self, player: u128, stop: &Arc<AtomicBool>) {
-        if let Some(state) = self.0.lock().unwrap().as_mut()
-            && state
-                .playing
-                .get(&player)
-                .is_some_and(|p| Arc::ptr_eq(&p.stop, stop))
-        {
-            state.playing.remove(&player);
-        }
-    }
-
-    fn now_playing(&self, player: u128) -> Option<Track> {
-        let state = self.0.lock().unwrap();
-        Some(state.as_ref()?.playing.get(&player)?.track.clone())
+    fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
     }
 }
 
 /// What a player typed: a YouTube link, or words to search for.
 #[derive(Debug, PartialEq)]
-pub enum Source {
+pub enum Query {
     Link(String),
     Search(String),
 }
 
-impl Source {
-    pub fn of(text: &str) -> Result<Source, String> {
+impl Query {
+    pub fn of(text: &str) -> Result<Query, String> {
         let text = text.trim();
         if text.is_empty() {
             return Err("ni lien ni recherche".into());
@@ -217,7 +264,7 @@ impl Source {
             .strip_prefix("https://")
             .or_else(|| text.strip_prefix("http://"))
         else {
-            return Ok(Source::Search(text.into()));
+            return Ok(Query::Search(text.into()));
         };
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
         let host = host.strip_prefix("www.").unwrap_or(host);
@@ -228,16 +275,15 @@ impl Source {
             "youtu.be",
         ];
         if youtube.contains(&host) {
-            Ok(Source::Link(text.into()))
+            Ok(Query::Link(text.into()))
         } else {
             Err("seuls les liens YouTube sont lus".into())
         }
     }
 }
 
-/// The tracks `yt-dlp` lists for a link or a `ytsearchN:` search, one line
-/// each: duration, title and address, separated by tabs.
-fn tracks(tools: &Tools, source: &str) -> Result<Vec<Track>, String> {
+/// The tracks `yt-dlp` lists for a link or a `ytsearchN:` search.
+fn tracks(tools: &Tools, target: &str) -> Result<Vec<Track>, String> {
     let output = Command::new(&tools.yt_dlp)
         .args([
             "--no-cache-dir",
@@ -245,8 +291,8 @@ fn tracks(tools: &Tools, source: &str) -> Result<Vec<Track>, String> {
             "--flat-playlist",
             "--no-warnings",
             "--print",
-            "%(duration)s\t%(title)s\t%(webpage_url,url)s",
-            source,
+            TRACK_LINE,
+            target,
         ])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -258,6 +304,8 @@ fn tracks(tools: &Tools, source: &str) -> Result<Vec<Track>, String> {
     Ok(parse_tracks(&String::from_utf8_lossy(&output.stdout)))
 }
 
+/// Tracks as `yt-dlp` prints them, one a line: duration, title and address,
+/// separated by tabs. Other lines are skipped.
 pub fn parse_tracks(text: &str) -> Vec<Track> {
     text.lines()
         .filter_map(|line| {
@@ -284,70 +332,94 @@ fn missing(program: &str, e: std::io::Error) -> String {
     }
 }
 
-/// Plays `url` until it ends, `stop` is set, or the length cap: `yt-dlp`
-/// streams the audio into `ffmpeg`, whose PCM goes to `frame` 20 ms at a
-/// time, in real time.
-fn stream(
-    tools: &Tools,
-    url: &str,
-    stop: &AtomicBool,
-    mut frame: impl FnMut(&[i16; FRAME]),
-) -> Result<(), String> {
-    let mut download = Command::new(&tools.yt_dlp)
-        .args([
-            "--no-cache-dir",
-            "--no-playlist",
-            "--no-part",
-            "--quiet",
-            "--no-warnings",
-            "-f",
-            "bestaudio/best",
-            "-o",
-            "-",
-            url,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| missing(&tools.yt_dlp, e))?;
-    let audio = download.stdout.take().expect("piped");
-    let decode = Command::new(&tools.ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-t"])
-        .arg(MAX_SECONDS.to_string())
-        .args(["-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"])
-        .stdin(audio)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let mut decode = match decode {
-        Ok(child) => child,
-        Err(e) => {
-            end(&mut download);
-            return Err(missing(&tools.ffmpeg, e));
-        }
-    };
-    let mut pcm = BufReader::new(decode.stdout.take().expect("piped"));
-    let mut pace = Pace::new(Instant::now());
-    let mut bytes = [0u8; FRAME * 2];
-    while !stop.load(Ordering::Relaxed) && read_frame(&mut pcm, &mut bytes) {
-        let mut samples = [0i16; FRAME];
-        for (s, b) in samples.iter_mut().zip(bytes.as_chunks::<2>().0) {
-            let v = f32::from(i16::from_le_bytes(*b)) * tools.volume;
-            *s = v.clamp(-32768.0, 32767.0) as i16;
-        }
-        std::thread::sleep(pace.wait(Instant::now()));
-        frame(&samples);
-    }
-    end(&mut decode);
-    end(&mut download);
-    Ok(())
+/// `yt-dlp`'s arguments to stream the first track `target` names to its
+/// output. With the audio on stdout, `yt-dlp` prints the track on stderr.
+fn download_args(target: &str) -> Vec<String> {
+    let print = format!("before_dl:{TRACK_LINE}");
+    let args = [
+        "--no-cache-dir",
+        "--no-playlist",
+        "--playlist-items",
+        "1",
+        "--no-part",
+        "--quiet",
+        "--no-warnings",
+        "--no-simulate",
+        "--print",
+        &print,
+        "-f",
+        "bestaudio/best",
+        "-o",
+        "-",
+        target,
+    ];
+    args.map(String::from).to_vec()
 }
 
-/// A whole frame, or false at the end of the stream (a partial last frame is
-/// dropped: 20 ms at most).
-fn read_frame(pcm: &mut impl BufRead, bytes: &mut [u8]) -> bool {
-    pcm.read_exact(bytes).is_ok()
+/// `ffmpeg`'s arguments to decode the stream from `start` seconds in, to
+/// 48 kHz mono 16 bit PCM, at most `MAX_SECONDS` of it.
+fn decode_args(start: f64) -> Vec<String> {
+    let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-i", "pipe:0"]
+        .map(String::from)
+        .to_vec();
+    if start > 0.0 && start.is_finite() {
+        // After the input: decoded up to there and dropped, as a pipe can't seek.
+        args.extend(["-ss".into(), format!("{start:.3}")]);
+    }
+    args.extend(["-t".into(), MAX_SECONDS.to_string()]);
+    let output = ["-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"];
+    args.extend(output.map(String::from));
+    args
+}
+
+/// `yt-dlp` streaming into `ffmpeg`; both end when this is dropped.
+struct Stream {
+    download: Child,
+    decode: Child,
+    pcm: BufReader<ChildStdout>,
+}
+
+impl Stream {
+    /// Starts both programs and waits for the track `yt-dlp` found.
+    fn open(tools: &Tools, target: &str, start: f64) -> Result<(Track, Stream), String> {
+        let mut download = Command::new(&tools.yt_dlp)
+            .args(download_args(target))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| missing(&tools.yt_dlp, e))?;
+        let audio = download.stdout.take().expect("piped");
+        let said = download.stderr.take().expect("piped");
+        let decode = Command::new(&tools.ffmpeg)
+            .args(decode_args(start))
+            .stdin(audio)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+        let mut decode = match decode {
+            Ok(child) => child,
+            Err(e) => {
+                end(&mut download);
+                return Err(missing(&tools.ffmpeg, e));
+            }
+        };
+        let pcm = BufReader::new(decode.stdout.take().expect("piped"));
+        let stream = Stream {
+            download,
+            decode,
+            pcm,
+        };
+        let track = first_track(said)?;
+        Ok((track, stream))
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        end(&mut self.decode);
+        end(&mut self.download);
+    }
 }
 
 fn end(child: &mut Child) {
@@ -355,29 +427,83 @@ fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// One frame every 20 ms from the start, without drift: a late frame is
-/// sent at once and the next ones catch up.
-pub struct Pace {
-    start: Instant,
-    sent: u32,
+/// The first track line `yt-dlp` prints on `said`, read on a thread of its
+/// own that goes on reading until the end (a full pipe would stop `yt-dlp`).
+fn first_track(said: impl Read + Send + 'static) -> Result<Track, String> {
+    let (found, track) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("voice_server-yt-dlp".into())
+        .spawn(move || {
+            let mut found = Some(found);
+            for line in BufReader::new(said).lines() {
+                let Ok(line) = line else { break };
+                if let Some(track) = parse_tracks(&line).pop()
+                    && let Some(found) = found.take()
+                {
+                    let _ = found.send(track);
+                }
+            }
+        })
+        .map_err(|e| format!("yt-dlp thread: {e}"))?;
+    match track.recv_timeout(FIND_TIME) {
+        Ok(track) => Ok(track),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err("YouTube ne répond pas".into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("YouTube n'a rien renvoyé".into()),
+    }
 }
 
-impl Pace {
-    pub fn new(start: Instant) -> Self {
-        Self { start, sent: 0 }
+/// Plays `pcm` until it ends or `run` stops it, 20 ms at a time in real time,
+/// at `volume` times the player's own: `frame` gets each frame, and None when
+/// the music pauses or ends.
+fn play_frames(
+    pcm: &mut impl Read,
+    run: &Run,
+    settings: &Settings,
+    volume: f32,
+    mut frame: impl FnMut(Option<&[i16; FRAME]>),
+) {
+    let mut pace = Pace::new(Instant::now());
+    let mut bytes = [0u8; FRAME * 2];
+    let mut was_paused = false;
+    while !run.stop.load(Ordering::Relaxed) {
+        if run.paused.load(Ordering::Relaxed) {
+            if !was_paused {
+                frame(None);
+                was_paused = true;
+            }
+            std::thread::sleep(sound::FRAME_TIME);
+            continue;
+        }
+        if was_paused {
+            was_paused = false;
+            pace = Pace::new(Instant::now());
+        }
+        if !read_frame(pcm, &mut bytes) {
+            break;
+        }
+        let gain = volume * settings.volume();
+        let mut samples = [0i16; FRAME];
+        for (s, b) in samples.iter_mut().zip(bytes.as_chunks::<2>().0) {
+            let v = f32::from(i16::from_le_bytes(*b)) * gain;
+            *s = v.clamp(-32768.0, 32767.0) as i16;
+        }
+        std::thread::sleep(pace.wait(Instant::now()));
+        frame(Some(&samples));
     }
+    if !was_paused {
+        frame(None);
+    }
+}
 
-    /// How long to wait before sending the next frame.
-    pub fn wait(&mut self, now: Instant) -> Duration {
-        let due = self.start + FRAME_TIME * self.sent;
-        self.sent += 1;
-        due.saturating_duration_since(now)
-    }
+/// A whole frame, or false at the end of the stream (a partial last frame is
+/// dropped: 20 ms at most).
+fn read_frame(pcm: &mut impl Read, bytes: &mut [u8]) -> bool {
+    pcm.read_exact(bytes).is_ok()
 }
 
 /// The channel a player's music plays on: a UUID of its own, so the client
 /// keeps it apart from their voice and doesn't show them as talking.
-pub fn source_of(player: u128) -> u128 {
+pub fn channel_of(player: u128) -> u128 {
     player ^ 0x6d75_7369_6300_0000_6d75_7369_6300_0000
 }
 
@@ -398,18 +524,16 @@ pub fn encode(samples: &[i16; FRAME]) -> Option<Vec<u8>> {
     })
 }
 
-fn send(out: &Output, player: u128, samples: &[i16; FRAME], sequence: &AtomicI64) {
-    let Some(data) = encode(samples) else {
-        return;
-    };
-    let n = sequence.fetch_add(1, Ordering::Relaxed);
-    let datagrams = out
-        .hub
-        .lock()
-        .unwrap()
-        .music(player, source_of(player), &data, n);
-    for (to, bytes) in datagrams {
-        let _ = out.socket.send_to(&bytes, to);
+/// A frame of `player`'s music from where it plays now, or its end.
+fn send(player: u128, settings: &Settings, pcm: Option<&[i16; FRAME]>) {
+    let source = settings.source.lock().unwrap().clone();
+    match pcm {
+        Some(pcm) => {
+            if let Some(data) = encode(pcm) {
+                sound::send(&source, channel_of(player), &data);
+            }
+        }
+        None => sound::end(&source, channel_of(player)),
     }
 }
 
@@ -417,24 +541,36 @@ fn send(out: &Output, player: u128, samples: &[i16; FRAME], sequence: &AtomicI64
 mod tests {
     use super::*;
 
+    /// Stand-ins for the programs, in `fixtures/`: the fake `yt-dlp` prints a
+    /// track and five frames of PCM, every byte 1; the fake `ffmpeg` passes
+    /// them on.
+    fn fixtures() -> Tools {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
+        Tools {
+            yt_dlp: format!("{dir}/yt-dlp"),
+            ffmpeg: format!("{dir}/ffmpeg"),
+            volume: 0.5,
+        }
+    }
+
     #[test]
     fn youtube_links_play_as_links_and_anything_else_is_a_search() {
-        let link = |s: &str| Source::Link(s.into());
+        let link = |s: &str| Query::Link(s.into());
         for url in [
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             "https://youtu.be/dQw4w9WgXcQ",
             "https://music.youtube.com/watch?v=abc",
             " http://m.youtube.com/watch?v=abc ",
         ] {
-            assert_eq!(Source::of(url).unwrap(), link(url.trim()));
+            assert_eq!(Query::of(url).unwrap(), link(url.trim()));
         }
         assert_eq!(
-            Source::of("daft punk one more time").unwrap(),
-            Source::Search("daft punk one more time".into())
+            Query::of("daft punk one more time").unwrap(),
+            Query::Search("daft punk one more time".into())
         );
-        assert!(Source::of("https://example.com/youtube.com").is_err());
-        assert!(Source::of("https://youtube.com.evil.example/x").is_err());
-        assert!(Source::of("   ").is_err());
+        assert!(Query::of("https://example.com/youtube.com").is_err());
+        assert!(Query::of("https://youtube.com.evil.example/x").is_err());
+        assert!(Query::of("   ").is_err());
     }
 
     #[test]
@@ -458,16 +594,118 @@ not a track line
     }
 
     #[test]
-    fn frames_leave_every_20_ms_without_drift() {
-        let start = Instant::now();
-        let mut pace = Pace::new(start);
-        assert_eq!(pace.wait(start), Duration::ZERO);
-        assert_eq!(pace.wait(start), Duration::from_millis(20));
-        // At 70 ms, frames 2 and 3 (due at 40 and 60 ms) go at once, frame 4 waits.
-        let late = start + Duration::from_millis(70);
-        assert_eq!(pace.wait(late), Duration::ZERO);
-        assert_eq!(pace.wait(late), Duration::ZERO);
-        assert_eq!(pace.wait(late), Duration::from_millis(10));
+    fn one_yt_dlp_prints_the_track_beside_the_audio() {
+        let args = download_args("ytsearch1:daft punk");
+        let print = args.iter().position(|a| a == "--print").unwrap();
+        assert_eq!(args[print + 1], format!("before_dl:{TRACK_LINE}"));
+        assert!(args.contains(&"--no-simulate".into()));
+        assert_eq!(args[args.len() - 3..], ["-o", "-", "ytsearch1:daft punk"]);
+    }
+
+    #[test]
+    fn ffmpeg_starts_where_asked() {
+        let args = decode_args(0.0);
+        assert!(!args.contains(&"-ss".into()));
+        assert_eq!(decode_args(-3.0), args);
+        assert_eq!(decode_args(f64::NAN), args);
+        let args = decode_args(83.25);
+        let ss = args.iter().position(|a| a == "-ss").unwrap();
+        assert_eq!(args[ss + 1], "83.250");
+        let input = args.iter().position(|a| a == "pipe:0").unwrap();
+        assert!(ss > input, "a pipe can't seek: -ss goes after the input");
+        assert_eq!(args.last().unwrap(), "pipe:1");
+    }
+
+    #[test]
+    fn the_track_comes_before_its_audio_and_the_audio_streams() {
+        let started = Instant::now();
+        let (track, mut stream) = Stream::open(&fixtures(), "ytsearch1:slow", 0.0).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "the fake yt-dlp waits 2 s before its audio"
+        );
+        let expected = Track {
+            title: "Fixture track".into(),
+            url: "https://www.youtube.com/watch?v=fixture".into(),
+            seconds: 12,
+        };
+        assert_eq!(track, expected);
+        let mut frames = Vec::new();
+        let settings = Settings::new(1);
+        play_frames(&mut stream.pcm, &Run::default(), &settings, 0.5, |pcm| {
+            frames.push(pcm.map(|p| p[0]));
+        });
+        // Every sample is 0x0101 = 257, at half volume.
+        let mut expected = vec![Some(128); 5];
+        expected.push(None);
+        assert_eq!(frames, expected);
+    }
+
+    #[test]
+    fn nothing_found_is_an_error() {
+        let error = Stream::open(&fixtures(), "ytsearch1:nothing", 0.0).err();
+        assert_eq!(error.as_deref(), Some("YouTube n'a rien renvoyé"));
+    }
+
+    #[test]
+    fn music_pauses_and_follows_the_players_volume() {
+        // Three frames of 10000.
+        let pcm = 10000i16.to_le_bytes().repeat(FRAME * 3);
+        let run = Run::default();
+        let settings = Settings::new(1);
+        settings.volume.store(0.25f32.to_bits(), Ordering::Relaxed);
+        let mut got = Vec::new();
+        play_frames(&mut pcm.as_slice(), &run, &settings, 0.8, |pcm| {
+            got.push(pcm.map(|p| p[0]));
+            if got.len() == 1 {
+                run.paused.store(true, Ordering::Relaxed);
+            } else if got.len() == 2 {
+                settings.volume.store(1.0f32.to_bits(), Ordering::Relaxed);
+                run.paused.store(false, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(got, [Some(2000), None, Some(8000), Some(8000), None]);
+    }
+
+    #[test]
+    fn a_stopped_track_ends_at_once() {
+        let pcm = vec![0u8; FRAME * 2 * 50];
+        let run = Run::default();
+        let mut got = Vec::new();
+        play_frames(&mut pcm.as_slice(), &run, &Settings::new(1), 1.0, |pcm| {
+            got.push(pcm.is_some());
+            run.stop.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(got, [true, false]);
+    }
+
+    #[test]
+    fn players_change_their_music_through_the_functions() {
+        const ALEX: u128 = 0x3001;
+        let stopped = "le serveur de voix est arrêté";
+        assert_eq!(play(ALEX, "daft punk").unwrap_err(), stopped);
+        attach(fixtures());
+        let track = play_at(ALEX, "slow song", 30.0).unwrap();
+        assert_eq!(now_playing(ALEX), Some(track));
+        pause(ALEX);
+        assert!(paused(ALEX));
+        resume(ALEX);
+        assert!(!paused(ALEX));
+        set_volume(ALEX, 3.0);
+        let phone = Source::At {
+            dimension: "minecraft:overworld".into(),
+            pos: [1.0, 2.0, 3.0],
+        };
+        set_source(ALEX, phone.clone());
+        let settings = MUSIC.lock().unwrap().settings(ALEX);
+        assert_eq!(settings.volume(), 1.0);
+        assert_eq!(*settings.source.lock().unwrap(), phone);
+        stop(ALEX);
+        assert_eq!(now_playing(ALEX), None);
+        forget(ALEX);
+        let settings = MUSIC.lock().unwrap().settings(ALEX);
+        assert_eq!(*settings.source.lock().unwrap(), Source::Player(ALEX));
+        detach();
     }
 
     #[test]
@@ -486,9 +724,9 @@ not a track line
 
     #[test]
     fn the_music_channel_is_stable_and_not_the_voice() {
-        assert_eq!(source_of(7), source_of(7));
-        assert_ne!(source_of(7), 7);
-        assert_ne!(source_of(7), source_of(8));
+        assert_eq!(channel_of(7), channel_of(7));
+        assert_ne!(channel_of(7), 7);
+        assert_ne!(channel_of(7), channel_of(8));
     }
 
     #[test]
@@ -497,10 +735,15 @@ not a track line
             yt_dlp: "/nowhere/yt-dlp".into(),
             ..Tools::default()
         };
-        let stop = AtomicBool::new(false);
         let said = "/nowhere/yt-dlp n'est pas installé sur le serveur";
         assert_eq!(tracks(&tools, "ytsearch8:x").unwrap_err(), said);
-        assert_eq!(stream(&tools, "u", &stop, |_| {}).unwrap_err(), said);
+        assert_eq!(Stream::open(&tools, "u", 0.0).err().as_deref(), Some(said));
+        let tools = Tools {
+            ffmpeg: "/nowhere/ffmpeg".into(),
+            ..fixtures()
+        };
+        let said = "/nowhere/ffmpeg n'est pas installé sur le serveur";
+        assert_eq!(Stream::open(&tools, "u", 0.0).err().as_deref(), Some(said));
     }
 
     #[test]

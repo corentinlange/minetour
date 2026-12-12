@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for yt-dlp in the tests. Like yt-dlp streaming to stdout, it
+# prints the track on stderr, then sends its audio: here five frames of
+# 48 kHz mono PCM, every byte 1, as the fake ffmpeg passes them on as is.
+# "nothing" in the arguments: nothing found. "slow": the audio comes 2 s late.
+case "$*" in
+*nothing*)
+    echo "ERROR: [youtube:search] nothing: no results" >&2
+    exit 1
+    ;;
+esac
+printf '12\tFixture track\thttps://www.youtube.com/watch?v=fixture\n' >&2
+case "$*" in
+*slow*) sleep 2 ;;
+esac
+head -c 9600 /dev/zero | tr '\0' '\001'

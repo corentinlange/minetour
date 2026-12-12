@@ -2,8 +2,12 @@
 //! client mod: the secret handshake on plugin channels, player states, and a
 //! UDP port that relays each voice to the players close enough to hear it.
 //! Players without the mod talk through a page in their browser instead.
+//!
+//! Other mods (the smartphone) use [`calls`], [`music`], [`record`] and
+//! [`clip`]; music and clips play from a [`Source`].
 mod buf;
 pub mod calls;
+pub mod clip;
 #[cfg(test)]
 mod compat;
 mod config;
@@ -12,10 +16,14 @@ mod hub;
 pub mod music;
 mod page;
 mod proto;
+pub mod record;
+mod sound;
 mod tokens;
 mod udp;
 mod web;
 mod ws;
+
+pub use sound::Source;
 
 use config::Config;
 use hub::{Hub, Place};
@@ -97,8 +105,11 @@ impl Hooks for VoiceServer {
             Ok(udp) => {
                 log::info!("voice server listening on UDP {port}");
                 match udp.socket() {
-                    Ok(socket) => music::attach(self.hub.clone(), socket, music),
-                    Err(e) => log::error!("music off: {e}"),
+                    Ok(socket) => {
+                        sound::attach(self.hub.clone(), socket);
+                        music::attach(music);
+                    }
+                    Err(e) => log::error!("music and voice messages off: {e}"),
                 }
                 *self.udp.lock().unwrap() = Some(udp);
             }
@@ -108,6 +119,8 @@ impl Hooks for VoiceServer {
 
     fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
         music::detach();
+        clip::stop_all();
+        sound::detach();
         if let Some(udp) = self.udp.lock().unwrap().take() {
             udp.stop();
         }
@@ -133,7 +146,8 @@ impl Hooks for VoiceServer {
 
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
         calls::leave(event.player);
-        music::stop(event.player);
+        music::forget(event.player);
+        record::stop(event.player);
         self.hub.lock().unwrap().remove(event.player);
     }
 
@@ -157,13 +171,22 @@ impl Hooks for VoiceServer {
                 (uuid, place)
             })
             .collect();
-        let updates = {
+        let (updates, wanted) = {
             let mut hub = self.hub.lock().unwrap();
             for (uuid, place) in places {
                 hub.set_place(uuid, place);
             }
-            hub.take_updates()
+            (hub.take_updates(), hub.take_wanted_dimensions())
         };
+        // Dimensions sounds play in, by name, as keys the hub can compare.
+        for name in wanted {
+            if let Some(level) = host.level(&name) {
+                self.hub
+                    .lock()
+                    .unwrap()
+                    .learn_dimension(name, level.dimension());
+            }
+        }
         if updates.states.is_empty() && updates.removed.is_empty() {
             return;
         }

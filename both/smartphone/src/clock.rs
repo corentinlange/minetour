@@ -56,6 +56,38 @@ impl Local {
     }
 }
 
+/// The time of day in the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameTime {
+    /// From 1, the day the world began.
+    pub day: i64,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+impl GameTime {
+    /// `14:05`.
+    pub fn time(&self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    /// From 19:00 to 6:00, when the sun is down.
+    pub fn is_night(&self) -> bool {
+        self.hour >= 19 || self.hour < 6
+    }
+}
+
+/// The world's time of day from its clock, in ticks: 0 is 6:00 on the
+/// first day, and a day is 24000 ticks.
+pub fn game_time(ticks: i64) -> GameTime {
+    let in_day = (ticks + 6000).rem_euclid(24_000) as u32;
+    GameTime {
+        day: ticks.div_euclid(24_000) + 1,
+        hour: in_day / 1000,
+        minute: in_day % 1000 * 60 / 1000,
+    }
+}
+
 pub fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -122,6 +154,17 @@ fn civil(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_world_clock_starts_at_six() {
+        assert_eq!(game_time(0).time(), "06:00");
+        assert_eq!(game_time(6000).time(), "12:00");
+        assert_eq!(game_time(18_000).time(), "00:00");
+        assert_eq!(game_time(18_000).day, 1);
+        assert_eq!(game_time(24_500).time(), "06:30");
+        assert_eq!(game_time(24_500).day, 2);
+        assert!(game_time(13_500).is_night() && !game_time(1000).is_night());
+    }
 
     #[test]
     fn dates_round_trip() {

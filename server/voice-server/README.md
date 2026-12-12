@@ -8,7 +8,8 @@ hear each other by proximity, as on a Paper or Fabric server running the origina
 - Proximity voice in the same dimension, 48 blocks by default, 24 when whispering.
 - Player states: who has voice chat, who turned it off, who muted their microphone.
 - Phone calls for other mods, two players or more: they hear each other wherever they are (below).
-- Music for other mods: a YouTube link or search played where a player stands (below).
+- Music for other mods: a YouTube link or search played where a player or their phone is (below).
+- Voice messages for other mods: a player's voice recorded, then played back from a place (below).
 - No groups yet: the client's group menu stays empty.
 
 It is a server-only native mod (`side = "server"`): players install only the client mod.
@@ -35,7 +36,7 @@ optional, and guard the calls, so the mod still builds and runs where this one i
 
 ```toml
 [dependencies]
-voice_server = { version = "^0.3", optional = true }
+voice_server = { version = "^0.4", optional = true }
 ```
 
 ```rust
@@ -44,26 +45,77 @@ mod_api::if_installed!(host, voice_server, {
 });
 ```
 
+## Sources
+
+Music and voice messages play from a `Source`, heard by everyone within `distance` of it in the
+same dimension, as a sound at that place (`LocationSoundPacket`):
+
+```rust
+use voice_server::Source;
+Source::Player(uuid);                    // where the player stands, following them
+Source::At {                             // a place, such as a dropped phone
+    dimension: "minecraft:overworld".into(),
+    pos: [x, y, z],
+};
+```
+
+A dimension other than the three vanilla ones is looked up on the next server tick: a sound
+there starts up to one tick late.
+
 ## Music
 
 Another mod plays music for a player: a YouTube link, or the first result of a search. It plays
-where the player stands, following them, heard by them and by everyone within `distance` as a
-sound at that place (`LocationSoundPacket`), on a channel of its own beside the player's voice.
-It is not sent through calls. A track stops after 15 minutes, on `stop`, on a new `play` and when
-the player logs out.
+from the player's source, by default the player themselves, on a channel of its own beside their
+voice. It is not sent through calls. A track stops after 15 minutes, on `stop`, on a new `play`
+and when the player logs out.
 
 ```rust
-voice_server::music::search("daft punk")?;      // up to 8 Track { title, url, seconds }
-voice_server::music::play(player, "https://youtu.be/…")?; // or words to search for
-voice_server::music::now_playing(player);       // Some(track) while it plays
-voice_server::music::stop(player);
+use voice_server::{music, Source};
+music::search("daft punk")?;                 // up to 8 Track { title, url, seconds }
+music::play(player, "https://youtu.be/…")?;  // or words to search for
+music::play_at(player, "https://youtu.be/…", 83.5)?; // from 83.5 s in, to follow a video
+music::now_playing(player);                  // Some(track) while it plays
+music::pause(player);                        // paused(player) is then true
+music::resume(player);
+music::set_volume(player, 0.3);              // 0.0 to 1.0 (default) of music_volume
+music::set_source(player, Source::At { dimension, pos }); // the phone was dropped
+music::set_source(player, Source::Player(player));        // picked up again
+music::stop(player);
 ```
 
-`search` and `play` wait for yt-dlp, a second or more: call them from a thread of your own, not
-from a tick. The server needs **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **ffmpeg**: yt-dlp
-finds the track and streams its audio, ffmpeg decodes it to 48 kHz mono, and the mod encodes it to
-Opus 20 ms at a time. Without them, `search` and `play` return an error saying which is missing.
-yt-dlp runs with `--no-cache-dir` and nothing is written to disk.
+The volume and the source stay from one track to the next until the player logs out. Set the
+source again as a dropped phone moves: each 20 ms frame goes out from the latest one.
+
+`search` and `play` wait for yt-dlp: call them from a thread of your own, not from a tick. `play`
+starts a single yt-dlp, which says what it found and then streams the audio; `play` returns the
+track as soon as it is known (a second or two) and the music starts while it downloads. The other
+functions return at once. While paused, the download waits: after a long pause YouTube may have
+closed it, and the track ends.
+
+The server needs **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **ffmpeg**: yt-dlp finds the
+track and streams its audio, ffmpeg decodes it to 48 kHz mono, and the mod encodes it to Opus 20 ms
+at a time. Without them, `search` and `play` return an error saying which is missing. yt-dlp runs
+with `--no-cache-dir` and nothing is written to disk.
+
+## Voice messages
+
+Another mod records what a player says into their Voice Chat client, then plays it back: the
+Opus frames the client sends, 20 ms each, as the voice port receives them. A recording keeps 60
+seconds at most; silences the client doesn't send (voice activation, push to talk) are not in it.
+
+```rust
+use voice_server::{clip, record, Source};
+record::start(player);                   // a new start drops what an earlier one kept
+record::recording(player);               // true until stop
+let frames: Vec<Vec<u8>> = record::stop(player); // empty if nothing was said
+clip::play(owner, frames, Source::Player(owner)); // in real time, returns at once
+clip::playing(owner);                    // true until the last frame
+clip::stop(owner);
+```
+
+A clip plays on a channel of its owner's, apart from their voice and their music, and a new
+`clip::play` replaces the owner's clip. Frames may be stored and played later: they are plain
+Opus, 48 kHz mono; an empty frame plays as 20 ms of silence.
 
 ## Configuration
 

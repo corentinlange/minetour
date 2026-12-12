@@ -1,19 +1,23 @@
 //! The client half: the phone's screen, the camera, the photos it fetches
-//! from the server and keeps as textures, messages, calls, the map, music,
-//! and what shows over the game: notifications, the call, the arrows to
-//! the players the player sees.
+//! from the server and keeps as textures, messages, calls and their video,
+//! video messages, the map, music and videos, and what shows over the game:
+//! notifications, the call, the recording, the arrows to the players the
+//! player sees.
+use crate::capture::{self, Aim};
+use crate::clock::GameTime;
 use crate::image::{self, PHOTO, THUMB};
 use crate::png::{self, Image};
 use crate::proto::{
-    self, Album, Ask, Call, Directory, Locate, Lookup, Music, Notice, NoticeKind, Saved, Thread,
-    Upload,
+    self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, Music, Notice, NoticeKind, Saved,
+    Thread, Upload,
 };
 use crate::store::MAX_TEXT;
-use crate::ui::{self, Click, Here, Page, Paint, Pick, Widget};
-use crate::{clock, server};
+use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
+use crate::{clock, movie, server, video};
+use mod_api::client::hud_layout::PoseOp;
 use mod_api::{
-    CameraType, ClientHost, DrawContext, Hand, HudMode, Identifier, LivingRef, PayloadBytes,
-    PayloadId, PayloadSendError, SoundPlay, Text,
+    CameraType, ClientHost, DrawContext, GuiDraw, Hand, HudMode, Identifier, LivingRef,
+    PayloadBytes, PayloadId, PayloadSendError, SoundPlay, Text,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -30,11 +34,11 @@ const THUMBS: usize = 48;
 /// PNG files kept in memory.
 const FILES: usize = 64;
 /// Photos asked for and not received yet.
-const IN_FLIGHT: usize = 3;
-const SLIDE: Duration = Duration::from_millis(180);
+const IN_FLIGHT: usize = 6;
+const SLIDE: Duration = Duration::from_millis(120);
 /// How long a notification shows, and how long it takes to slide in or out.
 const POPUP: Duration = Duration::from_secs(5);
-const POPUP_SLIDE: f32 = 0.25;
+const POPUP_SLIDE: f32 = 0.18;
 /// Notifications shown at once.
 const POPUPS: usize = 3;
 const POPUP_WIDTH: f32 = 168.0;
@@ -43,12 +47,19 @@ const ARROWS: usize = 3;
 const FLASH: Duration = Duration::from_millis(250);
 const RING_EVERY: Duration = Duration::from_millis(1600);
 const MAX_ZOOM: f32 = 8.0;
-/// The front camera, at arm's length from the face, in blocks.
-const SELFIE_DISTANCE: f32 = 1.2;
+/// The front camera, close to the face, in blocks.
+const SELFIE_DISTANCE: f32 = 0.7;
 /// The fisheye widens the view up to this many degrees, at most
-/// [`MAX_FOV`]: more and the near ground goes see-through.
-const FISHEYE_FOV: f32 = 35.0;
+/// [`MAX_FOV`]: more and the near ground goes see-through. The photo is
+/// then bent into a real fisheye ([`image::fisheye`]).
+const FISHEYE_FOV: f32 = 40.0;
 const MAX_FOV: f32 = 110.0;
+/// A video stops showing when no frame came for this long.
+const VIDEO_GONE: Duration = Duration::from_secs(2);
+/// The camera of calls and video messages.
+const CAMERA_FOV: f32 = 70.0;
+/// A standing player's eyes above their feet.
+const EYE_HEIGHT: f64 = 1.62;
 
 const SHUTTER: &str = "minecraft:ui.cartography_table.take_result";
 const TEXT_SOUND: &str = "minecraft:block.note_block.bell";
@@ -81,6 +92,7 @@ pub struct Client {
     /// The conversation last received.
     thread: Option<Thread>,
     lookup: Option<Lookup>,
+    dialed: Option<Dialed>,
     /// What is being typed: a number or a message.
     draft: String,
     call: Call,
@@ -114,8 +126,37 @@ pub struct Client {
     start_camera: bool,
     /// Left a server: its photos' textures go at the next tick.
     forget_textures: bool,
-    /// The mouse, at the last frame of the phone.
+    /// The mouse, at the last frame of the phone, in the phone's pixels.
     mouse: [f32; 2],
+    /// How much smaller than the game's the phone draws its text and
+    /// everything else, to fit more.
+    scale: f32,
+    /// The world's time of day, read at each frame.
+    game: Option<GameTime>,
+    /// The field of view of the last frame drawn.
+    fov_seen: f32,
+    /// The next photo goes to this player once kept.
+    send_to: Option<u128>,
+    /// The camera in the call.
+    lens: Lens,
+    recording: Option<Recording>,
+    /// The view the player had before the camera filmed their face.
+    view_before: Option<CameraType>,
+    /// When the camera last asked for a frame.
+    frame_at: Option<Instant>,
+    /// Frames come in, decoded, for their textures.
+    incoming: HashMap<u128, Image>,
+    /// The videos with a texture: their size and last frame.
+    videos: HashMap<u128, ([f32; 2], Instant)>,
+    /// When the music's state came, to count how far it played.
+    music_at: Option<Instant>,
+}
+
+/// A video message being recorded.
+struct Recording {
+    to: u128,
+    since: Instant,
+    lens: Lens,
 }
 
 struct Camera {
@@ -195,6 +236,19 @@ impl Client {
             return;
         }
         self.keep_file(saved.id, file);
+        // Taken from a conversation: it goes there at once.
+        if let Some(to) = self.send_to.take() {
+            self.show_saved = false;
+            self.asks.push_back(Ask::Send {
+                photo: saved.id,
+                to,
+            });
+            self.asks.push_back(Ask::Thread(to));
+            if self.opened.is_some() {
+                self.page = Some(Page::Chat(to));
+            }
+            return;
+        }
         if std::mem::take(&mut self.show_saved)
             && self.opened.is_some()
             && matches!(self.page, Some(Page::Gallery { pick: None, .. }))
@@ -218,7 +272,38 @@ impl Client {
     }
 
     pub fn music_received(&mut self, music: Music) {
+        let video_started = music.video && !self.music.video;
         self.music = music;
+        self.music_at = Some(Instant::now());
+        if video_started && self.page == Some(Page::Music) {
+            self.page = Some(Page::Watch { full: false });
+        }
+    }
+
+    /// A frame came: a call's, or the video the player plays.
+    pub fn video_received(&mut self, kind: u8, from: u128, frame: &[u8]) {
+        let key = if kind == proto::OF_PLAYER {
+            ui::PLAYER
+        } else {
+            from
+        };
+        if key == ui::SELF {
+            return;
+        }
+        if let Some(image) = video::decode(frame) {
+            self.incoming.insert(key, image);
+        }
+    }
+
+    /// How far what plays has played, in seconds.
+    fn elapsed(&self) -> u32 {
+        let since = match self.music_at {
+            Some(at) if !self.music.paused && self.music.playing.is_some() => {
+                at.elapsed().as_secs() as u32
+            }
+            _ => 0,
+        };
+        self.music.elapsed + since
     }
 
     pub fn thread_received(&mut self, thread: Thread) {
@@ -229,9 +314,15 @@ impl Client {
         self.lookup = Some(lookup);
     }
 
+    pub fn dialed(&mut self, dialed: Dialed) {
+        self.dialed = Some(dialed);
+    }
+
     pub fn notice_received(&mut self, notice: Notice) {
-        let in_chat = matches!(notice.kind, NoticeKind::Text | NoticeKind::Photo)
-            && self.opened.is_some()
+        let in_chat = matches!(
+            notice.kind,
+            NoticeKind::Text | NoticeKind::Photo | NoticeKind::Video
+        ) && self.opened.is_some()
             && self.page == Some(Page::Chat(notice.from));
         if in_chat {
             // Already on screen: fetch it, which also marks it read.
@@ -242,6 +333,7 @@ impl Client {
         let (sound, icon, colour) = match notice.kind {
             NoticeKind::Text => (Some(TEXT_SOUND), "minecraft:writable_book", 0xff8e_24aa),
             NoticeKind::Photo => (Some(PHOTO_SOUND), "minecraft:painting", 0xff1e_88e5),
+            NoticeKind::Video => (Some(PHOTO_SOUND), "minecraft:ender_eye", 0xffe5_3935),
             NoticeKind::MissedCall => (Some(MISSED_SOUND), "minecraft:bell", 0xffe5_3935),
             NoticeKind::Locate => (Some(LOCATE_SOUND), "minecraft:compass", 0xffe5_3935),
             NoticeKind::Music => (None, "minecraft:jukebox", 0xffff_8f00),
@@ -297,6 +389,14 @@ impl Client {
         };
         let was_idle = self.call == Call::Idle;
         self.call = call;
+        // A number typed turned out to be a player's: their call shows.
+        if self.call != Call::Idle && matches!(self.page, Some(Page::Dialing(_))) {
+            self.page = Some(Page::Call);
+        }
+        if self.call == Call::Idle {
+            self.lens = Lens::Off;
+            self.videos.retain(|key, _| *key == ui::PLAYER);
+        }
         if self.opened.is_none() {
             return;
         }
@@ -331,8 +431,11 @@ impl Client {
             photo_made: self.photo_made,
             next_shot: self.next_shot,
             unread: self.unread.clone(),
+            videos: std::mem::take(&mut self.videos),
+            view_before: self.view_before.take(),
             ..Client::default()
         };
+        capture::aim(None);
         self.unread.store(false, Ordering::Relaxed);
         // Ids are the server's: another server's photo 3 is another photo.
         self.forget_textures = true;
@@ -348,7 +451,16 @@ impl Client {
             }
             self.thumb_set.clear();
             self.shown = None;
+            for (key, _) in std::mem::take(&mut self.videos) {
+                free(host, &ui::video_texture(key));
+            }
         }
+        self.game = host
+            .local_player()
+            .and_then(|p| p.dimension(host))
+            .and_then(|d| host.level(&d.to_string()))
+            .and_then(|level| level.day_time(host))
+            .map(clock::game_time);
         if self.opened.is_some() && host.mod_screen() != Some(ID) && !self.start_camera {
             self.opened = None;
         }
@@ -357,7 +469,7 @@ impl Client {
             self.close = true;
         }
         while host.consume_click(ID, OPEN_KEY) {
-            if self.camera.is_none() && host.playing() {
+            if self.camera.is_none() && self.recording.is_none() && host.playing() {
                 if carries_phone(host) {
                     self.open(host);
                 } else {
@@ -366,7 +478,12 @@ impl Client {
             }
         }
         while host.consume_click(ID, SELFIE_KEY) {
-            if let Some(camera) = &mut self.camera
+            if let Some(recording) = &mut self.recording {
+                recording.lens = match recording.lens {
+                    Lens::Face => Lens::View,
+                    _ => Lens::Face,
+                };
+            } else if let Some(camera) = &mut self.camera
                 && !camera.shooting
             {
                 camera.selfie = !camera.selfie;
@@ -380,11 +497,18 @@ impl Client {
         if std::mem::take(&mut self.after_shot) {
             self.open(host);
             if self.opened.is_some() {
-                self.page = Some(Page::Gallery {
-                    scroll: 0,
-                    pick: None,
+                // Taken from a conversation: back to it, where it shows
+                // once sent.
+                self.page = Some(match self.send_to {
+                    Some(to) => Page::Chat(to),
+                    None => {
+                        self.show_saved = true;
+                        Page::Gallery {
+                            scroll: 0,
+                            pick: None,
+                        }
+                    }
                 });
-                self.show_saved = true;
             }
         }
         self.ring(host);
@@ -424,9 +548,120 @@ impl Client {
             self.sent_at = None;
             self.sending = None;
         }
+        self.film(host);
         self.send_upload(host);
         self.send_asks(host);
         self.textures(host);
+        self.video_textures(host);
+    }
+
+    /// What the phone's camera films: what the player sees or their face,
+    /// for the call or a video message, a few frames a second.
+    fn film(&mut self, host: &mut dyn ClientHost) {
+        if let Some(recording) = &self.recording {
+            let over = recording.since.elapsed() > Duration::from_secs(movie::MAX_SECONDS.into());
+            if over || !carries_phone(host) {
+                self.stop_recording(host, over);
+            }
+        }
+        let in_call = matches!(self.call, Call::On { secs: Some(_), .. });
+        let lens = match &self.recording {
+            Some(recording) => recording.lens,
+            None if in_call => self.lens,
+            None => Lens::Off,
+        };
+        // The player's own body is drawn only when the game's camera
+        // isn't in their eyes.
+        let face = lens == Lens::Face && self.camera.is_none();
+        if face && self.view_before.is_none() {
+            let view = host.camera_type();
+            self.view_before = Some(view);
+            if view == CameraType::FirstPerson {
+                host.set_camera_type(CameraType::ThirdPersonBack);
+            }
+        } else if !face && let Some(view) = self.view_before.take() {
+            host.set_camera_type(view);
+        }
+        let aim = match lens {
+            Lens::Off => None,
+            _ => aim(host, lens == Lens::Face),
+        };
+        capture::aim(aim);
+        if aim.is_none() {
+            self.frame_at = None;
+            return;
+        }
+        if let Some(still) = capture::take()
+            && let Some(picture) = capture::to_image(&still)
+        {
+            let picture = image::fit(&picture, video::CAMERA.0, video::CAMERA.1);
+            if let Some(frame) = video::encode(&picture, proto::MAX_FRAME) {
+                let purpose = if self.recording.is_some() {
+                    proto::FOR_RECORDING
+                } else {
+                    proto::FOR_CALL
+                };
+                // A frame late is a frame lost: the next one comes soon.
+                let _ = send(host, proto::FRAME, proto::write_frame(purpose, &frame));
+            }
+            self.incoming.insert(ui::SELF, picture);
+        }
+        let every = Duration::from_secs(1) / video::CAMERA_FPS;
+        if self.frame_at.is_none_or(|t| t.elapsed() >= every) && !capture::pending() {
+            self.frame_at = Some(Instant::now());
+            capture::request();
+        }
+    }
+
+    /// Ends the video message: sent, or thrown away.
+    fn stop_recording(&mut self, host: &mut dyn ClientHost, send: bool) {
+        let Some(recording) = self.recording.take() else {
+            return;
+        };
+        self.asks.push_back(Ask::RecordStop(send));
+        if send {
+            self.asks.push_back(Ask::Thread(recording.to));
+        }
+        capture::aim(None);
+        if let Some(view) = self.view_before.take() {
+            host.set_camera_type(view);
+        }
+        self.open(host);
+        if self.opened.is_some() {
+            self.page = Some(Page::Chat(recording.to));
+        }
+    }
+
+    /// The frames that came become their videos' textures; a video with
+    /// no frame for a while goes.
+    fn video_textures(&mut self, host: &mut dyn ClientHost) {
+        for (key, picture) in std::mem::take(&mut self.incoming) {
+            let size = [picture.width as f32, picture.height as f32];
+            let name = ui::video_texture(key);
+            let same = self.videos.get(&key).is_some_and(|(s, _)| *s == size);
+            if !same && self.videos.remove(&key).is_some() {
+                free(host, &name);
+            }
+            if upload_texture(host, &name, &picture, same) {
+                self.videos.insert(key, (size, Instant::now()));
+            }
+        }
+        let filming = self.recording.is_some() || self.lens != Lens::Off;
+        let playing = self.music.video && self.music.playing.is_some();
+        let gone: Vec<u128> = self
+            .videos
+            .iter()
+            .filter(|(key, (_, at))| match **key {
+                ui::PLAYER => !playing,
+                ui::SELF => !filming,
+                _ => at.elapsed() > VIDEO_GONE,
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in gone {
+            self.videos.remove(&key);
+            free(host, &ui::video_texture(key));
+        }
     }
 
     fn open(&mut self, host: &mut dyn ClientHost) {
@@ -447,6 +682,10 @@ impl Client {
         if let Some(camera) = self.camera.take() {
             host.set_hud_mode(camera.hud);
             host.set_camera_type(camera.view);
+        }
+        // Left without a photo: nothing goes to the conversation.
+        if self.sending.is_none() {
+            self.send_to = None;
         }
     }
 
@@ -537,7 +776,7 @@ impl Client {
         let photos = &self.album.photos;
         match &self.page {
             Some(Page::Gallery { scroll, .. }) if self.opened.is_some() => {
-                let screen = ui::screen_rect(ui::phone_rect(self.size, 1.0));
+                let screen = ui::screen_rect(ui::phone_rect(self.phone_size(), 1.0));
                 let (visible, _) = ui::gallery_rows(screen, photos.len());
                 photos
                     .iter()
@@ -599,10 +838,10 @@ impl Client {
             }
         }
 
-        // Two thumbnails a tick at most: each is a PNG to read.
+        // A few thumbnails a tick at most: each is a PNG to read.
         let mut made = 0;
         for &id in &wanted {
-            if made == 2 {
+            if made == 4 {
                 break;
             }
             if self.thumb_set.contains(&id) {
@@ -639,6 +878,13 @@ impl Client {
         press: bool,
         hand: Hand,
     ) -> bool {
+        if self.recording.is_some() {
+            // Left click sends, right click throws it away.
+            if press {
+                self.stop_recording(host, attack);
+            }
+            return true;
+        }
         if let Some(camera) = &mut self.camera {
             if !press {
                 return true;
@@ -687,7 +933,13 @@ impl Client {
             action_bar(host, "Attends que la photo précédente soit envoyée...");
             return true;
         }
-        let photo = image::fisheye(&image::fit(frame, PHOTO.0, PHOTO.1), fisheye);
+        let photo = image::fit(frame, PHOTO.0, PHOTO.1);
+        let fov = if self.fov_seen > 0.0 {
+            self.fov_seen
+        } else {
+            70.0
+        };
+        let photo = image::fisheye(&photo, fov, fisheye);
         let file = png::write(&photo);
         if file.len() > proto::MAX_UPLOAD {
             action_bar(host, "Photo trop lourde, désolé.");
@@ -729,13 +981,16 @@ impl Client {
 
     /// The field of view while the camera is out: narrower when zoomed,
     /// wider with the fisheye.
-    pub fn fov(&self, degrees: f32) -> Option<f32> {
+    pub fn fov(&mut self, degrees: f32) -> Option<f32> {
         let camera = self.camera.as_ref()?;
-        Some(if camera.selfie {
+        let fov = if camera.selfie {
             (degrees + FISHEYE_FOV * camera.fisheye).min(MAX_FOV.max(degrees))
         } else {
             degrees / camera.zoom
-        })
+        };
+        // What the photo saw, for its fisheye.
+        self.fov_seen = fov;
+        Some(fov)
     }
 
     /// How far the camera is from the player: close with the front camera.
@@ -755,6 +1010,7 @@ impl Client {
             return true;
         }
         let widgets = self.widgets(Instant::now());
+        let at = [at[0] / self.scale(), at[1] / self.scale()];
         if let Some(click) = ui::click_at(&widgets, at) {
             self.act(click);
         }
@@ -766,7 +1022,7 @@ impl Client {
             return false;
         }
         let photos = self.album.photos.len();
-        let screen = ui::screen_rect(ui::phone_rect(self.size, 1.0));
+        let screen = ui::screen_rect(ui::phone_rect(self.phone_size(), 1.0));
         let (visible, rows) = ui::gallery_rows(screen, photos);
         if let Some(Page::Gallery { scroll, .. }) = &mut self.page {
             let last = rows.saturating_sub(visible);
@@ -856,6 +1112,8 @@ impl Client {
             }),
             Some(Page::Contact(_) | Page::AddContact) => Some(contacts),
             Some(Page::Chat(_)) => Some(Page::Messages),
+            Some(Page::Watch { full: true }) => Some(Page::Watch { full: false }),
+            Some(Page::Watch { full: false }) => Some(Page::Music),
             Some(Page::Home) | None => {
                 self.close = true;
                 Some(Page::Home)
@@ -936,6 +1194,63 @@ impl Client {
                 self.asks.push_back(Ask::MusicStop);
                 page
             }
+            (Click::MusicVideoTyped, _) => {
+                let query = self.draft.trim().to_owned();
+                if !query.is_empty() && !self.music.busy {
+                    self.music.busy = true;
+                    self.asks.push_back(Ask::MusicPlayVideo(query));
+                }
+                page
+            }
+            (Click::MusicVideo(i), _) => {
+                if let Some(track) = self.music.results.get(i)
+                    && !self.music.busy
+                {
+                    self.music.busy = true;
+                    self.asks.push_back(Ask::MusicPlayVideo(track.url.clone()));
+                }
+                page
+            }
+            (Click::MusicPause, _) => {
+                self.asks.push_back(Ask::MusicPause(!self.music.paused));
+                page
+            }
+            (Click::MusicVolume(up), _) => {
+                let volume = if up {
+                    self.music.volume.saturating_add(10).min(100)
+                } else {
+                    self.music.volume.saturating_sub(10)
+                };
+                self.music.volume = volume;
+                self.asks.push_back(Ask::MusicVolume(volume));
+                page
+            }
+            (Click::Watch, _) => Page::Watch { full: false },
+            (Click::WatchFull, Page::Watch { full }) => Page::Watch { full: !full },
+            (Click::Clip(clip), _) => {
+                self.asks.push_back(Ask::PlayClip(clip));
+                Page::Watch { full: false }
+            }
+            (Click::ChatPhoto, Page::Chat(to)) => {
+                self.send_to = Some(*to);
+                self.start_camera = true;
+                return;
+            }
+            (Click::ChatVideo, Page::Chat(to)) => {
+                self.recording = Some(Recording {
+                    to: *to,
+                    since: Instant::now(),
+                    lens: Lens::Face,
+                });
+                self.asks.push_back(Ask::RecordStart(*to));
+                self.close = true;
+                page
+            }
+            (Click::CallLens(lens), _) => {
+                self.lens = lens;
+                self.asks.push_back(Ask::CallVideo(lens != Lens::Off));
+                page
+            }
             (Click::Picture(id), Page::Chat(chat)) => Page::Picture { id, chat: *chat },
             (Click::Phone, _) if self.call != Call::Idle => Page::Call,
             (Click::Phone, _) => {
@@ -1002,8 +1317,13 @@ impl Client {
                         self.asks.push_back(Ask::Call(*who));
                         Page::Call
                     }
+                    // Not a player's that we know of: the server decides.
+                    None if !self.draft.is_empty() => self.dial(self.draft.clone()),
                     None => page,
                 }
+            }
+            (Click::Police, _) if !self.directory.police.is_empty() => {
+                self.dial(self.directory.police.clone())
             }
             (Click::SendText, Page::Chat(to)) => {
                 let text = crate::store::clean_text(&self.draft);
@@ -1084,6 +1404,14 @@ impl Client {
         self.page = Some(next);
     }
 
+    /// Calls a number that may be nobody's: the server answers.
+    fn dial(&mut self, number: String) -> Page {
+        self.dialed = None;
+        self.draft.clear();
+        self.asks.push_back(Ask::Dial(number.clone()));
+        Page::Dialing(number)
+    }
+
     /// Sends a photo, and shows it in the conversation.
     fn send_photo(&mut self, photo: u32, to: u128) -> Page {
         self.asks.push_back(Ask::Send { photo, to });
@@ -1113,15 +1441,36 @@ impl Client {
 
     // ---- Drawing ----
 
+    /// How much smaller than the game's GUI the phone draws: about three
+    /// quarters, so each of its pixels stays a whole number of the
+    /// screen's.
+    fn scale(&self) -> f32 {
+        if self.scale > 0.0 {
+            self.scale.clamp(0.25, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// The screen's size in the phone's pixels.
+    fn phone_size(&self) -> [f32; 2] {
+        [self.size[0] / self.scale(), self.size[1] / self.scale()]
+    }
+
     fn widgets(&self, now: Instant) -> Vec<Widget> {
         let slide = self
             .opened
             .map_or(0.0, |t| (now - t).as_secs_f32() / SLIDE.as_secs_f32());
         let page = self.page.clone().unwrap_or(Page::Home);
+        let videos: HashMap<u128, [f32; 2]> = self
+            .videos
+            .iter()
+            .map(|(k, (size, _))| (*k, *size))
+            .collect();
         ui::build(&ui::View {
             album: &self.album,
             page: &page,
-            size: self.size,
+            size: self.phone_size(),
             slide,
             now: clock::local(clock::now_secs()),
             thumbs: &self.thumb_set,
@@ -1129,6 +1478,7 @@ impl Client {
             directory: &self.directory,
             thread: self.thread.as_ref(),
             lookup: self.lookup.as_ref(),
+            dialed: self.dialed.as_ref(),
             draft: &self.draft,
             call: &self.call,
             call_secs: self.call_secs(),
@@ -1136,6 +1486,10 @@ impl Client {
             music: &self.music,
             here: self.here.as_ref(),
             mouse: self.mouse,
+            game: self.game,
+            videos: &videos,
+            lens: self.lens,
+            elapsed: self.elapsed(),
         })
     }
 
@@ -1147,19 +1501,27 @@ impl Client {
         mouse: [f32; 2],
     ) {
         self.size = draw.size();
-        self.mouse = mouse;
+        let gui = host.gui_scale().unwrap_or(2).max(1) as f32;
+        self.scale = (gui * 0.75).round().max(1.0) / gui;
+        let s = self.scale();
+        self.mouse = [mouse[0] / s, mouse[1] / s];
         self.here = here(host);
         if self.opened.is_none() {
             return;
         }
         let widgets = self.widgets(Instant::now());
-        let hovered = ui::click_at(&widgets, mouse);
+        let hovered = ui::click_at(&widgets, self.mouse);
+        let mut painter = Painter::new(s);
         for widget in &widgets {
-            paint(draw, host, widget);
-            if widget.click.is_some() && widget.click == hovered && ui::inside(widget.rect, mouse) {
-                draw.fill(widget.rect, 0x30ff_ffff);
+            painter.paint(draw, host, widget);
+            if widget.click.is_some()
+                && widget.click == hovered
+                && ui::inside(widget.rect, self.mouse)
+            {
+                painter.fill(widget.rect, 0x30ff_ffff);
             }
         }
+        painter.flush(draw);
     }
 
     /// The viewfinder, the flash, the arrows, the notifications and the
@@ -1186,11 +1548,27 @@ impl Client {
         if self.camera.is_some() {
             return;
         }
+        if let Some(recording) = &self.recording {
+            draw_recording(draw, w, h, recording, self.videos.get(&ui::SELF));
+            return;
+        }
         self.draw_arrows(draw, w);
+        // The call's video, at the top right, while the phone is away.
+        if self.opened.is_none()
+            && let Call::On { people, .. } = &self.call
+            && let Some(peer) = people.iter().find(|p| self.videos.contains_key(&p.uuid))
+            && let Some((size, _)) = self.videos.get(&peer.uuid)
+        {
+            let at = [w - 6.0 - 128.0, 6.0, 128.0, 72.0];
+            rounded(draw, [at[0] - 2.0, at[1] - 2.0, 132.0, 76.0], 0xf01c_1e24);
+            let name = ui::video_texture(peer.uuid);
+            draw.sprite(&name, [0.0, 0.0, size[0], size[1]], at, None);
+            draw.text(&peer.name, [at[0] + 3.0, at[1] + 62.0], 0xffff_ffff, true);
+        }
 
         // Bottom right, beside the phone when it is out.
         let right = match self.opened {
-            Some(_) => ui::phone_rect(self.size, 1.0)[0] - 6.0,
+            Some(_) => ui::phone_rect(self.phone_size(), 1.0)[0] * self.scale() - 6.0,
             None => w - 6.0,
         };
         // Above the hotbar when the cards would reach it.
@@ -1474,47 +1852,185 @@ fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera) {
     );
 }
 
-fn paint(draw: &mut dyn DrawContext, host: &dyn ClientHost, widget: &Widget) {
-    let rect = widget.rect;
-    match &widget.paint {
-        Paint::Fill(0) => {}
-        Paint::Fill(colour) => draw.fill(rect, *colour),
-        Paint::Gradient(top, bottom) => draw.fill_gradient(rect, *top, *bottom),
-        Paint::Text {
-            text,
-            color,
-            centred,
-        } => {
-            let width = draw.text_width(text);
-            let x = if *centred {
-                rect[0] + ((rect[2] - width) / 2.0).floor()
-            } else {
-                rect[0]
-            };
-            let y = if *centred {
-                rect[1] + ((rect[3] - 8.0) / 2.0).floor()
-            } else {
-                rect[1]
-            };
-            draw.text(text, [x, y], *color, true);
-        }
-        Paint::Sprite { name, size } => {
-            draw.sprite(name, [0.0, 0.0, size[0], size[1]], rect, None);
-        }
-        Paint::Item(item) => icon(draw, host, item, [rect[0], rect[1]]),
-        Paint::Arrow { degrees, colour } => {
-            let centre = [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0];
-            let size = rect[2].min(rect[3]) / 2.0;
-            arrow(draw, centre, size, *degrees, 0xff00_0000);
-            arrow(draw, centre, size - 1.5, *degrees, *colour);
-        }
-        Paint::Clip => {
-            let _ = draw.push_clip(rect);
-        }
-        Paint::Unclip => {
-            let _ = draw.pop_clip();
+/// Draws the phone's widgets at its own scale: fills and text go to the
+/// game in batches, scaled whole; pictures, icons and clips are drawn where
+/// the scale puts them.
+struct Painter {
+    scale: f32,
+    batch: Vec<GuiDraw>,
+}
+
+impl Painter {
+    fn new(scale: f32) -> Painter {
+        Painter {
+            scale,
+            batch: Vec::new(),
         }
     }
+
+    fn at(&self, rect: ui::Rect) -> ui::Rect {
+        rect.map(|v| v * self.scale)
+    }
+
+    fn fill(&mut self, rect: ui::Rect, colour: u32) {
+        let [x, y, w, h] = rect.map(|v| v.round() as i32);
+        self.batch.push(GuiDraw::Fill {
+            x0: x,
+            y0: y,
+            x1: x + w,
+            y1: y + h,
+            color: colour,
+        });
+    }
+
+    fn flush(&mut self, draw: &mut dyn DrawContext) {
+        if self.batch.is_empty() {
+            return;
+        }
+        let mut draws = vec![GuiDraw::Push(vec![PoseOp::Scale(self.scale, self.scale)])];
+        draws.append(&mut self.batch);
+        draws.push(GuiDraw::Pop);
+        if let Err(e) = draw.gui_paint(&draws) {
+            log::warn!("smartphone: drawing the phone: {e:?}");
+        }
+    }
+
+    fn paint(&mut self, draw: &mut dyn DrawContext, host: &dyn ClientHost, widget: &Widget) {
+        let rect = widget.rect;
+        match &widget.paint {
+            Paint::Fill(0) => {}
+            Paint::Fill(colour) => self.fill(rect, *colour),
+            Paint::Gradient(top, bottom) => {
+                let [x, y, w, h] = rect.map(|v| v.round() as i32);
+                self.batch.push(GuiDraw::FillGradient {
+                    x0: x,
+                    y0: y,
+                    x1: x + w,
+                    y1: y + h,
+                    top: *top,
+                    bottom: *bottom,
+                });
+            }
+            Paint::Text {
+                text,
+                color,
+                centred,
+            } => {
+                let width = draw.text_width(text);
+                let x = if *centred {
+                    rect[0] + ((rect[2] - width) / 2.0).floor()
+                } else {
+                    rect[0]
+                };
+                let y = if *centred {
+                    rect[1] + ((rect[3] - 8.0) / 2.0).floor()
+                } else {
+                    rect[1]
+                };
+                self.batch.push(GuiDraw::Text {
+                    text: Text::literal(text),
+                    x: x.round() as i32,
+                    y: y.round() as i32,
+                    color: *color,
+                    shadow: true,
+                });
+            }
+            Paint::Sprite { name, size } => {
+                self.flush(draw);
+                draw.sprite(name, [0.0, 0.0, size[0], size[1]], self.at(rect), None);
+            }
+            Paint::Item(item) => {
+                self.flush(draw);
+                let [x, y, _, _] = self.at(rect);
+                if let Some(key) = server::item(host, item) {
+                    draw.item(key, [x, y], 16.0 * self.scale);
+                }
+            }
+            Paint::Arrow { degrees, colour } => {
+                self.flush(draw);
+                let rect = self.at(rect);
+                let centre = [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0];
+                let size = rect[2].min(rect[3]) / 2.0;
+                arrow(draw, centre, size, *degrees, 0xff00_0000);
+                arrow(draw, centre, size - 1.5, *degrees, *colour);
+            }
+            Paint::Clip => {
+                self.flush(draw);
+                let _ = draw.push_clip(self.at(rect));
+            }
+            Paint::Unclip => {
+                self.flush(draw);
+                let _ = draw.pop_clip();
+            }
+        }
+    }
+}
+
+/// Over the game while a video message is recorded: what the camera
+/// films, how long, and the keys.
+fn draw_recording(
+    draw: &mut dyn DrawContext,
+    w: f32,
+    h: f32,
+    recording: &Recording,
+    preview: Option<&([f32; 2], Instant)>,
+) {
+    let secs = recording.since.elapsed().as_secs();
+    let line = format!(
+        "REC {}  /  {}",
+        ui::duration(secs as u32),
+        ui::duration(movie::MAX_SECONDS)
+    );
+    let width = (draw.text_width(&line) + 22.0).floor();
+    let pill = [((w - width) / 2.0).floor(), 6.0, width, 15.0];
+    rounded(draw, pill, 0xd01c_1e24);
+    if pulse() > 0.0 {
+        draw.fill([pill[0] + 6.0, pill[1] + 4.0, 7.0, 7.0], 0xffe5_3935);
+    }
+    draw.text(&line, [pill[0] + 17.0, pill[1] + 4.0], 0xffff_ffff, true);
+    if let Some((size, _)) = preview {
+        let at = [w - 6.0 - 160.0, 6.0, 160.0, 90.0];
+        rounded(draw, [at[0] - 2.0, at[1] - 2.0, 164.0, 94.0], 0xffe5_3935);
+        let name = ui::video_texture(ui::SELF);
+        draw.sprite(&name, [0.0, 0.0, size[0], size[1]], at, None);
+    }
+    let lens = match recording.lens {
+        Lens::Face => "R : filmer ce que je vois",
+        _ => "R : me filmer",
+    };
+    let hint = format!("Clic gauche : envoyer   Clic droit : annuler   {lens}");
+    let width = draw.text_width(&hint);
+    draw.text(
+        &hint,
+        [((w - width) / 2.0).floor(), h - 70.0],
+        0xffff_ffff,
+        true,
+    );
+}
+
+/// Where the phone's camera is and looks: at the player's eyes, or in
+/// front of their face and turned to it.
+fn aim(host: &dyn ClientHost, face: bool) -> Option<Aim> {
+    let player = host.local_player()?;
+    let entity = player.entity();
+    let [x, y, z] = entity.position(host)?;
+    let [yaw, pitch] = entity.rotation(host)?;
+    let eye = [x, y + EYE_HEIGHT, z];
+    let (camera, yaw, pitch) = if face {
+        let f = capture::forward(yaw, pitch);
+        let d = f64::from(SELFIE_DISTANCE) + 0.1;
+        let camera = [eye[0] + f[0] * d, eye[1] + f[1] * d, eye[2] + f[2] * d];
+        (camera, yaw + 180.0, -pitch)
+    } else {
+        (eye, yaw, pitch)
+    };
+    Some(Aim {
+        camera,
+        yaw,
+        pitch,
+        fov: CAMERA_FOV,
+        size: [video::CAMERA.0, video::CAMERA.1],
+    })
 }
 
 /// Draws a vanilla item's icon by its id.

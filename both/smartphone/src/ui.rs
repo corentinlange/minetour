@@ -1,9 +1,9 @@
 //! The phone on screen: what to draw where, and what each place does when
 //! clicked. Built as a plain list from the phone's state, so drawing and
 //! clicking always agree, and it can be tested without a game.
-use crate::clock::Local;
-use crate::proto::{Album, Call, Directory, Locate, Lookup, Music, Spot, Thread};
-use std::collections::HashSet;
+use crate::clock::{GameTime, Local};
+use crate::proto::{Album, Call, Dialed, Directory, Locate, Lookup, Music, Spot, Thread};
+use std::collections::{HashMap, HashSet};
 
 /// `[x, y, width, height]` in GUI pixels.
 pub type Rect = [f32; 4];
@@ -35,6 +35,8 @@ pub enum Page {
     Chat(u128),
     /// Typing a number to call.
     Dialer,
+    /// A number that isn't a player's, called: the police's.
+    Dialing(String),
     /// The call, ringing or going.
     Call,
     /// A photo of a conversation, full screen.
@@ -45,6 +47,11 @@ pub enum Page {
     /// Who the player sees on the map, and who sees them.
     Locate,
     Music,
+    /// The video playing: YouTube's or a video message. `full`: across
+    /// the whole screen.
+    Watch {
+        full: bool,
+    },
 }
 
 /// What picking someone in the contacts does.
@@ -108,6 +115,37 @@ pub enum Click {
     MusicStop,
     /// A photo of the conversation, full screen.
     Picture(u32),
+    /// From a conversation: take a photo and send it.
+    ChatPhoto,
+    /// From a conversation: record a video message.
+    ChatVideo,
+    /// The camera in the call: off, what the player sees, or their face.
+    CallLens(Lens),
+    /// Play this result with its video.
+    MusicVideo(usize),
+    /// Play what is typed with its video.
+    MusicVideoTyped,
+    MusicPause,
+    /// Louder (true) or quieter.
+    MusicVolume(bool),
+    /// The video playing.
+    Watch,
+    WatchFull,
+    /// Play this video message.
+    Clip(u32),
+    /// Call the police.
+    Police,
+}
+
+/// What the phone's camera films.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lens {
+    #[default]
+    Off,
+    /// What the player sees.
+    View,
+    /// The player's face.
+    Face,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -161,6 +199,8 @@ pub struct View<'a> {
     pub thread: Option<&'a Thread>,
     /// The answer for the number typed, once it came.
     pub lookup: Option<&'a Lookup>,
+    /// How the last number that isn't a player's went.
+    pub dialed: Option<&'a Dialed>,
     /// What is being typed: a number or a message.
     pub draft: &'a str,
     pub call: &'a Call,
@@ -170,8 +210,30 @@ pub struct View<'a> {
     pub music: &'a Music,
     /// Where the player is, to say how far the others are.
     pub here: Option<&'a Here>,
-    /// The mouse, in GUI pixels.
+    /// The mouse, in the phone's pixels.
     pub mouse: [f32; 2],
+    /// The time of day in the world.
+    pub game: Option<GameTime>,
+    /// The videos with a frame to show, by whose they are ([`PLAYER`],
+    /// [`SELF`] or a player in the call), and their size.
+    pub videos: &'a HashMap<u128, [f32; 2]>,
+    pub lens: Lens,
+    /// How far what plays has played, in seconds.
+    pub elapsed: u32,
+}
+
+/// The video the player plays, among [`View::videos`].
+pub const PLAYER: u128 = 0;
+/// The player's own camera.
+pub const SELF: u128 = u128::MAX;
+
+/// The texture a video is shown with.
+pub fn video_texture(key: u128) -> String {
+    match key {
+        PLAYER => "smartphone:video/player".into(),
+        SELF => "smartphone:video/self".into(),
+        _ => format!("smartphone:video/{key:032x}"),
+    }
 }
 
 /// Where the player is and where they look.
@@ -246,7 +308,7 @@ pub fn thumb_texture(id: u32) -> String {
 
 /// Where the phone is: bottom right, the height of the GUI or less.
 pub fn phone_rect(size: [f32; 2], slide: f32) -> Rect {
-    let height = (size[1] - 24.0).clamp(150.0, 300.0).floor();
+    let height = (size[1] - 24.0).clamp(150.0, 420.0).floor();
     let width = (height * 0.52).floor();
     let x = if size[0] > width + 60.0 {
         size[0] - width - 24.0
@@ -323,20 +385,23 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Photo { id, confirm, .. } => photo(&mut b, content, view, *id, *confirm),
         Page::Contacts { pick } => contacts(&mut b, content, view, *pick),
         Page::Contact(who) => contact(&mut b, content, view, *who),
-        Page::AddContact => keypad_page(&mut b, content, view, "Ajouter un contact", "Ajouter"),
+        Page::AddContact => keypad_page(&mut b, content, view, "Ajouter un contact", false),
         Page::Messages => messages(&mut b, content, view),
         Page::Chat(with) => chat_page(&mut b, content, view, *with),
-        Page::Dialer => keypad_page(&mut b, content, view, "Téléphone", "Appeler"),
+        Page::Dialer => keypad_page(&mut b, content, view, "Composer", true),
+        Page::Dialing(number) => dialing(&mut b, content, view, number),
         Page::Call => call(&mut b, content, view),
         Page::Picture { chat, .. } => chat_page(&mut b, content, view, *chat),
         Page::Locate => locate(&mut b, content, view),
         Page::Music => music(&mut b, content, view),
+        Page::Watch { .. } => watch(&mut b, content, view),
     }
     b.push(screen, Paint::Unclip, None);
 
     match view.page {
         Page::Photo { id, full: true, .. } => full_screen(&mut b, view, *id, Click::Full),
         Page::Picture { id, .. } => full_screen(&mut b, view, *id, Click::Back),
+        Page::Watch { full: true } => full_video(&mut b, view),
         _ => {}
     }
     b.0
@@ -355,6 +420,17 @@ fn status_bar(b: &mut Builder, screen: Rect, view: &View) {
         WHITE,
         false,
     );
+    // The world's time, with a sun or a moon.
+    if let Some(game) = view.game {
+        let at = x + w - 52.0;
+        if game.is_night() {
+            b.fill([at, y + 3.0, 4.0, 5.0], 0xffcf_d8dc);
+            b.fill([at + 2.0, y + 2.0, 3.0, 4.0], 0x5500_0000);
+        } else {
+            b.fill([at, y + 3.0, 5.0, 5.0], 0xffff_d54f);
+        }
+        b.text([at + 7.0, y + 2.0, 30.0, 9.0], &game.time(), WHITE, false);
+    }
     // Battery.
     b.fill([x + w - 15.0, y + 3.0, 11.0, 5.0], GREY);
     b.fill([x + w - 4.0, y + 4.0, 1.0, 3.0], GREY);
@@ -363,7 +439,7 @@ fn status_bar(b: &mut Builder, screen: Rect, view: &View) {
     if new > 0 {
         let label = new.min(99).to_string();
         let width = 6.0 * label.len() as f32 + 3.0;
-        let badge = [x + w - 19.0 - width, y + 1.0, width, 9.0];
+        let badge = [x + w - 56.0 - width, y + 1.0, width, 9.0];
         b.fill(badge, RED);
         b.text(badge, &label, WHITE, true);
     }
@@ -399,8 +475,12 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
     let [x, y, w, h] = content;
     b.text([x, y + 16.0, w, 9.0], &view.now.time(), WHITE, true);
     b.text([x, y + 28.0, w, 9.0], &view.now.date(), GREY, true);
+    if let Some(game) = view.game {
+        let line = format!("Minecraft : {} · jour {}", game.time(), game.day);
+        b.text([x, y + 40.0, w, 9.0], &line, 0xffff_e082, true);
+    }
     let number = format!("Mon numéro : {:04}", view.directory.number);
-    b.text([x, y + 44.0, w, 9.0], &number, WHITE, true);
+    b.text([x, y + 54.0, w, 9.0], &number, WHITE, true);
 
     let new_photos = view.album.new_photos();
     let unread = view.directory.unread();
@@ -439,7 +519,7 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
     ];
     let column = w / 3.0;
     let rows = apps.len().div_ceil(3) as f32;
-    let pitch = ((h - 58.0) / rows).clamp(36.0, 44.0).floor();
+    let pitch = ((h - 70.0) / rows).clamp(36.0, 46.0).floor();
     let top = y + h - pitch * rows - 2.0;
     // The dock behind the apps.
     b.fill(
@@ -673,11 +753,16 @@ fn contact(b: &mut Builder, content: Rect, view: &View, who: u128) {
     }
 }
 
-/// A keypad to type a four-digit number, the owner's name once known.
-fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, action: &str) {
+/// A keypad to type a four-digit number, the owner's name once known. To
+/// `dial`, any number calls, and the police are a click away.
+fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, dial: bool) {
     header(b, content, title);
     let [x, y, w, h] = content;
-    let typed = format!("{:_<4}", view.draft);
+    let typed = if dial && !view.draft.is_empty() {
+        view.draft.to_owned()
+    } else {
+        format!("{:_<4}", view.draft)
+    };
     b.text([x, y + HEADER + 6.0, w, 9.0], &typed, WHITE, true);
     let found = match view.lookup {
         Some(l) if view.draft.len() == 4 && view.draft == format!("{:04}", l.number) => Some(
@@ -690,8 +775,10 @@ fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, action:
     if let Some(name) = found {
         b.text([x, y + HEADER + 17.0, w, 9.0], name, GREY, true);
     }
+    let police = dial && !view.directory.police.is_empty();
+    let rows = if police { 6.0 } else { 5.0 };
     let key_w = ((w - 12.0) / 3.0).floor();
-    let key_h = ((h - HEADER - 52.0) / 5.0).clamp(12.0, 20.0).floor();
+    let key_h = ((h - HEADER - 52.0) / rows).clamp(12.0, 20.0).floor();
     let top = y + HEADER + 30.0;
     let keys = [1, 2, 3, 4, 5, 6, 7, 8, 9];
     for (i, digit) in keys.into_iter().enumerate() {
@@ -714,13 +801,67 @@ fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, action:
         "<",
         Click::Erase,
     );
-    let ready = view.draft.len() == 4;
+    let ready = if dial {
+        !view.draft.is_empty()
+    } else {
+        view.draft.len() == 4
+    };
     let confirm = [x + 3.0, last + key_h + 4.0, w - 6.0, key_h];
     b.fill(confirm, if ready { GREEN } else { BUTTON });
-    b.text(confirm, action, WHITE, true);
+    b.text(
+        confirm,
+        if dial { "Appeler" } else { "Ajouter" },
+        WHITE,
+        true,
+    );
     if ready {
         b.click(confirm, Click::Confirm);
     }
+    if police {
+        let at = [x + 3.0, confirm[1] + key_h + 4.0, w - 6.0, key_h];
+        b.fill(at, 0xff15_65c0);
+        let label = format!("Police ({})", view.directory.police);
+        b.text(at, &label, WHITE, true);
+        b.click(at, Click::Police);
+    }
+}
+
+/// A number that isn't a player's, called: the police on their way, or
+/// why not.
+fn dialing(b: &mut Builder, content: Rect, view: &View, number: &str) {
+    let [x, y, w, h] = content;
+    b.fill(content, 0x9000_0000);
+    let answer = view.dialed.filter(|d| d.number == number);
+    let police = answer.is_some_and(|d| !d.name.is_empty()) || number == view.directory.police;
+    let title = if police {
+        format!("{number} · Police")
+    } else {
+        number.to_owned()
+    };
+    b.push(
+        [x + w / 2.0 - 8.0, y + 30.0, 16.0, 16.0],
+        Paint::Item(if police {
+            "minecraft:iron_sword"
+        } else {
+            "minecraft:bell"
+        }),
+        None,
+    );
+    b.text([x, y + 52.0, w, 9.0], &title, WHITE, true);
+    let room = ((w - 6.0) / CHAR) as usize;
+    let mut line = y + 66.0;
+    match answer {
+        Some(dialed) => {
+            let colour = if dialed.ok { 0xff81_c784 } else { 0xffff_8a80 };
+            for part in wrap(&dialed.text, room).iter().take(4) {
+                b.text([x, line, w, 9.0], part, colour, true);
+                line += 10.0;
+            }
+        }
+        None => b.text([x, line, w, 9.0], "Appel...", GREY, true),
+    }
+    let bottom = y + h - 36.0;
+    b.button([x + 3.0, bottom, w - 6.0, 16.0], "Accueil", Click::Home);
 }
 
 fn messages(b: &mut Builder, content: Rect, view: &View) {
@@ -791,7 +932,14 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     let field_h = 4.0 + 9.0 * field_lines.len() as f32;
     let field = [x + 3.0, y + h - field_h - 3.0, w - 6.0, field_h];
     b.fill(field, 0xc000_0000);
+    if view.draft.is_empty() {
+        let at = [field[0] + 3.0, field[1] + 2.0, field[2], 9.0];
+        b.text(at, "Tape ton message_", GREY, false);
+    }
     for (i, line) in field_lines.iter().enumerate() {
+        if view.draft.is_empty() {
+            break;
+        }
         b.text(
             [
                 field[0] + 3.0,
@@ -804,13 +952,23 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
             false,
         );
     }
-    let hint = [x, field[1] - 10.0, w - 3.0, 9.0];
-    if view.draft.is_empty() {
-        b.text(hint, "Tape ton message", GREY, true);
-    } else {
+    // Above the field: a photo or a video, taken and sent at once.
+    let row = field[1] - 17.0;
+    let third = ((w - 12.0) / 3.0).floor();
+    b.button([x + 3.0, row, third, 14.0], "Photo", Click::ChatPhoto);
+    b.button(
+        [x + 6.0 + third, row, third, 14.0],
+        "Vidéo",
+        Click::ChatVideo,
+    );
+    if !view.draft.is_empty() {
         b.click(field, Click::SendText);
-        b.text(hint, "Entrée : envoyer", GREY, true);
+        let send = [x + 9.0 + 2.0 * third, row, third, 14.0];
+        b.fill(send, BLUE);
+        b.text(send, "Envoyer", WHITE, true);
+        b.click(send, Click::SendText);
     }
+    let hint = [x, row - 2.0, w, 0.0];
 
     // The messages, the latest just above the field, older ones up.
     let Some(thread) = view.thread.filter(|t| t.with == with) else {
@@ -821,6 +979,29 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     let mut bottom = hint[1] - 2.0;
     let top = y + HEADER + 2.0;
     for line in thread.lines.iter().rev() {
+        if line.clip != 0 {
+            let (tw, th) = (64.0, 36.0);
+            let at_y = bottom - th - 4.0;
+            if at_y < top {
+                break;
+            }
+            let at_x = if line.mine {
+                x + w - 3.0 - tw - 4.0
+            } else {
+                x + 3.0
+            };
+            let colour = if line.mine { BLUE } else { 0xff42_4550 };
+            let bubble = [at_x, at_y, tw + 4.0, th + 4.0];
+            b.fill(bubble, colour);
+            let screen = [at_x + 2.0, at_y + 2.0, tw, th];
+            b.fill(screen, 0xff10_1216);
+            play_sign(b, [screen[0] + tw / 2.0 - 4.0, screen[1] + 9.0], WHITE);
+            let length = duration(u32::from(line.seconds));
+            b.text([screen[0], screen[1] + 25.0, tw, 9.0], &length, GREY, true);
+            b.click(bubble, Click::Clip(line.clip));
+            bottom = at_y - 3.0;
+            continue;
+        }
         if line.photo != 0 {
             let (tw, th) = (64.0, 36.0);
             let at_y = bottom - th - 4.0;
@@ -914,9 +1095,38 @@ fn call(b: &mut Builder, content: Rect, view: &View) {
             };
             b.text([x, y + 6.0, w, 9.0], &state, WHITE, true);
             let mut line = y + 20.0;
+            // The others' cameras, the first big, the next two side by side.
+            let filming: Vec<_> = people
+                .iter()
+                .filter(|p| view.videos.contains_key(&p.uuid))
+                .collect();
+            for (i, peer) in filming.iter().take(3).enumerate() {
+                let (tw, at_x) = if i == 0 {
+                    (w - 6.0, x + 3.0)
+                } else {
+                    let half = ((w - 9.0) / 2.0).floor();
+                    (half, x + 3.0 + (i - 1) as f32 * (half + 3.0))
+                };
+                let th = (tw * 9.0 / 16.0).floor();
+                let tile = [at_x, line, tw, th];
+                video(b, view, tile, peer.uuid);
+                b.text(
+                    [tile[0] + 2.0, tile[1] + th - 10.0, tw, 9.0],
+                    &peer.name,
+                    WHITE,
+                    false,
+                );
+                if i != 1 {
+                    line += th + 3.0;
+                }
+            }
+            if view.videos.contains_key(&SELF) {
+                let me = [x + w - 3.0 - 48.0, y + 3.0, 48.0, 27.0];
+                video(b, view, me, SELF);
+            }
             for peer in people {
                 let row = [x + 3.0, line, w - 6.0, 18.0];
-                if row[1] + row[3] > bottom - 22.0 {
+                if row[1] + row[3] > bottom - 42.0 {
                     break;
                 }
                 b.fill(row, 0x3000_0000);
@@ -950,6 +1160,24 @@ fn call(b: &mut Builder, content: Rect, view: &View) {
                     "+ Ajouter",
                     Click::Pick(Pick::Call),
                 );
+            }
+            // My camera: off, what I see, or my face.
+            if secs.is_some() {
+                let third = ((w - 12.0) / 3.0).floor();
+                let row = bottom - 38.0;
+                for (i, (label, lens)) in [
+                    ("Sans vidéo", Lens::Off),
+                    ("Ma vue", Lens::View),
+                    ("Mon visage", Lens::Face),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let at = [x + 3.0 + i as f32 * (third + 3.0), row, third, 15.0];
+                    b.fill(at, if view.lens == lens { BLUE } else { BUTTON });
+                    b.text(at, label, WHITE, true);
+                    b.click(at, Click::CallLens(lens));
+                }
             }
             let hang_up = [x + w / 2.0 - round / 2.0, bottom + 2.0, round, round - 2.0];
             b.fill(hang_up, RED);
@@ -1071,7 +1299,7 @@ fn locate(b: &mut Builder, content: Rect, view: &View) {
 }
 
 fn music(b: &mut Builder, content: Rect, view: &View) {
-    header(b, content, "Musique");
+    header(b, content, "Musique et vidéos");
     let [x, y, w, h] = content;
     let music = view.music;
     let mut line = y + HEADER + 3.0;
@@ -1103,13 +1331,18 @@ fn music(b: &mut Builder, content: Rect, view: &View) {
         false,
     );
     line += 15.0;
-    let half = ((w - 9.0) / 2.0).floor();
+    let third = ((w - 12.0) / 3.0).floor();
     if !view.draft.is_empty() && !music.busy {
-        b.button([x + 3.0, line, half, 14.0], "Chercher", Click::MusicSearch);
+        b.button([x + 3.0, line, third, 14.0], "Chercher", Click::MusicSearch);
         b.button(
-            [x + 6.0 + half, line, half, 14.0],
-            "Lire",
+            [x + 6.0 + third, line, third, 14.0],
+            "Écouter",
             Click::MusicPlayTyped,
+        );
+        b.button(
+            [x + 9.0 + 2.0 * third, line, third, 14.0],
+            "Regarder",
+            Click::MusicVideoTyped,
         );
     }
     line += 17.0;
@@ -1124,31 +1357,7 @@ fn music(b: &mut Builder, content: Rect, view: &View) {
         line += 2.0;
     }
     if let Some(track) = &music.playing {
-        let card = [x + 3.0, line, w - 6.0, 32.0];
-        b.fill(card, 0x60ff_8f00);
-        b.text(
-            [card[0] + 3.0, card[1] + 2.0, card[2], 9.0],
-            "En cours",
-            0xffff_e0b2,
-            false,
-        );
-        b.text(
-            [card[0] + 3.0, card[1] + 11.0, card[2] - 6.0, 9.0],
-            &cut(&track.title, room),
-            WHITE,
-            false,
-        );
-        b.text(
-            [card[0] + 3.0, card[1] + 21.0, card[2], 9.0],
-            &duration(track.seconds),
-            GREY,
-            false,
-        );
-        let stop = [card[0] + card[2] - 34.0, card[1] + 18.0, 32.0, 12.0];
-        b.fill(stop, RED);
-        b.text(stop, "Stop", WHITE, true);
-        b.click(stop, Click::MusicStop);
-        line += 35.0;
+        line = now_playing(b, [x + 3.0, line, w - 6.0, 0.0], view, track) + 3.0;
     }
     for (i, track) in music.results.iter().enumerate() {
         let row = [x + 3.0, line, w - 6.0, 19.0];
@@ -1157,19 +1366,163 @@ fn music(b: &mut Builder, content: Rect, view: &View) {
         }
         b.fill(row, 0x3000_0000);
         b.text(
-            [row[0] + 3.0, row[1] + 1.0, row[2] - 6.0, 9.0],
-            &cut(&track.title, room),
+            [row[0] + 3.0, row[1] + 1.0, row[2] - 26.0, 9.0],
+            &cut(&track.title, room - 4),
             WHITE,
             false,
         );
         b.text(
-            [row[0] + 3.0, row[1] + 10.0, row[2] - 6.0, 9.0],
+            [row[0] + 3.0, row[1] + 10.0, row[2] - 26.0, 9.0],
             &duration(track.seconds),
             GREY,
             false,
         );
         b.click(row, Click::MusicPlay(i));
+        // Its video: a red play button, as YouTube's.
+        let play = [row[0] + row[2] - 21.0, row[1] + 3.0, 19.0, 13.0];
+        b.fill(play, 0xffe5_3935);
+        play_sign(b, [play[0] + 7.0, play[1] + 2.0], WHITE);
+        b.click(play, Click::MusicVideo(i));
         line += 21.0;
+    }
+}
+
+/// What plays, with its buttons, from `at`'s top left and across its
+/// width. Where the next thing goes.
+fn now_playing(b: &mut Builder, at: Rect, view: &View, track: &crate::proto::Track) -> f32 {
+    let music = view.music;
+    let [x, y, w, _] = at;
+    let room = ((w - 6.0) / CHAR) as usize;
+    let card = [x, y, w, 46.0];
+    b.fill(card, 0x60ff_8f00);
+    let state = if music.paused { "En pause" } else { "En cours" };
+    b.text([x + 3.0, y + 2.0, w, 9.0], state, 0xffff_e0b2, false);
+    let volume = format!("Volume {} %", music.volume);
+    let width = CHAR * volume.chars().count() as f32;
+    b.text(
+        [x + w - 3.0 - width, y + 2.0, width, 9.0],
+        &volume,
+        0xffff_e0b2,
+        false,
+    );
+    b.text(
+        [x + 3.0, y + 11.0, w - 6.0, 9.0],
+        &cut(&track.title, room),
+        WHITE,
+        false,
+    );
+    let time = if track.seconds > 0 {
+        format!(
+            "{} / {}",
+            duration(view.elapsed.min(track.seconds)),
+            duration(track.seconds)
+        )
+    } else {
+        duration(view.elapsed)
+    };
+    b.text([x + 3.0, y + 20.0, w, 9.0], &time, GREY, false);
+    // A bar of how far it played.
+    if track.seconds > 0 {
+        let done = (view.elapsed as f32 / track.seconds as f32).min(1.0);
+        b.fill([x + 3.0, y + 30.0, w - 6.0, 2.0], 0x40ff_ffff);
+        b.fill([x + 3.0, y + 30.0, ((w - 6.0) * done).floor(), 2.0], WHITE);
+    }
+    let buttons: Vec<(&str, Click)> = [
+        Some((
+            if music.paused { "Lire" } else { "Pause" },
+            Click::MusicPause,
+        )),
+        Some(("Stop", Click::MusicStop)),
+        Some(("-", Click::MusicVolume(false))),
+        Some(("+", Click::MusicVolume(true))),
+        music.video.then_some(("Écran", Click::Watch)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // The volume's two buttons are small; the others share what's left.
+    let gaps = 3.0 * (buttons.len() as f32 + 1.0);
+    let wide = ((w - gaps - 28.0) / (buttons.len() as f32 - 2.0)).floor();
+    let widths: Vec<f32> = buttons
+        .iter()
+        .map(|(label, _)| if label.len() == 1 { 14.0 } else { wide })
+        .collect();
+    let mut left = x + 3.0;
+    for ((label, click), width) in buttons.into_iter().zip(widths) {
+        let at = [left, y + 34.0, width, 11.0];
+        let colour = if click == Click::MusicStop {
+            RED
+        } else {
+            0x60ff_ffff
+        };
+        b.fill(at, colour);
+        b.text(at, label, WHITE, true);
+        b.click(at, click);
+        left += width + 3.0;
+    }
+    y + card[3]
+}
+
+/// The video playing, with what plays and its buttons.
+fn watch(b: &mut Builder, content: Rect, view: &View) {
+    let title = match &view.music.playing {
+        Some(_) => "Lecteur",
+        None => "Lecteur (fini)",
+    };
+    header(b, content, title);
+    let [x, y, w, _] = content;
+    let tw = w - 6.0;
+    let screen = [x + 3.0, y + HEADER + 4.0, tw, (tw * 9.0 / 16.0).floor()];
+    video(b, view, screen, PLAYER);
+    b.click(screen, Click::WatchFull);
+    let mut line = screen[1] + screen[3] + 4.0;
+    if let Some(track) = &view.music.playing {
+        line = now_playing(b, [x + 3.0, line, w - 6.0, 0.0], view, track);
+    }
+    b.text(
+        [x, line + 4.0, w, 9.0],
+        "Clic sur la vidéo : plein écran",
+        GREY,
+        true,
+    );
+}
+
+/// The video playing across the whole screen, as the phone turned sideways.
+fn full_video(b: &mut Builder, view: &View) {
+    let [sw, sh] = view.size;
+    let all = [0.0, 0.0, sw, sh];
+    b.fill(all, 0xff00_0000);
+    let width = sw.min(sh * 16.0 / 9.0).floor();
+    let height = (width * 9.0 / 16.0).floor();
+    let at = [
+        ((sw - width) / 2.0).floor(),
+        ((sh - height) / 2.0).floor(),
+        width,
+        height,
+    ];
+    video(b, view, at, PLAYER);
+    b.click(all, Click::Back);
+}
+
+/// A video's latest frame, or a dark box while none came.
+fn video(b: &mut Builder, view: &View, at: Rect, key: u128) {
+    match view.videos.get(&key) {
+        Some(&size) => {
+            let name = video_texture(key);
+            b.push(at, Paint::Sprite { name, size }, None);
+        }
+        None => {
+            b.fill(at, 0xff10_1216);
+            b.text(at, "...", GREY, true);
+        }
+    }
+}
+
+/// A play sign: a triangle 8 pixels high, its left at `at`.
+fn play_sign(b: &mut Builder, at: [f32; 2], colour: u32) {
+    for i in 0..4 {
+        let i = i as f32;
+        b.fill([at[0] + i * 2.0, at[1] + i, 2.0, 9.0 - 2.0 * i], colour);
     }
 }
 
@@ -1370,6 +1723,20 @@ mod tests {
         locate: &Locate,
         music: &Music,
     ) -> Vec<Widget> {
+        answered(album, directory, page, draft, call, locate, music, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn answered(
+        album: &Album,
+        directory: &Directory,
+        page: Page,
+        draft: &str,
+        call: &Call,
+        locate: &Locate,
+        music: &Music,
+        dialed: Option<&Dialed>,
+    ) -> Vec<Widget> {
         let thumbs = HashSet::new();
         let here = Here {
             dimension: "minecraft:overworld".into(),
@@ -1387,6 +1754,7 @@ mod tests {
             directory,
             thread: None,
             lookup: None,
+            dialed,
             draft,
             call,
             call_secs: 65,
@@ -1394,6 +1762,10 @@ mod tests {
             music,
             here: Some(&here),
             mouse: [0.0, 0.0],
+            game: Some(crate::clock::game_time(6000)),
+            videos: &HashMap::new(),
+            lens: Lens::Off,
+            elapsed: 0,
         })
     }
 
@@ -1420,6 +1792,7 @@ mod tests {
                 last: "salut".into(),
                 last_sent: 10,
             }],
+            police: "17".into(),
         }
     }
 
@@ -1566,20 +1939,57 @@ mod tests {
     }
 
     #[test]
-    fn the_keypad_confirms_only_four_digits() {
+    fn contacts_take_four_digits_and_the_phone_any_number() {
         let album = album(0);
         let dir = directory();
-        let three = with(&album, &dir, Page::Dialer, "123", &Call::Idle);
+        let three = with(&album, &dir, Page::AddContact, "123", &Call::Idle);
         for digit in 0..10 {
             let click = Click::Digit(digit);
             assert_eq!(click_at(&three, centre(&three, click)), Some(click));
         }
         assert!(three.iter().all(|w| w.click != Some(Click::Confirm)));
+        let two = with(&album, &dir, Page::Dialer, "17", &Call::Idle);
+        for click in [Click::Confirm, Click::Police, Click::Digit(0)] {
+            assert_eq!(click_at(&two, centre(&two, click)), Some(click));
+        }
+        assert!(texts(&two).contains(&"Police (17)"));
+        let none = Directory {
+            police: String::new(),
+            ..dir.clone()
+        };
+        let plain = with(&album, &none, Page::Dialer, "", &Call::Idle);
+        assert!(plain.iter().all(|w| w.click != Some(Click::Police)));
         let four = with(&album, &dir, Page::AddContact, "1234", &Call::Idle);
         assert_eq!(
             click_at(&four, centre(&four, Click::Confirm)),
             Some(Click::Confirm)
         );
+    }
+
+    #[test]
+    fn the_police_answer_on_the_phone() {
+        let album = album(0);
+        let dir = directory();
+        let page = with(&album, &dir, Page::Dialing("17".into()), "", &Call::Idle);
+        assert!(texts(&page).contains(&"17 · Police"));
+        assert!(texts(&page).contains(&"Appel..."));
+        let dialed = Dialed {
+            number: "17".into(),
+            name: "Police".into(),
+            ok: true,
+            text: "Une patrouille arrive".into(),
+        };
+        let widgets = answered(
+            &album,
+            &dir,
+            Page::Dialing("17".into()),
+            "",
+            &Call::Idle,
+            &Locate::default(),
+            &Music::default(),
+            Some(&dialed),
+        );
+        assert!(texts(&widgets).join(" ").contains("Une patrouille arrive"));
     }
 
     #[test]
@@ -1649,11 +2059,12 @@ mod tests {
             lines: vec![crate::proto::Line {
                 mine: false,
                 sent: 1,
-                text: String::new(),
                 photo: 42,
+                ..crate::proto::Line::default()
             }],
         };
         let thumbs = HashSet::new();
+        let videos = HashMap::new();
         let (locate, music) = (Locate::default(), Music::default());
         let view = |page| View {
             album: &album,
@@ -1666,6 +2077,7 @@ mod tests {
             directory: &dir,
             thread: Some(&thread),
             lookup: None,
+            dialed: None,
             draft: "",
             call: &Call::Idle,
             call_secs: 0,
@@ -1673,6 +2085,10 @@ mod tests {
             music: &music,
             here: None,
             mouse: [0.0, 0.0],
+            game: None,
+            videos: &videos,
+            lens: Lens::Off,
+            elapsed: 0,
         };
         let page = build(&view(&Page::Chat(7)));
         assert_eq!(
@@ -1788,6 +2204,10 @@ mod tests {
             error: String::new(),
             results: vec![track.clone()],
             playing: Some(track),
+            video: true,
+            volume: 80,
+            elapsed: 30,
+            ..Music::default()
         };
         let page = full(
             &album,
@@ -1803,10 +2223,16 @@ mod tests {
             Click::MusicPlayTyped,
             Click::MusicStop,
             Click::MusicPlay(0),
+            Click::MusicVideo(0),
+            Click::MusicVideoTyped,
+            Click::MusicPause,
+            Click::MusicVolume(true),
+            Click::MusicVolume(false),
+            Click::Watch,
         ] {
             assert_eq!(click_at(&page, centre(&page, click)), Some(click));
         }
-        assert!(texts(&page).contains(&"1:01"));
+        assert!(texts(&page).contains(&"1:01"), "{:?}", texts(&page));
         let off = full(
             &album,
             &dir,

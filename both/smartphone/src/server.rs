@@ -1,18 +1,21 @@
 //! The server half: every player's gallery, number, contacts, messages,
-//! calls, shared positions and music, the photos phones send in, and what
-//! goes back to each phone.
+//! calls, shared positions, music and videos, the photos and video frames
+//! phones send in, and what goes back to each phone.
 use crate::calls::{self, Calls, Refusal};
+use crate::emergency;
 use crate::locate::{self, Sharing};
+use crate::movie::{self, Movie};
 use crate::proto::{
     self, Album, Ask, Call, Directory, Line, Locate, Lookup, Music, Notice, NoticeKind, Peer,
     Person, Saved, Spot, Thread, Upload,
 };
 use crate::store::Store;
+use crate::tube::Tube;
 use crate::voice::{self, Done, Job, Jukebox};
-use crate::{clock, png};
+use crate::{clock, png, video};
 use mod_api::{
-    Host, Identifier, ItemKey, ItemStack, PayloadBytes, PayloadId, PayloadSendError, PlayerRef,
-    ServerHost, Text,
+    Host, Identifier, ItemEntityRef, ItemKey, ItemStack, PayloadBytes, PayloadId, PayloadSendError,
+    PlayerRef, ServerHost, Text,
 };
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -29,6 +32,64 @@ const THREAD: usize = 50;
 const POSITIONS_EVERY: u32 = 10;
 /// Who is on a call without a phone, what music ended: checked every second.
 const CHECK_EVERY: u32 = 20;
+/// Where sounds play from follows a phone on the ground this often.
+const SOURCES_EVERY: u32 = 5;
+/// The least time between two frames of a player's camera.
+const FRAME_PAUSE: Duration = Duration::from_millis(60);
+
+/// A video a player watches on their phone.
+enum Screen {
+    /// YouTube's, its sound the voice server's music.
+    Tube(Tube),
+    /// A video message, its voice the voice server's clip.
+    Clip {
+        movie: Movie,
+        clock: Clock,
+        shown: usize,
+    },
+}
+
+/// How far something plays: paused, it stops counting.
+#[derive(Clone, Copy)]
+struct Clock {
+    since: Instant,
+    before: Duration,
+    paused: bool,
+}
+
+impl Clock {
+    fn new() -> Clock {
+        Clock {
+            since: Instant::now(),
+            before: Duration::ZERO,
+            paused: false,
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        if self.paused {
+            self.before
+        } else {
+            self.before + self.since.elapsed()
+        }
+    }
+
+    fn pause(&mut self, paused: bool) {
+        if paused && !self.paused {
+            self.before = self.elapsed();
+        } else if !paused && self.paused {
+            self.since = Instant::now();
+        }
+        self.paused = paused;
+    }
+}
+
+/// A video message being recorded: for whom, and its frames.
+struct Recording {
+    to: u128,
+    since: Instant,
+    frames: Vec<Vec<u8>>,
+}
 
 #[derive(Default)]
 pub struct Server {
@@ -48,6 +109,22 @@ pub struct Server {
     /// Checks in a row a player on a call had no phone.
     phoneless: HashMap<u128, u8>,
     ticks: u32,
+    /// How far each player's music played.
+    clocks: HashMap<u128, Clock>,
+    /// The videos players watch.
+    screens: HashMap<u128, Screen>,
+    /// The phone each player threw on the ground, and its dimension.
+    dropped: HashMap<u128, (ItemEntityRef, String)>,
+    /// Where each player's sound plays from, as last told.
+    sources: HashMap<u128, voice::From>,
+    /// Who sends their camera to their call.
+    filming: BTreeSet<u128>,
+    /// When each player's camera sent its last frame.
+    last_frame: HashMap<u128, Instant>,
+    recordings: HashMap<u128, Recording>,
+    /// The frames waiting for each player, the latest of each sender:
+    /// `(to, from)`, `from` 0 for the player's own video.
+    frames: HashMap<(u128, u128), Vec<u8>>,
 }
 
 impl Server {
@@ -98,6 +175,15 @@ impl Server {
         self.phoneless.remove(&uuid);
         self.uploads.remove(&uuid);
         self.outbox.remove(&uuid);
+        self.screens.remove(&uuid);
+        self.clocks.remove(&uuid);
+        self.dropped.remove(&uuid);
+        self.sources.remove(&uuid);
+        self.filming.remove(&uuid);
+        self.last_frame.remove(&uuid);
+        self.recordings.remove(&uuid);
+        self.frames
+            .retain(|(to, from), _| *to != uuid && *from != uuid);
         self.album_for_everyone(host, Some(uuid));
         self.directory_for_everyone(host, Some(uuid));
     }
@@ -336,15 +422,331 @@ impl Server {
                 return;
             }
             Ask::MusicStop => {
-                voice::stop_music(host, uuid);
-                let music = self.music.entry(uuid).or_default();
-                music.playing = None;
-                music.error.clear();
+                self.stop_playing(host, uuid);
+                self.music_of(uuid).error.clear();
                 self.send_music(host, uuid);
+                return;
+            }
+            Ask::MusicPlayVideo(query) => {
+                self.music_job(host, uuid, Job::PlayVideo(query));
+                return;
+            }
+            Ask::MusicPause(paused) => {
+                self.pause(host, uuid, paused);
+                return;
+            }
+            Ask::MusicVolume(volume) => {
+                voice::music_volume(host, uuid, volume);
+                self.music_of(uuid).volume = volume;
+                self.send_music(host, uuid);
+                return;
+            }
+            Ask::CallVideo(on) => {
+                if on {
+                    self.filming.insert(uuid);
+                } else {
+                    self.filming.remove(&uuid);
+                }
+                return;
+            }
+            Ask::RecordStart(to) => {
+                if store.number(to).is_some() && to != uuid {
+                    voice::record(host, uuid);
+                    let recording = Recording {
+                        to,
+                        since: Instant::now(),
+                        frames: Vec::new(),
+                    };
+                    self.recordings.insert(uuid, recording);
+                }
+                return;
+            }
+            Ask::RecordStop(send) => {
+                self.end_recording(host, uuid, send);
+                return;
+            }
+            Ask::PlayClip(clip) => {
+                self.play_clip(host, uuid, clip);
+                return;
+            }
+            Ask::Dial(number) => {
+                // A player's number calls them, as from the contacts.
+                let owner = number.parse().ok().filter(|_| number.len() == 4);
+                if let Some(who) = owner.and_then(|n| store.owner(n)) {
+                    self.ask(host, player, Ask::Call(who));
+                    return;
+                }
+                let police = emergency::number(host).filter(|p| *p == number);
+                let (name, result) = match police {
+                    Some(_) => ("Police", emergency::dispatch(host, uuid)),
+                    None => ("", Err("Numéro non attribué".to_owned())),
+                };
+                if result.is_ok() {
+                    log::info!("smartphone: {uuid:032x} called the police");
+                }
+                let dialed = proto::Dialed {
+                    number,
+                    name: name.to_owned(),
+                    ok: result.is_ok(),
+                    text: result.map_or_else(|e| e, |()| "Une patrouille arrive".to_owned()),
+                };
+                self.queue(uuid, proto::DIALED, dialed.write());
                 return;
             }
         }
         self.album(host, uuid);
+    }
+
+    /// A frame of `player`'s camera: for their call, or the video message
+    /// they record.
+    pub fn frame(&mut self, player: PlayerRef, purpose: u8, frame: &[u8]) {
+        let uuid = player.uuid();
+        let now = Instant::now();
+        if frame.len() > proto::MAX_FRAME
+            || self
+                .last_frame
+                .get(&uuid)
+                .is_some_and(|t| now - *t < FRAME_PAUSE)
+        {
+            return;
+        }
+        self.last_frame.insert(uuid, now);
+        if purpose == proto::FOR_RECORDING {
+            let most = (movie::MAX_SECONDS * video::CAMERA_FPS) as usize;
+            if let Some(recording) = self.recordings.get_mut(&uuid)
+                && recording.frames.len() < most
+            {
+                recording.frames.push(frame.to_vec());
+            }
+            return;
+        }
+        if !self.filming.contains(&uuid) {
+            return;
+        }
+        let Some(call) = self.calls.call_of(uuid) else {
+            return;
+        };
+        let joined = |who: u128| {
+            call.members
+                .iter()
+                .any(|m| m.who == who && m.state == calls::State::Joined)
+        };
+        if !joined(uuid) || call.live.is_none() {
+            return;
+        }
+        for member in &call.members {
+            if member.who != uuid && member.state == calls::State::Joined {
+                self.frames.insert((member.who, uuid), frame.to_vec());
+            }
+        }
+    }
+
+    /// The video message `uuid` recorded goes to whom it's for, or away.
+    fn end_recording(&mut self, host: &mut dyn ServerHost, uuid: u128, send: bool) {
+        let voice = voice::recorded(host, uuid);
+        let Some(recording) = self.recordings.remove(&uuid) else {
+            return;
+        };
+        if !send || recording.frames.is_empty() {
+            return;
+        }
+        let movie = Movie {
+            fps: video::CAMERA_FPS as u8,
+            frames: recording.frames,
+            voice,
+        };
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let to = recording.to;
+        let seconds = movie.seconds();
+        if let Err(e) = store.clip(uuid, to, clock::now_secs(), seconds, &movie.write()) {
+            log::error!("smartphone: saving a video message: {e}");
+            self.notice(uuid, Notice::info("La vidéo n'a pas pu être envoyée."));
+            return;
+        }
+        save(store);
+        let from_name = store.name(uuid).to_owned();
+        self.thread(uuid, to);
+        self.directory(host, uuid);
+        self.directory(host, to);
+        self.notice(
+            to,
+            Notice {
+                kind: NoticeKind::Video,
+                from: uuid,
+                title: from_name,
+                text: "t'a envoyé une vidéo".into(),
+                photo: 0,
+            },
+        );
+    }
+
+    /// `uuid` plays a video message, its voice from their phone.
+    fn play_clip(&mut self, host: &mut dyn ServerHost, uuid: u128, clip: u32) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let file = store.clip_file(uuid, clip);
+        let Some(movie) = file.as_deref().and_then(Movie::read) else {
+            self.notice(uuid, Notice::info("Cette vidéo n'est plus là."));
+            return;
+        };
+        let author = store
+            .clip_author(clip)
+            .map_or_else(|| "?".to_owned(), |a| store.name(a).to_owned());
+        self.stop_playing(host, uuid);
+        let from = self
+            .source_of(host, uuid)
+            .unwrap_or(voice::From::Player(uuid));
+        voice::play_clip(host, uuid, movie.voice.clone(), from);
+        let track = proto::Track {
+            title: format!("Vidéo de {author}"),
+            url: String::new(),
+            seconds: u32::from(movie.seconds()),
+        };
+        let screen = Screen::Clip {
+            movie,
+            clock: Clock::new(),
+            shown: usize::MAX,
+        };
+        self.screens.insert(uuid, screen);
+        self.clocks.insert(uuid, Clock::new());
+        let music = self.music_of(uuid);
+        music.playing = Some(track);
+        music.video = true;
+        music.paused = false;
+        music.error.clear();
+        self.send_music(host, uuid);
+    }
+
+    /// Stops what `uuid` plays: music, video or video message.
+    fn stop_playing(&mut self, host: &dyn ServerHost, uuid: u128) {
+        voice::stop_music(host, uuid);
+        if matches!(self.screens.remove(&uuid), Some(Screen::Clip { .. })) {
+            voice::stop_clip(host, uuid);
+        }
+        self.clocks.remove(&uuid);
+        self.frames.remove(&(uuid, 0));
+        let music = self.music_of(uuid);
+        music.playing = None;
+        music.video = false;
+        music.paused = false;
+    }
+
+    fn pause(&mut self, host: &dyn ServerHost, uuid: u128, paused: bool) {
+        if self.music.get(&uuid).is_none_or(|m| m.playing.is_none()) {
+            return;
+        }
+        let from = self.source_of(host, uuid);
+        match self.screens.get_mut(&uuid) {
+            Some(Screen::Clip { movie, clock, .. }) => {
+                clock.pause(paused);
+                // A video message's voice can't pause: it stops, and plays
+                // on from about where it was.
+                if paused {
+                    voice::stop_clip(host, uuid);
+                } else {
+                    let skip = (clock.elapsed().as_millis() / 20) as usize;
+                    let rest = movie.voice.get(skip..).unwrap_or_default().to_vec();
+                    voice::play_clip(host, uuid, rest, from.unwrap_or(voice::From::Player(uuid)));
+                }
+            }
+            Some(Screen::Tube(tube)) => {
+                tube.pause(paused);
+                voice::pause_music(host, uuid, paused);
+            }
+            None => voice::pause_music(host, uuid, paused),
+        }
+        if let Some(clock) = self.clocks.get_mut(&uuid) {
+            clock.pause(paused);
+        }
+        self.music_of(uuid).paused = paused;
+        self.send_music(host, uuid);
+    }
+
+    /// Where `uuid`'s sound plays from: their phone, on them or where it
+    /// lies. None when they have none any more.
+    fn source_of(&self, host: &dyn ServerHost, uuid: u128) -> Option<voice::From> {
+        if host.player(uuid).is_some_and(|p| carries_phone(host, p)) {
+            return Some(voice::From::Player(uuid));
+        }
+        let (item, dimension) = self.dropped.get(&uuid)?;
+        let pos = item.entity().position(host)?;
+        Some(voice::From::At {
+            dimension: dimension.clone(),
+            pos,
+        })
+    }
+
+    /// Sounds follow the phones: on the player, or where it lies. A phone
+    /// picked up by someone else, or gone, stops them.
+    fn follow_phones(&mut self, host: &dyn ServerHost) {
+        let playing: Vec<u128> = self
+            .music
+            .iter()
+            .filter(|(_, m)| m.playing.is_some())
+            .map(|(&uuid, _)| uuid)
+            .collect();
+        for uuid in playing {
+            let Some(from) = self.source_of(host, uuid) else {
+                self.stop_playing(host, uuid);
+                self.dropped.remove(&uuid);
+                self.send_music(host, uuid);
+                continue;
+            };
+            if from == voice::From::Player(uuid) {
+                self.dropped.remove(&uuid);
+            }
+            if self.sources.get(&uuid) != Some(&from) {
+                voice::play_from(host, uuid, from.clone());
+                self.sources.insert(uuid, from);
+            }
+        }
+    }
+
+    /// Each video's next frame, when it's time.
+    fn screens(&mut self, host: &dyn ServerHost) {
+        let mut ended = Vec::new();
+        for (&uuid, screen) in &mut self.screens {
+            match screen {
+                Screen::Tube(tube) => {
+                    if let Some(frame) = tube.latest() {
+                        self.frames.insert((uuid, 0), frame);
+                    }
+                }
+                Screen::Clip {
+                    movie,
+                    clock,
+                    shown,
+                } => {
+                    let fps = f64::from(movie.fps.max(1));
+                    let due = (clock.elapsed().as_secs_f64() * fps) as usize;
+                    if due >= movie.frames.len() {
+                        ended.push(uuid);
+                    } else if due != *shown {
+                        *shown = due;
+                        self.frames.insert((uuid, 0), movie.frames[due].clone());
+                    }
+                }
+            }
+        }
+        for uuid in ended {
+            self.screens.remove(&uuid);
+            self.clocks.remove(&uuid);
+            let music = self.music_of(uuid);
+            music.playing = None;
+            music.video = false;
+            music.paused = false;
+            self.send_music(host, uuid);
+        }
+    }
+
+    fn music_of(&mut self, uuid: u128) -> &mut Music {
+        self.music.entry(uuid).or_insert_with(|| Music {
+            volume: 100,
+            ..Music::default()
+        })
     }
 
     /// `viewer` asks `target` to share their position.
@@ -385,30 +787,37 @@ impl Server {
 
     fn music_job(&mut self, host: &mut dyn ServerHost, uuid: u128, job: Job) {
         let available = voice::installed(host);
-        let music = self.music.entry(uuid).or_default();
+        let started = available && self.jukebox.start(uuid, job);
+        let music = self.music_of(uuid);
         music.available = available;
-        if !available {
-            music.error = "Le serveur n'a pas le mod voice_server.".into();
-        } else if self.jukebox.start(uuid, job) {
-            music.error.clear();
+        music.error = if !available {
+            "Le serveur n'a pas le mod voice_server.".into()
+        } else if started {
+            String::new()
         } else {
-            music.error = "Patiente, la recherche précédente n'est pas finie.".into();
-        }
+            "Patiente, la recherche précédente n'est pas finie.".into()
+        };
         self.send_music(host, uuid);
     }
 
     fn send_music(&mut self, host: &dyn ServerHost, uuid: u128) {
         let available = voice::installed(host);
         let busy = self.jukebox.is_busy(uuid);
-        let music = self.music.entry(uuid).or_default();
+        let elapsed = self.clocks.get(&uuid).map_or(0, |c| c.elapsed().as_secs());
+        let music = self.music_of(uuid);
         music.available = available;
         music.busy = busy;
+        music.elapsed = elapsed as u32;
         let bytes = music.write();
         self.queue(uuid, proto::MUSIC, bytes);
     }
 
-    /// The phone was thrown away: a player left with no phone hangs up.
-    pub fn dropped(&mut self, host: &mut dyn ServerHost, uuid: u128) {
+    /// The phone was thrown away: a player left with no phone hangs up,
+    /// and their music plays from where it lies.
+    pub fn dropped(&mut self, host: &mut dyn ServerHost, uuid: u128, item: ItemEntityRef) {
+        if let Some(dimension) = host.player(uuid).and_then(|p| p.dimension(&*host)) {
+            self.dropped.insert(uuid, (item, dimension.to_string()));
+        }
         if self.calls.member(uuid).is_none() {
             return;
         }
@@ -503,6 +912,8 @@ impl Server {
                 sent: m.sent,
                 text: m.text.clone(),
                 photo: m.photo,
+                clip: m.clip,
+                seconds: m.seconds,
             })
             .collect();
         self.queue(uuid, proto::THREAD, Thread { with, lines }.write());
@@ -650,7 +1061,13 @@ impl Server {
                     online: online(who),
                     contact: store.contacts(uuid).contains(&who),
                     unread: store.unread_from(uuid, who).min(999) as u16,
-                    last: last.as_ref().map_or_else(String::new, |m| m.text.clone()),
+                    last: last.as_ref().map_or_else(String::new, |m| {
+                        if m.clip != 0 {
+                            "Vidéo".to_owned()
+                        } else {
+                            m.text.clone()
+                        }
+                    }),
                     last_sent: last.map_or(0, |m| m.sent),
                 }
             })
@@ -658,6 +1075,7 @@ impl Server {
         let directory = Directory {
             number: store.number(uuid).unwrap_or(0),
             people,
+            police: emergency::number(host).unwrap_or_default(),
         };
         self.queue(uuid, proto::DIRECTORY, directory.write());
     }
@@ -743,7 +1161,19 @@ impl Server {
         }
 
         for (uuid, done) in self.jukebox.done() {
-            let music = self.music.entry(uuid).or_default();
+            if matches!(done, Done::Playing(_) | Done::PlayingVideo(..)) {
+                // What played before stops: its sound, its picture.
+                if let Some(Screen::Clip { .. }) = self.screens.remove(&uuid) {
+                    voice::stop_clip(host, uuid);
+                }
+                self.frames.remove(&(uuid, 0));
+                self.clocks.insert(uuid, Clock::new());
+                self.sources.remove(&uuid);
+                let volume = self.music_of(uuid).volume;
+                voice::music_volume(host, uuid, volume);
+            }
+            let music = self.music_of(uuid);
+            music.paused = false;
             match done {
                 Done::Found(results) => {
                     music.error = if results.is_empty() {
@@ -763,13 +1193,35 @@ impl Server {
                         photo: 0,
                     };
                     music.playing = Some(track);
+                    music.video = false;
                     self.notice(uuid, notice);
+                }
+                Done::PlayingVideo(track, tube) => {
+                    music.error.clear();
+                    music.playing = Some(track);
+                    music.video = true;
+                    self.screens.insert(uuid, Screen::Tube(tube));
                 }
                 Done::Failed(error) => music.error = error,
             }
             self.send_music(host, uuid);
         }
 
+        self.screens(host);
+        if self.ticks.is_multiple_of(SOURCES_EVERY) {
+            self.follow_phones(host);
+        }
+        // A recording too long ends, and goes.
+        let longest = Duration::from_secs(u64::from(movie::MAX_SECONDS) + 1);
+        let finished: Vec<u128> = self
+            .recordings
+            .iter()
+            .filter(|(_, r)| r.since.elapsed() > longest)
+            .map(|(&uuid, _)| uuid)
+            .collect();
+        for uuid in finished {
+            self.end_recording(host, uuid, true);
+        }
         if self.ticks.is_multiple_of(CHECK_EVERY) {
             self.check_phones(host);
             let playing: Vec<u128> = self
@@ -779,14 +1231,27 @@ impl Server {
                 .map(|(&uuid, _)| uuid)
                 .collect();
             for uuid in playing {
+                // A video message's voice isn't music.
+                if matches!(self.screens.get(&uuid), Some(Screen::Clip { .. })) {
+                    continue;
+                }
                 let now_playing = voice::now_playing(host, uuid);
                 if let Some(music) = self.music.get_mut(&uuid)
                     && music.playing != now_playing
                 {
+                    if now_playing.is_none() {
+                        music.video = false;
+                        music.paused = false;
+                        self.screens.remove(&uuid);
+                        self.clocks.remove(&uuid);
+                    }
                     music.playing = now_playing;
                     self.send_music(host, uuid);
                 }
             }
+            // Players off a call send their camera no more.
+            let calls = &self.calls;
+            self.filming.retain(|uuid| calls.call_of(*uuid).is_some());
         }
         self.flush(host);
     }
@@ -828,6 +1293,31 @@ impl Server {
             }
         }
         self.outbox.retain(|_, outbox| !outbox.is_empty());
+        // Frames: the latest of each, as far as the connection takes them.
+        let mut sent = Vec::new();
+        for (&(to, from), frame) in &self.frames {
+            let Some(player) = host.player(to) else {
+                sent.push((to, from));
+                continue;
+            };
+            let kind = if from == 0 {
+                proto::OF_PLAYER
+            } else {
+                proto::OF_CALL
+            };
+            let payload = PayloadBytes(proto::write_video(kind, from, frame));
+            match player.send_payload(host, &PayloadId(proto::VIDEO.into()), payload) {
+                Err(PayloadSendError::Backpressure) => {}
+                Ok(_) => sent.push((to, from)),
+                Err(e) => {
+                    log::warn!("smartphone: sending a frame: {e:?}");
+                    sent.push((to, from));
+                }
+            }
+        }
+        for key in sent {
+            self.frames.remove(&key);
+        }
     }
 }
 

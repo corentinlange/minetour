@@ -25,11 +25,54 @@ pub const CALL: &str = "smartphone:call";
 pub const LOCATE: &str = "smartphone:locate";
 /// Server to client: the music app's state ([`Music`]).
 pub const MUSIC: &str = "smartphone:music";
+/// Client to server: a frame of the phone's camera ([`write_frame`]).
+pub const FRAME: &str = "smartphone:frame";
+/// Server to client: a frame to show: a call's or the player's video ([`write_video`]).
+pub const VIDEO: &str = "smartphone:video";
+/// Server to client: how a number dialed that isn't a player's went ([`Dialed`]).
+pub const DIALED: &str = "smartphone:dialed";
 
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
 pub const CHUNK: usize = 30_000;
 /// The largest photo a client may send.
 pub const MAX_UPLOAD: usize = 2 << 20;
+/// The largest video frame a client may send.
+pub const MAX_FRAME: usize = 30_000;
+
+/// What a frame from the phone's camera is for.
+pub const FOR_CALL: u8 = 0;
+pub const FOR_RECORDING: u8 = 1;
+/// Whose a frame to show is.
+pub const OF_CALL: u8 = 0;
+pub const OF_PLAYER: u8 = 1;
+
+/// A frame of the phone's camera, for a call or a recording.
+pub fn write_frame(purpose: u8, frame: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(frame.len() + 1);
+    bytes.push(purpose);
+    bytes.extend_from_slice(frame);
+    bytes
+}
+
+pub fn read_frame(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    let (&purpose, frame) = bytes.split_first()?;
+    (!frame.is_empty()).then_some((purpose, frame))
+}
+
+/// A frame to show: `from`'s in a call ([`OF_CALL`]), or the video the
+/// player plays ([`OF_PLAYER`], `from` 0).
+pub fn write_video(kind: u8, from: u128, frame: &[u8]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.u8(kind);
+    w.u128(from);
+    w.0.extend_from_slice(frame);
+    w.0
+}
+
+pub fn read_video(bytes: &[u8]) -> Option<(u8, u128, &[u8])> {
+    let mut r = Reader(bytes);
+    Some((r.u8()?, r.u128()?, r.0))
+}
 
 /// A piece of photo `shot`, `total` bytes long, from `offset`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +155,27 @@ pub enum Ask {
     /// Play a link, or the first track found for a search.
     MusicPlay(String),
     MusicStop,
+    /// The same with its video.
+    MusicPlayVideo(String),
+    /// Pause what plays (true), or play on.
+    MusicPause(bool),
+    /// 0 to 100.
+    MusicVolume(u8),
+    /// The player's camera goes to their call (true), or stops.
+    CallVideo(bool),
+    /// Start a video message to this player: the server records the voice.
+    RecordStart(u128),
+    /// Stop it, and send it (true) or throw it away.
+    RecordStop(bool),
+    /// Play the video message with this id.
+    PlayClip(u32),
+    /// Call the number typed: a player's, or the police's. The server
+    /// decides which.
+    Dial(String),
 }
+
+/// The longest number the keypad types.
+pub const MAX_DIAL: usize = 4;
 
 impl Ask {
     pub fn write(&self) -> Vec<u8> {
@@ -189,6 +252,38 @@ impl Ask {
                 w.string(query);
             }
             Ask::MusicStop => w.u8(18),
+            Ask::MusicPlayVideo(query) => {
+                w.u8(19);
+                w.string(query);
+            }
+            Ask::MusicPause(paused) => {
+                w.u8(20);
+                w.u8(u8::from(*paused));
+            }
+            Ask::MusicVolume(volume) => {
+                w.u8(21);
+                w.u8(*volume);
+            }
+            Ask::CallVideo(on) => {
+                w.u8(22);
+                w.u8(u8::from(*on));
+            }
+            Ask::RecordStart(to) => {
+                w.u8(23);
+                w.u128(*to);
+            }
+            Ask::RecordStop(send) => {
+                w.u8(24);
+                w.u8(u8::from(*send));
+            }
+            Ask::PlayClip(id) => {
+                w.u8(25);
+                w.u32(*id);
+            }
+            Ask::Dial(number) => {
+                w.u8(26);
+                w.string(number);
+            }
         }
         w.0
     }
@@ -227,6 +322,21 @@ impl Ask {
             16 => Ask::MusicSearch(r.string()?),
             17 => Ask::MusicPlay(r.string()?),
             18 => Ask::MusicStop,
+            19 => Ask::MusicPlayVideo(r.string()?),
+            20 => Ask::MusicPause(r.u8()? != 0),
+            21 => Ask::MusicVolume(r.u8()?.min(100)),
+            22 => Ask::CallVideo(r.u8()? != 0),
+            23 => Ask::RecordStart(r.u128()?),
+            24 => Ask::RecordStop(r.u8()? != 0),
+            25 => Ask::PlayClip(r.u32()?),
+            26 => {
+                let number = r.string()?;
+                let digits = number.chars().all(|c| c.is_ascii_digit());
+                if number.is_empty() || number.len() > MAX_DIAL || !digits {
+                    return None;
+                }
+                Ask::Dial(number)
+            }
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -367,6 +477,8 @@ pub struct Person {
 pub struct Directory {
     pub number: u16,
     pub people: Vec<Person>,
+    /// The police's number, empty when the server has no police.
+    pub police: String,
 }
 
 impl Directory {
@@ -383,6 +495,7 @@ impl Directory {
             w.string(&p.last);
             w.i64(p.last_sent);
         }
+        w.string(&self.police);
         w.0
     }
 
@@ -406,7 +519,12 @@ impl Directory {
                 last_sent: r.i64()?,
             });
         }
-        r.0.is_empty().then_some(Directory { number, people })
+        let police = r.string()?;
+        r.0.is_empty().then_some(Directory {
+            number,
+            people,
+            police,
+        })
     }
 
     pub fn unread(&self) -> usize {
@@ -418,15 +536,18 @@ impl Directory {
     }
 }
 
-/// A message in a conversation: a text, or a photo.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A message in a conversation: a text, a photo or a video.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Line {
     /// Sent by the player, not to them.
     pub mine: bool,
     pub sent: i64,
     pub text: String,
-    /// The photo sent, 0 for a text.
+    /// The photo sent, 0 for none.
     pub photo: u32,
+    /// The video message sent, 0 for none, and how long it lasts.
+    pub clip: u32,
+    pub seconds: u16,
 }
 
 /// The last messages with `with`, oldest first.
@@ -446,6 +567,8 @@ impl Thread {
             w.i64(line.sent);
             w.string(&line.text);
             w.u32(line.photo);
+            w.u32(line.clip);
+            w.u16(line.seconds);
         }
         w.0
     }
@@ -460,6 +583,8 @@ impl Thread {
                     sent: r.i64()?,
                     text: r.string()?,
                     photo: r.u32()?,
+                    clip: r.u32()?,
+                    seconds: r.u16()?,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -497,6 +622,39 @@ impl Lookup {
     }
 }
 
+/// How a call to a number that isn't a player's went: the police coming,
+/// or why not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dialed {
+    pub number: String,
+    /// Who answered: "Police", or empty.
+    pub name: String,
+    pub ok: bool,
+    pub text: String,
+}
+
+impl Dialed {
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.string(&self.number);
+        w.string(&self.name);
+        w.u8(u8::from(self.ok));
+        w.string(&self.text);
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Dialed> {
+        let mut r = Reader(bytes);
+        let dialed = Dialed {
+            number: r.string()?,
+            name: r.string()?,
+            ok: r.u8()? != 0,
+            text: r.string()?,
+        };
+        r.0.is_empty().then_some(dialed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeKind {
     Text,
@@ -509,6 +667,8 @@ pub enum NoticeKind {
     Locate,
     /// About the music the player plays.
     Music,
+    /// A video message.
+    Video,
 }
 
 /// A notification, with a sound unless it's [`NoticeKind::Info`].
@@ -553,6 +713,7 @@ impl Notice {
             3 => NoticeKind::Info,
             4 => NoticeKind::Locate,
             5 => NoticeKind::Music,
+            6 => NoticeKind::Video,
             _ => return None,
         };
         let notice = Notice {
@@ -748,12 +909,22 @@ pub struct Music {
     pub error: String,
     pub results: Vec<Track>,
     pub playing: Option<Track>,
+    pub paused: bool,
+    /// What plays has a video, shown in the player.
+    pub video: bool,
+    /// 0 to 100.
+    pub volume: u8,
+    /// How far it played when this was sent, in seconds.
+    pub elapsed: u32,
 }
 
 impl Music {
     pub fn write(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.u8(u8::from(self.available) | u8::from(self.busy) << 1);
+        let flags = [self.available, self.busy, self.paused, self.video];
+        w.u8(flags.iter().rev().fold(0, |f, &on| f << 1 | u8::from(on)));
+        w.u8(self.volume);
+        w.u32(self.elapsed);
         w.string(&self.error);
         w.u16(self.results.len() as u16);
         for track in self.results.iter().chain(&self.playing) {
@@ -767,6 +938,8 @@ impl Music {
     pub fn read(bytes: &[u8]) -> Option<Music> {
         let mut r = Reader(bytes);
         let flags = r.u8()?;
+        let volume = r.u8()?;
+        let elapsed = r.u32()?;
         let error = r.string()?;
         let track = |r: &mut Reader| {
             Some(Track {
@@ -786,6 +959,10 @@ impl Music {
         r.0.is_empty().then_some(Music {
             available: flags & 1 != 0,
             busy: flags & 2 != 0,
+            paused: flags & 4 != 0,
+            video: flags & 8 != 0,
+            volume,
+            elapsed,
             error,
             results,
             playing,
@@ -899,10 +1076,22 @@ mod tests {
             Ask::MusicSearch("daft punk".into()),
             Ask::MusicPlay("https://youtu.be/xyz".into()),
             Ask::MusicStop,
+            Ask::MusicPlayVideo("chat drôle".into()),
+            Ask::MusicPause(true),
+            Ask::MusicVolume(70),
+            Ask::CallVideo(true),
+            Ask::RecordStart(12),
+            Ask::RecordStop(false),
+            Ask::PlayClip(13),
+            Ask::Dial("17".into()),
+            Ask::Dial("0420".into()),
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
         assert_eq!(Ask::read(&[9]), None);
+        assert_eq!(Ask::read(&Ask::Dial("12345".into()).write()), None);
+        assert_eq!(Ask::read(&Ask::Dial("1a".into()).write()), None);
+        assert_eq!(Ask::read(&Ask::Dial(String::new()).write()), None);
         assert_eq!(Ask::read(&[1, 0, 0]), None);
         assert_eq!(Ask::read(&[0, 0]), None);
     }
@@ -970,8 +1159,16 @@ mod tests {
                     ..Person::default()
                 },
             ],
+            police: "17".into(),
         };
         assert_eq!(Directory::read(&directory.write()), Some(directory.clone()));
+        let dialed = Dialed {
+            number: "17".into(),
+            name: "Police".into(),
+            ok: true,
+            text: "Une patrouille arrive".into(),
+        };
+        assert_eq!(Dialed::read(&dialed.write()), Some(dialed));
         assert_eq!(directory.unread(), 2);
         let thread = Thread {
             with: 3,
@@ -980,13 +1177,19 @@ mod tests {
                     mine: true,
                     sent: 5,
                     text: "ok".into(),
-                    photo: 0,
+                    ..Line::default()
                 },
                 Line {
                     mine: false,
                     sent: 6,
-                    text: String::new(),
                     photo: 12,
+                    ..Line::default()
+                },
+                Line {
+                    sent: 7,
+                    clip: 3,
+                    seconds: 9,
+                    ..Line::default()
                 },
             ],
         };
@@ -1078,10 +1281,27 @@ mod tests {
                 error: "rien".into(),
                 results: vec![track.clone(), track.clone()],
                 playing: Some(track),
+                paused: true,
+                video: true,
+                volume: 40,
+                elapsed: 75,
             },
         ] {
             assert_eq!(Music::read(&music.write()), Some(music));
         }
+    }
+
+    #[test]
+    fn frames_round_trip() {
+        assert_eq!(
+            read_frame(&write_frame(FOR_RECORDING, b"abc")),
+            Some((FOR_RECORDING, &b"abc"[..]))
+        );
+        assert_eq!(read_frame(&[FOR_CALL]), None);
+        assert_eq!(
+            read_video(&write_video(OF_CALL, 7, b"xy")),
+            Some((OF_CALL, 7, &b"xy"[..]))
+        );
     }
 
     #[test]

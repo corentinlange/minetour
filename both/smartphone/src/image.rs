@@ -50,32 +50,46 @@ pub fn fit(image: &Image, width: u32, height: u32) -> Image {
     }
 }
 
-/// A fisheye lens of `strength` 0 (none) to 1, an action camera's at most:
-/// the middle bulges a little, the corners stay put, the edges darken
-/// slightly.
-pub fn fisheye(image: &Image, strength: f32) -> Image {
-    let strength = strength.clamp(0.0, 1.0);
+/// A fisheye lens over `image`, a picture taken with a vertical field of
+/// view of `fov` degrees, of `strength` 0 (none) to 1: what is in the
+/// middle comes closer, straight lines bend round it, and the corners go
+/// dark past what the picture saw, as through a real fisheye.
+///
+/// At full strength the picture is an equidistant fisheye whose left and
+/// right edges are those of the original: the distance from the middle
+/// grows with the angle to the view's axis, not its tangent.
+pub fn fisheye(image: &Image, fov: f32, strength: f32) -> Image {
+    let strength = f64::from(strength.clamp(0.0, 1.0));
     if strength == 0.0 {
         return image.clone();
     }
-    let (w, h) = (image.width as f32, image.height as f32);
-    let aspect = h / w;
-    let k = strength * 0.25;
-    // The corner's radius, which stays where it is.
-    let corner = 1.0 + aspect * aspect;
+    let (w, h) = (f64::from(image.width), f64::from(image.height));
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    // The picture's focal length in pixels, and the angle its edges see.
+    let focal = cy / (f64::from(fov.clamp(10.0, 170.0)) / 2.0).to_radians().tan();
+    let edge = (cx / focal).atan();
+    let fish = cx / edge;
+    let corner = (cx * cx + cy * cy).sqrt();
     let mut rgba = Vec::with_capacity(image.rgba.len());
     for y in 0..image.height {
         for x in 0..image.width {
-            let nx = (x as f32 + 0.5) / w * 2.0 - 1.0;
-            let ny = ((y as f32 + 0.5) / h * 2.0 - 1.0) * aspect;
-            let r2 = nx * nx + ny * ny;
-            let scale = (1.0 + k * r2) / (1.0 + k * corner);
-            let sx = (nx * scale + 1.0) / 2.0 * w - 0.5;
-            let sy = (ny * scale / aspect + 1.0) / 2.0 * h - 0.5;
-            let shade = 1.0 - 0.1 * strength * (r2 / corner).powi(2);
-            let pixel = sample(image, sx, sy);
-            for c in &pixel[..3] {
-                rgba.push((f32::from(*c) * shade).round() as u8);
+            let (dx, dy) = (f64::from(x) + 0.5 - cx, f64::from(y) + 0.5 - cy);
+            let rho = (dx * dx + dy * dy).sqrt().max(1e-9);
+            let angle = (rho / focal).atan() * (1.0 - strength) + rho / fish * strength;
+            let shade = 1.0 - 0.3 * strength * (rho / corner).powi(4);
+            let pixel = if angle < 1.55 {
+                let r = focal * angle.tan() / rho;
+                let (sx, sy) = (cx + dx * r - 0.5, cy + dy * r - 0.5);
+                // Past the picture's edge: black, through a soft rim.
+                let out = (-sx).max(sx - (w - 1.0)).max(-sy).max(sy - (h - 1.0));
+                let rim = (1.0 - out / 3.0).clamp(0.0, 1.0);
+                let p = sample(image, sx as f32, sy as f32);
+                [p[0], p[1], p[2]].map(|c| f64::from(c) * rim * shade)
+            } else {
+                [0.0; 3]
+            };
+            for c in pixel {
+                rgba.push(c.round().clamp(0.0, 255.0) as u8);
             }
             rgba.push(255);
         }
@@ -156,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fisheye_swells_the_middle_and_keeps_the_corners() {
+    fn the_fisheye_swells_the_middle_and_darkens_the_corners() {
         // A white cross on black: through the lens it gets wider.
         let (w, h) = (64u32, 36u32);
         let mut image = plain(w, h, [0, 0, 0]);
@@ -172,11 +186,11 @@ mod tests {
                 .filter(|x| img.rgba[row + x * 4] > 128)
                 .count()
         };
-        assert_eq!(fisheye(&image, 0.0), image);
-        let lens = fisheye(&image, 1.0);
+        assert_eq!(fisheye(&image, 90.0, 0.0), image);
+        let lens = fisheye(&image, 90.0, 1.0);
         assert!(width(&lens) > width(&image));
-        // The top-left corner still shows the top-left corner.
-        assert_eq!(lens.rgba[0], 0);
+        // Past what the picture saw, the corners are black.
+        assert_eq!(&lens.rgba[..3], &[0, 0, 0]);
         assert_eq!((lens.width, lens.height), (w, h));
     }
 

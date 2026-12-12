@@ -1,7 +1,7 @@
 //! What the phones keep, in `smartphone/` beside the world:
-//! `photos/<id>.png` for each photo, and `index.json` for who took each
-//! photo and who has it, every player's number and contacts, and the
-//! text messages.
+//! `photos/<id>.png` for each photo, `clips/<id>.clip` for each video
+//! message, and `index.json` for who took each photo and who has it, every
+//! player's number and contacts, and the messages.
 use crate::clock;
 use crate::json::Json;
 use crate::proto::Entry;
@@ -20,8 +20,8 @@ pub struct Photo {
     pub to: Vec<u128>,
 }
 
-/// A message: a text, or a photo sent.
-#[derive(Clone, Debug, PartialEq)]
+/// A message: a text, a photo or a video sent.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     pub id: u32,
     pub from: u128,
@@ -29,8 +29,11 @@ pub struct Message {
     /// Unix time.
     pub sent: i64,
     pub text: String,
-    /// The photo sent, 0 for a text.
+    /// The photo sent, 0 for none.
     pub photo: u32,
+    /// The video message, 0 for none, and how long it lasts.
+    pub clip: u32,
+    pub seconds: u16,
 }
 
 /// The longest text message, in characters.
@@ -54,6 +57,7 @@ pub struct Store {
     contacts: BTreeMap<u128, Vec<u128>>,
     messages: Vec<Message>,
     next_message: u32,
+    next_clip: u32,
     /// Messages players received and haven't read yet.
     unread: BTreeSet<(u128, u32)>,
 }
@@ -65,6 +69,7 @@ impl Store {
             dir: dir.to_owned(),
             next: 1,
             next_message: 1,
+            next_clip: 1,
             ..Store::default()
         };
         let text = match fs::read_to_string(dir.join("index.json")) {
@@ -152,9 +157,13 @@ impl Store {
                 sent: message.get("sent").and_then(Json::number).unwrap_or(0.0) as i64,
                 text: text.to_owned(),
                 photo: message.get("photo").and_then(id).unwrap_or(0),
+                clip: message.get("clip").and_then(id).unwrap_or(0),
+                seconds: message.get("seconds").and_then(id).unwrap_or(0) as u16,
             });
             self.next_message = self.next_message.max(message_id + 1);
         }
+        let last_clip = self.messages.iter().map(|m| m.clip).max().unwrap_or(0);
+        self.next_clip = last_clip + 1;
         if let Some(next) = index.get("next").and_then(id) {
             self.next = self.next.max(next);
         }
@@ -226,6 +235,10 @@ impl Store {
             ];
             if m.photo != 0 {
                 fields.push(("photo".into(), Json::Number(f64::from(m.photo))));
+            }
+            if m.clip != 0 {
+                fields.push(("clip".into(), Json::Number(f64::from(m.clip))));
+                fields.push(("seconds".into(), Json::Number(f64::from(m.seconds))));
             }
             Json::Object(fields)
         });
@@ -395,10 +408,60 @@ impl Store {
             to,
             sent,
             text: clean_text(text),
-            photo: 0,
+            ..Message::default()
         });
         self.unread.insert((to, id));
         id
+    }
+
+    /// Keeps a video message from `from` to `to`, unread by `to`: `file`
+    /// is already checked. Its clip's id.
+    pub fn clip(
+        &mut self,
+        from: u128,
+        to: u128,
+        sent: i64,
+        seconds: u16,
+        file: &[u8],
+    ) -> io::Result<u32> {
+        let clip = self.next_clip;
+        let clips = self.dir.join("clips");
+        fs::create_dir_all(&clips)?;
+        fs::write(clips.join(format!("{clip}.clip")), file)?;
+        self.next_clip += 1;
+        let id = self.next_message;
+        self.next_message += 1;
+        self.messages.push(Message {
+            id,
+            from,
+            to,
+            sent,
+            clip,
+            seconds,
+            ..Message::default()
+        });
+        self.unread.insert((to, id));
+        Ok(clip)
+    }
+
+    /// A video message's file, for `who` if they sent or received it.
+    pub fn clip_file(&self, who: u128, clip: u32) -> Option<Vec<u8>> {
+        let theirs = self
+            .messages
+            .iter()
+            .any(|m| m.clip == clip && clip != 0 && (m.from == who || m.to == who));
+        if !theirs {
+            return None;
+        }
+        fs::read(self.dir.join("clips").join(format!("{clip}.clip"))).ok()
+    }
+
+    /// Who sent a video message.
+    pub fn clip_author(&self, clip: u32) -> Option<u128> {
+        self.messages
+            .iter()
+            .find(|m| m.clip == clip && clip != 0)
+            .map(|m| m.from)
     }
 
     /// Keeps photo `photo` sent by `from` to `to` in their conversation. It
@@ -412,8 +475,8 @@ impl Store {
             from,
             to,
             sent,
-            text: String::new(),
             photo,
+            ..Message::default()
         });
         id
     }
@@ -703,6 +766,26 @@ mod tests {
         store.remove(BOB, id);
         assert!(store.may_see(BOB, id));
         assert!(!store.may_see(0xdead, id));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn video_messages_are_kept_for_the_two_of_them() {
+        let dir = scratch("clips");
+        let mut store = Store::open(&dir).unwrap();
+        let clip = store.clip(ALICE, BOB, 10, 7, b"clip").unwrap();
+        assert_eq!(store.clip(BOB, ALICE, 11, 2, b"other").unwrap(), clip + 1);
+        assert_eq!(store.unread_from(BOB, ALICE), 1);
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        let line = store.thread(ALICE, BOB, 2)[0].clone();
+        assert_eq!((line.clip, line.seconds, line.from), (clip, 7, ALICE));
+        assert_eq!(store.clip_file(BOB, clip).as_deref(), Some(&b"clip"[..]));
+        assert_eq!(store.clip_file(3, clip), None);
+        assert_eq!(store.clip_author(clip), Some(ALICE));
+        // Ids go on after a restart.
+        assert_eq!(store.clip(ALICE, BOB, 12, 1, b"x").unwrap(), clip + 2);
         let _ = fs::remove_dir_all(dir);
     }
 

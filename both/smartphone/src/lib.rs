@@ -9,16 +9,21 @@
 //! beside the world, in `smartphone/`, and connects the calls; the client
 //! draws the phone and takes the photos.
 mod calls;
+pub mod capture;
 mod client;
 mod clock;
+mod emergency;
 mod image;
 mod json;
 mod locate;
+mod movie;
 mod png;
 mod proto;
 mod server;
 mod store;
+mod tube;
 mod ui;
+mod video;
 mod voice;
 
 use client::Client;
@@ -63,7 +68,7 @@ impl Hooks for Smartphone {
         r.item_part(phone, RedDot(unread));
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
-        for id in [proto::UPLOAD, proto::ASK] {
+        for id in [proto::UPLOAD, proto::ASK, proto::FRAME] {
             let handler = ToServer {
                 server: self.server.clone(),
                 channel: id,
@@ -81,6 +86,8 @@ impl Hooks for Smartphone {
             proto::CALL,
             proto::LOCATE,
             proto::MUSIC,
+            proto::VIDEO,
+            proto::DIALED,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -133,7 +140,10 @@ impl Hooks for Smartphone {
             .stack(&*host)
             .is_some_and(|s| server::is_phone(&*host, &s));
         if phone {
-            self.server.lock().unwrap().dropped(host, event.player);
+            self.server
+                .lock()
+                .unwrap()
+                .dropped(host, event.player, event.item);
         }
         Flow::Continue
     }
@@ -349,6 +359,10 @@ impl IPayloadHandler for ToServer {
             if let Some(part) = proto::Upload::read(&payload.0) {
                 server.upload(host, player, part);
             }
+        } else if self.channel == proto::FRAME {
+            if let Some((purpose, frame)) = proto::read_frame(&payload.0) {
+                server.frame(player, purpose, frame);
+            }
         } else if let Some(ask) = proto::Ask::read(&payload.0) {
             server.ask(host, player, ask);
         }
@@ -414,6 +428,16 @@ impl IPayloadHandler for ToClient {
             proto::MUSIC => {
                 if let Some(music) = proto::Music::read(bytes) {
                     client.music_received(music);
+                }
+            }
+            proto::DIALED => {
+                if let Some(dialed) = proto::Dialed::read(bytes) {
+                    client.dialed(dialed);
+                }
+            }
+            proto::VIDEO => {
+                if let Some((kind, from, frame)) = proto::read_video(bytes) {
+                    client.video_received(kind, from, frame);
                 }
             }
             _ => {

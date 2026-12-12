@@ -27,7 +27,8 @@ source first if you don't know us.
 |---|---|---|
 | `client/voice-chat` | [Voice Chat](https://github.com/JKearnsl/voice-chat) by JKearnsl, proximity voice chat (Simple Voice Chat protocol) | client |
 | `server/voice-server` | Voice Server: the server side of that voice chat | server |
-| `both/smartphone` | Smartphone: real screenshots, a gallery, photos sent to other players | both |
+| `both/smartphone` | Smartphone: photos, messages, video messages, video calls, music and videos | both |
+| `both/police` | Police: officers who walk up to whoever dials 17 on the phone (or `/police`), stay two minutes, then leave | both |
 
 `both` mods are checked when you join: a player without the server's version is refused, with the
 mod's name. `resourcepacks/mamapack` is the resource pack the server offers on join.

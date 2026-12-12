@@ -7,6 +7,7 @@ use crate::calls::Calls;
 use crate::config::Config;
 use crate::crypt::{Crypt, random};
 use crate::proto::{self, COMPAT_27, In, Out, PlayerState, Secret};
+use crate::sound::Source;
 use mod_api::DimensionKey;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -65,6 +66,9 @@ pub struct Hub {
     headers: HashMap<u128, u128>,
     changed: Vec<u128>,
     removed: Vec<u128>,
+    /// Dimension names to their keys, for sounds played at a place.
+    dimensions: HashMap<String, DimensionKey>,
+    wanted: Vec<String>,
 }
 
 impl Default for Hub {
@@ -90,6 +94,15 @@ impl Hub {
             headers: HashMap::new(),
             changed: Vec::new(),
             removed: Vec::new(),
+            dimensions: [
+                ("minecraft:overworld", DimensionKey::OVERWORLD),
+                ("minecraft:the_nether", DimensionKey::NETHER),
+                ("minecraft:the_end", DimensionKey::END),
+            ]
+            .into_iter()
+            .map(|(name, key)| (name.to_owned(), key))
+            .collect(),
+            wanted: Vec::new(),
         }
     }
 
@@ -236,7 +249,10 @@ impl Hub {
                 data,
                 sequence,
                 whispering,
-            } => self.relay(uuid, data, sequence, whispering),
+            } => {
+                crate::record::keep(uuid, &data);
+                self.relay(uuid, data, sequence, whispering)
+            }
             In::KeepAlive | In::Ping => Vec::new(),
         }
     }
@@ -288,15 +304,21 @@ impl Hub {
         out
     }
 
-    /// A frame of music from `source`, played where `player` stands: heard
-    /// by them and by everyone in voice range, fading like a voice.
-    pub fn music(&self, player: u128, source: u128, data: &[u8], sequence: i64) -> Vec<Datagram> {
-        let Some(at) = self.players.get(&player).and_then(|p| p.place) else {
+    /// A frame played at `source`, on `channel`: heard by everyone in voice
+    /// range of that place, fading like a voice.
+    pub fn location(
+        &mut self,
+        source: &Source,
+        channel: u128,
+        data: &[u8],
+        sequence: i64,
+    ) -> Vec<Datagram> {
+        let Some(at) = self.place_of(source) else {
             return Vec::new();
         };
         let range = self.config.distance;
         let sound = Out::LocationSound {
-            source,
+            source: channel,
             at: at.pos,
             data: data.to_vec(),
             sequence,
@@ -306,6 +328,37 @@ impl Hub {
             .values()
             .filter_map(|p| self.in_range(p, &at, range, &sound))
             .collect()
+    }
+
+    /// Where `source` is now: None for a player without a place, or a
+    /// dimension the game hasn't named to the hub yet.
+    pub fn place_of(&mut self, source: &Source) -> Option<Place> {
+        match source {
+            Source::Player(uuid) => self.players.get(uuid)?.place,
+            Source::At { dimension, pos } => {
+                let Some(&key) = self.dimensions.get(dimension) else {
+                    if !self.wanted.contains(dimension) {
+                        self.wanted.push(dimension.clone());
+                    }
+                    return None;
+                };
+                Some(Place {
+                    dimension: key,
+                    pos: *pos,
+                })
+            }
+        }
+    }
+
+    /// The dimensions sounds were asked to play in that the hub can't place
+    /// yet; the server tick looks their keys up and gives them back to
+    /// [`Hub::learn_dimension`].
+    pub fn take_wanted_dimensions(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.wanted)
+    }
+
+    pub fn learn_dimension(&mut self, name: String, key: DimensionKey) {
+        self.dimensions.insert(name, key);
     }
 
     /// `sound` for `p`, when they listen and stand within `range` of `at`.

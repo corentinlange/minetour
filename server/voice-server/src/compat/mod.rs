@@ -7,6 +7,7 @@ mod client;
 
 use crate::hub::{Hub, Place};
 use crate::proto as server;
+use crate::sound::Source;
 use client::proto::{self, In, Link, Out, Secret, SoundKind};
 use mod_api::DimensionKey;
 use std::net::SocketAddr;
@@ -356,8 +357,9 @@ fn music_plays_where_the_player_stands_on_its_own_channel() {
     hub.set_place(STEVE, at(120.0, DimensionKey::OVERWORLD));
     hub.set_place(0x5A, at(100.0, DimensionKey::NETHER));
 
-    let source = crate::music::source_of(ALEX);
-    let mut heard = hub.music(ALEX, source, &[7, 7, 7], 41);
+    let source = crate::music::channel_of(ALEX);
+    let alex_place = Source::Player(ALEX);
+    let mut heard = hub.location(&alex_place, source, &[7, 7, 7], 41);
     heard.sort_by_key(|(to, _)| to.port());
     assert_eq!(heard.len(), 2, "Alex and Steve; Sam is in the Nether");
     let Some(In::Sound(own)) = alex.read(&heard[0].1).unwrap() else {
@@ -379,7 +381,126 @@ fn music_plays_where_the_player_stands_on_its_own_channel() {
 
     hub.set_place(ALEX, None);
     assert!(
-        hub.music(ALEX, source, &[7], 42).is_empty(),
+        hub.location(&alex_place, source, &[7], 42).is_empty(),
         "no place, no music"
     );
+}
+
+#[test]
+fn a_sound_plays_where_the_phone_lies_once_its_dimension_is_known() {
+    let mut hub = Hub::with_calls(Box::leak(Box::new(crate::calls::Calls::new())));
+    let alex = join(&mut hub, ALEX, "Alex", proto::COMPAT_27);
+    let steve = join(&mut hub, STEVE, "Steve", proto::COMPAT_26);
+    connect(&mut hub, &alex, addr(1));
+    connect(&mut hub, &steve, addr(2));
+    hub.set_place(ALEX, at(0.0, DimensionKey::OVERWORLD));
+    hub.set_place(STEVE, at(200.0, DimensionKey::NETHER));
+
+    // Alex dropped the phone in the Nether, by Steve.
+    let channel = crate::music::channel_of(ALEX);
+    let phone = Source::At {
+        dimension: "minecraft:the_nether".into(),
+        pos: [190.0, 64.0, 0.0],
+    };
+    let heard = hub.location(&phone, channel, &[5], 1);
+    assert_eq!(heard.len(), 1, "Steve, not Alex");
+    assert_eq!(heard[0].0, addr(2));
+    let Some(In::Sound(sound)) = steve.read(&heard[0].1).unwrap() else {
+        panic!("Steve hears nothing");
+    };
+    assert_eq!(
+        sound.kind,
+        SoundKind::Location {
+            at: [190.0, 64.0, 0.0],
+            distance: 48.0
+        }
+    );
+
+    // A dimension of a mod: silent until the tick tells the hub its key.
+    let elsewhere = Source::At {
+        dimension: "example:moon".into(),
+        pos: [0.0, 64.0, 0.0],
+    };
+    assert!(hub.location(&elsewhere, channel, &[5], 2).is_empty());
+    assert!(hub.location(&elsewhere, channel, &[5], 3).is_empty());
+    assert_eq!(hub.take_wanted_dimensions(), ["example:moon"]);
+    assert!(hub.take_wanted_dimensions().is_empty());
+    hub.learn_dimension("example:moon".into(), DimensionKey::OVERWORLD);
+    let heard = hub.location(&elsewhere, channel, &[5], 4);
+    assert_eq!(heard.len(), 1);
+    assert_eq!(heard[0].0, addr(1));
+    let Some(In::Sound(sound)) = alex.read(&heard[0].1).unwrap() else {
+        panic!("Alex hears nothing");
+    };
+    assert_eq!((sound.channel, sound.sequence), (channel, 4));
+}
+
+#[test]
+fn a_recording_keeps_what_the_client_sends() {
+    const KAI: u128 = 0x4B1;
+    let mut hub = Hub::with_calls(Box::leak(Box::new(crate::calls::Calls::new())));
+    let kai = join(&mut hub, KAI, "Kai", proto::COMPAT_27);
+    connect(&mut hub, &kai, addr(1));
+    speak(&mut hub, &kai, addr(1), false);
+    crate::record::start(KAI);
+    speak(&mut hub, &kai, addr(1), false);
+    speak(&mut hub, &kai, addr(1), true);
+    // The end of a sentence, as the client marks it.
+    let end = Out::Mic {
+        data: Vec::new(),
+        sequence: 10,
+        whispering: false,
+    };
+    hub.receive(&kai.write(&end), addr(1), Instant::now());
+    assert_eq!(crate::record::stop(KAI), [[1, 2, 3], [1, 2, 3]]);
+    assert!(crate::record::stop(KAI).is_empty());
+}
+
+/// Through a real UDP socket: a clip recorded from a voice reaches the
+/// clients near its source, every frame in order, then its end.
+#[test]
+fn a_clip_plays_through_the_voice_port() {
+    const OWNER: u128 = 0xC1;
+    const NEAR: u128 = 0xC2;
+    let clip_frames = vec![vec![1], vec![2], vec![3]];
+    crate::clip::play(OWNER, clip_frames.clone(), Source::Player(OWNER));
+    assert!(!crate::clip::playing(OWNER), "no voice port yet");
+
+    let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let client = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let hub = std::sync::Arc::new(std::sync::Mutex::new(Hub::with_calls(Box::leak(Box::new(
+        crate::calls::Calls::new(),
+    )))));
+    let near = {
+        let mut hub = hub.lock().unwrap();
+        let near = join(&mut hub, NEAR, "Near", proto::COMPAT_27);
+        connect(&mut hub, &near, client.local_addr().unwrap());
+        // Far from where the other tests play music.
+        hub.set_place(NEAR, at(-9000.0, DimensionKey::END));
+        near
+    };
+    crate::sound::attach(hub.clone(), server);
+    let source = Source::At {
+        dimension: "minecraft:the_end".into(),
+        pos: [-9010.0, 64.0, 0.0],
+    };
+    crate::clip::play(OWNER, clip_frames, source);
+    assert!(crate::clip::playing(OWNER));
+
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    while got.last().is_none_or(|data: &Vec<u8>| !data.is_empty()) {
+        let (n, _) = client.recv_from(&mut buf).expect("a frame");
+        let Some(In::Sound(sound)) = near.read(&buf[..n]).unwrap() else {
+            continue;
+        };
+        assert_eq!(sound.channel, crate::clip::channel_of(OWNER));
+        got.push(sound.data);
+    }
+    assert_eq!(got, [vec![1], vec![2], vec![3], vec![]]);
+    crate::sound::detach();
+    assert!(!crate::clip::playing(OWNER));
 }
