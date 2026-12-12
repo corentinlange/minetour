@@ -355,22 +355,29 @@ impl Store {
     }
 
     /// `who`'s number, given one the first time: the first free one
-    /// `draw` comes up with (it is asked again while the number is taken).
-    pub fn number_for(&mut self, who: u128, mut draw: impl FnMut() -> u16) -> u16 {
+    /// `draw` comes up with (it is asked again while the number is taken,
+    /// or `reserved`: a service's).
+    pub fn number_for(
+        &mut self,
+        who: u128,
+        mut draw: impl FnMut() -> u16,
+        reserved: impl Fn(u16) -> bool,
+    ) -> u16 {
         if let Some(number) = self.number(who) {
             return number;
         }
         let taken: BTreeSet<u16> = self.numbers.values().copied().collect();
+        let free = |n: &u16| !taken.contains(n) && !reserved(*n);
         let mut number = draw() % 10_000;
         for _ in 0..100 {
-            if !taken.contains(&number) {
+            if free(&number) {
                 break;
             }
             number = draw() % 10_000;
         }
         // Bad luck a hundred times over: the first free one.
-        if taken.contains(&number) {
-            number = (0..10_000).find(|n| !taken.contains(n)).unwrap_or(0);
+        if !free(&number) {
+            number = (0..10_000).find(free).unwrap_or(0);
         }
         self.numbers.insert(who, number);
         number
@@ -467,7 +474,18 @@ impl Store {
     /// Keeps photo `photo` sent by `from` to `to` in their conversation. It
     /// is new to `to` as long as the photo is ([`Store::is_unseen`]), not
     /// an unread message: the gallery counts it.
-    pub fn photo_message(&mut self, from: u128, to: u128, sent: i64, photo: u32) -> u32 {
+    /// `from` sends their photo to `to`: a message in their conversation,
+    /// unread by `to`, and the photo in `to`'s gallery. It counts once, as
+    /// a message: not also as a new photo in the gallery.
+    pub fn share(&mut self, from: u128, to: u128, sent: i64, photo: u32) -> u32 {
+        self.send(photo, to);
+        self.unseen.remove(&(to, photo));
+        let id = self.photo_message(from, to, sent, photo);
+        self.unread.insert((to, id));
+        id
+    }
+
+    fn photo_message(&mut self, from: u128, to: u128, sent: i64, photo: u32) -> u32 {
         let id = self.next_message;
         self.next_message += 1;
         self.messages.push(Message {
@@ -690,13 +708,19 @@ mod tests {
     fn numbers_are_unique_and_kept() {
         let dir = scratch("numbers");
         let mut store = Store::open(&dir).unwrap();
+        let none = |_: u16| false;
         // A die that always says 42: the second player can't have it.
-        let first = store.number_for(ALICE, || 42);
+        let first = store.number_for(ALICE, || 42, none);
         assert_eq!(first, 42);
-        assert_eq!(store.number_for(ALICE, || 7), 42);
-        let mut rolls = [42, 42, 1234].into_iter();
-        let second = store.number_for(BOB, || rolls.next().unwrap_or(5));
+        assert_eq!(store.number_for(ALICE, || 7, none), 42);
+        // 6139 is a service's (a fake one here): skipped too.
+        let band = |n: u16| n == 6139;
+        let mut rolls = [42, 6139, 42, 1234].into_iter();
+        let second = store.number_for(BOB, || rolls.next().unwrap_or(5), band);
         assert_eq!(second, 1234);
+        // Only taken or reserved numbers drawn: the first free one.
+        let third = store.number_for(0xc0ffee, || 6139, |n| n == 0 || n == 6139);
+        assert_eq!(third, 1);
         assert_eq!(store.owner(1234), Some(BOB));
         assert_eq!(store.owner(9), None);
         store.save().unwrap();
@@ -747,21 +771,26 @@ mod tests {
         let dir = scratch("photo-messages");
         let mut store = Store::open(&dir).unwrap();
         let id = store.add(ALICE, 0, b"png").unwrap();
-        store.send(id, BOB);
-        store.photo_message(ALICE, BOB, 5, id);
-        // New in the gallery, not an unread text: counted once.
-        assert_eq!(store.unread_from(BOB, ALICE), 0);
-        assert!(store.is_unseen(BOB, id));
+        store.share(ALICE, BOB, 5, id);
+        // An unread message in the conversation, not a new photo in the
+        // gallery: counted once.
+        assert_eq!(store.unread_from(BOB, ALICE), 1);
+        assert!(!store.is_unseen(BOB, id));
+        assert!(store.album(BOB).contains(&id));
         store.save().unwrap();
 
         let mut store = Store::open(&dir).unwrap();
-        let thread = store.thread(BOB, ALICE, 10);
-        assert_eq!(thread.len(), 1);
-        assert_eq!(thread[0].photo, id);
-        assert_eq!(store.conversations(BOB), [ALICE]);
-        // Reading the conversation sees the photo.
+        // In the conversation, for the one who sent it and the one who got it.
+        for (me, them) in [(ALICE, BOB), (BOB, ALICE)] {
+            let thread = store.thread(me, them, 10);
+            assert_eq!(thread.len(), 1);
+            assert_eq!((thread[0].from, thread[0].photo), (ALICE, id));
+            assert_eq!(store.conversations(me), [them]);
+        }
+        assert_eq!(store.unread_from(BOB, ALICE), 1);
+        // Reading the conversation reads it.
         assert!(store.mark_read(BOB, ALICE));
-        assert!(!store.is_unseen(BOB, id));
+        assert_eq!(store.unread_from(BOB, ALICE), 0);
         // Taken out of the gallery, it can still be shown in the conversation.
         store.remove(BOB, id);
         assert!(store.may_see(BOB, id));

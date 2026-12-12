@@ -1,7 +1,7 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.5.1"
-description = "A phone for every player: photos with zoom, selfie and fisheye, a gallery, contacts, messages with photos and video messages, video calls, the police on 17, the world's time, music and YouTube videos played from the phone."
+version = "0.5.3"
+description = "A phone for every player: photos with zoom, selfie and fisheye, a gallery, contacts, messages with photos and video messages, video calls, the world's time, music and YouTube videos played from the phone."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -11,8 +11,8 @@ capabilities = ["registries"]
 [dependencies]
 # Calls carry voice through the voice server when it is installed.
 voice_server = { version = "^0.4", optional = true }
-# The 17 calls the police when it is installed.
-police = { version = "^0.1", optional = true }
+# Numbers only those who know them call (the police...), when it is installed.
+police = { version = "^0.2", optional = true }
 
 [native]
 game = "26.3"

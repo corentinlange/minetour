@@ -54,6 +54,8 @@ const SELFIE_DISTANCE: f32 = 0.7;
 /// then bent into a real fisheye ([`image::fisheye`]).
 const FISHEYE_FOV: f32 = 40.0;
 const MAX_FOV: f32 = 110.0;
+/// Video messages' posters kept as textures.
+const POSTERS: usize = 12;
 /// A video stops showing when no frame came for this long.
 const VIDEO_GONE: Duration = Duration::from_secs(2);
 /// The camera of calls and video messages.
@@ -150,6 +152,17 @@ pub struct Client {
     videos: HashMap<u128, ([f32; 2], Instant)>,
     /// When the music's state came, to count how far it played.
     music_at: Option<Instant>,
+    /// The page before the call's, to go back to once it ended.
+    before_call: Option<Page>,
+    /// The camera films the player's face from close, as a selfie.
+    selfie_filming: bool,
+    /// Video messages' posters with a texture, their size, oldest first.
+    posters: HashMap<u32, [f32; 2]>,
+    poster_order: VecDeque<u32>,
+    posters_asked: HashSet<u32>,
+    posters_in: Vec<(u32, Image)>,
+    /// The video message played last.
+    watching: Option<u32>,
 }
 
 /// A video message being recorded.
@@ -233,6 +246,7 @@ impl Client {
         }
         if saved.id == 0 {
             self.info("La photo n'a pas pu être enregistrée.");
+            self.send_to = None;
             return;
         }
         self.keep_file(saved.id, file);
@@ -273,6 +287,12 @@ impl Client {
 
     pub fn music_received(&mut self, music: Music) {
         let video_started = music.video && !self.music.video;
+        // What played ended, or something else plays: no poster to show.
+        let ended = self.music.playing.is_some() && music.playing.is_none();
+        let other = music.playing.as_ref().is_some_and(|t| !t.url.is_empty());
+        if ended || other {
+            self.watching = None;
+        }
         self.music = music;
         self.music_at = Some(Instant::now());
         if video_started && self.page == Some(Page::Music) {
@@ -292,6 +312,13 @@ impl Client {
         }
         if let Some(image) = video::decode(frame) {
             self.incoming.insert(key, image);
+        }
+    }
+
+    /// A video message's poster came.
+    pub fn poster_received(&mut self, clip: u32, frame: &[u8]) {
+        if let Some(image) = video::decode(frame) {
+            self.posters_in.push((clip, image));
         }
     }
 
@@ -432,6 +459,7 @@ impl Client {
             next_shot: self.next_shot,
             unread: self.unread.clone(),
             videos: std::mem::take(&mut self.videos),
+            posters: std::mem::take(&mut self.posters),
             view_before: self.view_before.take(),
             ..Client::default()
         };
@@ -453,6 +481,9 @@ impl Client {
             self.shown = None;
             for (key, _) in std::mem::take(&mut self.videos) {
                 free(host, &ui::video_texture(key));
+            }
+            for (clip, _) in std::mem::take(&mut self.posters) {
+                free(host, &ui::poster_texture(clip));
             }
         }
         self.game = host
@@ -570,18 +601,29 @@ impl Client {
             None if in_call => self.lens,
             None => Lens::Off,
         };
-        // The player's own body is drawn only when the game's camera
-        // isn't in their eyes.
-        let face = lens == Lens::Face && self.camera.is_none();
-        if face && self.view_before.is_none() {
-            let view = host.camera_type();
-            self.view_before = Some(view);
-            if view == CameraType::FirstPerson {
-                host.set_camera_type(CameraType::ThirdPersonBack);
+        // Filming the face is the selfie camera: the game's front view,
+        // close, as in the camera app; the player's body is drawn only so.
+        // A video message's back camera is the player's eyes.
+        let view = match (lens, &self.recording) {
+            (Lens::Face, _) => Some(CameraType::ThirdPersonFront),
+            (Lens::View, Some(_)) => Some(CameraType::FirstPerson),
+            _ => None,
+        };
+        let view = view.filter(|_| self.camera.is_none());
+        match view {
+            Some(view) => {
+                self.view_before.get_or_insert(host.camera_type());
+                if host.camera_type() != view {
+                    host.set_camera_type(view);
+                }
             }
-        } else if !face && let Some(view) = self.view_before.take() {
-            host.set_camera_type(view);
+            None => {
+                if let Some(before) = self.view_before.take() {
+                    host.set_camera_type(before);
+                }
+            }
         }
+        self.selfie_filming = view == Some(CameraType::ThirdPersonFront);
         let aim = match lens {
             Lens::Off => None,
             _ => aim(host, lens == Lens::Face),
@@ -623,18 +665,58 @@ impl Client {
             self.asks.push_back(Ask::Thread(recording.to));
         }
         capture::aim(None);
+        self.selfie_filming = false;
         if let Some(view) = self.view_before.take() {
             host.set_camera_type(view);
         }
+        self.page = Some(Page::Chat(recording.to));
         self.open(host);
-        if self.opened.is_some() {
-            self.page = Some(Page::Chat(recording.to));
-        }
     }
 
     /// The frames that came become their videos' textures; a video with
     /// no frame for a while goes.
     fn video_textures(&mut self, host: &mut dyn ClientHost) {
+        for (clip, picture) in std::mem::take(&mut self.posters_in) {
+            let name = ui::poster_texture(clip);
+            let size = [picture.width as f32, picture.height as f32];
+            let exists = self.posters.contains_key(&clip);
+            if exists {
+                free(host, &name);
+                self.posters.remove(&clip);
+                self.poster_order.retain(|c| *c != clip);
+            }
+            while self.poster_order.len() >= POSTERS {
+                let Some(old) = self.poster_order.pop_front() else {
+                    break;
+                };
+                self.posters.remove(&old);
+                self.posters_asked.remove(&old);
+                free(host, &ui::poster_texture(old));
+            }
+            if upload_texture(host, &name, &picture, false) {
+                self.posters.insert(clip, size);
+                self.poster_order.push_back(clip);
+            }
+        }
+        // The posters of the video messages on screen.
+        let mut wanted: Vec<u32> = self.watching.into_iter().collect();
+        if let Some(Page::Chat(with)) = &self.page
+            && self.opened.is_some()
+        {
+            let lines = self.thread.iter().filter(|t| t.with == *with);
+            wanted.extend(
+                lines
+                    .flat_map(|t| t.lines.iter().rev())
+                    .filter(|l| l.clip != 0)
+                    .map(|l| l.clip)
+                    .take(POSTERS / 2),
+            );
+        }
+        for clip in wanted {
+            if self.posters_asked.insert(clip) {
+                self.asks.push_back(Ask::Poster(clip));
+            }
+        }
         for (key, picture) in std::mem::take(&mut self.incoming) {
             let size = [picture.width as f32, picture.height as f32];
             let name = ui::video_texture(key);
@@ -664,17 +746,55 @@ impl Client {
         }
     }
 
+    /// Takes the phone out, on the page it was put away on, unless that
+    /// page has no sense any more. A ringing phone shows the call.
     fn open(&mut self, host: &mut dyn ClientHost) {
         if host.mod_screen_open(ID) {
             self.opened = Some(Instant::now());
-            self.page = Some(if self.call != Call::Idle {
+            let page = self.page.take().unwrap_or(Page::Home);
+            let page = if matches!(self.call, Call::Ringing { .. }) {
+                if page != Page::Call {
+                    self.before_call = Some(page);
+                }
                 Page::Call
-            } else if !self.locate.asked_by.is_empty() {
-                Page::Locate
             } else {
-                Page::Home
-            });
+                self.still(page)
+            };
+            // What it shows, fresh.
+            if let Page::Chat(with) | Page::Picture { chat: with, .. } = page {
+                self.asks.push_back(Ask::Thread(with));
+            }
+            self.page = Some(page);
             self.asks.push_back(Ask::Album);
+        }
+    }
+
+    /// `page`, or where to go instead now that it shows nothing.
+    fn still(&mut self, page: Page) -> Page {
+        let gallery = Page::Gallery {
+            scroll: 0,
+            pick: None,
+        };
+        let in_album = |id: u32| self.album.photos.iter().any(|p| p.id == id);
+        match page {
+            Page::Call if self.call == Call::Idle => match self.before_call.take() {
+                Some(before) if before != Page::Call => self.still(before),
+                _ => Page::Home,
+            },
+            Page::Watch { .. } if self.music.playing.is_none() => Page::Music,
+            Page::Photo { id, full, .. } if in_album(id) => Page::Photo {
+                id,
+                full,
+                confirm: false,
+            },
+            Page::Photo { .. } => gallery,
+            Page::Contacts {
+                pick: Pick::Photo(id),
+            } if !in_album(id) => gallery,
+            Page::Contact(who) if self.directory.person(who).is_none() => {
+                Page::Contacts { pick: Pick::Open }
+            }
+            page => page,
         }
     }
 
@@ -995,10 +1115,8 @@ impl Client {
 
     /// How far the camera is from the player: close with the front camera.
     pub fn camera_distance(&self) -> Option<f32> {
-        self.camera
-            .as_ref()
-            .filter(|c| c.selfie)
-            .map(|_| SELFIE_DISTANCE)
+        let selfie = self.camera.as_ref().is_some_and(|c| c.selfie);
+        (selfie || self.selfie_filming).then_some(SELFIE_DISTANCE)
     }
 
     pub fn clicked(&mut self, at: [f32; 2], button: i32) -> bool {
@@ -1125,6 +1243,7 @@ impl Client {
     fn act(&mut self, click: Click) {
         let photos = &self.album.photos;
         let page = self.page.clone().unwrap_or(Page::Home);
+        let before = page.clone();
         let next = match (click, &page) {
             (Click::Camera, _) => {
                 self.start_camera = true;
@@ -1228,6 +1347,7 @@ impl Client {
             (Click::Watch, _) => Page::Watch { full: false },
             (Click::WatchFull, Page::Watch { full }) => Page::Watch { full: !full },
             (Click::Clip(clip), _) => {
+                self.watching = Some(clip);
                 self.asks.push_back(Ask::PlayClip(clip));
                 Page::Watch { full: false }
             }
@@ -1306,24 +1426,10 @@ impl Client {
                 }
                 None => page,
             },
-            (Click::Confirm, Page::Dialer) => {
-                let found = self
-                    .typed_number()
-                    .and(self.lookup.as_ref())
-                    .filter(|l| Some(l.number) == self.typed_number())
-                    .and_then(|l| l.found.as_ref());
-                match found {
-                    Some((who, _)) => {
-                        self.asks.push_back(Ask::Call(*who));
-                        Page::Call
-                    }
-                    // Not a player's that we know of: the server decides.
-                    None if !self.draft.is_empty() => self.dial(self.draft.clone()),
-                    None => page,
-                }
-            }
-            (Click::Police, _) if !self.directory.police.is_empty() => {
-                self.dial(self.directory.police.clone())
+            // The server decides what a number is: a service's, a
+            // player's, or nobody's.
+            (Click::Confirm, Page::Dialer) if !self.draft.is_empty() => {
+                self.dial(self.draft.clone())
             }
             (Click::SendText, Page::Chat(to)) => {
                 let text = crate::store::clean_text(&self.draft);
@@ -1401,6 +1507,9 @@ impl Client {
             (Click::Contact(who), _) => Page::Contact(who),
             _ => page,
         };
+        if next == Page::Call && before != Page::Call {
+            self.before_call = Some(before);
+        }
         self.page = Some(next);
     }
 
@@ -1490,6 +1599,8 @@ impl Client {
             videos: &videos,
             lens: self.lens,
             elapsed: self.elapsed(),
+            posters: &self.posters,
+            watching: self.watching,
         })
     }
 
@@ -2018,7 +2129,7 @@ fn aim(host: &dyn ClientHost, face: bool) -> Option<Aim> {
     let eye = [x, y + EYE_HEIGHT, z];
     let (camera, yaw, pitch) = if face {
         let f = capture::forward(yaw, pitch);
-        let d = f64::from(SELFIE_DISTANCE) + 0.1;
+        let d = f64::from(SELFIE_DISTANCE);
         let camera = [eye[0] + f[0] * d, eye[1] + f[1] * d, eye[2] + f[2] * d];
         (camera, yaw + 180.0, -pitch)
     } else {
@@ -2085,5 +2196,62 @@ fn upload_texture(host: &mut dyn ClientHost, name: &str, picture: &Image, exists
 fn free(host: &mut dyn ClientHost, name: &str) {
     if let Ok(id) = Identifier::parse(name) {
         let _ = host.free_dynamic_texture(&id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOB: u128 = 7;
+
+    #[test]
+    fn a_photo_taken_from_a_conversation_goes_to_it() {
+        let mut client = Client {
+            page: Some(Page::Chat(BOB)),
+            opened: Some(Instant::now()),
+            ..Client::default()
+        };
+        client.act(Click::ChatPhoto);
+        assert!(client.start_camera);
+        assert_eq!(client.send_to, Some(BOB));
+        // The camera took it, and it is on its way (as `screenshot` does).
+        client.sending = Some((1, b"png".to_vec()));
+        client.saved(Saved { shot: 1, id: 42 });
+        let asks: Vec<Ask> = client.asks.drain(..).collect();
+        assert_eq!(asks, [Ask::Send { photo: 42, to: BOB }, Ask::Thread(BOB)]);
+        assert_eq!(client.page, Some(Page::Chat(BOB)));
+        assert_eq!(client.send_to, None);
+        // The next photo, from the camera app, stays in the gallery.
+        client.sending = Some((2, b"png".to_vec()));
+        client.saved(Saved { shot: 2, id: 43 });
+        assert!(client.asks.iter().all(|a| !matches!(a, Ask::Send { .. })));
+    }
+
+    #[test]
+    fn the_phone_opens_where_it_was_put_away() {
+        let mut client = Client {
+            page: Some(Page::Chat(BOB)),
+            ..Client::default()
+        };
+        assert_eq!(client.still(Page::Chat(BOB)), Page::Chat(BOB));
+        let gallery = Page::Gallery {
+            scroll: 3,
+            pick: None,
+        };
+        assert_eq!(client.still(gallery.clone()), gallery);
+        // The call ended: back where the player was before it.
+        client.act(Click::CallPerson(BOB));
+        assert_eq!(client.page, Some(Page::Call));
+        assert_eq!(client.still(Page::Call), Page::Chat(BOB));
+        assert_eq!(client.still(Page::Call), Page::Home);
+        // A photo no longer in the gallery: the gallery.
+        let photo = Page::Photo {
+            id: 5,
+            full: false,
+            confirm: true,
+        };
+        assert!(matches!(client.still(photo), Page::Gallery { .. }));
+        assert_eq!(client.still(Page::Watch { full: true }), Page::Music);
     }
 }

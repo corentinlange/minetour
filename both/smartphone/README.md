@@ -8,7 +8,9 @@ A phone for every player, GTA style. Installed on the server and on each player'
   takes it out: it slides up at the bottom right, with the time, the world's time of day
   (`Minecraft : 14:32 · jour 12`, also in the status bar with a sun or a moon), the player's
   number, unread badges and seven apps. The phone draws at about three quarters of the game's
-  GUI scale, rounded so its pixels stay whole on screen: smaller text, more on each page. The world behind stays as it is: no grey veil, no blur. The home button under the
+  GUI scale, rounded so its pixels stay whole on screen: smaller text, more on each page. Put away
+  and taken out again, it opens where it was (app, conversation, photo, scroll), unless that page
+  has nothing to show any more: a call that ended goes back to the page before it. The world behind stays as it is: no grey veil, no blur. The home button under the
   screen (a little house in a light ring) lights up under the mouse.
 - Every player has a phone number, four random digits, unique and kept with the world.
 - **Photo**: the phone goes away, a viewfinder shows and the HUD hides. Left click takes a real
@@ -25,22 +27,25 @@ A phone for every player, GTA style. Installed on the server and on each player'
 - **Messages**: the conversations, latest first, with unread counts; a conversation shows the
   bubbles and a field to type in (Enter sends, 200 characters at most). Photos sent show in it as
   thumbnails, texts and photos in one thread; a click shows the photo full screen. Sending a photo
-  opens the conversation. In a conversation, « Photo » opens the camera and sends the photo taken
-  at once; « Vidéo » records a video message (20 s at most) with the player's voice: the camera
-  films their face (R: what they see), left click sends, right click throws it away. A video
-  message shows as a bubble with its length; a click plays it on the phone, its voice from the
-  phone.
-- **Appel**: a keypad (« Composer ») to call a number: a player's four digits, or the police's
-  (17 by default) when the server has the `police` mod, also one click away as « Police (17) ». The
-  server decides what a number is: the police answer « Une patrouille arrive », or say why not;
+  opens the conversation. A photo sent is a message: unread in the conversation until read, in
+  the gallery too but not counted twice. In a conversation, « Photo » opens the camera and sends
+  the photo taken at once; « Vidéo » records a video message (20 s at most) with the player's
+  voice: the selfie camera films their face from close (R: the back camera, what they see), left
+  click sends, right click throws it away. A video message shows as a bubble with a frame of it,
+  a play button and its length; a click plays it on the phone, the frame shown until it starts,
+  its voice from the phone.
+- **Appel**: a keypad (« Composer ») to call a number: a player's four digits, or one of the
+  secret numbers of the `police` mod, for those who know them; nothing on the phone shows them.
+  The server decides what a number is: the service that answers says what happens, or why not;
   any other number is « Numéro non attribué ». Then ringing (OK / X), calling, and in call with
   its length.
   On a call, « + Ajouter » picks a contact whose phone rings in turn: up to 8 on a call, everyone
   listed, joined or ringing. Quitting leaves the others on the line; the call ends when one is
   left with nobody ringing. Nobody answering for 30 s is a missed call; leaving the game, or
   dropping the phone (Q, a chest, death: no phone on the player for a second), hangs up.
-  Once connected, « Ma vue » or « Mon visage » sends the player's camera to the call, 8 frames a
-  second: the others see it on their phone, and at the top right while the phone is away.
+  Once connected, « Ma vue » or « Mon visage » (the selfie camera) sends the player's camera to
+  the call, 8 frames a second: the others see it on their phone, and at the top right while the
+  phone is away.
 - **Localiser**: asks a contact to share their position. They get a notification and accept or
   refuse in the app (unanswered, the request goes after 2 minutes); either can stop at any time,
   and leaving the game stops it. While it lasts an arrow at the top of the screen points to them,
@@ -61,7 +66,7 @@ A phone for every player, GTA style. Installed on the server and on each player'
 
 ### Voice and music
 
-The optional dependency `police` 0.1 sends a patrol to whoever dials its number (`src/emergency.rs`).
+The optional dependency `police` 0.2 answers its secret numbers (`src/emergency.rs`).
 
 The optional dependency `voice_server` 0.4 (`horizon-mod.toml`): when that mod is installed on the
 server, everyone on a call hears the others wherever they are, the music app plays, and video
@@ -85,8 +90,8 @@ thumbnails 128 x 72, the open photo 640 x 360.
 The phone's camera for calls and video messages is a second view of the world, drawn by the game
 from where the phone is (two mixins on Horizon's world views, `src/mixins/`) and copied off the GPU
 (`src/capture.rs`). Such a view has no sun, moon, clouds or particles, and the player's own body
-shows only when the game's camera is not in their eyes: filming the face switches to third person
-until it stops. Frames are 192 x 108, in 16-bit colour, compressed (`src/video.rs`), under 30 KB
+shows only when the game's camera is not in their eyes: filming the face turns the game's view to
+the selfie camera (front, close) until it stops. Frames are 192 x 108, in 16-bit colour, compressed (`src/video.rs`), under 30 KB
 each; the server passes each on to whoever is on the call, the latest only when a connection is
 slow. A video message is its frames and the voice the voice server kept
 (`smartphone/clips/<id>.clip`); the voice server keeps no silence between phrases, so a long pause

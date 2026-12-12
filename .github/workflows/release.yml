@@ -19,7 +19,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/pack.sh dist/minetour-pack.zip
+      # The Minetour launcher of each system, built by the checks (ci.yml, job launcher), on every
+      # release: the README links to releases/latest/download/<name>, so keep these names forever.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: launcher-*
+          path: dist
+          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/minetour-pack.zip --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/minetour-pack.zip dist/minetour-launcher-macos.zip \
+            dist/minetour-launcher-windows.exe dist/minetour-launcher-linux \
+            --title "$GITHUB_REF_NAME" --generate-notes

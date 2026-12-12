@@ -1,10 +1,39 @@
-//! The client half: the officers drawn as people, a player's model with
-//! one of the police skins (`assets/police/textures/entity/officer_N.png`),
-//! walking and turning their heads as a player does.
+//! The client half: officers, courier and musicians drawn as people, a
+//! player's model with their skin (`assets/police/textures/entity/`),
+//! walking and turning their heads as a player does, and what they carry
+//! (`gear.png`): the officers' baton that swings when they strike, the
+//! courier's bag, the band's instruments and shakos.
 use mod_api::{
     BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, EntityRenderer,
     LayerDefinition, MeshDefinition, ModelPart, PartPose,
 };
+use std::collections::HashMap;
+use std::f64::consts::PI;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long a blow's swing lasts: a mob's six ticks.
+const SWING_TIME: Duration = Duration::from_millis(300);
+
+/// When each officer (by entity id) last swung, as the server told.
+static SWINGS: Mutex<Option<HashMap<u32, Instant>>> = Mutex::new(None);
+
+/// The server says officer `id` strikes now.
+pub fn swung(id: u32) {
+    let now = Instant::now();
+    let mut swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
+    let swings = swings.get_or_insert_with(HashMap::new);
+    swings.retain(|_, at| now.duration_since(*at) < SWING_TIME);
+    swings.insert(id, now);
+}
+
+/// How far officer `id` is through a swing, 0 to 1; None when it isn't swinging.
+fn swing_of(id: u32) -> Option<f32> {
+    let swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
+    let at = swings.as_ref()?.get(&id)?;
+    let done = at.elapsed().as_secs_f32() / SWING_TIME.as_secs_f32();
+    (done < 1.0).then_some(done)
+}
 
 /// A player's model (`PlayerModel.createMesh`, wide arms) on a 64x64 skin:
 /// each limb with its outer layer as a child.
@@ -22,6 +51,84 @@ pub fn player_model() -> ModelPart {
             .add_box_with(limb.origin, limb.size, CubeDeformation::new(limb.grow));
         let name = format!("{}_outer", limb.name);
         mesh.add_or_replace_child(part, &name, outer, PartPose::ZERO);
+    }
+    LayerDefinition::create(mesh, 64, 64).bake_root()
+}
+
+/// What someone carries, and so how they hold their arms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Nothing in hand (the courier: its bag is on its back).
+    Nothing,
+    /// An officer's baton.
+    Baton,
+    /// A trumpet, raised to play.
+    Horn,
+    /// A drum on the chest, a stick in the right hand.
+    Drum,
+}
+
+/// The sprite of `gear_model`'s boxes.
+pub const GEAR: &str = "police:entity/gear";
+
+/// What `hold` carries, as boxes on the parts of a player's model (same
+/// names, same pivots: the same pose turns them), on the 64x64 `gear.png`;
+/// `bag` and `shako` add the courier's bag and the musicians' hat.
+pub fn gear_model(hold: Hold, bag: bool, shako: bool) -> ModelPart {
+    let mut mesh = MeshDefinition::new();
+    let root = mesh.root();
+    let laid_forward = |x, y| PartPose::offset_and_rotation(x, y, 0.0, -PI as f32 / 2.0, 0.0, 0.0);
+    let mut head = CubeListBuilder::create();
+    if shako {
+        head = head
+            .tex_offs(0, 32)
+            .add_box([-4.5, -15.0, -4.5], [9.0, 7.0, 9.0])
+            .tex_offs(40, 32)
+            .add_box([-1.0, -19.0, -1.0], [2.0, 4.0, 2.0]);
+    }
+    mesh.add_or_replace_child(root, "head", head, PartPose::ZERO);
+    let mut body = CubeListBuilder::create();
+    if bag {
+        body = body
+            .tex_offs(0, 0)
+            .add_box([-5.0, -1.0, 2.0], [10.0, 10.0, 7.0]);
+    }
+    if hold == Hold::Drum {
+        body = body
+            .tex_offs(0, 17)
+            .add_box([-4.0, 5.0, -7.0], [8.0, 6.0, 5.0]);
+    }
+    mesh.add_or_replace_child(root, "body", body, PartPose::ZERO);
+    let arm = mesh.add_or_replace_child(
+        root,
+        "right_arm",
+        CubeListBuilder::create(),
+        PartPose::offset(-5.0, 2.0, 0.0),
+    );
+    match hold {
+        Hold::Nothing => {}
+        Hold::Baton => {
+            // Held in the fist, laid forward: its grip end behind the hand.
+            let baton = CubeListBuilder::create()
+                .tex_offs(54, 0)
+                .add_box([-0.5, -2.0, -0.5], [1.0, 10.0, 1.0]);
+            mesh.add_or_replace_child(arm, "baton", baton, laid_forward(-1.0, 9.0));
+        }
+        Hold::Horn => {
+            // Straight on from the raised arm, its bell at the end.
+            let horn = CubeListBuilder::create()
+                .tex_offs(34, 0)
+                .add_box([-0.5, -1.0, -0.5], [1.0, 6.0, 1.0])
+                .tex_offs(38, 0)
+                .add_box([-1.5, 5.0, -1.5], [3.0, 2.0, 3.0]);
+            mesh.add_or_replace_child(arm, "horn", horn, PartPose::offset(-1.0, 10.0, 0.0));
+        }
+        Hold::Drum => {
+            let stick = CubeListBuilder::create()
+                .tex_offs(50, 0)
+                .add_box([-0.5, -1.0, -0.5], [1.0, 7.0, 1.0]);
+            mesh.add_or_replace_child(arm, "stick", stick, laid_forward(-1.0, 9.0));
+        }
     }
     LayerDefinition::create(mesh, 64, 64).bake_root()
 }
@@ -98,21 +205,33 @@ const LIMBS: [Limb; 6] = [
     },
 ];
 
-/// The turns of a walking body's parts, in radians, as `HumanoidModel.setupAnim`
-/// sets them: the head where it looks, arms and legs swinging with the walk,
-/// the arms breathing a little.
+/// The turns of a walking body's parts, in radians (x, y, z), as
+/// `HumanoidModel.setupAnim` sets them: the head where it looks, arms and
+/// legs swinging with the walk, the arms breathing a little, the right arm
+/// raised a little for the baton, and the blow.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub head: [f32; 2],
-    pub right_arm: [f32; 2],
-    pub left_arm: [f32; 2],
+    pub body: f32,
+    pub right_arm: [f32; 3],
+    pub left_arm: [f32; 3],
     pub right_leg: f32,
     pub left_leg: f32,
 }
 
 /// `walk_pos` and `walk_speed` are the walk cycle, `age` the ticks lived,
-/// `head_yaw` and `head_pitch` the head's turn from the body in degrees.
-pub fn pose(walk_pos: f32, walk_speed: f32, age: f32, head_yaw: f32, head_pitch: f32) -> Pose {
+/// `head_yaw` and `head_pitch` the head's turn from the body in degrees,
+/// `hold` what is in hand, `attack` how far through a move of the arm
+/// (`attackTime`, 0 when none): a blow, a hand-over, a note played.
+pub fn pose(
+    walk_pos: f32,
+    walk_speed: f32,
+    age: f32,
+    head_yaw: f32,
+    head_pitch: f32,
+    hold: Hold,
+    attack: f32,
+) -> Pose {
     // In f64: the server build links against an older C library.
     let swing = f64::from(walk_pos) * 0.6662;
     let speed = f64::from(walk_speed);
@@ -121,13 +240,56 @@ pub fn pose(walk_pos: f32, walk_speed: f32, age: f32, head_yaw: f32, head_pitch:
     let leg = swing.cos() * 1.4 * speed;
     let breathe_z = (age * 0.09).cos() * 0.05 + 0.05;
     let breathe_x = (age * 0.067).sin() * 0.05;
+    let head_x = f64::from(head_pitch).to_radians();
+    let attack = f64::from(attack);
+    let beat = (attack * PI).sin();
+    let mut right = [-arm + breathe_x, 0.0, breathe_z];
+    let mut left = [arm - breathe_x, 0.0, -breathe_z];
+    match hold {
+        // The baton arm swings half as far and is held a little forward.
+        Hold::Baton => right[0] = -arm * 0.5 - PI / 10.0 + breathe_x,
+        // Both hands on the trumpet, at the mouth; it lifts on the notes.
+        Hold::Horn => {
+            right = [-1.45 - beat * 0.2, -0.3, 0.0];
+            left = [-1.3, 0.45, 0.0];
+        }
+        // The stick comes down on the drum.
+        Hold::Drum => {
+            right = [-0.75 - beat * 0.6, -0.15, 0.0];
+            left = [-0.6, 0.3, 0.0];
+        }
+        Hold::Nothing => {}
+    }
+    // `setupAttackAnimation`: the body twists, the arm comes down across it.
+    let mut body = 0.0;
+    if attack > 0.0 && matches!(hold, Hold::Baton | Hold::Nothing) {
+        body = (attack.sqrt() * 2.0 * PI).sin() * 0.2;
+        left[1] += body;
+        left[0] += body;
+        let eased = 1.0 - (1.0 - attack).powi(4);
+        let lift = (attack * PI).sin() * -(head_x - 0.7) * 0.75;
+        right[0] -= (eased * PI).sin() * 1.2 + lift;
+        right[1] += body * 3.0;
+        right[2] += (attack * PI).sin() * -0.4;
+    }
     Pose {
-        head: [head_pitch.to_radians(), head_yaw.to_radians()],
-        right_arm: [(-arm + breathe_x) as f32, breathe_z as f32],
-        left_arm: [(arm - breathe_x) as f32, -breathe_z as f32],
+        head: [head_x as f32, head_yaw.to_radians()],
+        body: body as f32,
+        right_arm: right.map(|a| a as f32),
+        left_arm: left.map(|a| a as f32),
         right_leg: leg as f32,
         left_leg: -leg as f32,
     }
+}
+
+/// How far a dead body has tipped over, in degrees: `LivingEntityRenderer`'s
+/// fall to the side over the first second.
+pub fn fall(death_time: f32) -> f32 {
+    if death_time <= 0.0 {
+        return 0.0;
+    }
+    let f = (f64::from(death_time - 1.0) / 20.0 * 1.6).max(0.0).sqrt();
+    (f.min(1.0) * 90.0) as f32
 }
 
 fn apply(model: &mut ModelPart, pose: &Pose) {
@@ -138,20 +300,36 @@ fn apply(model: &mut ModelPart, pose: &Pose) {
             part.z_rot = z_rot;
         }
     };
+    let [rx, ry, rz] = pose.right_arm;
+    let [lx, ly, lz] = pose.left_arm;
     set("head", pose.head[0], pose.head[1], 0.0);
-    set("right_arm", pose.right_arm[0], 0.0, pose.right_arm[1]);
-    set("left_arm", pose.left_arm[0], 0.0, pose.left_arm[1]);
+    set("body", 0.0, pose.body, 0.0);
+    set("right_arm", rx, ry, rz);
+    set("left_arm", lx, ly, lz);
     set("right_leg", pose.right_leg, 0.0, 0.0);
     set("left_leg", pose.left_leg, 0.0, 0.0);
 }
 
-/// Draws every officer of one type with that type's skin.
-pub struct Officer {
+/// Draws everyone of one type: that type's skin, what they carry.
+pub struct Person {
     pub sprite: String,
     pub model: ModelPart,
+    pub hold: Hold,
+    pub gear: ModelPart,
 }
 
-impl EntityRenderer for Officer {
+impl Person {
+    pub fn new(sprite: String, hold: Hold, bag: bool, shako: bool) -> Self {
+        Self {
+            sprite,
+            model: player_model(),
+            hold,
+            gear: gear_model(hold, bag, shako),
+        }
+    }
+}
+
+impl EntityRenderer for Person {
     fn submit(
         &self,
         entity: &EntityRenderState,
@@ -161,17 +339,26 @@ impl EntityRenderer for Officer {
             return Ok(());
         };
         let mut model = self.model.clone();
+        let mut gear = self.gear.clone();
         let pose = pose(
             living.walk_animation_pos,
             living.walk_animation_speed,
             entity.age,
             living.y_rot,
             living.x_rot,
+            self.hold,
+            swing_of(entity.id).unwrap_or(0.0),
         );
         apply(&mut model, &pose);
-        // `LivingEntityRenderer.submit`: turned with the body, then the model's
-        // own frame (+y down, facing -z), a player's 15/16 scale.
+        apply(&mut gear, &pose);
+        // `LivingEntityRenderer.submit`: turned with the body, tipped over
+        // once dead, then the model's own frame (+y down, facing -z), a
+        // player's 15/16 scale.
         draw.rotate_about([0.0, 1.0, 0.0], 180.0 - living.body_rot, [0.0; 3]);
+        let fallen = fall(living.death_time);
+        if fallen > 0.0 {
+            draw.rotate_about([0.0, 0.0, 1.0], fallen, [0.0; 3]);
+        }
         let scale = living.scale * 0.9375;
         draw.scale([-scale, -scale, scale]);
         draw.translate([0.0, -1.501, 0.0]);
@@ -180,18 +367,22 @@ impl EntityRenderer for Officer {
         } else {
             0xFF_FFFF
         };
-        if draw.model_part(&model, &self.sprite, tint) {
-            Ok(())
-        } else {
+        if !draw.model_part(&model, &self.sprite, tint) {
             // The type then draws as its template does, until resources reload.
-            Err(format!("no sprite {}", self.sprite))
+            return Err(format!("no sprite {}", self.sprite));
         }
+        if !draw.model_part(&gear, GEAR, tint) {
+            return Err(format!("no sprite {GEAR}"));
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const B: Hold = Hold::Baton;
 
     #[test]
     fn the_model_has_a_body_and_its_outer_layer() {
@@ -216,13 +407,54 @@ mod tests {
     }
 
     #[test]
+    fn the_gear_hangs_on_the_same_parts() {
+        let officer = gear_model(Hold::Baton, false, false);
+        let arm = officer.get_child("right_arm").unwrap();
+        assert_eq!((arm.x, arm.y), (-5.0, 2.0));
+        // The baton, in the hand, laid forward.
+        let baton = arm.get_child("baton").unwrap();
+        assert_eq!((baton.x, baton.y), (-1.0, 9.0));
+        assert!((baton.x_rot + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!(officer.get_child("body").unwrap().polygons.is_empty());
+        let courier = gear_model(Hold::Nothing, true, false);
+        assert_eq!(courier.get_child("body").unwrap().polygons.len(), 6);
+        assert!(
+            courier
+                .get_child("right_arm")
+                .unwrap()
+                .children()
+                .next()
+                .is_none()
+        );
+        let drummer = gear_model(Hold::Drum, false, true);
+        assert_eq!(drummer.get_child("head").unwrap().polygons.len(), 12);
+        assert!(
+            drummer
+                .get_child("right_arm")
+                .unwrap()
+                .get_child("stick")
+                .is_some()
+        );
+        let trumpet = gear_model(Hold::Horn, false, true);
+        let horn = trumpet
+            .get_child("right_arm")
+            .unwrap()
+            .get_child("horn")
+            .unwrap();
+        assert_eq!(horn.polygons.len(), 12);
+    }
+
+    #[test]
     fn standing_still_only_breathes_and_walking_swings_opposite_limbs() {
-        let still = pose(0.0, 0.0, 0.0, 30.0, -10.0);
+        let still = pose(0.0, 0.0, 0.0, 30.0, -10.0, B, 0.0);
         assert!((still.head[1] - 30f32.to_radians()).abs() < 1e-6);
         assert!((still.head[0] + 10f32.to_radians()).abs() < 1e-6);
         assert_eq!((still.right_leg, still.left_leg), (0.0, 0.0));
-        assert!(still.right_arm[1] > 0.0 && still.left_arm[1] < 0.0);
-        let walking = pose(0.0, 1.0, 0.0, 0.0, 0.0);
+        assert!(still.right_arm[2] > 0.0 && still.left_arm[2] < 0.0);
+        // The baton arm is held a little forward, an empty one hangs.
+        assert!(still.right_arm[0] < -0.2);
+        assert!(pose(0.0, 0.0, 0.0, 0.0, 0.0, Hold::Nothing, 0.0).right_arm[0].abs() < 0.1);
+        let walking = pose(0.0, 1.0, 0.0, 0.0, 0.0, B, 0.0);
         assert!((walking.right_leg - 1.4).abs() < 1e-6);
         assert_eq!(walking.left_leg, -walking.right_leg);
         // The right arm swings with the left leg.
@@ -230,9 +462,42 @@ mod tests {
     }
 
     #[test]
+    fn a_blow_raises_the_arm_and_brings_it_back() {
+        let rest = pose(0.0, 0.0, 0.0, 0.0, 0.0, B, 0.0);
+        let mid = pose(0.0, 0.0, 0.0, 0.0, 0.0, B, 0.4);
+        assert!(mid.right_arm[0] < rest.right_arm[0] - 0.8);
+        assert!(mid.body != 0.0);
+        let end = pose(0.0, 0.0, 0.0, 0.0, 0.0, B, 0.999);
+        assert!((end.right_arm[0] - rest.right_arm[0]).abs() < 0.05);
+        swung(42);
+        assert!(swing_of(42).is_some_and(|f| f < 0.5));
+        assert_eq!(swing_of(43), None);
+    }
+
+    #[test]
+    fn musicians_hold_up_their_instruments_and_move_on_the_notes() {
+        let horn = pose(0.0, 1.0, 0.0, 0.0, 0.0, Hold::Horn, 0.0);
+        assert!(horn.right_arm[0] < -1.4 && horn.left_arm[0] < -1.2);
+        let note = pose(0.0, 1.0, 0.0, 0.0, 0.0, Hold::Horn, 0.5);
+        assert!(note.right_arm[0] < horn.right_arm[0]);
+        assert_eq!(note.body, 0.0);
+        let drum = pose(0.0, 0.0, 0.0, 0.0, 0.0, Hold::Drum, 0.0);
+        let hit = pose(0.0, 0.0, 0.0, 0.0, 0.0, Hold::Drum, 0.5);
+        assert!(hit.right_arm[0] < drum.right_arm[0] - 0.5);
+    }
+
+    #[test]
+    fn a_dead_officer_tips_over_in_a_second() {
+        assert_eq!(fall(0.0), 0.0);
+        assert!(fall(5.0) > 0.0 && fall(5.0) < 90.0);
+        assert_eq!(fall(20.0), 90.0);
+        assert_eq!(fall(40.0), 90.0);
+    }
+
+    #[test]
     fn apply_turns_the_named_parts() {
         let mut model = player_model();
-        apply(&mut model, &pose(0.0, 1.0, 0.0, 45.0, 0.0));
+        apply(&mut model, &pose(0.0, 1.0, 0.0, 45.0, 0.0, B, 0.0));
         assert!((model.get_child("right_leg").unwrap().x_rot - 1.4).abs() < 1e-6);
         assert!((model.get_child("head").unwrap().y_rot - 45f32.to_radians()).abs() < 1e-6);
     }

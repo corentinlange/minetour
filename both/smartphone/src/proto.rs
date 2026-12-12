@@ -29,6 +29,8 @@ pub const MUSIC: &str = "smartphone:music";
 pub const FRAME: &str = "smartphone:frame";
 /// Server to client: a frame to show: a call's or the player's video ([`write_video`]).
 pub const VIDEO: &str = "smartphone:video";
+/// Server to client: a video message's poster, a frame of it ([`write_poster`]).
+pub const POSTER: &str = "smartphone:poster";
 /// Server to client: how a number dialed that isn't a player's went ([`Dialed`]).
 pub const DIALED: &str = "smartphone:dialed";
 
@@ -72,6 +74,18 @@ pub fn write_video(kind: u8, from: u128, frame: &[u8]) -> Vec<u8> {
 pub fn read_video(bytes: &[u8]) -> Option<(u8, u128, &[u8])> {
     let mut r = Reader(bytes);
     Some((r.u8()?, r.u128()?, r.0))
+}
+
+pub fn write_poster(clip: u32, frame: &[u8]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.u32(clip);
+    w.0.extend_from_slice(frame);
+    w.0
+}
+
+pub fn read_poster(bytes: &[u8]) -> Option<(u32, &[u8])> {
+    let mut r = Reader(bytes);
+    Some((r.u32()?, r.0))
 }
 
 /// A piece of photo `shot`, `total` bytes long, from `offset`.
@@ -169,9 +183,11 @@ pub enum Ask {
     RecordStop(bool),
     /// Play the video message with this id.
     PlayClip(u32),
-    /// Call the number typed: a player's, or the police's. The server
+    /// Call the number typed: a player's, or a service's. The server
     /// decides which.
     Dial(String),
+    /// The poster of the video message with this id.
+    Poster(u32),
 }
 
 /// The longest number the keypad types.
@@ -284,6 +300,10 @@ impl Ask {
                 w.u8(26);
                 w.string(number);
             }
+            Ask::Poster(clip) => {
+                w.u8(27);
+                w.u32(*clip);
+            }
         }
         w.0
     }
@@ -337,6 +357,7 @@ impl Ask {
                 }
                 Ask::Dial(number)
             }
+            27 => Ask::Poster(r.u32()?),
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -477,8 +498,6 @@ pub struct Person {
 pub struct Directory {
     pub number: u16,
     pub people: Vec<Person>,
-    /// The police's number, empty when the server has no police.
-    pub police: String,
 }
 
 impl Directory {
@@ -495,7 +514,6 @@ impl Directory {
             w.string(&p.last);
             w.i64(p.last_sent);
         }
-        w.string(&self.police);
         w.0
     }
 
@@ -519,12 +537,7 @@ impl Directory {
                 last_sent: r.i64()?,
             });
         }
-        let police = r.string()?;
-        r.0.is_empty().then_some(Directory {
-            number,
-            people,
-            police,
-        })
+        r.0.is_empty().then_some(Directory { number, people })
     }
 
     pub fn unread(&self) -> usize {
@@ -622,12 +635,12 @@ impl Lookup {
     }
 }
 
-/// How a call to a number that isn't a player's went: the police coming,
+/// How a call to a number that isn't a player's went: the service coming,
 /// or why not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dialed {
     pub number: String,
-    /// Who answered: "Police", or empty.
+    /// Who answered ("Police"), or empty: nobody has the number.
     pub name: String,
     pub ok: bool,
     pub text: String,
@@ -1083,8 +1096,9 @@ mod tests {
             Ask::RecordStart(12),
             Ask::RecordStop(false),
             Ask::PlayClip(13),
-            Ask::Dial("17".into()),
+            Ask::Dial("55".into()),
             Ask::Dial("0420".into()),
+            Ask::Poster(14),
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
@@ -1159,11 +1173,10 @@ mod tests {
                     ..Person::default()
                 },
             ],
-            police: "17".into(),
         };
         assert_eq!(Directory::read(&directory.write()), Some(directory.clone()));
         let dialed = Dialed {
-            number: "17".into(),
+            number: "55".into(),
             name: "Police".into(),
             ok: true,
             text: "Une patrouille arrive".into(),
@@ -1301,6 +1314,10 @@ mod tests {
         assert_eq!(
             read_video(&write_video(OF_CALL, 7, b"xy")),
             Some((OF_CALL, 7, &b"xy"[..]))
+        );
+        assert_eq!(
+            read_poster(&write_poster(3, b"frame")),
+            Some((3, &b"frame"[..]))
         );
     }
 

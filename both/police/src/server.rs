@@ -1,12 +1,17 @@
 //! The server half: the patrols out, what their officers do each half
-//! second, and where they appear.
+//! second, who they fight, and where they appear; the calls to the courier
+//! and the band, whose visits `visitors` runs.
+use crate::anger::{self, Grudge, Move};
 use crate::config::Config;
-use crate::patrol::{self, Desk, Phase, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
+use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
 use crate::spot::{self, Cell, Terrain};
+use crate::visit::Errand;
+use crate::visitors::{self, Service, Visit};
 use mod_api::{
-    BlockFace, Compound, EntityRef, LeashHolder, LevelRef, MobRef, PlayerRef, ServerHost,
-    SupportType, Tag, Text,
+    BlockFace, Compound, EntityRef, Hand, LeashHolder, LevelRef, LivingRef, MobRef, PayloadBytes,
+    PayloadId, PlayerRef, ServerHost, SupportType, Tag, Text,
 };
+use std::sync::Mutex;
 
 /// The officers' entity types, one per skin (`data/police/horizon/entity_type/`).
 pub const KINDS: [&str; 4] = [
@@ -15,17 +20,23 @@ pub const KINDS: [&str; 4] = [
     "police:officer_3",
     "police:officer_4",
 ];
-/// Patrols act every this many ticks.
-const EVERY: u64 = 10;
+/// Patrols and visitors act every this many ticks.
+pub const EVERY: u64 = 10;
 /// How far around the caller the officers stand.
 const RING: f64 = 2.5;
 /// Closer than this to the caller, an officer has arrived.
 const ARRIVED: f64 = 5.0;
 /// Further than this from the caller, an officer leaving may vanish.
-const OUT_OF_SIGHT: f64 = 24.0;
+pub const OUT_OF_SIGHT: f64 = 24.0;
 /// Walking speeds, as multiples of the officers' own.
-const HURRY: f64 = 0.65;
-const WALK: f64 = 0.5;
+pub const HURRY: f64 = 0.65;
+pub const WALK: f64 = 0.5;
+const CHASE: f64 = 0.8;
+/// Tells the clients around that officers or visitors move their arm: their
+/// entity ids, four bytes each, little-endian.
+pub const SWING: &str = "police:swing";
+/// Players this close to a blow see the swing.
+const SEEN_FROM: f64 = 64.0;
 /// The goals officers keep of their template's: no wandering, fleeing, trading or drinking.
 const KEPT_GOALS: [&str; 2] = ["float", "look_at_player"];
 /// Blocks nobody should be sent onto or into.
@@ -49,6 +60,20 @@ const DANGER: [&str; 14] = [
 struct Officer {
     entity: EntityRef,
     mob: MobRef,
+    living: LivingRef,
+    grudge: Option<Grudge>,
+}
+
+/// Officers hit since the last tick, and by whom (entity ids), as the damage
+/// hook saw them. Apart from [`Police`]: the hook may run while the police
+/// is busy, an officer's blow thrown back by thorns.
+static HITS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+/// The officer or visitor `officer` was hit by `attacker`.
+pub fn hit(officer: u32, attacker: u32) {
+    HITS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((officer, attacker));
 }
 
 struct Patrol {
@@ -69,50 +94,113 @@ pub struct Police {
     pub now: u64,
     pub desk: Desk,
     patrols: Vec<Patrol>,
+    /// The calls to the courier and to the band, with their own cooldowns.
+    pub deliveries: Desk,
+    pub bands: Desk,
+    visits: Vec<Visit>,
 }
 
 impl Police {
+    /// A patrol for `caller`; Err, a sentence for them, when refused.
     pub fn call(&mut self, caller: u128) -> Result<(), String> {
         if !self.running {
             return Err("La police ne répond pas.".into());
         }
-        self.desk.call(caller, self.now)
+        self.desk.call(caller, self.now).map_err(|r| match r {
+            Refusal::Busy => "Une patrouille est déjà en route.".into(),
+            Refusal::Wait(s) => format!("La police est occupée, rappelle dans {s} s."),
+        })
+    }
+
+    /// The courier or the band for `caller`; Err, a sentence for them, when refused.
+    pub fn order(&mut self, caller: u128, service: Service) -> Result<(), String> {
+        if !self.running {
+            return Err("Personne ne répond.".into());
+        }
+        let desk = match service {
+            Service::Delivery => &mut self.deliveries,
+            Service::Band => &mut self.bands,
+        };
+        desk.call(caller, self.now).map_err(|r| match (r, service) {
+            (Refusal::Busy, Service::Delivery) => "Un livreur est déjà en route.".into(),
+            (Refusal::Busy, Service::Band) => "La fanfare est déjà en route.".into(),
+            (Refusal::Wait(s), Service::Delivery) => {
+                format!("Aucun livreur disponible, rappelle dans {s} s.")
+            }
+            (Refusal::Wait(s), Service::Band) => {
+                format!("La fanfare se repose, rappelle dans {s} s.")
+            }
+        })
+    }
+
+    /// Whether `number` is one of the services'.
+    pub fn is_service_number(&self, number: &str) -> bool {
+        let c = &self.config;
+        [&c.police_number, &c.delivery_number, &c.band_number]
+            .iter()
+            .any(|n| n.as_str() == number)
+    }
+
+    /// `caller` dials `number`: None when it is no service's; else the
+    /// service's name and what to tell the caller.
+    pub fn dial(&mut self, caller: u128, number: &str) -> Option<(String, Result<String, String>)> {
+        if number == self.config.police_number {
+            let answer = self
+                .call(caller)
+                .map(|()| "Une patrouille arrive.".to_owned());
+            Some(("Police".into(), answer))
+        } else if number == self.config.delivery_number {
+            let answer = self
+                .order(caller, Service::Delivery)
+                .map(|()| "Un livreur est en route.".to_owned());
+            Some(("Livraison".into(), answer))
+        } else if number == self.config.band_number {
+            let answer = self
+                .order(caller, Service::Band)
+                .map(|()| "La fanfare arrive !".to_owned());
+            Some(("Fanfare".into(), answer))
+        } else {
+            None
+        }
     }
 
     /// At the end of every server tick.
     pub fn tick(&mut self, host: &dyn ServerHost) {
         self.now += 1;
+        let hits = std::mem::take(&mut *HITS.lock().unwrap_or_else(|e| e.into_inner()));
+        for (hit, attacker) in hits {
+            if let Some(visit) = self.visits.iter_mut().find(|v| v.has(hit)) {
+                visit.hit = true;
+            } else if self.config.retaliate {
+                self.provoked(host, hit, attacker);
+            }
+        }
         if !self.now.is_multiple_of(EVERY) {
             return;
         }
-        // Calls from players who left before their patrol went out.
-        let gone: Vec<u128> = self
-            .desk
-            .pending()
-            .iter()
-            .copied()
-            .filter(|&c| host.player(c).is_none())
-            .collect();
-        for caller in gone {
-            self.desk.cancelled(caller);
+        // Calls from players who left before anyone went out.
+        for desk in [&mut self.desk, &mut self.deliveries, &mut self.bands] {
+            let gone: Vec<u128> = desk
+                .pending()
+                .iter()
+                .copied()
+                .filter(|&c| host.player(c).is_none())
+                .collect();
+            for caller in gone {
+                desk.cancelled(caller);
+            }
+            desk.tidy(self.now);
         }
-        self.desk.tidy(self.now);
     }
 
-    /// After `level` ticked: the patrols called there go out, those there act.
+    /// After `level` ticked: the patrols and visitors called there go out,
+    /// those there act, the bands there play.
     pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         if !self.now.is_multiple_of(EVERY) {
+            self.play(host, level);
             return;
         }
-        let callers: Vec<u128> = self.desk.pending().to_vec();
-        for caller in callers {
-            let Some(player) = host.player(caller) else {
-                continue;
-            };
-            if player.level(&*host) != Some(level) {
-                continue;
-            }
-            self.desk.sent(caller);
+        for (caller, player) in callers_in(&mut self.desk, host, level) {
             match self.send(host, level, player) {
                 Some(patrol) => {
                     log::info!(
@@ -133,6 +221,7 @@ impl Police {
             }
         }
         let stay = u64::from(self.config.stay_seconds) * TICKS_PER_SECOND;
+        let damage = self.config.damage;
         let cooldown = u64::from(self.config.cooldown_seconds) * TICKS_PER_SECOND;
         let now = self.now;
         let mut i = 0;
@@ -142,7 +231,7 @@ impl Police {
                 i += 1;
                 continue;
             }
-            if act(host, patrol, now, stay) == Phase::Done {
+            if act(host, patrol, now, stay, damage) == Phase::Done {
                 let patrol = self.patrols.swap_remove(i);
                 for officer in &patrol.officers {
                     officer.entity.discard(host);
@@ -153,6 +242,118 @@ impl Police {
                 i += 1;
             }
         }
+        self.visit(host, level, Service::Delivery);
+        self.visit(host, level, Service::Band);
+        let now = self.now;
+        let mut i = 0;
+        while i < self.visits.len() {
+            let visit = &mut self.visits[i];
+            if visit.level != level {
+                i += 1;
+                continue;
+            }
+            let seed = now / EVERY + i as u64;
+            if visitors::act(host, visit, now, seed, &self.config) == Errand::Done {
+                let visit = self.visits.swap_remove(i);
+                visit.remove(host);
+                let (desk, cooldown) = match visit.service {
+                    Service::Delivery => {
+                        (&mut self.deliveries, self.config.delivery_cooldown_seconds)
+                    }
+                    Service::Band => (&mut self.bands, self.config.band_cooldown_seconds),
+                };
+                desk.finished(visit.caller, now, u64::from(cooldown) * TICKS_PER_SECOND);
+            } else {
+                i += 1;
+            }
+        }
+        self.play(host, level);
+    }
+
+    /// The bands in `level` play on.
+    fn play(&self, host: &mut dyn ServerHost, level: LevelRef) {
+        for visit in &self.visits {
+            if visit.level == level {
+                visitors::play(host, visit, self.now);
+            }
+        }
+    }
+
+    /// The courier or the band, called from `level`, goes out.
+    fn visit(&mut self, host: &mut dyn ServerHost, level: LevelRef, service: Service) {
+        let desk = match service {
+            Service::Delivery => &mut self.deliveries,
+            Service::Band => &mut self.bands,
+        };
+        for (caller, player) in callers_in(desk, host, level) {
+            let seed = self.now / EVERY + (caller as u64 & 0xffff);
+            let (coming, nobody) = match service {
+                Service::Delivery => (
+                    "Livraison : un livreur arrive.",
+                    "Livraison : aucun livreur ne peut venir jusqu'ici.",
+                ),
+                Service::Band => (
+                    "La fanfare arrive !",
+                    "La fanfare ne peut pas venir jusqu'ici.",
+                ),
+            };
+            match visitors::send(host, level, player, service, self.now, seed, &self.config) {
+                Some(visit) => {
+                    tell(host, player, coming);
+                    self.visits.push(visit);
+                }
+                None => {
+                    match service {
+                        Service::Delivery => self.deliveries.cancelled(caller),
+                        Service::Band => self.bands.cancelled(caller),
+                    }
+                    tell(host, player, nobody);
+                }
+            }
+        }
+    }
+
+    /// Officer `hit` was hit by `attacker`: its patrol and the officers
+    /// nearby turn against them.
+    fn provoked(&mut self, host: &dyn ServerHost, hit: u32, attacker: u32) {
+        let Some(target) = host.entity(attacker) else {
+            return;
+        };
+        let officers = || self.patrols.iter().flat_map(|p| &p.officers);
+        if officers().any(|o| o.entity.id() == attacker) {
+            return;
+        }
+        if let Some(player) = player_of(host, target)
+            && !fair_game(host, player)
+        {
+            return;
+        }
+        let Some((patrol, at)) = self.patrols.iter().enumerate().find_map(|(n, p)| {
+            let officer = p.officers.iter().find(|o| o.entity.id() == hit)?;
+            Some((n, officer.entity.position(host)?))
+        }) else {
+            return;
+        };
+        let level = self.patrols[patrol].level;
+        let mut around = Vec::new();
+        let mut which = Vec::new();
+        for (n, p) in self.patrols.iter().enumerate() {
+            if p.level != level {
+                continue;
+            }
+            for (m, officer) in p.officers.iter().enumerate() {
+                if let Some(pos) = officer.entity.position(host) {
+                    around.push((n, pos));
+                    which.push((n, m));
+                }
+            }
+        }
+        let anger = u64::from(self.config.anger_seconds) * TICKS_PER_SECOND;
+        for i in anger::rally(at, patrol, &around) {
+            let (n, m) = which[i];
+            let officer = &mut self.patrols[n].officers[m];
+            officer.grudge = Some(Grudge::provoke(officer.grudge, attacker, self.now, anger));
+        }
     }
 
     /// Removes every officer: the server stops.
@@ -161,6 +362,9 @@ impl Police {
             for officer in &patrol.officers {
                 officer.entity.discard(host);
             }
+        }
+        for visit in self.visits.drain(..) {
+            visit.remove(host);
         }
         self.running = false;
     }
@@ -176,15 +380,14 @@ impl Police {
         let dimension = player.dimension(&*host)?.to_string();
         // A direction and skins that change from call to call.
         let seed = self.now / EVERY + (player.uuid() as u64 & 0xffff);
-        let start = (seed % 16) as f64 / 16.0;
-        let spots = {
-            let mut world = World {
-                host: &*host,
-                level,
-            };
-            let spot = spot::find(&mut world, center, self.config.distance, start)?;
-            spot::around(&mut world, spot, self.config.officers)
-        };
+        let spots = find_spots(
+            &*host,
+            level,
+            center,
+            self.config.distance,
+            seed,
+            self.config.officers,
+        )?;
         let origin = spots[0].map(f64::from);
         let mut officers = Vec::new();
         for n in 0..self.config.officers {
@@ -195,7 +398,7 @@ impl Police {
                 f64::from(at[2]) + 0.5,
             ];
             let kind = KINDS[(seed as usize + n) % KINDS.len()];
-            match spawn(host, &dimension, kind, at, center) {
+            match spawn(host, &dimension, kind, at, center, self.config.health) {
                 Some(officer) => officers.push(officer),
                 None => log::warn!("police: could not summon {kind} at {at:?}"),
             }
@@ -213,28 +416,97 @@ impl Police {
     }
 }
 
-/// One officer, unsaved and invulnerable, with only the goals it needs.
+/// The calls of `desk` from players in `level`, now marked as sent.
+fn callers_in(desk: &mut Desk, host: &dyn ServerHost, level: LevelRef) -> Vec<(u128, PlayerRef)> {
+    let mut here = Vec::new();
+    for &caller in desk.pending() {
+        if let Some(player) = host.player(caller)
+            && player.level(host) == Some(level)
+        {
+            here.push((caller, player));
+        }
+    }
+    for (caller, _) in &here {
+        desk.sent(*caller);
+    }
+    here
+}
+
+/// Where `count` people may appear about `distance` blocks from `center`,
+/// the direction chosen by `seed`.
+pub fn find_spots(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    center: [f64; 3],
+    distance: f64,
+    seed: u64,
+    count: usize,
+) -> Option<Vec<[i32; 3]>> {
+    let start = (seed % 16) as f64 / 16.0;
+    let mut world = World { host, level };
+    let spot = spot::find(&mut world, center, distance, start)?;
+    Some(spot::around(&mut world, spot, count))
+}
+
+/// The middle of the block at `spot`, on its floor.
+pub fn standing_at(spot: [i32; 3]) -> [f64; 3] {
+    [
+        f64::from(spot[0]) + 0.5,
+        f64::from(spot[1]),
+        f64::from(spot[2]) + 0.5,
+    ]
+}
+
+/// A mob of this mod's, as `spawn` makes it.
+pub struct Npc {
+    pub entity: EntityRef,
+    pub mob: MobRef,
+    pub living: LivingRef,
+}
+
+/// One officer, unsaved, with `health` and only the goals it needs.
 fn spawn(
     host: &mut dyn ServerHost,
     dimension: &str,
     kind: &str,
     at: [f64; 3],
     facing: [f64; 3],
+    health: f32,
 ) -> Option<Officer> {
+    let Npc {
+        entity,
+        mob,
+        living,
+    } = spawn_npc(host, dimension, kind, at, facing, health)?;
+    Some(Officer {
+        entity,
+        mob,
+        living,
+        grudge: None,
+    })
+}
+
+/// One of this mod's mobs, unsaved, with `health` and only the goals it needs.
+pub fn spawn_npc(
+    host: &mut dyn ServerHost,
+    dimension: &str,
+    kind: &str,
+    at: [f64; 3],
+    facing: [f64; 3],
+    health: f32,
+) -> Option<Npc> {
     let nbt = Compound::from([
-        ("Invulnerable".into(), Tag::Byte(1)),
         ("PersistenceRequired".into(), Tag::Byte(1)),
         ("CanPickUpLoot".into(), Tag::Byte(0)),
     ]);
     let id = host.summon(dimension, kind, at, nbt)?;
     let entity = host.entity(id)?;
-    let Some(mob) = host.mob(entity) else {
+    let (Some(mob), Some(living)) = (host.mob(entity), host.living(entity)) else {
         entity.discard(host);
         return None;
     };
     // Never written with the chunk: a restart leaves no officer behind.
     entity.set_saved(host, false);
-    entity.set_invulnerable(host, true);
     for goal in mob.goals(&*host).unwrap_or_default() {
         if !KEPT_GOALS.contains(&goal.id) {
             mob.remove_goal(host, goal.id);
@@ -243,23 +515,66 @@ fn spawn(
     for goal in mob.target_goals(&*host).unwrap_or_default() {
         mob.remove_target_goal(host, goal.id);
     }
-    if let Some(living) = host.living(entity) {
-        // Paths as long as the walk to the caller.
-        living.set_attribute_base(host, "minecraft:follow_range", 48.0);
-    }
+    // Paths as long as the walk to the caller.
+    living.set_attribute_base(host, "minecraft:follow_range", 48.0);
+    living.set_attribute_base(host, "minecraft:max_health", f64::from(health));
+    living.set_health(host, health);
     let yaw = patrol::yaw_towards(at, facing);
     entity.set_rotation(host, yaw, 0.0);
     entity.set_head_yaw(host, yaw);
-    Some(Officer { entity, mob })
+    Some(Npc {
+        entity,
+        mob,
+        living,
+    })
 }
 
-/// A patrol's half second: what it sees, its phase, each officer's walk.
-fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64) -> Phase {
-    patrol
-        .officers
-        .retain(|o| host.entity_is_valid(o.entity) && o.entity.position(&*host).is_some());
-    if patrol.officers.is_empty() {
-        return Phase::Done;
+/// A patrol's half second: its fights, what it sees, its phase, each
+/// officer's walk.
+fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64, damage: f32) -> Phase {
+    // The killed drop out; the game takes them away once they have fallen.
+    patrol.officers.retain(|o| {
+        host.entity_is_valid(o.entity)
+            && o.entity.position(&*host).is_some()
+            && o.living.alive(&*host) == Some(true)
+    });
+    let mut fighting = vec![false; patrol.officers.len()];
+    for (n, officer) in patrol.officers.iter_mut().enumerate() {
+        let Some(mut grudge) = officer.grudge else {
+            continue;
+        };
+        let Some(at) = officer.entity.position(&*host) else {
+            continue;
+        };
+        let target = sight(&*host, patrol.level, grudge.target);
+        match grudge.next(now, at, target.map(|t| t.1)) {
+            Move::Calm => {
+                officer.grudge = None;
+                officer.mob.stop(host);
+                continue;
+            }
+            Move::Chase(to) => {
+                officer.mob.move_to(host, to, CHASE);
+            }
+            Move::Strike(to) => {
+                officer.mob.look_at(host, [to[0], to[1] + 1.0, to[2]]);
+                officer.living.swing(host, Hand::Main, false);
+                let victim = target.map(|t| t.0);
+                let _ = victim.and_then(|v| {
+                    v.hurt(
+                        host,
+                        "minecraft:mob_attack",
+                        damage,
+                        Some(officer.entity),
+                        Some(officer.entity),
+                    )
+                });
+                show_swings(host, patrol.level, &[officer.entity], at);
+                officer.mob.move_to(host, to, CHASE);
+            }
+        }
+        officer.grudge = Some(grudge);
+        fighting[n] = true;
     }
     let caller = host
         .player(patrol.caller)
@@ -269,6 +584,8 @@ fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64) -> P
         caller_here: caller.is_some(),
         arrived: true,
         gone: true,
+        angry: fighting.contains(&true),
+        fallen: patrol.officers.is_empty(),
     };
     for officer in &patrol.officers {
         let Some(at) = officer.entity.position(&*host) else {
@@ -287,6 +604,9 @@ fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64) -> P
     let count = patrol.officers.len();
     for (n, officer) in patrol.officers.iter().enumerate() {
         keep_free(host, officer.entity);
+        if fighting[n] {
+            continue;
+        }
         let Some(at) = officer.entity.position(&*host) else {
             continue;
         };
@@ -320,7 +640,7 @@ fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64) -> P
 }
 
 /// No officer is led away on a lead or carried off in a boat.
-fn keep_free(host: &mut dyn ServerHost, entity: EntityRef) {
+pub fn keep_free(host: &mut dyn ServerHost, entity: EntityRef) {
     if !matches!(
         entity.leash_holder(&*host),
         None | Some(LeashHolder::Unleashed)
@@ -332,7 +652,54 @@ fn keep_free(host: &mut dyn ServerHost, entity: EntityRef) {
     }
 }
 
-fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
+/// Where the entity `id` is, and who it is, while an officer may fight it:
+/// alive, in `level`, and not a player in creative or spectator.
+fn sight(host: &dyn ServerHost, level: LevelRef, id: u32) -> Option<(EntityRef, [f64; 3])> {
+    let entity = host.entity(id)?;
+    if entity.level(host)? != level || host.living(entity)?.alive(host) != Some(true) {
+        return None;
+    }
+    if let Some(player) = player_of(host, entity)
+        && !fair_game(host, player)
+    {
+        return None;
+    }
+    Some((entity, entity.position(host)?))
+}
+
+fn player_of(host: &dyn ServerHost, entity: EntityRef) -> Option<PlayerRef> {
+    host.players()
+        .server_players()
+        .into_iter()
+        .find(|p| p.entity() == entity)
+}
+
+/// Officers fight players in survival or adventure only.
+fn fair_game(host: &dyn ServerHost, player: PlayerRef) -> bool {
+    player.is_creative(host) != Some(true) && player.is_spectator(host) != Some(true)
+}
+
+/// The players around `at` see `swung` move their arm: a baton's blow, a
+/// courier handing over, a musician playing.
+pub fn show_swings(host: &mut dyn ServerHost, level: LevelRef, swung: &[EntityRef], at: [f64; 3]) {
+    let near: Vec<PlayerRef> = host
+        .players()
+        .server_players()
+        .into_iter()
+        .filter(|p| p.level(&*host) == Some(level))
+        .filter(|p| {
+            p.entity()
+                .position(&*host)
+                .is_some_and(|pos| flat_distance(pos, at) < SEEN_FROM)
+        })
+        .collect();
+    if !near.is_empty() {
+        let bytes = PayloadBytes(swung.iter().flat_map(|e| e.id().to_le_bytes()).collect());
+        let _ = host.send_payload_to_players(&near, &PayloadId(SWING.into()), bytes);
+    }
+}
+
+pub fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
     let _ = player.tell(host, Text::literal(line));
 }
 
@@ -370,5 +737,77 @@ impl Terrain for World<'_> {
             }
             None => Cell::Unloaded,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dial_answers_for_the_three_services_only() {
+        let mut police = Police::default();
+        let (name, answer) = police.dial(1, "17").unwrap();
+        assert_eq!(
+            (name.as_str(), answer),
+            ("Police", Err("La police ne répond pas.".into()))
+        );
+        police.running = true;
+        assert!(police.dial(1, "112").is_none());
+        let (name, answer) = police.dial(1, "17").unwrap();
+        assert_eq!(
+            (name.as_str(), answer),
+            ("Police", Ok("Une patrouille arrive.".into()))
+        );
+        assert!(
+            police
+                .dial(1, "17")
+                .unwrap()
+                .1
+                .unwrap_err()
+                .contains("déjà")
+        );
+        // The others have their own desks.
+        let (name, answer) = police.dial(1, "420").unwrap();
+        assert_eq!(
+            (name.as_str(), answer),
+            ("Livraison", Ok("Un livreur est en route.".into()))
+        );
+        let (name, answer) = police.dial(1, "6139").unwrap();
+        assert_eq!(
+            (name.as_str(), answer),
+            ("Fanfare", Ok("La fanfare arrive !".into()))
+        );
+        assert!(
+            police
+                .dial(1, "6139")
+                .unwrap()
+                .1
+                .unwrap_err()
+                .contains("déjà")
+        );
+        police.deliveries.sent(1);
+        police
+            .deliveries
+            .finished(1, police.now, 60 * TICKS_PER_SECOND);
+        let refused = police.dial(1, "420").unwrap().1.unwrap_err();
+        assert!(refused.contains("60 s"), "{refused}");
+        assert!(police.dial(2, "420").unwrap().1.is_ok());
+    }
+
+    #[test]
+    fn the_numbers_come_from_the_config_and_asking_changes_nothing() {
+        let mut police = Police {
+            running: true,
+            ..Police::default()
+        };
+        for number in ["17", "420", "6139"] {
+            assert!(police.is_service_number(number));
+        }
+        assert!(!police.is_service_number("18"));
+        assert!(police.desk.pending().is_empty());
+        police.config.police_number = "18".into();
+        assert!(police.dial(1, "17").is_none());
+        assert!(police.dial(1, "18").is_some());
     }
 }

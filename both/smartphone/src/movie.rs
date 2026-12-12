@@ -23,6 +23,12 @@ impl Movie {
         self.frames.len().div_ceil(fps).max(1) as u16
     }
 
+    /// The frame shown before it plays: the middle one, as the first ones
+    /// may be dark while the camera starts.
+    pub fn poster(&self) -> Option<&[u8]> {
+        self.frames.get(self.frames.len() / 2).map(Vec::as_slice)
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let mut file = MAGIC.to_vec();
         file.push(self.fps);
@@ -76,6 +82,7 @@ mod tests {
         assert_eq!(Movie::read(&file), Some(movie.clone()));
         assert_eq!(Movie::read(&file[..file.len() - 1]), None);
         assert_eq!(movie.seconds(), 1);
+        assert_eq!(movie.poster(), Some(&[][..]));
         let long = Movie {
             fps: 8,
             frames: vec![vec![]; 17],

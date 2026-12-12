@@ -2,5 +2,10 @@
   "entity.police.officer_1": "Policier",
   "entity.police.officer_2": "Policière",
   "entity.police.officer_3": "Policier",
-  "entity.police.officer_4": "Policière"
+  "entity.police.officer_4": "Policière",
+  "entity.police.courier": "Livreur",
+  "entity.police.musician_1": "Musicien",
+  "entity.police.musician_2": "Musicienne",
+  "entity.police.musician_3": "Musicien",
+  "entity.police.musician_4": "Musicienne"
 }

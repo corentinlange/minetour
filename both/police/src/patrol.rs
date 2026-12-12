@@ -1,5 +1,6 @@
-//! The rules of a call, without the world: who may call ([`Desk`]), and what
-//! a patrol does next ([`Timeline`]). Time is counted in server ticks.
+//! The rules of a call, without the world: who may call ([`Desk`], one for
+//! the police and one for deliveries), and what a patrol does next
+//! ([`Timeline`]). Time is counted in server ticks.
 use std::collections::{HashMap, HashSet};
 
 pub const TICKS_PER_SECOND: u64 = 20;
@@ -8,6 +9,15 @@ pub const TICKS_PER_SECOND: u64 = 20;
 pub const ARRIVE_TICKS: u64 = 90 * TICKS_PER_SECOND;
 /// The longest they walk away before they vanish.
 pub const LEAVE_TICKS: u64 = 30 * TICKS_PER_SECOND;
+
+/// Why a call is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The caller already has one on the way or around.
+    Busy,
+    /// The caller called too recently: this many seconds to wait.
+    Wait(u64),
+}
 
 /// The calls: who waits for a patrol, who has one, who must wait to call again.
 #[derive(Default)]
@@ -21,17 +31,16 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// `caller` calls at `now`: Err, with what to tell them, when they
-    /// already have a patrol or called too recently.
-    pub fn call(&mut self, caller: u128, now: u64) -> Result<(), String> {
+    /// `caller` calls at `now`: refused when they already have a patrol or
+    /// called too recently.
+    pub fn call(&mut self, caller: u128, now: u64) -> Result<(), Refusal> {
         if self.busy.contains(&caller) {
-            return Err("Une patrouille est déjà en route.".into());
+            return Err(Refusal::Busy);
         }
         if let Some(&until) = self.cooldown.get(&caller)
             && now < until
         {
-            let seconds = (until - now).div_ceil(TICKS_PER_SECOND);
-            return Err(format!("La police est occupée, rappelle dans {seconds} s."));
+            return Err(Refusal::Wait((until - now).div_ceil(TICKS_PER_SECOND)));
         }
         self.cooldown.remove(&caller);
         self.busy.insert(caller);
@@ -89,6 +98,10 @@ pub struct Seen {
     pub arrived: bool,
     /// Every officer is far enough to vanish unseen.
     pub gone: bool,
+    /// Some officer is fighting someone.
+    pub angry: bool,
+    /// No officer is left standing: all killed.
+    pub fallen: bool,
 }
 
 /// A patrol's phase, and since when.
@@ -107,8 +120,19 @@ impl Timeline {
     }
 
     /// The phase at `now`, after what the patrol saw; `stay` is how many
-    /// ticks they stay with the caller.
+    /// ticks they stay with the caller. A fight holds the phase: once it is
+    /// over they go on (or leave, if the stay ran out meanwhile).
     pub fn step(&mut self, now: u64, seen: Seen, stay: u64) -> Phase {
+        if seen.fallen {
+            self.phase = Phase::Done;
+        }
+        if seen.angry && self.phase != Phase::Done {
+            if self.phase == Phase::Leaving {
+                // They leave out of sight again, not where the fight ended.
+                self.since = now;
+            }
+            return self.phase;
+        }
         let elapsed = now.saturating_sub(self.since);
         let next = match self.phase {
             Phase::Arriving | Phase::Staying if !seen.caller_here => Phase::Leaving,
@@ -160,7 +184,7 @@ mod tests {
     fn one_patrol_per_caller_then_a_cooldown() {
         let mut desk = Desk::default();
         desk.call(ALEX, 0).unwrap();
-        assert!(desk.call(ALEX, 5).unwrap_err().contains("déjà en route"));
+        assert_eq!(desk.call(ALEX, 5), Err(Refusal::Busy));
         desk.call(SAM, 5).unwrap();
         assert_eq!(desk.pending(), [ALEX, SAM]);
         desk.sent(ALEX);
@@ -168,8 +192,8 @@ mod tests {
         // Still out: refused.
         assert!(desk.call(ALEX, 100).is_err());
         desk.finished(ALEX, 1000, 60 * TICKS_PER_SECOND);
-        let refused = desk.call(ALEX, 1000 + 20 * TICKS_PER_SECOND).unwrap_err();
-        assert!(refused.contains("40 s"), "{refused}");
+        let refused = desk.call(ALEX, 1000 + 20 * TICKS_PER_SECOND);
+        assert_eq!(refused, Err(Refusal::Wait(40)));
         assert!(desk.call(ALEX, 1000 + 60 * TICKS_PER_SECOND - 1).is_err());
         desk.call(ALEX, 1000 + 60 * TICKS_PER_SECOND).unwrap();
     }
@@ -234,6 +258,60 @@ mod tests {
         // Never out of sight: they vanish after a while.
         assert_eq!(t.step(10 + LEAVE_TICKS - 1, away, stay), Phase::Leaving);
         assert_eq!(t.step(10 + LEAVE_TICKS, away, stay), Phase::Done);
+    }
+
+    #[test]
+    fn a_fight_holds_the_patrol_and_all_killed_ends_it() {
+        let stay = 100;
+        let here = Seen {
+            caller_here: true,
+            ..Seen::default()
+        };
+        let angry = Seen {
+            angry: true,
+            ..here
+        };
+        let mut t = Timeline::new(0);
+        assert_eq!(
+            t.step(
+                10,
+                Seen {
+                    arrived: true,
+                    ..here
+                },
+                stay
+            ),
+            Phase::Staying
+        );
+        // Fighting past the end of the stay: they leave once it is over.
+        assert_eq!(t.step(500, angry, stay), Phase::Staying);
+        assert_eq!(t.step(510, here, stay), Phase::Leaving);
+        // A fight while leaving starts the walk away over.
+        assert_eq!(t.step(520 + LEAVE_TICKS, angry, stay), Phase::Leaving);
+        assert_eq!(t.step(530 + LEAVE_TICKS, here, stay), Phase::Leaving);
+        // The caller gone while they fight: they leave afterwards.
+        let mut t = Timeline::new(0);
+        assert_eq!(
+            t.step(
+                10,
+                Seen {
+                    angry: true,
+                    ..Seen::default()
+                },
+                stay
+            ),
+            Phase::Arriving
+        );
+        assert_eq!(t.step(20, Seen::default(), stay), Phase::Leaving);
+        // All killed: done at once, whatever they were doing.
+        for phase in [Phase::Arriving, Phase::Staying, Phase::Leaving] {
+            let mut t = Timeline { phase, since: 0 };
+            let fallen = Seen {
+                fallen: true,
+                ..angry
+            };
+            assert_eq!(t.step(5, fallen, stay), Phase::Done);
+        }
     }
 
     #[test]

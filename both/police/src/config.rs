@@ -5,10 +5,13 @@ use std::path::Path;
 pub const FILE: &str = "config/police.toml";
 
 pub const DEFAULT: &str = "\
-# Police: officers who walk up to a player who called them. Restart to apply.
+# Police: officers who walk up to a player who called them, a delivery
+# courier and a brass band. Restart to apply.
 
-# The number to dial on the smartphone.
-number = \"17\"
+# The numbers to dial on the smartphone.
+police_number = \"17\"
+delivery_number = \"420\"
+band_number = \"6139\"
 # Officers sent on each call, 1 to 8.
 officers = 4
 # How far from the caller they appear, in blocks (closer when nothing fits there).
@@ -17,25 +20,66 @@ distance = 30
 stay_seconds = 120
 # How long a player waits, once the officers have left, before calling again.
 cooldown_seconds = 60
+# Each officer's health, in half hearts.
+health = 30
+# Whether hitting an officer turns the patrol, and any officer nearby, against the attacker.
+retaliate = true
+# What a baton blow takes, in half hearts.
+damage = 3
+# How long they stay angry after the last hit they took, in seconds.
+anger_seconds = 30
+# What the courier brings: one of these items, this many of it.
+delivery_items = \"minecraft:bone_meal, minecraft:lime_dye, minecraft:green_dye\"
+delivery_count = 1
+# How long a player waits, once the courier has left, before ordering again.
+delivery_cooldown_seconds = 60
+# How long the band plays for the caller, in seconds.
+band_seconds = 40
+# How long a player waits, once the band has left, before calling it again.
+band_cooldown_seconds = 120
 ";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    pub number: String,
+    pub police_number: String,
+    pub delivery_number: String,
+    pub band_number: String,
     pub officers: usize,
     pub distance: f64,
     pub stay_seconds: u32,
     pub cooldown_seconds: u32,
+    pub health: f32,
+    pub retaliate: bool,
+    pub damage: f32,
+    pub anger_seconds: u32,
+    pub delivery_items: Vec<String>,
+    pub delivery_count: u32,
+    pub delivery_cooldown_seconds: u32,
+    pub band_seconds: u32,
+    pub band_cooldown_seconds: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            number: "17".into(),
+            police_number: "17".into(),
+            delivery_number: "420".into(),
+            band_number: "6139".into(),
             officers: 4,
             distance: 30.0,
             stay_seconds: 120,
             cooldown_seconds: 60,
+            health: 30.0,
+            retaliate: true,
+            damage: 3.0,
+            anger_seconds: 30,
+            delivery_items: ["bone_meal", "lime_dye", "green_dye"]
+                .map(|i| format!("minecraft:{i}"))
+                .to_vec(),
+            delivery_count: 1,
+            delivery_cooldown_seconds: 60,
+            band_seconds: 40,
+            band_cooldown_seconds: 120,
         }
     }
 }
@@ -54,10 +98,57 @@ impl Config {
                 .ok_or_else(|| bad("expected key = value"))?;
             let value = value.trim();
             match key.trim() {
-                "number" => {
-                    config.number = quoted(value)
-                        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()))
-                        .ok_or_else(|| bad("number: quoted digits"))?
+                // `number` is what 0.1 called the police's.
+                "police_number" | "number" => {
+                    config.police_number =
+                        digits(value).ok_or_else(|| bad("number: quoted digits"))?
+                }
+                "delivery_number" => {
+                    config.delivery_number =
+                        digits(value).ok_or_else(|| bad("delivery_number: quoted digits"))?
+                }
+                "band_number" => {
+                    config.band_number =
+                        digits(value).ok_or_else(|| bad("band_number: quoted digits"))?
+                }
+                "band_seconds" => {
+                    config.band_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (5..=600).contains(v))
+                        .ok_or_else(|| bad("band_seconds: 5 to 600"))?
+                }
+                "band_cooldown_seconds" => {
+                    config.band_cooldown_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 86400)
+                        .ok_or_else(|| bad("band_cooldown_seconds: 0 to 86400"))?
+                }
+                "delivery_items" => {
+                    config.delivery_items = quoted(value)
+                        .map(|v| {
+                            v.split(',')
+                                .map(|i| i.trim().to_owned())
+                                .filter(|i| !i.is_empty())
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|items| !items.is_empty() && items.iter().all(|i| i.contains(':')))
+                        .ok_or_else(|| bad("delivery_items: quoted item ids, comma separated"))?
+                }
+                "delivery_count" => {
+                    config.delivery_count = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (1..=64).contains(v))
+                        .ok_or_else(|| bad("delivery_count: 1 to 64"))?
+                }
+                "delivery_cooldown_seconds" => {
+                    config.delivery_cooldown_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 86400)
+                        .ok_or_else(|| bad("delivery_cooldown_seconds: 0 to 86400"))?
                 }
                 "officers" => {
                     config.officers = value
@@ -87,6 +178,30 @@ impl Config {
                         .filter(|v| *v <= 86400)
                         .ok_or_else(|| bad("cooldown_seconds: 0 to 86400"))?
                 }
+                "health" => {
+                    config.health = value
+                        .parse()
+                        .ok()
+                        .filter(|v: &f32| (1.0..=1024.0).contains(v))
+                        .ok_or_else(|| bad("health: 1 to 1024"))?
+                }
+                "retaliate" => {
+                    config.retaliate = value.parse().map_err(|_| bad("retaliate: true or false"))?
+                }
+                "damage" => {
+                    config.damage = value
+                        .parse()
+                        .ok()
+                        .filter(|v: &f32| (0.0..=100.0).contains(v))
+                        .ok_or_else(|| bad("damage: 0 to 100"))?
+                }
+                "anger_seconds" => {
+                    config.anger_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (1..=600).contains(v))
+                        .ok_or_else(|| bad("anger_seconds: 1 to 600"))?
+                }
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
         }
@@ -110,6 +225,10 @@ impl Config {
     }
 }
 
+fn digits(value: &str) -> Option<String> {
+    quoted(value).filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()))
+}
+
 fn quoted(value: &str) -> Option<String> {
     let inner = value.strip_prefix('"')?.strip_suffix('"')?;
     Some(inner.to_owned())
@@ -122,7 +241,12 @@ mod tests {
     #[test]
     fn the_default_file_is_the_default_config() {
         assert_eq!(Config::parse(DEFAULT).unwrap(), Config::default());
-        assert_eq!(Config::default().number, "17");
+        let c = Config::default();
+        assert_eq!(
+            (c.police_number.as_str(), c.delivery_number.as_str()),
+            ("17", "420")
+        );
+        assert_eq!(c.delivery_items.len(), 3);
     }
 
     #[test]
@@ -132,7 +256,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             (
-                c.number.as_str(),
+                c.police_number.as_str(),
                 c.officers,
                 c.distance,
                 c.cooldown_seconds
@@ -147,5 +271,41 @@ mod tests {
         assert!(Config::parse("officers = 9").is_err());
         assert!(Config::parse("distance = 2").is_err());
         assert!(Config::parse("stay_seconds = -1").is_err());
+        let c = Config::parse("retaliate = false\nhealth = 40\ndamage = 4.5\nanger_seconds = 10")
+            .unwrap();
+        assert_eq!(
+            (c.retaliate, c.health, c.damage, c.anger_seconds),
+            (false, 40.0, 4.5, 10)
+        );
+        assert!(Config::parse("retaliate = oui").is_err());
+        assert!(Config::parse("health = 0").is_err());
+        assert!(Config::parse("damage = -1").is_err());
+        assert!(Config::parse("anger_seconds = 0").is_err());
+        let c = Config::parse(
+            "police_number = \"18\"\ndelivery_number = \"99\"\n\
+             delivery_items = \"minecraft:cake , minecraft:apple\"\ndelivery_count = 3",
+        )
+        .unwrap();
+        assert_eq!(
+            (c.police_number.as_str(), c.delivery_number.as_str()),
+            ("18", "99")
+        );
+        assert_eq!(c.delivery_items, ["minecraft:cake", "minecraft:apple"]);
+        assert_eq!(c.delivery_count, 3);
+        assert!(Config::parse("delivery_items = \"\"").is_err());
+        assert!(Config::parse("delivery_items = \"cake\"").is_err());
+        assert!(Config::parse("delivery_count = 0").is_err());
+        let c = Config::parse("band_number = \"1\"\nband_seconds = 60\nband_cooldown_seconds = 0")
+            .unwrap();
+        assert_eq!(
+            (
+                c.band_number.as_str(),
+                c.band_seconds,
+                c.band_cooldown_seconds
+            ),
+            ("1", 60, 0)
+        );
+        assert_eq!(Config::default().band_number, "6139");
+        assert!(Config::parse("band_seconds = 1").is_err());
     }
 }

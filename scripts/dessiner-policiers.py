@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Draws the four police officers' 64x64 skins:
-both/police/assets/police/textures/entity/officer_{1..4}.png.
+"""Draws the police mod's 64x64 skins, in
+both/police/assets/police/textures/entity/: the four officers
+(officer_{1..4}.png), the delivery courier (courier.png), the four musicians
+of the brass band (musician_{1..4}.png), and gear.png, what they carry: the
+baton, the courier's bag, the trumpet, the drum and its stick, the shako.
 
 Written by hand, without libraries. Run it again after changing the drawing.
 The layout is a player skin's (64x64, wide arms): every box of the model has its
 six faces side by side from its corner on the texture, as `cube` places them.
 The outer layer is transparent but for the cap and, for two of them, a vest.
+gear.png holds the boxes of the mod's `gear_model` the same way.
 """
 import struct
 import zlib
@@ -48,6 +52,21 @@ BODY, JACKET = box_faces(16, 16, 8, 12, 4), box_faces(16, 32, 8, 12, 4)
 RIGHT_ARM, LEFT_ARM = box_faces(40, 16, 4, 12, 4), box_faces(32, 48, 4, 12, 4)
 RIGHT_LEG, LEFT_LEG = box_faces(0, 16, 4, 12, 4), box_faces(16, 48, 4, 12, 4)
 SIDES = ("right", "front", "left", "back")
+# gear.png: the boxes of the mod's `gear_model`, where it puts them.
+BAG = box_faces(0, 0, 10, 10, 7)
+DRUM = box_faces(0, 17, 8, 6, 5)
+TUBE = box_faces(34, 0, 1, 6, 1)
+BELL = box_faces(38, 0, 3, 2, 3)
+STICK = box_faces(50, 0, 1, 7, 1)
+BATON = box_faces(54, 0, 1, 10, 1)  # along its length, its grip end at the top
+SHAKO = box_faces(0, 32, 9, 7, 9)
+PLUME = box_faces(40, 32, 2, 4, 2)
+BATON_DARK, BATON_GRIP = (28, 28, 32, 255), (48, 46, 50, 255)
+GREEN = (52, 168, 72, 255)
+GREEN_DARK = (34, 118, 50, 255)
+RED = (176, 32, 40, 255)
+BRASS = (214, 170, 60, 255)
+JEANS = (52, 58, 72, 255)
 
 
 def shade(colour, by):
@@ -207,6 +226,165 @@ def draw(officer):
     return pixels
 
 
+def paint(pixels, face, colour, rows=None):
+    x0, y0, w, h = face
+    for y in range(y0, y0 + h) if rows is None else (y0 + r for r in rows):
+        for x in range(x0, x0 + w):
+            pixels[y][x] = colour
+
+
+def dress(pixels, top, bottom, cuffs, trousers, shoes, hands):
+    """Clothes over an officer's drawing: the cap taken off, a jacket of
+    `top` and `bottom` halves, sleeves ending in `cuffs`, trousers, shoes."""
+    for name in ("top", *SIDES):
+        paint(pixels, HAT[name], CLEAR)
+    for name in ("top", "bottom", *SIDES):
+        paint(pixels, BODY[name], top)
+    for name in SIDES:
+        paint(pixels, BODY[name], bottom, range(7, 11))
+        paint(pixels, BODY[name], trousers, [11])
+    for arm in (RIGHT_ARM, LEFT_ARM):
+        for name in ("top", *SIDES):
+            paint(pixels, arm[name], top)
+        paint(pixels, arm["bottom"], hands)
+        for name in SIDES:
+            paint(pixels, arm[name], cuffs, [8, 9])
+            paint(pixels, arm[name], hands, [10, 11])
+    for leg in (RIGHT_LEG, LEFT_LEG):
+        for name in ("top", *SIDES):
+            paint(pixels, leg[name], trousers)
+        paint(pixels, leg["bottom"], shoes)
+        for name in SIDES:
+            paint(pixels, leg[name], shoes, range(10, 12))
+
+
+# The courier: a green and black jacket, a green cap, the straps of the bag
+# on the chest. No brand, no logo.
+COURIER = {"skin": (214, 168, 130), "hair": (60, 40, 28), "eyes": (60, 90, 60), "style": "short", "vest": False}
+
+
+def draw_courier():
+    pixels = draw(COURIER)
+    skin = COURIER["skin"] + (255,)
+    dress(pixels, GREEN, BLACK, BLACK, JEANS, WHITE, skin)
+    x, y, _, _ = BODY["front"]
+    for row in range(0, 11):
+        pixels[y + row][x + 3] = shade(BLACK, 20)  # the zip
+    for row in range(0, 8):
+        pixels[y + row][x + 1] = BLACK
+        pixels[y + row][x + 6] = BLACK  # the bag's straps
+    paint(pixels, BODY["back"], BLACK, range(0, 9))
+    for name in ("top", *SIDES):
+        paint(pixels, HAT[name], GREEN, None if name == "top" else range(0, 3))
+    paint(pixels, HAT["front"], GREEN_DARK, [3])  # the peak
+    for leg in (RIGHT_LEG, LEFT_LEG):
+        for name in SIDES:
+            paint(pixels, leg[name], GREEN_DARK, [10])  # a stripe on the shoes
+    return pixels
+
+
+# The band: red or navy jackets with gold braid, white belts and gloves,
+# trousers with a stripe. The shako is in gear.png; the hat layer holds its
+# chin strap.
+MUSICIANS = [
+    {"skin": (232, 190, 160), "hair": (150, 100, 50), "eyes": (70, 110, 160), "style": "short", "vest": False, "jacket": RED},
+    {"skin": (150, 100, 70), "hair": (30, 22, 18), "eyes": (60, 40, 26), "style": "bun", "vest": False, "jacket": NAVY},
+    {"skin": (200, 150, 110), "hair": (90, 60, 40), "eyes": (80, 70, 50), "style": "beard", "vest": False, "jacket": RED},
+    {"skin": (96, 64, 46), "hair": (20, 16, 14), "eyes": (46, 30, 20), "style": "ponytail", "vest": False, "jacket": NAVY},
+]
+
+
+def draw_musician(person):
+    pixels = draw(person)
+    jacket = person["jacket"]
+    dress(pixels, jacket, jacket, GOLD, TROUSERS, BLACK, WHITE)
+    x, y, _, _ = BODY["front"]
+    for row in (2, 4, 6):
+        for i in range(1, 7):
+            pixels[y + row][x + i] = GOLD  # the braid across the chest
+    for row in range(0, 10):
+        pixels[y + row][x + (row * 7) // 9] = WHITE  # the cross-belt
+    for name in SIDES:
+        paint(pixels, BODY[name], WHITE, [9])  # the belt
+    x, y, _, _ = BODY["front"]
+    pixels[y + 9][x + 3] = BRASS
+    pixels[y + 9][x + 4] = BRASS
+    for arm in (RIGHT_ARM, LEFT_ARM):
+        x, y, w, _ = arm["right"] if arm is RIGHT_ARM else arm["left"]
+        for i in range(w):
+            pixels[y][x + i] = GOLD  # the epaulettes
+    for leg in (RIGHT_LEG, LEFT_LEG):
+        x, y, w, _ = leg["right"] if leg is RIGHT_LEG else leg["left"]
+        for row in range(0, 10):
+            pixels[y + row][x + w // 2] = RED if jacket == NAVY else GOLD
+    for name in ("right", "left"):
+        x, y, w, _ = HAT[name]
+        for row in range(4, 8):
+            pixels[y + row][x + (w // 2)] = BLACK  # the chin strap
+    return pixels
+
+
+def draw_gear():
+    pixels = [[CLEAR] * SIZE for _ in range(SIZE)]
+
+    def every(box, colour):
+        for name in ("top", "bottom", *SIDES):
+            paint(pixels, box[name], colour)
+
+    def edges(face, colour):
+        x0, y0, w, h = face
+        for x in range(x0, x0 + w):
+            pixels[y0][x] = colour
+            pixels[y0 + h - 1][x] = colour
+        for y in range(y0, y0 + h):
+            pixels[y][x0] = colour
+            pixels[y][x0 + w - 1] = colour
+
+    # The courier's insulated bag: green, black edges, a reflective band.
+    every(BAG, GREEN)
+    for name in ("top", "bottom", *SIDES):
+        edges(BAG[name], BLACK)
+    for name in SIDES:
+        paint(pixels, BAG[name], SILVER, [6])
+    x, y, w, h = BAG["top"]
+    for i in range(1, w - 1):
+        pixels[y + 2][x + i] = GREEN_DARK  # the lid's seam
+
+    # The drum: white shell, red hoops, a pale skin on top.
+    every(DRUM, WHITE)
+    for name in SIDES:
+        paint(pixels, DRUM[name], RED, [0, 5])
+        x, y, w, _ = DRUM[name]
+        for i in range(0, w, 2):
+            pixels[y + 2 + (i // 2) % 2][x + i] = GOLD  # the cords
+    paint(pixels, DRUM["top"], (236, 226, 200, 255))
+
+    every(TUBE, BRASS)
+    every(BELL, shade(BRASS, 20))
+    paint(pixels, BELL["bottom"], shade(BRASS, -60))  # the open bell
+    every(STICK, (200, 170, 120, 255))
+    paint(pixels, STICK["bottom"], WHITE)
+
+    every(BATON, BATON_DARK)
+    for name in SIDES:
+        paint(pixels, BATON[name], BATON_GRIP, range(0, 4))
+    paint(pixels, BATON["bottom"], shade(BATON_DARK, 25))
+
+    # The shako: black, a gold band at the bottom, a badge in front.
+    every(SHAKO, BLACK)
+    for name in SIDES:
+        paint(pixels, SHAKO[name], GOLD, [6])
+    x, y, _, _ = SHAKO["front"]
+    for row in (2, 3, 4):
+        for i in (3, 4, 5):
+            pixels[y + row][x + i] = GOLD
+    every(PLUME, WHITE)
+    paint(pixels, PLUME["top"], RED)
+    for name in SIDES:
+        paint(pixels, PLUME[name], RED, [0])
+    return pixels
+
+
 def png(rows):
     raw = b"".join(b"\0" + b"".join(bytes(p) for p in row) for row in rows)
 
@@ -223,7 +401,12 @@ def png(rows):
 
 
 out = Path(__file__).parent.parent / "both/police/assets/police/textures/entity"
-for n, officer in enumerate(OFFICERS, 1):
-    path = out / f"officer_{n}.png"
-    path.write_bytes(png(draw(officer)))
+drawings = {f"officer_{n}": draw(officer) for n, officer in enumerate(OFFICERS, 1)}
+drawings["courier"] = draw_courier()
+for n, person in enumerate(MUSICIANS, 1):
+    drawings[f"musician_{n}"] = draw_musician(person)
+drawings["gear"] = draw_gear()
+for name, pixels in drawings.items():
+    path = out / f"{name}.png"
+    path.write_bytes(png(pixels))
     print(path)

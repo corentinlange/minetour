@@ -1,0 +1,622 @@
+//! What "Jouer" does, step by step, through the Horizon launcher's commands. Everything that may
+//! change (the manifest, the mods, the Horizon they pin) is read again at every click.
+
+use crate::github;
+use crate::horizon::{self, AccountStep, Launcher};
+use crate::settings::{Settings, valid_address};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+pub const NATIVE_CODE: &str = "Les mods Minetour sont du code natif : comme un programme, ils ont accès à tout ton ordinateur. \
+Ils sont publics (github.com/corentinlange/minetour) mais pas vérifiés par Horizon. Accepte-le pour les installer.";
+
+#[derive(Debug)]
+pub enum Event {
+    Log(String),
+    Status(String),
+    SignIn {
+        link: String,
+        code: String,
+    },
+    /// The Horizon launcher wasn't found: the player should pick it.
+    LauncherMissing,
+    /// The manifest's notice for the players.
+    Notice(String),
+    /// The server this click joins.
+    Server(String),
+    /// The mods couldn't be fetched: the player may retry, or play with the installed ones.
+    ModsUnreachable {
+        installed: bool,
+    },
+    Playing,
+    Finished(Result<String, String>),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Print the commands that change something instead of running them.
+    pub dry_run: bool,
+    /// Stop before `play`.
+    pub no_play: bool,
+    /// Don't fetch the mods: play with the ones installed (GitHub unreachable).
+    pub installed_only: bool,
+}
+
+/// Where a job's events go; `wake` asks the window to redraw.
+#[derive(Clone)]
+pub struct Out {
+    tx: Sender<Event>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Out {
+    pub fn new(tx: Sender<Event>, wake: Arc<dyn Fn() + Send + Sync>) -> Out {
+        Out { tx, wake }
+    }
+
+    pub fn send(&self, event: Event) {
+        let _ = self.tx.send(event);
+        (self.wake)();
+    }
+
+    fn log(&self, line: impl Into<String>) {
+        self.send(Event::Log(line.into()));
+    }
+
+    fn status(&self, line: impl Into<String>) {
+        let line = line.into();
+        self.log(format!("== {line}"));
+        self.send(Event::Status(line));
+    }
+}
+
+/// Runs the whole flow and reports its end as [`Event::Finished`].
+pub fn run(settings: &Settings, options: Options, out: &Out) {
+    let result = steps(settings, options, out);
+    out.send(Event::Finished(result));
+}
+
+fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, String> {
+    if !settings.native_code_accepted && !options.dry_run {
+        return Err(NATIVE_CODE.into());
+    }
+    if options.dry_run {
+        out.log("Simulation : les commandes qui changent quelque chose sont affichées, pas lancées.");
+    }
+
+    out.status("Lecture des informations du serveur…");
+    let manifest = match github::manifest() {
+        Ok(Some(manifest)) => manifest,
+        Ok(None) => {
+            out.log("Pas de minetour.json sur GitHub : valeurs par défaut.");
+            github::Manifest::default()
+        }
+        Err(e) => {
+            out.log(format!("minetour.json non lu ({e}) : valeurs par défaut."));
+            github::Manifest::default()
+        }
+    };
+    if let Some(message) = manifest
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
+        out.log(format!("Message : {message}"));
+        out.send(Event::Notice(message.to_string()));
+    }
+    let server = server_address(manifest.server.as_deref(), out);
+    out.log(format!("Serveur : {server}"));
+    out.send(Event::Server(server.clone()));
+
+    out.status("Recherche du launcher Horizon…");
+    let launcher =
+        horizon::locate(&settings.launcher_path).inspect_err(|_| out.send(Event::LauncherMissing))?;
+    let mut env = Vec::new();
+    if !settings.developer_sdk.trim().is_empty() {
+        env.push((
+            "HORIZON_LAUNCHER_DEVELOPER_SDK".to_string(),
+            settings.developer_sdk.trim().to_string(),
+        ));
+    }
+    let cli = Cli {
+        launcher,
+        env,
+        dry_run: options.dry_run,
+        out: out.clone(),
+    };
+    let version = cli.query(&["--version"])?;
+    out.log(format!("{} ({})", version.trim(), cli.launcher.display()));
+
+    out.status("Vérification du compte Microsoft…");
+    account(&cli)?;
+
+    out.status("Préparation de l'instance…");
+    let instance = instance(&cli, &settings.instance)?;
+    let id = instance.id.clone();
+
+    out.status("Choix de la version d'Horizon…");
+    let chosen = [
+        settings.horizon_version.as_str(),
+        manifest.horizon_version.as_deref().unwrap_or(""),
+    ]
+    .into_iter()
+    .map(str::trim)
+    .find(|v| !v.is_empty());
+    let base = base(&cli, chosen, options.installed_only)?;
+
+    let mods_list = ["mods", "list", "--instance", id.as_str()];
+    let before = horizon::parse_mods(&cli.query(&mods_list).unwrap_or_default());
+    if options.installed_only {
+        out.log("Mods non mis à jour : on joue avec ceux déjà installés.");
+    } else {
+        out.status("Installation et mise à jour des mods…");
+        let fetched = cli.run(&[
+            "mods",
+            "add-github",
+            github::REPO_URL,
+            "--all",
+            "--instance",
+            &id,
+            "--trust-native-code",
+        ]);
+        if let Err(e) = fetched {
+            // The details are in the log above.
+            let installed = !before.is_empty();
+            out.send(Event::ModsUnreachable { installed });
+            let why = if e.contains("rate limit") {
+                github::RATE_LIMIT
+            } else {
+                "Impossible de récupérer les mods depuis GitHub (connexion ?)."
+            };
+            return Err(if installed {
+                format!("{why} Réessaie, ou joue avec les mods déjà installés.")
+            } else {
+                format!("{why} Réessaie un peu plus tard.")
+            });
+        }
+        let after = horizon::parse_mods(&cli.query(&mods_list).unwrap_or_default());
+        let changes = horizon::describe_changes(&before, &after);
+        if changes.is_empty() {
+            out.log("Les mods sont à jour.");
+        }
+        for line in changes {
+            out.log(line);
+        }
+    }
+
+    // Always: the Horizon launcher reuses a build already made from the same mods (~2 s).
+    out.status("Compilation des mods…");
+    let mut build = vec!["native-build", "--instance", &id];
+    if let Some(base) = &base {
+        build.extend(["--version", base]);
+    }
+    build.push("--trust-native-code");
+    cli.run(&build)?;
+
+    if options.no_play {
+        return Ok("Prêt : mods installés et compilés (jeu non lancé).".into());
+    }
+    out.status(format!("En jeu sur {server}…"));
+    out.send(Event::Playing);
+    cli.run(&["play", "--instance", &id, "--server", &server])?;
+    Ok("Partie terminée.".into())
+}
+
+/// MINETOUR_SERVER (maintainers' tests), else the manifest's, else the built-in one.
+fn server_address(from_manifest: Option<&str>, out: &Out) -> String {
+    if let Some(server) = std::env::var("MINETOUR_SERVER")
+        .ok()
+        .and_then(|v| valid_address(&v))
+    {
+        out.log("Serveur imposé par MINETOUR_SERVER.");
+        return server;
+    }
+    match from_manifest {
+        Some(text) => valid_address(text).unwrap_or_else(|| {
+            out.log(format!(
+                "Adresse du manifeste invalide ({text}) : serveur par défaut."
+            ));
+            github::DEFAULT_SERVER.to_string()
+        }),
+        None => github::DEFAULT_SERVER.to_string(),
+    }
+}
+
+fn account(cli: &Cli) -> Result<(), String> {
+    // A list this launcher can't read (a later Horizon) is left to `play`, which checks too.
+    let accounts = match horizon::parse_accounts(&cli.query(&["--json", "account", "list"])?) {
+        Ok(accounts) => accounts,
+        Err(e) => {
+            cli.out.log(format!("{e} : on continue."));
+            return Ok(());
+        }
+    };
+    match accounts.next_step() {
+        AccountStep::Ready(name) => {
+            cli.out.log(format!("Compte Microsoft : {name}"));
+            return Ok(());
+        }
+        AccountStep::NotOwner(name) => {
+            return Err(format!(
+                "Le compte {name} ne possède pas Minecraft: Java Edition, ou son profil est incomplet : vérifie sur minecraft.net."
+            ));
+        }
+        AccountStep::NotConfigured => {
+            return Err("Ce launcher Horizon ne sait pas connecter de compte Microsoft : installe la version officielle.".into());
+        }
+        AccountStep::Select { uuid, name } => {
+            cli.out.log(format!("Le jeu jouera avec le compte {name}."));
+            cli.run(&["account", "select", &uuid])?;
+        }
+        AccountStep::SignIn => {
+            cli.out
+                .status("Connexion à Microsoft : suis les indications ci-dessous…");
+            cli.run(&["account", "sign-in"])?;
+        }
+        AccountStep::SignInAgain { uuid, name } => {
+            cli.out.status(format!(
+                "Le compte {name} doit se reconnecter : suis les indications ci-dessous…"
+            ));
+            cli.run(&["account", "sign-in", "--for", &uuid])?;
+        }
+    }
+    if cli.dry_run {
+        return Ok(());
+    }
+    let accounts = horizon::parse_accounts(&cli.query(&["--json", "account", "list"])?)?;
+    match accounts.next_step() {
+        AccountStep::Ready(name) => {
+            cli.out.log(format!("Compte Microsoft : {name}"));
+            Ok(())
+        }
+        _ => Err("La connexion au compte Microsoft n'a pas abouti. Réessaie.".into()),
+    }
+}
+
+fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Indique un nom d'instance dans les réglages.".into());
+    }
+    let named = || horizon::Instance {
+        id: name.into(),
+        name: name.into(),
+        version: None,
+        java: None,
+    };
+    let list = match horizon::parse_instances(&cli.query(&["--json", "instance", "list"])?) {
+        Ok(list) => list,
+        Err(e) => {
+            // The commands take a name as well as an id.
+            cli.out.log(format!("{e} : on continue avec le nom « {name} »."));
+            return Ok(named());
+        }
+    };
+    if let Some(found) = horizon::find_instance(&list, name) {
+        if found.java.is_some() {
+            return Err(format!(
+                "L'instance « {} » est une instance Minecraft Java : choisis un autre nom d'instance dans les réglages.",
+                found.name
+            ));
+        }
+        cli.out.log(format!(
+            "Instance : {} ({})",
+            found.name,
+            found.version.as_deref().unwrap_or("version par défaut")
+        ));
+        return Ok(found.clone());
+    }
+    cli.out
+        .log(format!("L'instance « {name} » n'existe pas encore : création."));
+    cli.run(&["instance", "create", name])?;
+    if cli.dry_run {
+        return Ok(named());
+    }
+    let list = horizon::parse_instances(&cli.query(&["--json", "instance", "list"])?)?;
+    horizon::find_instance(&list, name)
+        .cloned()
+        .ok_or_else(|| format!("L'instance « {name} » n'a pas pu être créée."))
+}
+
+/// The installed Horizon version the mods build on (`native-build --version`), or None to let
+/// the Horizon launcher keep the one the instance plays. Follows the mods' `[native] horizon`
+/// pin, so a new Horizon is picked up when the mods move to it.
+fn base(cli: &Cli, chosen: Option<&str>, installed_only: bool) -> Result<Option<String>, String> {
+    if let Some(chosen) = chosen {
+        cli.out.log(format!("Version d'Horizon imposée : {chosen}"));
+        return Ok(Some(chosen.to_string()));
+    }
+    if installed_only {
+        return Ok(None);
+    }
+    let installed = match horizon::parse_installed(&cli.query(&["--json", "versions", "--installed"])?) {
+        Ok(installed) => installed,
+        Err(e) => {
+            cli.out.log(format!("{e} : le launcher Horizon choisira."));
+            return Ok(None);
+        }
+    };
+    let pins = github::latest_tag().and_then(|tag| github::pinned_commits(tag.as_deref().unwrap_or("HEAD")));
+    let pin = match pins {
+        Ok(pins) if pins.len() == 1 => pins.into_iter().next(),
+        Ok(pins) => {
+            cli.out.log(format!(
+                "Les mods visent {} versions d'Horizon : le launcher Horizon choisira.",
+                pins.len()
+            ));
+            None
+        }
+        Err(e) => {
+            cli.out.log(format!(
+                "Version visée par les mods inconnue ({e}) : le launcher Horizon choisira."
+            ));
+            None
+        }
+    };
+    if let Some(pin) = &pin {
+        cli.out
+            .log(format!("Les mods sont faits pour Horizon {}.", &pin[..7]));
+        if let Some(tag) = installed.iter().find(|t| horizon::game_tag_of(t, pin)) {
+            ready(cli, tag)?;
+            return Ok(Some(tag.clone()));
+        }
+        let releases = horizon::parse_releases(&cli.query(&["--json", "versions"]).unwrap_or_default())
+            .unwrap_or_default();
+        if let Some(release) = releases
+            .iter()
+            .find(|r| horizon::game_tag_of(&r.tag, pin) && r.available_here)
+        {
+            cli.out.status(format!("Installation d'Horizon {}…", release.tag));
+            cli.run(&["install", &release.tag])?;
+            ready(cli, &release.tag)?;
+            return Ok(Some(release.tag.clone()));
+        }
+        cli.out.log("Pas de build Horizon publié pour cette version sur cet ordinateur : on garde celle de l'instance.");
+    }
+    let has_game = installed
+        .iter()
+        .any(|t| t.starts_with("nightly-") || t.starts_with('v') || t.starts_with("developer-"));
+    if !has_game {
+        cli.out.status("Installation d'Horizon…");
+        cli.run(&["install", "latest"])?;
+        if !cli.dry_run {
+            let installed = horizon::parse_installed(&cli.query(&["--json", "versions", "--installed"])?)?;
+            if let Some(tag) = installed.first() {
+                ready(cli, tag)?;
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Prepares an installed version's resources if it isn't already: from the player's own
+/// Minecraft install, else downloaded from Mojang for the signed-in account.
+fn ready(cli: &Cli, tag: &str) -> Result<(), String> {
+    if cli.dry_run {
+        return Ok(());
+    }
+    let text = cli.query(&["versions", "--installed"])?;
+    if !horizon::needs_preparing(&text, tag) {
+        return Ok(());
+    }
+    cli.out.status("Préparation des ressources du jeu…");
+    if cli.run(&["prepare", "--version", tag]).is_err() {
+        cli.run(&["prepare", "--download", "--version", tag])?;
+    }
+    Ok(())
+}
+
+struct Cli {
+    launcher: Launcher,
+    env: Vec<(String, String)>,
+    dry_run: bool,
+    out: Out,
+}
+
+impl Cli {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.launcher.program);
+        command
+            .args(&self.launcher.prefix)
+            .args(args)
+            .stdin(Stdio::null());
+        for (key, value) in &self.env {
+            command.env(key, value);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command
+    }
+
+    fn shown(&self, args: &[&str]) -> String {
+        let mut words = vec![quote(&self.launcher.program.display().to_string())];
+        words.extend(self.launcher.prefix.iter().map(|w| quote(w)));
+        words.extend(args.iter().map(|w| quote(w)));
+        words.join(" ")
+    }
+
+    /// A command that only reads: run even in a dry run, its output returned.
+    fn query(&self, args: &[&str]) -> Result<String, String> {
+        let output = self
+            .command(args)
+            .output()
+            .map_err(|e| format!("Impossible de lancer le launcher Horizon : {e}"))?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        Err(format!("« {} » a échoué : {}", args.join(" "), said.trim()))
+    }
+
+    /// A command that changes something: its output goes to the log as it comes.
+    fn run(&self, args: &[&str]) -> Result<(), String> {
+        let shown = self.shown(args);
+        if self.dry_run {
+            self.out.log(format!("[simulation] {shown}"));
+            return Ok(());
+        }
+        self.out.log(format!("$ {shown}"));
+        let mut child = self
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Impossible de lancer le launcher Horizon : {e}"))?;
+        let tail = Arc::new(Mutex::new(VecDeque::new()));
+        let readers = [
+            child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+            child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ];
+        let threads: Vec<_> = readers
+            .into_iter()
+            .flatten()
+            .map(|stream| {
+                let out = self.out.clone();
+                let tail = tail.clone();
+                std::thread::spawn(move || forward(stream, &out, &tail))
+            })
+            .collect();
+        for thread in threads {
+            let _ = thread.join();
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+        let last = tail
+            .lock()
+            .map(|t| t.back().cloned())
+            .unwrap_or_default()
+            .unwrap_or_default();
+        let code = status
+            .code()
+            .map_or("interrompu".to_string(), |c| format!("code {c}"));
+        Err(format!(
+            "« {} » a échoué ({code}) : {last}",
+            args[..args.len().min(2)].join(" ")
+        ))
+    }
+}
+
+/// Sends `stream`'s lines to the log (a sign-in code as its own event too), keeping the last ones.
+fn forward(stream: Box<dyn Read + Send>, out: &Out, tail: &Mutex<VecDeque<String>>) {
+    let mut reader = BufReader::new(stream);
+    let mut bytes = Vec::new();
+    while reader.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+        let text = String::from_utf8_lossy(&bytes);
+        // Progress lines redraw themselves with carriage returns: keep what was drawn last.
+        let line = text
+            .trim_end()
+            .rsplit('\r')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_string();
+        bytes.clear();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((link, code)) = horizon::sign_in_prompt(&line) {
+            out.send(Event::SignIn { link, code });
+        }
+        if let Ok(mut tail) = tail.lock() {
+            tail.push_back(line.clone());
+            if tail.len() > 20 {
+                tail.pop_front();
+            }
+        }
+        out.log(line);
+    }
+}
+
+fn quote(word: &str) -> String {
+    if !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@".contains(c))
+    {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn quoting() {
+        assert_eq!(quote("--instance"), "--instance");
+        assert_eq!(
+            quote("/Applications/Horizon.app/Contents/MacOS/horizon-launcher"),
+            "/Applications/Horizon.app/Contents/MacOS/horizon-launcher"
+        );
+        assert_eq!(quote("My Instance"), "'My Instance'");
+        assert_eq!(quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn dry_run_prints_instead_of_running() {
+        let (tx, rx) = mpsc::channel();
+        let cli = Cli {
+            launcher: Launcher {
+                program: "/nowhere/horizon-launcher".into(),
+                prefix: vec![],
+            },
+            env: vec![],
+            dry_run: true,
+            out: Out::new(tx, Arc::new(|| {})),
+        };
+        cli.run(&["mods", "add-github", github::REPO_URL, "--all"])
+            .unwrap();
+        match rx.try_recv().unwrap() {
+            Event::Log(line) => assert_eq!(
+                line,
+                "[simulation] /nowhere/horizon-launcher mods add-github https://github.com/corentinlange/minetour --all"
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn native_code_needs_consent() {
+        let (tx, rx) = mpsc::channel();
+        run(
+            &Settings::default(),
+            Options::default(),
+            &Out::new(tx, Arc::new(|| {})),
+        );
+        match rx.try_recv().unwrap() {
+            Event::Finished(Err(e)) => assert_eq!(e, NATIVE_CODE),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn server_from_manifest_else_default() {
+        if std::env::var_os("MINETOUR_SERVER").is_some() {
+            return;
+        }
+        let (tx, _rx) = mpsc::channel();
+        let out = Out::new(tx, Arc::new(|| {}));
+        assert_eq!(
+            server_address(Some("mc.example.net:25570"), &out),
+            "mc.example.net:25570"
+        );
+        assert_eq!(server_address(None, &out), github::DEFAULT_SERVER);
+        assert_eq!(
+            server_address(Some("not an address"), &out),
+            github::DEFAULT_SERVER
+        );
+    }
+}

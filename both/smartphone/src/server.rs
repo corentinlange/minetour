@@ -2,7 +2,7 @@
 //! calls, shared positions, music and videos, the photos and video frames
 //! phones send in, and what goes back to each phone.
 use crate::calls::{self, Calls, Refusal};
-use crate::emergency;
+use crate::emergency::{self, Route};
 use crate::locate::{self, Sharing};
 use crate::movie::{self, Movie};
 use crate::proto::{
@@ -141,7 +141,14 @@ impl Server {
             return;
         };
         store.set_name(uuid, name);
-        store.number_for(uuid, random_number);
+        // Never a service's number.
+        let service = |n: u16| emergency::is_service_number(&*host, &format!("{n:04}"));
+        let number = store.number_for(uuid, random_number, service);
+        if service(number) {
+            log::warn!(
+                "smartphone: {name} has {number:04}, a service's number: it calls the service"
+            );
+        }
         let first = store.give_phone(uuid);
         save(store);
         if first && let Some(player) = host.player(uuid) {
@@ -469,26 +476,34 @@ impl Server {
                 self.play_clip(host, uuid, clip);
                 return;
             }
+            Ask::Poster(clip) => {
+                let file = store.clip_file(uuid, clip);
+                let movie = file.as_deref().and_then(Movie::read);
+                if let Some(frame) = movie.as_ref().and_then(Movie::poster) {
+                    let poster = proto::write_poster(clip, frame);
+                    self.queue(uuid, proto::POSTER, poster);
+                }
+                return;
+            }
             Ask::Dial(number) => {
-                // A player's number calls them, as from the contacts.
-                let owner = number.parse().ok().filter(|_| number.len() == 4);
-                if let Some(who) = owner.and_then(|n| store.owner(n)) {
-                    self.ask(host, player, Ask::Call(who));
-                    return;
-                }
-                let police = emergency::number(host).filter(|p| *p == number);
-                let (name, result) = match police {
-                    Some(_) => ("Police", emergency::dispatch(host, uuid)),
-                    None => ("", Err("Numéro non attribué".to_owned())),
+                let service = emergency::dial(host, uuid, &number);
+                let (name, result) = match emergency::route(&number, service, |n| store.owner(n)) {
+                    // A player's number calls them, as from the contacts.
+                    Route::Player(who) => {
+                        self.ask(host, player, Ask::Call(who));
+                        return;
+                    }
+                    Route::Service(name, said) => {
+                        log::info!("smartphone: {uuid:032x} called {number} ({name})");
+                        (name, said)
+                    }
+                    Route::Nobody => (String::new(), Err("Numéro non attribué".to_owned())),
                 };
-                if result.is_ok() {
-                    log::info!("smartphone: {uuid:032x} called the police");
-                }
                 let dialed = proto::Dialed {
                     number,
-                    name: name.to_owned(),
+                    name,
                     ok: result.is_ok(),
-                    text: result.map_or_else(|e| e, |()| "Une patrouille arrive".to_owned()),
+                    text: result.unwrap_or_else(|e| e),
                 };
                 self.queue(uuid, proto::DIALED, dialed.write());
                 return;
@@ -851,10 +866,8 @@ impl Server {
         if store.number(to).is_none() {
             return;
         }
-        // Sent again, it comes back to their gallery, new, and to the
-        // conversation.
-        store.send(photo, to);
-        store.photo_message(from, to, clock::now_secs(), photo);
+        // A message in their conversation, the photo in their gallery.
+        store.share(from, to, clock::now_secs(), photo);
         save(store);
         let from_name = store.name(from).to_owned();
         self.thread(from, to);
@@ -1064,6 +1077,8 @@ impl Server {
                     last: last.as_ref().map_or_else(String::new, |m| {
                         if m.clip != 0 {
                             "Vidéo".to_owned()
+                        } else if m.photo != 0 {
+                            "Photo".to_owned()
                         } else {
                             m.text.clone()
                         }
@@ -1075,7 +1090,6 @@ impl Server {
         let directory = Directory {
             number: store.number(uuid).unwrap_or(0),
             people,
-            police: emergency::number(host).unwrap_or_default(),
         };
         self.queue(uuid, proto::DIRECTORY, directory.write());
     }

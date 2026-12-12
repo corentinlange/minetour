@@ -88,6 +88,7 @@ impl Hooks for Smartphone {
             proto::MUSIC,
             proto::VIDEO,
             proto::DIALED,
+            proto::POSTER,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -428,6 +429,11 @@ impl IPayloadHandler for ToClient {
             proto::MUSIC => {
                 if let Some(music) = proto::Music::read(bytes) {
                     client.music_received(music);
+                }
+            }
+            proto::POSTER => {
+                if let Some((clip, frame)) = proto::read_poster(bytes) {
+                    client.poster_received(clip, frame);
                 }
             }
             proto::DIALED => {

@@ -1,0 +1,22 @@
+[package]
+name = "minetour-launcher"
+version = "1.0.0"
+edition = "2024"
+description = "Installs, updates and starts the Minetour mods through the Horizon launcher"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
+rfd = "0.18"
+ureq = { version = "3", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+dirs = "7"
+webbrowser = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
+opt-level = "s"

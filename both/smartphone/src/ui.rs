@@ -35,7 +35,7 @@ pub enum Page {
     Chat(u128),
     /// Typing a number to call.
     Dialer,
-    /// A number that isn't a player's, called: the police's.
+    /// A number that isn't a player's, called: a service's, or nobody's.
     Dialing(String),
     /// The call, ringing or going.
     Call,
@@ -133,8 +133,6 @@ pub enum Click {
     WatchFull,
     /// Play this video message.
     Clip(u32),
-    /// Call the police.
-    Police,
 }
 
 /// What the phone's camera films.
@@ -220,12 +218,21 @@ pub struct View<'a> {
     pub lens: Lens,
     /// How far what plays has played, in seconds.
     pub elapsed: u32,
+    /// The video messages with a poster, and its size.
+    pub posters: &'a HashMap<u32, [f32; 2]>,
+    /// The video message played last, its poster shown until it plays.
+    pub watching: Option<u32>,
 }
 
 /// The video the player plays, among [`View::videos`].
 pub const PLAYER: u128 = 0;
 /// The player's own camera.
 pub const SELF: u128 = u128::MAX;
+
+/// The texture of a video message's poster.
+pub fn poster_texture(clip: u32) -> String {
+    format!("smartphone:poster/{clip}")
+}
 
 /// The texture a video is shown with.
 pub fn video_texture(key: u128) -> String {
@@ -754,7 +761,7 @@ fn contact(b: &mut Builder, content: Rect, view: &View, who: u128) {
 }
 
 /// A keypad to type a four-digit number, the owner's name once known. To
-/// `dial`, any number calls, and the police are a click away.
+/// `dial`, any number calls: the server knows what it is.
 fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, dial: bool) {
     header(b, content, title);
     let [x, y, w, h] = content;
@@ -775,10 +782,8 @@ fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, dial: b
     if let Some(name) = found {
         b.text([x, y + HEADER + 17.0, w, 9.0], name, GREY, true);
     }
-    let police = dial && !view.directory.police.is_empty();
-    let rows = if police { 6.0 } else { 5.0 };
     let key_w = ((w - 12.0) / 3.0).floor();
-    let key_h = ((h - HEADER - 52.0) / rows).clamp(12.0, 20.0).floor();
+    let key_h = ((h - HEADER - 52.0) / 5.0).clamp(12.0, 20.0).floor();
     let top = y + HEADER + 30.0;
     let keys = [1, 2, 3, 4, 5, 6, 7, 8, 9];
     for (i, digit) in keys.into_iter().enumerate() {
@@ -817,34 +822,23 @@ fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, dial: b
     if ready {
         b.click(confirm, Click::Confirm);
     }
-    if police {
-        let at = [x + 3.0, confirm[1] + key_h + 4.0, w - 6.0, key_h];
-        b.fill(at, 0xff15_65c0);
-        let label = format!("Police ({})", view.directory.police);
-        b.text(at, &label, WHITE, true);
-        b.click(at, Click::Police);
-    }
 }
 
-/// A number that isn't a player's, called: the police on their way, or
-/// why not.
+/// A number that isn't a player's, called: who answered, if anyone, once
+/// the server says.
 fn dialing(b: &mut Builder, content: Rect, view: &View, number: &str) {
     let [x, y, w, h] = content;
     b.fill(content, 0x9000_0000);
     let answer = view.dialed.filter(|d| d.number == number);
-    let police = answer.is_some_and(|d| !d.name.is_empty()) || number == view.directory.police;
-    let title = if police {
-        format!("{number} · Police")
-    } else {
+    let name = answer.map_or("", |d| d.name.as_str());
+    let title = if name.is_empty() {
         number.to_owned()
+    } else {
+        format!("{number} · {name}")
     };
     b.push(
         [x + w / 2.0 - 8.0, y + 30.0, 16.0, 16.0],
-        Paint::Item(if police {
-            "minecraft:iron_sword"
-        } else {
-            "minecraft:bell"
-        }),
+        Paint::Item("minecraft:bell"),
         None,
     );
     b.text([x, y + 52.0, w, 9.0], &title, WHITE, true);
@@ -994,10 +988,19 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
             let bubble = [at_x, at_y, tw + 4.0, th + 4.0];
             b.fill(bubble, colour);
             let screen = [at_x + 2.0, at_y + 2.0, tw, th];
-            b.fill(screen, 0xff10_1216);
-            play_sign(b, [screen[0] + tw / 2.0 - 4.0, screen[1] + 9.0], WHITE);
+            poster(b, view, screen, line.clip);
+            // A play button, and the length on a dark strip.
+            let button = [screen[0] + tw / 2.0 - 7.0, screen[1] + 7.0, 14.0, 13.0];
+            b.fill(button, 0xb000_0000);
+            play_sign(b, [button[0] + 5.0, button[1] + 2.0], WHITE);
+            b.fill([screen[0], screen[1] + th - 10.0, tw, 10.0], 0x9000_0000);
             let length = duration(u32::from(line.seconds));
-            b.text([screen[0], screen[1] + 25.0, tw, 9.0], &length, GREY, true);
+            b.text(
+                [screen[0], screen[1] + th - 9.0, tw, 9.0],
+                &length,
+                WHITE,
+                true,
+            );
             b.click(bubble, Click::Clip(line.clip));
             bottom = at_y - 3.0;
             continue;
@@ -1473,7 +1476,7 @@ fn watch(b: &mut Builder, content: Rect, view: &View) {
     let [x, y, w, _] = content;
     let tw = w - 6.0;
     let screen = [x + 3.0, y + HEADER + 4.0, tw, (tw * 9.0 / 16.0).floor()];
-    video(b, view, screen, PLAYER);
+    playing(b, view, screen);
     b.click(screen, Click::WatchFull);
     let mut line = screen[1] + screen[3] + 4.0;
     if let Some(track) = &view.music.playing {
@@ -1500,8 +1503,38 @@ fn full_video(b: &mut Builder, view: &View) {
         width,
         height,
     ];
-    video(b, view, at, PLAYER);
+    playing(b, view, at);
     b.click(all, Click::Back);
+}
+
+/// The video the player plays, or the video message's poster until it
+/// does.
+fn playing(b: &mut Builder, view: &View, at: Rect) {
+    match view.watching {
+        Some(clip) if !view.videos.contains_key(&PLAYER) => {
+            poster(b, view, at, clip);
+            let button = [
+                at[0] + at[2] / 2.0 - 7.0,
+                at[1] + at[3] / 2.0 - 6.0,
+                14.0,
+                13.0,
+            ];
+            b.fill(button, 0xb000_0000);
+            play_sign(b, [button[0] + 5.0, button[1] + 2.0], WHITE);
+        }
+        _ => video(b, view, at, PLAYER),
+    }
+}
+
+/// A video message's poster, or a dark box while it comes.
+fn poster(b: &mut Builder, view: &View, at: Rect, clip: u32) {
+    match view.posters.get(&clip) {
+        Some(&size) => {
+            let name = poster_texture(clip);
+            b.push(at, Paint::Sprite { name, size }, None);
+        }
+        None => b.fill(at, 0xff10_1216),
+    }
 }
 
 /// A video's latest frame, or a dark box while none came.
@@ -1766,6 +1799,8 @@ mod tests {
             videos: &HashMap::new(),
             lens: Lens::Off,
             elapsed: 0,
+            posters: &HashMap::new(),
+            watching: None,
         })
     }
 
@@ -1792,7 +1827,6 @@ mod tests {
                 last: "salut".into(),
                 last_sent: 10,
             }],
-            police: "17".into(),
         }
     }
 
@@ -1948,17 +1982,14 @@ mod tests {
             assert_eq!(click_at(&three, centre(&three, click)), Some(click));
         }
         assert!(three.iter().all(|w| w.click != Some(Click::Confirm)));
-        let two = with(&album, &dir, Page::Dialer, "17", &Call::Idle);
-        for click in [Click::Confirm, Click::Police, Click::Digit(0)] {
+        let two = with(&album, &dir, Page::Dialer, "55", &Call::Idle);
+        for click in [Click::Confirm, Click::Digit(0)] {
             assert_eq!(click_at(&two, centre(&two, click)), Some(click));
         }
-        assert!(texts(&two).contains(&"Police (17)"));
-        let none = Directory {
-            police: String::new(),
-            ..dir.clone()
-        };
-        let plain = with(&album, &none, Page::Dialer, "", &Call::Idle);
-        assert!(plain.iter().all(|w| w.click != Some(Click::Police)));
+        // The police's number is for those who know it.
+        assert!(texts(&two).iter().all(|t| !t.contains("Police")));
+        let empty = with(&album, &dir, Page::Dialer, "", &Call::Idle);
+        assert!(empty.iter().all(|w| w.click != Some(Click::Confirm)));
         let four = with(&album, &dir, Page::AddContact, "1234", &Call::Idle);
         assert_eq!(
             click_at(&four, centre(&four, Click::Confirm)),
@@ -1970,11 +2001,11 @@ mod tests {
     fn the_police_answer_on_the_phone() {
         let album = album(0);
         let dir = directory();
-        let page = with(&album, &dir, Page::Dialing("17".into()), "", &Call::Idle);
-        assert!(texts(&page).contains(&"17 · Police"));
+        let page = with(&album, &dir, Page::Dialing("55".into()), "", &Call::Idle);
+        assert!(texts(&page).contains(&"55"));
         assert!(texts(&page).contains(&"Appel..."));
         let dialed = Dialed {
-            number: "17".into(),
+            number: "55".into(),
             name: "Police".into(),
             ok: true,
             text: "Une patrouille arrive".into(),
@@ -1982,13 +2013,14 @@ mod tests {
         let widgets = answered(
             &album,
             &dir,
-            Page::Dialing("17".into()),
+            Page::Dialing("55".into()),
             "",
             &Call::Idle,
             &Locate::default(),
             &Music::default(),
             Some(&dialed),
         );
+        assert!(texts(&widgets).contains(&"55 · Police"));
         assert!(texts(&widgets).join(" ").contains("Une patrouille arrive"));
     }
 
@@ -2065,6 +2097,7 @@ mod tests {
         };
         let thumbs = HashSet::new();
         let videos = HashMap::new();
+        let posters = HashMap::new();
         let (locate, music) = (Locate::default(), Music::default());
         let view = |page| View {
             album: &album,
@@ -2089,6 +2122,8 @@ mod tests {
             videos: &videos,
             lens: Lens::Off,
             elapsed: 0,
+            posters: &posters,
+            watching: None,
         };
         let page = build(&view(&Page::Chat(7)));
         assert_eq!(

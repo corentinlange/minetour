@@ -1,7 +1,7 @@
 id = "police"
 name = "Police"
-version = "0.1.0"
-description = "Police officers who walk up to a player who calls them (the phone's 17, or /police), stay a while, then leave."
+version = "0.2.0"
+description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier and a brass band."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"

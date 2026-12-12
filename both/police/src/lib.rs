@@ -1,30 +1,42 @@
 //! Police officers who come when called: a few officers appear about 30
 //! blocks from the caller, walk up to them, stay around them for two minutes,
-//! then walk away and vanish. They attack no one and can't be hurt, led or
-//! traded with.
+//! then walk away and vanish. They carry a baton: hit one, and its patrol and
+//! the officers nearby chase the attacker and strike back for a while. They
+//! can be killed, and can't be led or traded with.
 //!
-//! The smartphone calls them with [`dispatch`] when its player dials
-//! [`number`] (17 by default); `/police` calls them for testing.
+//! Other mods call them with [`dispatch`]; `/police` calls them for testing.
+//! [`dial`] also answers for two more services: a delivery courier who
+//! brings the caller a little something, and a brass band that comes and
+//! plays for them.
 //!
-//! Installed on the server and on every client (`side = "both"`): the
-//! officers are entity types of this mod (`police:officer_1` to `_4`, copies
-//! of the wandering trader's class), and the client draws them as people
-//! with the police skins.
+//! Installed on the server and on every client (`side = "both"`): officers,
+//! courier and musicians are entity types of this mod (`police:officer_1`
+//! to `_4`, `police:courier`, `police:musician_1` to `_4`, copies of the
+//! wandering trader's class), and the client draws them as people.
+mod anger;
 mod client;
 mod config;
 mod patrol;
 mod server;
 mod spot;
+mod tune;
+mod visit;
+mod visitors;
 
 use config::Config;
 use mod_api::{
     Command, CommandArgumentValue, CommandSource, EntityInteractEvent, EntityJoinLevelEvent, Flow,
-    Hooks, HostSide, InteractionResult, LevelTickPostEvent, RegisterCommandsEvent,
-    RegisterEntityRenderersEvent, RegistrationContext, RunModCommandEvent, ServerHost,
+    Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionResult, LevelRandomHost,
+    LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, RegisterCommandsEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
     ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase, Text,
 };
 use server::Police;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+
+/// Damage they don't take: from where they appear, and from crowding.
+const HARMLESS: [&str; 3] = ["minecraft:fall", "minecraft:in_wall", "minecraft:cramming"];
 
 static POLICE: LazyLock<Mutex<Police>> = LazyLock::new(Default::default);
 
@@ -42,9 +54,23 @@ pub fn dispatch(caller: u128) -> Result<(), String> {
     police().call(caller)
 }
 
-/// The number to dial for the police (`number` in `config/police.toml`): "17".
+/// The number to dial for the police (`police_number` in `config/police.toml`).
 pub fn number() -> String {
-    police().config.number.clone()
+    police().config.police_number.clone()
+}
+
+/// `caller` (a player's UUID) dials `number`: None when it is no service's
+/// number. Else the service's name, for the call screen ("Police",
+/// "Livraison", "Fanfare"), and Ok with a sentence saying who is coming, or
+/// Err with why nobody is (both in French). The police goes as with
+/// [`dispatch`]; the others have cooldowns of their own.
+pub fn dial(caller: u128, number: &str) -> Option<(String, Result<String, String>)> {
+    police().dial(caller, number)
+}
+
+/// Whether `number` is one of the services' numbers; nothing else happens.
+pub fn is_service_number(number: &str) -> bool {
+    police().is_service_number(number)
 }
 
 #[derive(Default)]
@@ -52,20 +78,37 @@ struct PoliceMod;
 
 #[mod_api::horizon_mod]
 impl Hooks for PoliceMod {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let mut events = r.payload_handlers();
+        events
+            .registrar("1")
+            .play_to_client(PayloadId(server::SWING.into()), Some(Arc::new(Swing)));
+    }
+
     fn register_entity_renderers(
         &self,
         _: &RegistrationContext,
         event: &mut RegisterEntityRenderersEvent<'_>,
     ) {
-        let model = client::player_model();
+        use client::{Hold, Person};
         for (n, kind) in server::KINDS.iter().enumerate() {
-            let officer = client::Officer {
-                sprite: format!("police:entity/officer_{}", n + 1),
-                model: model.clone(),
-            };
+            let sprite = format!("police:entity/officer_{}", n + 1);
+            let officer = Person::new(sprite, Hold::Baton, false, false);
             event
                 .renderers
                 .register(kind.to_string(), Arc::new(officer));
+        }
+        let courier = Person::new("police:entity/courier".into(), Hold::Nothing, true, false);
+        event
+            .renderers
+            .register(visitors::COURIER.into(), Arc::new(courier));
+        for (n, kind) in visitors::MUSICIANS.iter().enumerate() {
+            let sprite = format!("police:entity/musician_{}", n + 1);
+            let hold = if n == 3 { Hold::Drum } else { Hold::Horn };
+            let musician = Person::new(sprite, hold, false, true);
+            event
+                .renderers
+                .register(kind.to_string(), Arc::new(musician));
         }
     }
 
@@ -96,27 +139,68 @@ impl Hooks for PoliceMod {
         }
     }
 
-    /// An officer from an old save (they are never saved, but a crash may
+    /// One of them from an old save (they are never saved, but a crash may
     /// leave one) stays out of the world.
     fn entity_join_level(
         &self,
         _: &mut dyn ServerHost,
         event: &mut EntityJoinLevelEvent<'_>,
     ) -> Flow {
-        if event.loaded_from_disk && is_officer(event.kind) {
+        if event.loaded_from_disk && is_ours(event.kind) {
             Flow::Cancel
         } else {
             Flow::Continue
         }
     }
 
-    /// No trading with an officer, nor tying them up.
+    /// A hit on one of them: none from falling or being squeezed, and the
+    /// others hear of who hit them.
+    fn living_incoming_damage(
+        &self,
+        _: &mut dyn LevelRandomHost,
+        event: &mut LivingIncomingDamageEvent<'_>,
+    ) -> Flow {
+        if !is_ours(event.kind) {
+            return Flow::Continue;
+        }
+        if HARMLESS.contains(&event.source.damage_type) {
+            return Flow::Cancel;
+        }
+        if event.source.causing > 0 && event.entity > 0 {
+            server::hit(event.entity as u32, event.source.causing as u32);
+        }
+        Flow::Continue
+    }
+
+    /// None of them drops anything when killed...
+    fn living_drops(&self, _: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
+        if is_ours(event.kind) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// ...nor experience.
+    fn living_experience_drop(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut LivingExperienceDropEvent<'_>,
+    ) -> Flow {
+        if is_ours(event.kind) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// No trading with them, nor tying them up.
     fn entity_interact(
         &self,
         _: HostSide,
         event: &mut EntityInteractEvent<'_>,
     ) -> Option<InteractionResult> {
-        is_officer(event.kind).then_some(InteractionResult::Fail)
+        is_ours(event.kind).then_some(InteractionResult::Fail)
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
@@ -159,6 +243,31 @@ impl Hooks for PoliceMod {
     }
 }
 
-fn is_officer(kind: &str) -> bool {
+/// Whether `kind` is one of this mod's people.
+fn is_ours(kind: &str) -> bool {
     server::KINDS.contains(&kind)
+        || kind == visitors::COURIER
+        || visitors::MUSICIANS.contains(&kind)
+}
+
+/// The client hears who moves their arm: entity ids.
+struct Swing;
+
+impl IPayloadHandler for Swing {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        _: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let bytes = &payload.0;
+        let (ids, rest) = bytes.as_chunks::<4>();
+        if ids.is_empty() || !rest.is_empty() {
+            let error = format!("{}: {} bytes", server::SWING, bytes.len());
+            return Err(PayloadHandleError::Failed(error));
+        }
+        for id in ids {
+            client::swung(u32::from_le_bytes(*id));
+        }
+        Ok(())
+    }
 }

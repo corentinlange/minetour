@@ -1,0 +1,115 @@
+//! The player's settings, in the user's config folder. The server isn't one: it comes from the
+//! repository's manifest.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+pub const DEFAULT_INSTANCE: &str = "Minetour";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub instance: String,
+    /// The Horizon launcher program, when it isn't where it is usually installed.
+    pub launcher_path: String,
+    /// `--version` for native-build, for a locally built game (maintainers only).
+    pub horizon_version: String,
+    /// HORIZON_LAUNCHER_DEVELOPER_SDK for a locally built game (maintainers only).
+    pub developer_sdk: String,
+    /// The player read that the mods are native code and agreed to install them
+    /// (what `--trust-native-code` says to the Horizon launcher).
+    pub native_code_accepted: bool,
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        let mut settings = config_dir()
+            .and_then(|dir| fs::read_to_string(dir.join("settings.json")).ok())
+            .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+            .unwrap_or_default();
+        if settings.instance.trim().is_empty() {
+            settings.instance = DEFAULT_INSTANCE.into();
+        }
+        settings
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        write_json("settings.json", self)
+    }
+
+    /// The settings with the environment's overrides, which win.
+    pub fn with_env(&self) -> Settings {
+        let mut s = self.clone();
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        if let Some(v) = var("MINETOUR_HORIZON_LAUNCHER") {
+            s.launcher_path = v;
+        }
+        if let Some(v) = var("MINETOUR_HORIZON_VERSION") {
+            s.horizon_version = v;
+        }
+        if let Some(v) = var("HORIZON_LAUNCHER_DEVELOPER_SDK") {
+            s.developer_sdk = v;
+        }
+        if let Some(v) = var("MINETOUR_INSTANCE") {
+            s.instance = v;
+        }
+        s
+    }
+}
+
+pub fn config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("minetour-launcher"))
+}
+
+fn write_json(name: &str, value: &impl Serialize) -> Result<(), String> {
+    let dir = config_dir().ok_or("Dossier de configuration introuvable.")?;
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A server address from the manifest or MINETOUR_SERVER (`host` or `host:port`), if it is one.
+pub fn valid_address(input: &str) -> Option<String> {
+    let s = input.trim();
+    let valid = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']'));
+    valid.then(|| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses() {
+        assert_eq!(
+            valid_address(" play.example.org "),
+            Some("play.example.org".into())
+        );
+        assert_eq!(
+            valid_address("play.example.org:25570"),
+            Some("play.example.org:25570".into())
+        );
+        assert_eq!(valid_address("[::1]:25565"), Some("[::1]:25565".into()));
+        assert_eq!(valid_address("rm -rf /"), None);
+        assert_eq!(valid_address(""), None);
+    }
+
+    #[test]
+    fn settings_round_trip_and_defaults() {
+        let s = Settings {
+            instance: "Minetour".into(),
+            native_code_accepted: true,
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), s);
+        // An older or hand-edited file, with missing or retired fields, still loads.
+        let partial: Settings = serde_json::from_str(r#"{"server":"a.b","instance":"X"}"#).unwrap();
+        assert_eq!(partial.instance, "X");
+        assert_eq!(partial.launcher_path, "");
+    }
+}

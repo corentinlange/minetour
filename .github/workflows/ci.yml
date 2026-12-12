@@ -59,6 +59,61 @@ jobs:
         run: cargo test
         working-directory: ${{ matrix.mod }}
 
+  launcher:
+    name: launcher (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux on the oldest runner, for the oldest glibc the binary then needs.
+        os: [ubuntu-22.04, windows-latest, macos-14]
+    defaults:
+      run:
+        shell: bash
+        working-directory: launcher
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            launcher/target
+          key: launcher-${{ matrix.os }}-${{ hashFiles('launcher/Cargo.lock') }}
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          case "$RUNNER_OS" in
+            macOS) scripts/macos-app.sh ;;
+            Windows)
+              cargo build --release --locked
+              cp target/release/minetour-launcher.exe dist/minetour-launcher-windows.exe ;;
+            Linux)
+              cargo build --release --locked
+              cp target/release/minetour-launcher dist/minetour-launcher-linux ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-${{ runner.os }}
+          path: launcher/dist/*
+          if-no-files-found: error
+
   resource-pack:
     runs-on: ubuntu-24.04
     steps:

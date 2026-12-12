@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Minetour</string>
+	<key>CFBundleDisplayName</key>
+	<string>Minetour</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.corentinlange.minetour</string>
+	<key>CFBundleExecutable</key>
+	<string>minetour-launcher</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>fr</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- The game starts as our child: macOS asks for the microphone in our name, with this text.
+	     Without it the request is refused silently (Horizon's own launcher lacks it). -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Le chat vocal de Minetour utilise ton micro.</string>
+</dict>
+</plist>
