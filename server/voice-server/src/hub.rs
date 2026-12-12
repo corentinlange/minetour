@@ -40,6 +40,10 @@ struct Player {
 }
 
 impl Player {
+    fn listening(&self) -> bool {
+        self.connected && !self.disabled
+    }
+
     fn state(&self, uuid: u128) -> PlayerState {
         PlayerState {
             uuid,
@@ -237,8 +241,8 @@ impl Hub {
         }
     }
 
-    /// A voice goes to whoever the speaker is on the phone with, as a call
-    /// (heard beside them, at any distance), and to the others in range.
+    /// A voice goes to everyone in the speaker's phone call, as a call (heard
+    /// beside them, at any distance), and to the others in range.
     fn relay(&self, sender: u128, data: Vec<u8>, sequence: i64, whispering: bool) -> Vec<Datagram> {
         let Some(from) = self.players.get(&sender) else {
             return Vec::new();
@@ -246,22 +250,19 @@ impl Hub {
         if !from.connected || from.disabled {
             return Vec::new();
         }
-        let listening = |p: &&Player| p.connected && !p.disabled;
-        let mut out = Vec::new();
-
-        let partner = self.calls.in_call(sender);
-        if let Some(p) = partner
-            .and_then(|id| self.players.get(&id))
-            .filter(listening)
-            && let Some(addr) = p.addr
-        {
-            let call = Out::CallSound {
-                sender,
-                data: data.clone(),
-                sequence,
-            };
-            out.push((addr, proto::write(&p.crypt, &call)));
-        }
+        let call = self.calls.members(sender);
+        let call_sound = Out::CallSound {
+            sender,
+            data: data.clone(),
+            sequence,
+        };
+        let mut out: Vec<Datagram> = call
+            .iter()
+            .filter(|&&id| id != sender)
+            .filter_map(|id| self.players.get(id))
+            .filter(|p| p.listening())
+            .filter_map(|p| Some((p.addr?, proto::write(&p.crypt, &call_sound))))
+            .collect();
 
         let Some(at) = from.place else {
             return out;
@@ -281,13 +282,39 @@ impl Hub {
         out.extend(
             self.players
                 .iter()
-                .filter(|(id, _)| **id != sender && Some(**id) != partner)
-                .map(|(_, p)| p)
-                .filter(listening)
-                .filter(|p| p.place.is_some_and(|there| there.within(&at, range)))
-                .filter_map(|p| Some((p.addr?, proto::write(&p.crypt, &sound)))),
+                .filter(|(id, _)| **id != sender && !call.contains(id))
+                .filter_map(|(_, p)| self.in_range(p, &at, range, &sound)),
         );
         out
+    }
+
+    /// A frame of music from `source`, played where `player` stands: heard
+    /// by them and by everyone in voice range, fading like a voice.
+    pub fn music(&self, player: u128, source: u128, data: &[u8], sequence: i64) -> Vec<Datagram> {
+        let Some(at) = self.players.get(&player).and_then(|p| p.place) else {
+            return Vec::new();
+        };
+        let range = self.config.distance;
+        let sound = Out::LocationSound {
+            source,
+            at: at.pos,
+            data: data.to_vec(),
+            sequence,
+            distance: range as f32,
+        };
+        self.players
+            .values()
+            .filter_map(|p| self.in_range(p, &at, range, &sound))
+            .collect()
+    }
+
+    /// `sound` for `p`, when they listen and stand within `range` of `at`.
+    fn in_range(&self, p: &Player, at: &Place, range: f64, sound: &Out) -> Option<Datagram> {
+        let near = p.place.is_some_and(|there| there.within(at, range));
+        if !near || !p.listening() {
+            return None;
+        }
+        Some((p.addr?, proto::write(&p.crypt, sound)))
     }
 
     /// Keep-alives for every connection, and the end of those that went quiet.

@@ -290,76 +290,6 @@ fn push_to_talk_toggle_and_hud_icons() {
 }
 
 #[test]
-fn group_roster_stays_visible_and_prioritises_speakers() {
-    use buf::Writer;
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let none = |_: &str| None;
-    tick(None, &none);
-    tick(Some(world("roster.example.net")), &none);
-    let mut secret = Writer::new();
-    secret.raw(&[1; 16]).i32(24454).uuid(0xC).u8(0).i32(1275);
-    secret
-        .raw(&48f64.to_be_bytes())
-        .i32(1000)
-        .bool(true)
-        .utf("127.0.0.1")
-        .bool(false);
-    {
-        let mut v = voice();
-        let s = v.session.as_mut().unwrap();
-        s.secret = Some(Secret::parse(&secret.finish()).unwrap());
-        s.group = Some(0x77);
-        for (id, name) in [(0xA, "A"), (0xB, "B"), (0xC, "C")] {
-            s.insert_state(PlayerState {
-                uuid: id,
-                name: name.into(),
-                muted: false,
-                disabled: false,
-                disconnected: false,
-                group: Some(0x77),
-            });
-        }
-    }
-    assert_eq!(
-        hud_heads(usize::MAX).len(),
-        3,
-        "inactive group members are missing"
-    );
-    let now = Instant::now();
-    {
-        let v = voice();
-        let mut talking = v.shared.talking.lock().unwrap();
-        talking.insert(0xA, (now - Duration::from_secs(3), false));
-        talking.insert(0xB, (now, false));
-        talking.insert(0xC, (now - Duration::from_secs(1), false));
-    }
-    for (id, count) in [(0xB, 2), (0xC, 5), (0xA, 1)] {
-        voice()
-            .shared
-            .activity
-            .lock()
-            .unwrap()
-            .insert(id, net::Activity { last: now, count });
-    }
-    let all = hud_heads(usize::MAX);
-    let order: Vec<_> = all.iter().map(|h| h.uuid).collect();
-    assert_eq!(
-        order,
-        vec![0xA, 0xB, 0xC],
-        "speech must not reorder the roster"
-    );
-    let heads = hud_heads(2);
-    let order: Vec<_> = heads.iter().map(|h| h.uuid).collect();
-    assert_eq!(
-        order,
-        vec![0xB, 0xC],
-        "overflow should keep the most active players"
-    );
-    assert!(heads[0].talking && !heads[1].talking);
-    tick(None, &none);
-}
-
-#[test]
 fn speakers_without_groups_get_voice_icons() {
     use buf::Writer;
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -454,117 +384,9 @@ fn hud_shows_no_voice_server_with_disconnected_icon() {
 }
 
 #[test]
-fn hud_heads_lists_talking_and_muted() {
-    use buf::Writer;
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    i18n::set_language("en_us");
-    let none = |_: &str| None;
-    tick(None, &none);
-    tick(Some(world("heads.example.net")), &none);
-    let mut secret = Writer::new();
-    secret.raw(&[1; 16]).i32(24454).uuid(0xC).u8(0).i32(1275);
-    secret
-        .raw(&48f64.to_be_bytes())
-        .i32(1000)
-        .bool(true)
-        .utf("127.0.0.1")
-        .bool(false);
-    {
-        let mut v = voice();
-        v.session.as_mut().unwrap().secret = Some(Secret::parse(&secret.finish()).unwrap());
-    }
-    {
-        let mut v = voice();
-        let s = v.session.as_mut().unwrap();
-        s.insert_state(PlayerState {
-            uuid: 0xA,
-            name: "Talker".into(),
-            muted: false,
-            disabled: false,
-            disconnected: false,
-            group: None,
-        });
-        s.insert_state(PlayerState {
-            uuid: 0xB,
-            name: "MutedGuy".into(),
-            muted: true,
-            disabled: false,
-            disconnected: false,
-            group: None,
-        });
-        s.insert_state(PlayerState {
-            uuid: 0xC,
-            name: "Quiet".into(),
-            muted: false,
-            disabled: false,
-            disconnected: false,
-            group: None,
-        });
-    }
-    // Talker is talking now; MutedGuy has a muted microphone.
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now(), false));
-    let heads = hud_heads(usize::MAX);
-    assert_eq!(heads.len(), 2, "{heads:?}");
-    assert!(
-        heads
-            .iter()
-            .any(|h| h.name == "Talker" && h.talking && !h.muted)
-    );
-    assert!(
-        heads
-            .iter()
-            .any(|h| h.name == "MutedGuy" && !h.talking && h.muted)
-    );
-    assert_eq!(
-        heads.iter().find(|h| h.name == "Talker").map(|h| h.uuid),
-        Some(0xA)
-    );
-    assert_eq!(
-        heads.iter().find(|h| h.name == "MutedGuy").map(|h| h.uuid),
-        Some(0xB)
-    );
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now() - Duration::from_secs(1), false));
-    let recent = hud_heads(usize::MAX);
-    assert!(
-        recent.iter().any(|h| h.uuid == 0xA && !h.talking),
-        "recent speaker did not become inactive"
-    );
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now() - Duration::from_secs(3), false));
-    assert!(
-        !hud_heads(usize::MAX).iter().any(|h| h.uuid == 0xA),
-        "old speaker did not expire"
-    );
-    voice().shared.transmitting.store(true, Ordering::Relaxed);
-    tick(Some(world("heads.example.net")), &none);
-    voice().shared.transmitting.store(false, Ordering::Relaxed);
-    assert!(
-        hud_heads(usize::MAX).iter().any(|h| h.uuid == 0xC),
-        "local transmission did not add the player's own head"
-    );
-    // Without a voice chat server there are no heads at all.
-    voice().session.as_mut().unwrap().secret = None;
-    assert!(hud_heads(usize::MAX).is_empty());
-    tick(None, &none);
-}
-
-#[test]
 fn settings_round_trip_and_cycle() {
     let mut s = Settings::default();
+    assert_eq!(s.mode, Mode::Voice, "voice activation is the default");
     s.click(0);
     s.click(3);
     s.click(6);
@@ -577,7 +399,7 @@ fn settings_round_trip_and_cycle() {
     assert_eq!(back, s);
     assert_eq!(
         (back.mode, back.volume, back.protocol),
-        (Mode::Voice, 125, Protocol::V26)
+        (Mode::PushToTalk, 125, Protocol::V26)
     );
     // A None device loads back from its empty string.
     let mut bare = s.clone();

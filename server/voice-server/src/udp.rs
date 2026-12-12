@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub struct Udp {
+    socket: UdpSocket,
     quit: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
@@ -24,10 +25,20 @@ impl Udp {
         socket.set_read_timeout(Some(Duration::from_millis(50)))?;
         let quit = Arc::new(AtomicBool::new(false));
         let stop = quit.clone();
+        let reader = socket.try_clone()?;
         let thread = std::thread::Builder::new()
             .name("voice_server-udp".into())
-            .spawn(move || run(&socket, &hub, &stop, every))?;
-        Ok(Self { quit, thread })
+            .spawn(move || run(&reader, &hub, &stop, every))?;
+        Ok(Self {
+            socket,
+            quit,
+            thread,
+        })
+    }
+
+    /// The voice port, for others to send through it (music).
+    pub fn socket(&self) -> std::io::Result<UdpSocket> {
+        self.socket.try_clone()
     }
 
     pub fn stop(self) {

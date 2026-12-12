@@ -111,65 +111,6 @@ pub fn hud_group() -> Option<Line> {
     })
 }
 
-/// A group member, recent speaker, or muted player shown in the HUD roster.
-#[derive(Debug)]
-pub struct Head {
-    pub uuid: u128,
-    pub name: String,
-    pub talking: bool,
-    pub muted: bool,
-}
-
-/// Group members stay in the roster; outside speakers remain for two seconds.
-/// Activity selects whom to keep only when `limit` cannot fit everyone.
-pub fn hud_heads(limit: usize) -> Vec<Head> {
-    let v = voice();
-    let Some(session) = v
-        .session
-        .as_ref()
-        .filter(|s| v.settings.hud && s.secret.is_some())
-    else {
-        return Vec::new();
-    };
-    let now = Instant::now();
-    let talking = v.shared.talking.lock().unwrap();
-    let mut heads = Vec::new();
-    for (id, player) in &session.states {
-        if player.disconnected {
-            continue;
-        }
-        let last = talking.get(id).map(|(at, _)| *at);
-        let speaking = last.is_some_and(|at| now - at < Duration::from_millis(300));
-        let recent = last.is_some_and(|at| now - at < Duration::from_secs(2));
-        let in_group = session
-            .group
-            .is_some_and(|group| player.group == Some(group));
-        if in_group || recent || player.muted {
-            heads.push(Head {
-                uuid: *id,
-                name: player.name.clone(),
-                talking: speaking,
-                muted: player.muted,
-            });
-        }
-    }
-    let by_name = |a: &Head, b: &Head| a.name.to_lowercase().cmp(&b.name.to_lowercase());
-    heads.sort_by(by_name);
-    if heads.len() > limit {
-        let activity = v.shared.activity.lock().unwrap();
-        heads.sort_by(|a, b| {
-            activity
-                .get(&b.uuid)
-                .map_or(0, |a| a.count)
-                .cmp(&activity.get(&a.uuid).map_or(0, |a| a.count))
-                .then_with(|| by_name(a, b))
-        });
-        heads.truncate(limit);
-        heads.sort_by(by_name);
-    }
-    heads
-}
-
 fn player_icon(
     session: &Session,
     talking: &HashMap<u128, (Instant, bool)>,

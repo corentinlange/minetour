@@ -64,7 +64,7 @@ impl Controls {
 impl Default for Controls {
     fn default() -> Self {
         Self {
-            mode: Mode::PushToTalk,
+            mode: Mode::Voice,
             ptt: false,
             whisper: false,
             muted: false,

@@ -28,7 +28,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            mode: Mode::PushToTalk,
+            mode: Mode::Voice,
             muted: false,
             disabled: false,
             volume: 100,

@@ -21,6 +21,10 @@ pub const LOOKUP: &str = "smartphone:lookup";
 pub const NOTICE: &str = "smartphone:notice";
 /// Server to client: the player's call, as it is now ([`Call`]).
 pub const CALL: &str = "smartphone:call";
+/// Server to client: who the player sees on the map, and who sees them ([`Locate`]).
+pub const LOCATE: &str = "smartphone:locate";
+/// Server to client: the music app's state ([`Music`]).
+pub const MUSIC: &str = "smartphone:music";
 
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
 pub const CHUNK: usize = 30_000;
@@ -90,6 +94,24 @@ pub enum Ask {
     Answer(bool),
     /// End the call, or stop calling.
     HangUp,
+    /// Ask this player to share their position.
+    Locate(u128),
+    /// Share the position with the player who asked, or not.
+    LocateAnswer {
+        from: u128,
+        accept: bool,
+    },
+    /// Stop seeing this player (`sharing` false), or stop showing them
+    /// where the player is (`sharing` true).
+    StopLocate {
+        who: u128,
+        sharing: bool,
+    },
+    /// Look for music on YouTube.
+    MusicSearch(String),
+    /// Play a link, or the first track found for a search.
+    MusicPlay(String),
+    MusicStop,
 }
 
 impl Ask {
@@ -144,6 +166,29 @@ impl Ask {
                 w.u8(u8::from(*yes));
             }
             Ask::HangUp => w.u8(12),
+            Ask::Locate(who) => {
+                w.u8(13);
+                w.u128(*who);
+            }
+            Ask::LocateAnswer { from, accept } => {
+                w.u8(14);
+                w.u128(*from);
+                w.u8(u8::from(*accept));
+            }
+            Ask::StopLocate { who, sharing } => {
+                w.u8(15);
+                w.u128(*who);
+                w.u8(u8::from(*sharing));
+            }
+            Ask::MusicSearch(query) => {
+                w.u8(16);
+                w.string(query);
+            }
+            Ask::MusicPlay(query) => {
+                w.u8(17);
+                w.string(query);
+            }
+            Ask::MusicStop => w.u8(18),
         }
         w.0
     }
@@ -170,6 +215,18 @@ impl Ask {
             10 => Ask::Call(r.u128()?),
             11 => Ask::Answer(r.u8()? != 0),
             12 => Ask::HangUp,
+            13 => Ask::Locate(r.u128()?),
+            14 => Ask::LocateAnswer {
+                from: r.u128()?,
+                accept: r.u8()? != 0,
+            },
+            15 => Ask::StopLocate {
+                who: r.u128()?,
+                sharing: r.u8()? != 0,
+            },
+            16 => Ask::MusicSearch(r.string()?),
+            17 => Ask::MusicPlay(r.string()?),
+            18 => Ask::MusicStop,
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -361,13 +418,15 @@ impl Directory {
     }
 }
 
-/// A message in a conversation.
+/// A message in a conversation: a text, or a photo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     /// Sent by the player, not to them.
     pub mine: bool,
     pub sent: i64,
     pub text: String,
+    /// The photo sent, 0 for a text.
+    pub photo: u32,
 }
 
 /// The last messages with `with`, oldest first.
@@ -386,6 +445,7 @@ impl Thread {
             w.u8(u8::from(line.mine));
             w.i64(line.sent);
             w.string(&line.text);
+            w.u32(line.photo);
         }
         w.0
     }
@@ -399,6 +459,7 @@ impl Thread {
                     mine: r.u8()? != 0,
                     sent: r.i64()?,
                     text: r.string()?,
+                    photo: r.u32()?,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -444,9 +505,13 @@ pub enum NoticeKind {
     MissedCall,
     /// Anything else: the answer to something the player did.
     Info,
+    /// Someone asks to see where the player is.
+    Locate,
+    /// About the music the player plays.
+    Music,
 }
 
-/// A banner, with a sound unless it's [`NoticeKind::Info`].
+/// A notification, with a sound unless it's [`NoticeKind::Info`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub kind: NoticeKind,
@@ -454,6 +519,8 @@ pub struct Notice {
     pub from: u128,
     pub title: String,
     pub text: String,
+    /// The photo it is about, 0 for none.
+    pub photo: u32,
 }
 
 impl Notice {
@@ -463,6 +530,7 @@ impl Notice {
             from: 0,
             title: "Téléphone".into(),
             text: text.into(),
+            photo: 0,
         }
     }
 
@@ -472,6 +540,7 @@ impl Notice {
         w.u128(self.from);
         w.string(&self.title);
         w.string(&self.text);
+        w.u32(self.photo);
         w.0
     }
 
@@ -482,6 +551,8 @@ impl Notice {
             1 => NoticeKind::Photo,
             2 => NoticeKind::MissedCall,
             3 => NoticeKind::Info,
+            4 => NoticeKind::Locate,
+            5 => NoticeKind::Music,
             _ => return None,
         };
         let notice = Notice {
@@ -489,9 +560,19 @@ impl Notice {
             from: r.u128()?,
             title: r.string()?,
             text: r.string()?,
+            photo: r.u32()?,
         };
         r.0.is_empty().then_some(notice)
     }
+}
+
+/// Someone else on the player's call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub uuid: u128,
+    pub name: String,
+    /// Their phone rings: they haven't picked up yet.
+    pub ringing: bool,
 }
 
 /// The player's call.
@@ -499,12 +580,18 @@ impl Notice {
 pub enum Call {
     #[default]
     Idle,
-    /// The player is calling `with`, whose phone rings.
-    Calling { with: u128, name: String },
-    /// `with` is calling the player.
-    Ringing { with: u128, name: String },
-    /// On the phone for `secs` seconds.
-    Active { with: u128, name: String, secs: u32 },
+    /// `from` is calling the player; `others` are already on that call.
+    Ringing {
+        from: u128,
+        name: String,
+        others: Vec<String>,
+    },
+    /// On a call with `people`, live for `secs` seconds; `secs` is None
+    /// while nobody has picked up yet.
+    On {
+        people: Vec<Peer>,
+        secs: Option<u32>,
+    },
 }
 
 impl Call {
@@ -512,20 +599,24 @@ impl Call {
         let mut w = Writer::default();
         match self {
             Call::Idle => w.u8(0),
-            Call::Calling { with, name } | Call::Ringing { with, name } => {
-                w.u8(if matches!(self, Call::Calling { .. }) {
-                    1
-                } else {
-                    2
-                });
-                w.u128(*with);
+            Call::Ringing { from, name, others } => {
+                w.u8(1);
+                w.u128(*from);
                 w.string(name);
+                w.u16(others.len() as u16);
+                for other in others {
+                    w.string(other);
+                }
             }
-            Call::Active { with, name, secs } => {
-                w.u8(3);
-                w.u128(*with);
-                w.string(name);
-                w.u32(*secs);
+            Call::On { people, secs } => {
+                w.u8(2);
+                w.u16(people.len() as u16);
+                for peer in people {
+                    w.u128(peer.uuid);
+                    w.string(&peer.name);
+                    w.u8(u8::from(peer.ringing));
+                }
+                w.u32(secs.map_or(u32::MAX, |s| s.min(u32::MAX - 1)));
             }
         }
         w.0
@@ -535,22 +626,170 @@ impl Call {
         let mut r = Reader(bytes);
         let call = match r.u8()? {
             0 => Call::Idle,
-            1 => Call::Calling {
-                with: r.u128()?,
+            1 => Call::Ringing {
+                from: r.u128()?,
                 name: r.string()?,
+                others: (0..r.u16()?).map(|_| r.string()).collect::<Option<_>>()?,
             },
-            2 => Call::Ringing {
-                with: r.u128()?,
-                name: r.string()?,
-            },
-            3 => Call::Active {
-                with: r.u128()?,
-                name: r.string()?,
-                secs: r.u32()?,
-            },
+            2 => {
+                let people = (0..r.u16()?)
+                    .map(|_| {
+                        Some(Peer {
+                            uuid: r.u128()?,
+                            name: r.string()?,
+                            ringing: r.u8()? != 0,
+                        })
+                    })
+                    .collect::<Option<_>>()?;
+                let secs = r.u32()?;
+                Call::On {
+                    people,
+                    secs: (secs != u32::MAX).then_some(secs),
+                }
+            }
             _ => return None,
         };
         r.0.is_empty().then_some(call)
+    }
+}
+
+/// Where a player the player follows is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub uuid: u128,
+    pub name: String,
+    /// `minecraft:overworld`, ...
+    pub dimension: String,
+    pub pos: [f64; 3],
+}
+
+/// The player's side of the map: who they see, who sees them, and the
+/// requests both ways.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Locate {
+    pub seeing: Vec<Spot>,
+    pub shown_to: Vec<(u128, String)>,
+    /// Asked by them to share the player's position.
+    pub asked_by: Vec<(u128, String)>,
+    /// Asked by the player to share theirs.
+    pub asking: Vec<(u128, String)>,
+}
+
+impl Locate {
+    pub fn is_empty(&self) -> bool {
+        self.seeing.is_empty()
+            && self.shown_to.is_empty()
+            && self.asked_by.is_empty()
+            && self.asking.is_empty()
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u16(self.seeing.len() as u16);
+        for spot in &self.seeing {
+            w.u128(spot.uuid);
+            w.string(&spot.name);
+            w.string(&spot.dimension);
+            for v in spot.pos {
+                w.f64(v);
+            }
+        }
+        for list in [&self.shown_to, &self.asked_by, &self.asking] {
+            w.u16(list.len() as u16);
+            for (uuid, name) in list {
+                w.u128(*uuid);
+                w.string(name);
+            }
+        }
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Locate> {
+        let mut r = Reader(bytes);
+        let mut locate = Locate::default();
+        for _ in 0..r.u16()? {
+            locate.seeing.push(Spot {
+                uuid: r.u128()?,
+                name: r.string()?,
+                dimension: r.string()?,
+                pos: [r.f64()?, r.f64()?, r.f64()?],
+            });
+        }
+        for list in [
+            &mut locate.shown_to,
+            &mut locate.asked_by,
+            &mut locate.asking,
+        ] {
+            for _ in 0..r.u16()? {
+                list.push((r.u128()?, r.string()?));
+            }
+        }
+        r.0.is_empty().then_some(locate)
+    }
+}
+
+/// A track YouTube found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub title: String,
+    pub url: String,
+    pub seconds: u32,
+}
+
+/// The music app: the last results, what plays, and what the server is
+/// doing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Music {
+    /// The server can play music (the `voice_server` mod is there).
+    pub available: bool,
+    /// A search or a track is on its way.
+    pub busy: bool,
+    /// What went wrong last; empty for nothing.
+    pub error: String,
+    pub results: Vec<Track>,
+    pub playing: Option<Track>,
+}
+
+impl Music {
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u8(u8::from(self.available) | u8::from(self.busy) << 1);
+        w.string(&self.error);
+        w.u16(self.results.len() as u16);
+        for track in self.results.iter().chain(&self.playing) {
+            w.string(&track.title);
+            w.string(&track.url);
+            w.u32(track.seconds);
+        }
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Music> {
+        let mut r = Reader(bytes);
+        let flags = r.u8()?;
+        let error = r.string()?;
+        let track = |r: &mut Reader| {
+            Some(Track {
+                title: r.string()?,
+                url: r.string()?,
+                seconds: r.u32()?,
+            })
+        };
+        let results = (0..r.u16()?)
+            .map(|_| track(&mut r))
+            .collect::<Option<_>>()?;
+        let playing = if r.0.is_empty() {
+            None
+        } else {
+            Some(track(&mut r)?)
+        };
+        r.0.is_empty().then_some(Music {
+            available: flags & 1 != 0,
+            busy: flags & 2 != 0,
+            error,
+            results,
+            playing,
+        })
     }
 }
 
@@ -572,6 +811,9 @@ impl Writer {
     }
     fn u128(&mut self, v: u128) {
         self.0.extend(v.to_be_bytes());
+    }
+    fn f64(&mut self, v: f64) {
+        self.0.extend(v.to_bits().to_be_bytes());
     }
     /// At most 1,024 bytes, cut between two characters.
     fn string(&mut self, s: &str) {
@@ -606,6 +848,9 @@ impl Reader<'_> {
     }
     fn u128(&mut self) -> Option<u128> {
         self.take().map(u128::from_be_bytes)
+    }
+    fn f64(&mut self) -> Option<f64> {
+        self.take().map(|b| f64::from_bits(u64::from_be_bytes(b)))
     }
     fn string(&mut self) -> Option<String> {
         let len = usize::from(self.u16()?);
@@ -642,6 +887,18 @@ mod tests {
             Ask::Answer(true),
             Ask::Answer(false),
             Ask::HangUp,
+            Ask::Locate(9),
+            Ask::LocateAnswer {
+                from: 10,
+                accept: true,
+            },
+            Ask::StopLocate {
+                who: 11,
+                sharing: false,
+            },
+            Ask::MusicSearch("daft punk".into()),
+            Ask::MusicPlay("https://youtu.be/xyz".into()),
+            Ask::MusicStop,
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
@@ -718,11 +975,20 @@ mod tests {
         assert_eq!(directory.unread(), 2);
         let thread = Thread {
             with: 3,
-            lines: vec![Line {
-                mine: true,
-                sent: 5,
-                text: "ok".into(),
-            }],
+            lines: vec![
+                Line {
+                    mine: true,
+                    sent: 5,
+                    text: "ok".into(),
+                    photo: 0,
+                },
+                Line {
+                    mine: false,
+                    sent: 6,
+                    text: String::new(),
+                    photo: 12,
+                },
+            ],
         };
         assert_eq!(Thread::read(&thread.write()), Some(thread));
         for lookup in [
@@ -742,10 +1008,11 @@ mod tests {
     #[test]
     fn notices_and_calls_round_trip() {
         let notice = Notice {
-            kind: NoticeKind::MissedCall,
+            kind: NoticeKind::Photo,
             from: 9,
             title: "Alice".into(),
-            text: "Appel manqué".into(),
+            text: "t'a envoyé une photo".into(),
+            photo: 4,
         };
         assert_eq!(Notice::read(&notice.write()), Some(notice));
         assert_eq!(
@@ -754,21 +1021,66 @@ mod tests {
         );
         for call in [
             Call::Idle,
-            Call::Calling {
-                with: 1,
-                name: "A".into(),
-            },
             Call::Ringing {
-                with: 2,
+                from: 2,
                 name: "B".into(),
+                others: vec!["C".into(), "D".into()],
             },
-            Call::Active {
-                with: 3,
-                name: "C".into(),
-                secs: 61,
+            Call::On {
+                people: vec![
+                    Peer {
+                        uuid: 3,
+                        name: "C".into(),
+                        ringing: false,
+                    },
+                    Peer {
+                        uuid: 4,
+                        name: "D".into(),
+                        ringing: true,
+                    },
+                ],
+                secs: Some(61),
+            },
+            Call::On {
+                people: vec![],
+                secs: None,
             },
         ] {
             assert_eq!(Call::read(&call.write()), Some(call));
+        }
+    }
+
+    #[test]
+    fn positions_and_music_round_trip() {
+        let locate = Locate {
+            seeing: vec![Spot {
+                uuid: 1,
+                name: "Musos".into(),
+                dimension: "minecraft:the_nether".into(),
+                pos: [-12.5, 64.0, 1e6],
+            }],
+            shown_to: vec![(2, "Kéro".into())],
+            asked_by: vec![(3, "Bob".into())],
+            asking: vec![],
+        };
+        assert_eq!(Locate::read(&locate.write()), Some(locate));
+        assert!(Locate::default().is_empty());
+        let track = Track {
+            title: "Titre".into(),
+            url: "https://youtu.be/a".into(),
+            seconds: 215,
+        };
+        for music in [
+            Music::default(),
+            Music {
+                available: true,
+                busy: true,
+                error: "rien".into(),
+                results: vec![track.clone(), track.clone()],
+                playing: Some(track),
+            },
+        ] {
+            assert_eq!(Music::read(&music.write()), Some(music));
         }
     }
 

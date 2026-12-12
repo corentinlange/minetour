@@ -1,19 +1,23 @@
 //! The client half: the phone's screen, the camera, the photos it fetches
-//! from the server and keeps as textures, messages, calls and
-//! notifications.
+//! from the server and keeps as textures, messages, calls, the map, music,
+//! and what shows over the game: notifications, the call, the arrows to
+//! the players the player sees.
 use crate::image::{self, PHOTO, THUMB};
 use crate::png::{self, Image};
 use crate::proto::{
-    self, Album, Ask, Call, Directory, Lookup, Notice, NoticeKind, Saved, Thread, Upload,
+    self, Album, Ask, Call, Directory, Locate, Lookup, Music, Notice, NoticeKind, Saved, Thread,
+    Upload,
 };
 use crate::store::MAX_TEXT;
-use crate::ui::{self, Click, Page, Paint, Widget};
+use crate::ui::{self, Click, Here, Page, Paint, Pick, Widget};
 use crate::{clock, server};
 use mod_api::{
     CameraType, ClientHost, DrawContext, Hand, HudMode, Identifier, LivingRef, PayloadBytes,
     PayloadId, PayloadSendError, SoundPlay, Text,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The mod's id: it names its screen and its key.
@@ -28,7 +32,14 @@ const FILES: usize = 64;
 /// Photos asked for and not received yet.
 const IN_FLIGHT: usize = 3;
 const SLIDE: Duration = Duration::from_millis(180);
-const BANNER: Duration = Duration::from_secs(4);
+/// How long a notification shows, and how long it takes to slide in or out.
+const POPUP: Duration = Duration::from_secs(5);
+const POPUP_SLIDE: f32 = 0.25;
+/// Notifications shown at once.
+const POPUPS: usize = 3;
+const POPUP_WIDTH: f32 = 168.0;
+/// Players whose arrow shows at the top of the screen.
+const ARROWS: usize = 3;
 const FLASH: Duration = Duration::from_millis(250);
 const RING_EVERY: Duration = Duration::from_millis(1600);
 const MAX_ZOOM: f32 = 8.0;
@@ -45,6 +56,7 @@ const PHOTO_SOUND: &str = "minecraft:block.note_block.chime";
 const MISSED_SOUND: &str = "minecraft:block.note_block.bass";
 const RING_SOUND: &str = "minecraft:block.note_block.pling";
 const RINGBACK_SOUND: &str = "minecraft:block.note_block.hat";
+const LOCATE_SOUND: &str = "minecraft:block.note_block.flute";
 
 #[derive(Default)]
 pub struct Client {
@@ -57,8 +69,15 @@ pub struct Client {
     size: [f32; 2],
     camera: Option<Camera>,
     flash: Option<Instant>,
-    banner: Option<Banner>,
+    /// The notifications on screen, oldest first.
+    popups: Vec<Popup>,
     directory: Directory,
+    locate: Locate,
+    music: Music,
+    /// Where the player is, read at each frame.
+    here: Option<Here>,
+    /// Something is unread: the phone's icon shows a red dot.
+    unread: Arc<AtomicBool>,
     /// The conversation last received.
     thread: Option<Thread>,
     lookup: Option<Lookup>,
@@ -95,6 +114,8 @@ pub struct Client {
     start_camera: bool,
     /// Left a server: its photos' textures go at the next tick.
     forget_textures: bool,
+    /// The mouse, at the last frame of the phone.
+    mouse: [f32; 2],
 }
 
 struct Camera {
@@ -112,20 +133,39 @@ struct Camera {
     fisheye: f32,
 }
 
-struct Banner {
+/// A notification at the bottom right.
+struct Popup {
     title: String,
     text: String,
-    /// The item drawn as its icon.
+    /// The item drawn as its icon, on a tile of `colour`.
     icon: &'static str,
+    colour: u32,
+    /// The photo it shows, 0 for none.
+    photo: u32,
     since: Instant,
+    /// Where it is drawn now, from the bottom: it glides as others come.
+    rise: Option<f32>,
 }
 
 impl Client {
     // ---- What the server sends ----
 
+    /// The flag the phone's icon reads for its red dot.
+    pub fn unread_flag(&self) -> Arc<AtomicBool> {
+        self.unread.clone()
+    }
+
+    fn update_unread(&self) {
+        let unread = self.album.new_photos() > 0
+            || self.directory.unread() > 0
+            || !self.locate.asked_by.is_empty();
+        self.unread.store(unread, Ordering::Relaxed);
+    }
+
     pub fn album_received(&mut self, album: Album) {
         self.album = album;
         self.has_album = true;
+        self.update_unread();
         let present = |id: u32| self.album.photos.iter().any(|p| p.id == id);
         if let Some(Page::Photo { id, .. }) = self.page
             && !present(id)
@@ -151,7 +191,7 @@ impl Client {
             return;
         }
         if saved.id == 0 {
-            self.show_banner("Photo", "La photo n'a pas pu être envoyée");
+            self.info("La photo n'a pas pu être enregistrée.");
             return;
         }
         self.keep_file(saved.id, file);
@@ -169,6 +209,16 @@ impl Client {
 
     pub fn directory_received(&mut self, directory: Directory) {
         self.directory = directory;
+        self.update_unread();
+    }
+
+    pub fn locate_received(&mut self, locate: Locate) {
+        self.locate = locate;
+        self.update_unread();
+    }
+
+    pub fn music_received(&mut self, music: Music) {
+        self.music = music;
     }
 
     pub fn thread_received(&mut self, thread: Thread) {
@@ -180,38 +230,69 @@ impl Client {
     }
 
     pub fn notice_received(&mut self, notice: Notice) {
-        let reading = notice.kind == NoticeKind::Text
+        let in_chat = matches!(notice.kind, NoticeKind::Text | NoticeKind::Photo)
             && self.opened.is_some()
             && self.page == Some(Page::Chat(notice.from));
-        if reading {
+        if in_chat {
             // Already on screen: fetch it, which also marks it read.
             self.asks.push_back(Ask::Thread(notice.from));
             self.sounds.push(TEXT_SOUND);
             return;
         }
-        let (sound, icon) = match notice.kind {
-            NoticeKind::Text => (Some(TEXT_SOUND), "minecraft:writable_book"),
-            NoticeKind::Photo => (Some(PHOTO_SOUND), "minecraft:painting"),
-            NoticeKind::MissedCall => (Some(MISSED_SOUND), "minecraft:bell"),
-            NoticeKind::Info => (None, "minecraft:paper"),
+        let (sound, icon, colour) = match notice.kind {
+            NoticeKind::Text => (Some(TEXT_SOUND), "minecraft:writable_book", 0xff8e_24aa),
+            NoticeKind::Photo => (Some(PHOTO_SOUND), "minecraft:painting", 0xff1e_88e5),
+            NoticeKind::MissedCall => (Some(MISSED_SOUND), "minecraft:bell", 0xffe5_3935),
+            NoticeKind::Locate => (Some(LOCATE_SOUND), "minecraft:compass", 0xffe5_3935),
+            NoticeKind::Music => (None, "minecraft:jukebox", 0xffff_8f00),
+            NoticeKind::Info => (None, "minecraft:paper", 0xff54_5a66),
         };
         self.sounds.extend(sound);
-        self.banner = Some(Banner {
+        let text = if notice.kind == NoticeKind::Locate && self.opened.is_none() {
+            format!("{} · flèche du haut", notice.text)
+        } else {
+            notice.text
+        };
+        self.popup(Popup {
             title: notice.title,
-            text: notice.text,
+            text,
             icon,
+            colour,
+            photo: notice.photo,
             since: Instant::now(),
+            rise: None,
+        });
+    }
+
+    fn popup(&mut self, popup: Popup) {
+        self.popups.push(popup);
+        if self.popups.len() > POPUPS {
+            self.popups.remove(0);
+        }
+    }
+
+    fn info(&mut self, text: &str) {
+        self.popup(Popup {
+            title: "Téléphone".into(),
+            text: text.into(),
+            icon: "minecraft:paper",
+            colour: 0xff54_5a66,
+            photo: 0,
+            since: Instant::now(),
+            rise: None,
         });
     }
 
     pub fn call_received(&mut self, call: Call) {
         let now = Instant::now();
         self.call_start = match &call {
-            Call::Active { secs, .. } => now.checked_sub(Duration::from_secs(u64::from(*secs))),
+            Call::On {
+                secs: Some(secs), ..
+            } => now.checked_sub(Duration::from_secs(u64::from(*secs))),
             _ => None,
         };
         self.ring_at = match call {
-            Call::Ringing { .. } | Call::Calling { .. } => Some(now),
+            Call::Ringing { .. } | Call::On { secs: None, .. } => Some(now),
             _ => None,
         };
         let was_idle = self.call == Call::Idle;
@@ -226,15 +307,6 @@ impl Client {
         } else if was_idle || self.page == Some(Page::Dialer) {
             self.page = Some(Page::Call);
         }
-    }
-
-    fn show_banner(&mut self, title: &str, text: &str) {
-        self.banner = Some(Banner {
-            title: title.to_owned(),
-            text: text.to_owned(),
-            icon: "minecraft:paper",
-            since: Instant::now(),
-        });
     }
 
     fn call_secs(&self) -> u32 {
@@ -258,8 +330,10 @@ impl Client {
             thumb_set: std::mem::take(&mut self.thumb_set),
             photo_made: self.photo_made,
             next_shot: self.next_shot,
+            unread: self.unread.clone(),
             ..Client::default()
         };
+        self.unread.store(false, Ordering::Relaxed);
         // Ids are the server's: another server's photo 3 is another photo.
         self.forget_textures = true;
     }
@@ -277,6 +351,10 @@ impl Client {
         }
         if self.opened.is_some() && host.mod_screen() != Some(ID) && !self.start_camera {
             self.opened = None;
+        }
+        // The phone was dropped while out: it goes with it.
+        if self.opened.is_some() && !carries_phone(host) {
+            self.close = true;
         }
         while host.consume_click(ID, OPEN_KEY) {
             if self.camera.is_none() && host.playing() {
@@ -354,10 +432,12 @@ impl Client {
     fn open(&mut self, host: &mut dyn ClientHost) {
         if host.mod_screen_open(ID) {
             self.opened = Some(Instant::now());
-            self.page = Some(if self.call == Call::Idle {
-                Page::Home
-            } else {
+            self.page = Some(if self.call != Call::Idle {
                 Page::Call
+            } else if !self.locate.asked_by.is_empty() {
+                Page::Locate
+            } else {
+                Page::Home
             });
             self.asks.push_back(Ask::Album);
         }
@@ -384,7 +464,7 @@ impl Client {
         }
         let (sound, volume) = match self.call {
             Call::Ringing { .. } => (RING_SOUND, 1.0),
-            Call::Calling { .. } => (RINGBACK_SOUND, 0.4),
+            Call::On { secs: None, .. } => (RINGBACK_SOUND, 0.4),
             _ => {
                 self.ring_at = None;
                 return;
@@ -441,8 +521,19 @@ impl Client {
         }
     }
 
-    /// The photos the phone shows now, the one opened first.
+    /// The photos the phone and the notifications show now, the one opened
+    /// first.
     fn wanted(&self) -> Vec<u32> {
+        let mut wanted = self.on_phone();
+        for popup in &self.popups {
+            if popup.photo != 0 && !wanted.contains(&popup.photo) {
+                wanted.push(popup.photo);
+            }
+        }
+        wanted
+    }
+
+    fn on_phone(&self) -> Vec<u32> {
         let photos = &self.album.photos;
         match &self.page {
             Some(Page::Gallery { scroll, .. }) if self.opened.is_some() => {
@@ -460,6 +551,18 @@ impl Client {
                 let mut ids = vec![*id];
                 ids.extend(photos.get(at + 1).map(|p| p.id));
                 ids.extend(at.checked_sub(1).and_then(|i| photos.get(i)).map(|p| p.id));
+                ids
+            }
+            Some(Page::Picture { id, .. }) if self.opened.is_some() => vec![*id],
+            Some(Page::Chat(with)) if self.opened.is_some() => {
+                let lines = self.thread.iter().filter(|t| t.with == *with);
+                let mut ids: Vec<u32> = lines
+                    .flat_map(|t| t.lines.iter().rev())
+                    .filter(|l| l.photo != 0)
+                    .map(|l| l.photo)
+                    .take(6)
+                    .collect();
+                ids.dedup();
                 ids
             }
             _ => Vec::new(),
@@ -480,7 +583,9 @@ impl Client {
         }
 
         let viewing = match self.page {
-            Some(Page::Photo { id, .. }) if self.opened.is_some() => Some(id),
+            Some(Page::Photo { id, .. } | Page::Picture { id, .. }) if self.opened.is_some() => {
+                Some(id)
+            }
             _ => None,
         };
         if let Some(id) = viewing
@@ -680,7 +785,7 @@ impl Client {
         }
         let typing = matches!(
             self.page,
-            Some(Page::Chat(_) | Page::AddContact | Page::Dialer)
+            Some(Page::Chat(_) | Page::AddContact | Page::Dialer | Page::Music)
         );
         match key {
             "key.keyboard.backspace" if typing && !self.draft.is_empty() => {
@@ -688,10 +793,11 @@ impl Client {
             }
             "key.keyboard.backspace" => self.back(),
             "key.keyboard.enter" | "key.keyboard.keypad.enter" if typing => {
-                let click = if matches!(self.page, Some(Page::Chat(_))) {
-                    Click::SendText
-                } else {
-                    Click::Confirm
+                let click = match self.page {
+                    Some(Page::Chat(_)) => Click::SendText,
+                    Some(Page::Music) if is_link(&self.draft) => Click::MusicPlayTyped,
+                    Some(Page::Music) => Click::MusicSearch,
+                    _ => Click::Confirm,
                 };
                 self.act(click);
             }
@@ -709,7 +815,7 @@ impl Client {
             return false;
         }
         match self.page {
-            Some(Page::Chat(_)) => {
+            Some(Page::Chat(_) | Page::Music) => {
                 if !c.is_control() && self.draft.chars().count() < MAX_TEXT {
                     self.draft.push(c);
                 }
@@ -726,9 +832,12 @@ impl Client {
     }
 
     fn back(&mut self) {
-        let contacts = Page::Contacts { photo: None };
+        let contacts = Page::Contacts { pick: Pick::Open };
         self.page = match self.page.take() {
             Some(Page::Gallery { pick: Some(_), .. }) => Some(contacts),
+            Some(Page::Picture { chat, .. }) => Some(Page::Chat(chat)),
+            Some(Page::Contacts { pick: Pick::Call }) => Some(Page::Call),
+            Some(Page::Contacts { pick: Pick::Locate }) => Some(Page::Locate),
             Some(Page::Photo { full: true, id, .. }) => Some(Page::Photo {
                 id,
                 full: false,
@@ -738,7 +847,9 @@ impl Client {
                 scroll: 0,
                 pick: None,
             }),
-            Some(Page::Contacts { photo: Some(id) }) => Some(Page::Photo {
+            Some(Page::Contacts {
+                pick: Pick::Photo(id),
+            }) => Some(Page::Photo {
                 id,
                 full: false,
                 confirm: false,
@@ -770,8 +881,62 @@ impl Client {
                 scroll: 0,
                 pick: None,
             },
-            (Click::Contacts, _) => Page::Contacts { photo: None },
+            (Click::Contacts, _) => Page::Contacts { pick: Pick::Open },
+            (Click::Pick(pick), _) => Page::Contacts { pick },
             (Click::Messages, _) => Page::Messages,
+            (Click::Locate, _) => Page::Locate,
+            (Click::Music, _) => {
+                self.draft.clear();
+                Page::Music
+            }
+            (Click::AskPosition(who), _) => {
+                self.asks.push_back(Ask::Locate(who));
+                Page::Locate
+            }
+            (Click::LocateAnswer(from, accept), _) => {
+                self.asks.push_back(Ask::LocateAnswer { from, accept });
+                // Answered here: it leaves the list now.
+                self.locate.asked_by.retain(|(who, _)| *who != from);
+                self.update_unread();
+                page
+            }
+            (Click::StopSeeing(who), _) => {
+                self.asks.push_back(Ask::StopLocate {
+                    who,
+                    sharing: false,
+                });
+                page
+            }
+            (Click::StopSharing(who), _) => {
+                self.asks.push_back(Ask::StopLocate { who, sharing: true });
+                page
+            }
+            (Click::MusicSearch | Click::MusicPlayTyped, _) => {
+                let query = self.draft.trim().to_owned();
+                if !query.is_empty() && !self.music.busy {
+                    self.music.busy = true;
+                    self.asks.push_back(if click == Click::MusicSearch {
+                        Ask::MusicSearch(query)
+                    } else {
+                        Ask::MusicPlay(query)
+                    });
+                }
+                page
+            }
+            (Click::MusicPlay(i), _) => {
+                if let Some(track) = self.music.results.get(i)
+                    && !self.music.busy
+                {
+                    self.music.busy = true;
+                    self.asks.push_back(Ask::MusicPlay(track.url.clone()));
+                }
+                page
+            }
+            (Click::MusicStop, _) => {
+                self.asks.push_back(Ask::MusicStop);
+                page
+            }
+            (Click::Picture(id), Page::Chat(chat)) => Page::Picture { id, chat: *chat },
             (Click::Phone, _) if self.call != Call::Idle => Page::Call,
             (Click::Phone, _) => {
                 self.draft.clear();
@@ -792,7 +957,7 @@ impl Client {
             }
             (Click::RemoveContact(who), _) => {
                 self.asks.push_back(Ask::RemoveContact(who));
-                Page::Contacts { photo: None }
+                Page::Contacts { pick: Pick::Open }
             }
             (Click::PhotoFor(who), _) => {
                 let name = self
@@ -822,7 +987,7 @@ impl Client {
             (Click::Confirm, Page::AddContact) => match self.typed_number() {
                 Some(number) => {
                     self.asks.push_back(Ask::AddContact(number));
-                    Page::Contacts { photo: None }
+                    Page::Contacts { pick: Pick::Open }
                 }
                 None => page,
             },
@@ -862,14 +1027,7 @@ impl Client {
                     pick: Some((to, _)),
                     ..
                 },
-            ) => {
-                self.asks.push_back(Ask::Send { photo: id, to: *to });
-                Page::Photo {
-                    id,
-                    full: false,
-                    confirm: false,
-                }
-            }
+            ) => self.send_photo(id, *to),
             (Click::Thumb(id), _) => self.view(id),
             (Click::Prev | Click::Next, Page::Photo { id, .. }) => {
                 let at = photos.iter().position(|p| p.id == *id).unwrap_or(0);
@@ -888,7 +1046,9 @@ impl Client {
                 full: !full,
                 confirm: false,
             },
-            (Click::Send, Page::Photo { id, .. }) => Page::Contacts { photo: Some(*id) },
+            (Click::Send, Page::Photo { id, .. }) => Page::Contacts {
+                pick: Pick::Photo(*id),
+            },
             (
                 Click::Delete,
                 Page::Photo {
@@ -906,18 +1066,30 @@ impl Client {
                 full: false,
                 confirm: true,
             },
-            (Click::Contact(to), Page::Contacts { photo: Some(id) }) => {
-                self.asks.push_back(Ask::Send { photo: *id, to });
-                Page::Photo {
-                    id: *id,
-                    full: false,
-                    confirm: false,
+            (Click::Contact(to), Page::Contacts { pick }) => match pick {
+                Pick::Open => Page::Contact(to),
+                Pick::Photo(id) => self.send_photo(*id, to),
+                Pick::Call => {
+                    self.asks.push_back(Ask::Call(to));
+                    Page::Call
                 }
-            }
+                Pick::Locate => {
+                    self.asks.push_back(Ask::Locate(to));
+                    Page::Locate
+                }
+            },
             (Click::Contact(who), _) => Page::Contact(who),
             _ => page,
         };
         self.page = Some(next);
+    }
+
+    /// Sends a photo, and shows it in the conversation.
+    fn send_photo(&mut self, photo: u32, to: u128) -> Page {
+        self.asks.push_back(Ask::Send { photo, to });
+        self.asks.push_back(Ask::Thread(to));
+        self.draft.clear();
+        Page::Chat(to)
     }
 
     /// The four digits typed, as a number.
@@ -960,6 +1132,10 @@ impl Client {
             draft: &self.draft,
             call: &self.call,
             call_secs: self.call_secs(),
+            locate: &self.locate,
+            music: &self.music,
+            here: self.here.as_ref(),
+            mouse: self.mouse,
         })
     }
 
@@ -971,6 +1147,8 @@ impl Client {
         mouse: [f32; 2],
     ) {
         self.size = draw.size();
+        self.mouse = mouse;
+        self.here = here(host);
         if self.opened.is_none() {
             return;
         }
@@ -984,10 +1162,12 @@ impl Client {
         }
     }
 
-    /// The viewfinder, the flash, the notices and the call, over everything.
+    /// The viewfinder, the flash, the arrows, the notifications and the
+    /// call, over everything.
     pub fn draw_overlay(&mut self, draw: &mut dyn DrawContext, host: &dyn ClientHost) {
         let [w, h] = draw.size();
         self.size = [w, h];
+        self.here = here(host);
         let now = Instant::now();
         if let Some(camera) = &self.camera
             && !camera.shooting
@@ -1006,35 +1186,245 @@ impl Client {
         if self.camera.is_some() {
             return;
         }
-        let phone_open = self.opened.is_some();
-        match &self.call {
-            Call::Ringing { name, .. } if !phone_open => {
-                let title = format!("{name} t'appelle");
-                let text = "Flèche du haut : répondre";
-                banner(draw, host, w, &title, text, "minecraft:bell", 1.0);
-                return;
-            }
-            Call::Active { name, .. } if !phone_open => {
-                let line = format!("En ligne : {name}  {}", ui::duration(self.call_secs()));
-                let width = draw.text_width(&line) + 10.0;
-                let at = [((w - width) / 2.0).floor(), 4.0, width, 13.0];
-                draw.fill(at, 0xd043_a047);
-                draw.text(&line, [at[0] + 5.0, 7.0], 0xffff_ffff, true);
-            }
-            _ => {}
+        self.draw_arrows(draw, w);
+
+        // Bottom right, beside the phone when it is out.
+        let right = match self.opened {
+            Some(_) => ui::phone_rect(self.size, 1.0)[0] - 6.0,
+            None => w - 6.0,
+        };
+        // Above the hotbar when the cards would reach it.
+        let clear = right - POPUP_WIDTH >= w / 2.0 + 100.0;
+        let bottom = if clear { h - 6.0 } else { h - 30.0 };
+        let bottom = self.draw_call(draw, host, right, bottom);
+        self.popups
+            .retain(|p| now - p.since < POPUP + Duration::from_secs_f32(POPUP_SLIDE));
+        let mut rise = h - bottom;
+        let count = self.popups.len();
+        for i in (0..count).rev() {
+            let popup = &mut self.popups[i];
+            let height = if popup.photo != 0 { 34.0 } else { 28.0 };
+            // Glide up towards its place as newer ones come below.
+            let target = rise;
+            let at = popup.rise.map_or(target, |r| r + (target - r) * 0.25);
+            popup.rise = Some(at);
+            let age = (now - popup.since).as_secs_f32();
+            let slide = (age / POPUP_SLIDE)
+                .min((POPUP.as_secs_f32() + POPUP_SLIDE - age) / POPUP_SLIDE)
+                .clamp(0.0, 1.0);
+            let shown = 1.0 - (1.0 - slide).powi(3);
+            let x = (right - POPUP_WIDTH + (1.0 - shown) * (w - right + POPUP_WIDTH + 4.0)).floor();
+            let card = [x, (h - at - height).floor(), POPUP_WIDTH, height];
+            let thumb = (popup.photo != 0 && self.thumb_set.contains(&popup.photo))
+                .then(|| ui::thumb_texture(popup.photo));
+            let popup = &self.popups[i];
+            card_with(draw, host, card, popup, thumb.as_deref());
+            rise += height + 4.0;
         }
-        if let Some(b) = &self.banner {
-            let age = (now - b.since).as_secs_f32();
-            let end = BANNER.as_secs_f32();
-            if age > end {
-                self.banner = None;
-            } else {
-                // In for 0.2 s, out over the last 0.3 s.
-                let shown = (age / 0.2).min((end - age) / 0.3);
-                banner(draw, host, w, &b.title, &b.text, b.icon, shown);
+    }
+
+    /// The ringing call, or the call going, as a card or a green pill at
+    /// `bottom`, against `right`. Where the next thing up goes.
+    fn draw_call(
+        &self,
+        draw: &mut dyn DrawContext,
+        host: &dyn ClientHost,
+        right: f32,
+        bottom: f32,
+    ) -> f32 {
+        match &self.call {
+            Call::Idle => bottom,
+            Call::Ringing { name, others, .. } => {
+                let text = match (self.opened, others.is_empty()) {
+                    (Some(_), true) => "Appel entrant".to_owned(),
+                    (Some(_), false) => format!("avec {}", others.join(", ")),
+                    (None, _) => "Flèche du haut : répondre".to_owned(),
+                };
+                // The tile beats like a ringing phone.
+                let green = if pulse() > 0.0 {
+                    0xff43_a047
+                } else {
+                    0xff2e_7d32
+                };
+                let popup = Popup {
+                    title: format!("{name} t'appelle"),
+                    text,
+                    icon: "minecraft:bell",
+                    colour: green,
+                    photo: 0,
+                    since: Instant::now(),
+                    rise: None,
+                };
+                let card = [right - POPUP_WIDTH, bottom - 28.0, POPUP_WIDTH, 28.0];
+                card_with(draw, host, card, &popup, None);
+                bottom - 32.0
+            }
+            Call::On { people, secs } => {
+                let time = match secs {
+                    Some(_) => ui::duration(self.call_secs()),
+                    None => "Appel...".to_owned(),
+                };
+                let names: Vec<&str> = people.iter().map(|p| p.name.as_str()).collect();
+                let mut line = format!("{time} · {}", names.join(", "));
+                let room = POPUP_WIDTH * 1.4;
+                while draw.text_width(&line) > room && line.chars().count() > 4 {
+                    line.pop();
+                    line.pop();
+                    line.push('…');
+                }
+                let width = (draw.text_width(&line) + 22.0).floor();
+                let pill = [right - width, bottom - 15.0, width, 15.0];
+                rounded(draw, pill, 0xf02e_7d32);
+                // A round white dot, dimmer every other half second.
+                let dot = if pulse() > 0.0 || secs.is_some() {
+                    0xffff_ffff
+                } else {
+                    0xffa5_d6a7
+                };
+                draw.fill([pill[0] + 7.0, pill[1] + 4.0, 3.0, 7.0], dot);
+                draw.fill([pill[0] + 6.0, pill[1] + 5.0, 5.0, 5.0], dot);
+                draw.fill([pill[0] + 5.0, pill[1] + 6.0, 7.0, 3.0], dot);
+                draw.text(&line, [pill[0] + 16.0, pill[1] + 4.0], 0xffff_ffff, false);
+                bottom - 19.0
             }
         }
     }
+
+    /// An arrow at the top of the screen towards each player the player
+    /// sees, with how far they are.
+    fn draw_arrows(&self, draw: &mut dyn DrawContext, w: f32) {
+        for (i, spot) in self.locate.seeing.iter().take(ARROWS).enumerate() {
+            let line = ui::distance_line(self.here.as_ref(), spot);
+            let turn = self
+                .here
+                .as_ref()
+                .and_then(|h| ui::bearing(h, spot))
+                .map(|(_, t)| t);
+            let width = (draw.text_width(&line) + 30.0).floor();
+            let pill = [
+                ((w - width) / 2.0).floor(),
+                4.0 + 20.0 * i as f32,
+                width,
+                17.0,
+            ];
+            rounded(draw, pill, 0xb010_1216);
+            let centre = [pill[0] + 11.0, pill[1] + 8.5];
+            match turn {
+                Some(degrees) => {
+                    arrow(draw, centre, 8.5, degrees, 0xff00_0000);
+                    arrow(draw, centre, 7.0, degrees, 0xffff_d54f);
+                }
+                None => draw.text("!", [centre[0] - 1.0, pill[1] + 5.0], 0xffff_b74d, true),
+            }
+            let colour = if turn.is_some() {
+                0xffff_ffff
+            } else {
+                0xffff_b74d
+            };
+            draw.text(&line, [pill[0] + 24.0, pill[1] + 5.0], colour, true);
+        }
+    }
+}
+
+/// A notification card: a rounded dark card, the app's tile and icon, who
+/// it's from, a line of text, and the photo's thumbnail when there is one.
+fn card_with(
+    draw: &mut dyn DrawContext,
+    host: &dyn ClientHost,
+    card: ui::Rect,
+    popup: &Popup,
+    thumb: Option<&str>,
+) {
+    let [x, y, w, h] = card;
+    rounded(draw, card, 0xf01c_1e24);
+    draw.fill([x + 2.0, y, w - 4.0, 1.0], 0x30ff_ffff);
+    let tile = [x + 5.0, y + (h - 20.0) / 2.0, 20.0, 20.0];
+    rounded(draw, tile, popup.colour);
+    icon(draw, host, popup.icon, [tile[0] + 2.0, tile[1] + 2.0]);
+    let mut room = w - 36.0;
+    if let Some(name) = thumb {
+        let at = [x + w - 52.0, y + 3.0, 48.0, 27.0];
+        let size = [THUMB.0 as f32, THUMB.1 as f32];
+        draw.sprite(name, [0.0, 0.0, size[0], size[1]], at, None);
+        room -= 52.0;
+    }
+    let top = y + (h - 19.0) / 2.0;
+    draw.text(
+        &fit(draw, &popup.title, room),
+        [x + 30.0, top],
+        0xffff_ffff,
+        false,
+    );
+    let text = fit(draw, &popup.text, room);
+    draw.text(&text, [x + 30.0, top + 11.0], 0xffb8_bcc8, false);
+}
+
+/// `text`, cut with an ellipsis to `width` GUI pixels.
+fn fit(draw: &dyn DrawContext, text: &str, width: f32) -> String {
+    if draw.text_width(text) <= width {
+        return text.to_owned();
+    }
+    let mut short: String = text.to_owned();
+    while !short.is_empty() && draw.text_width(&format!("{short}…")) > width {
+        short.pop();
+    }
+    format!("{}…", short.trim_end())
+}
+
+/// A rectangle with its corners rounded by two pixels, each pixel drawn
+/// once so a see-through colour stays even.
+fn rounded(draw: &mut dyn DrawContext, rect: ui::Rect, colour: u32) {
+    let [x, y, w, h] = rect;
+    draw.fill([x + 2.0, y, w - 4.0, 1.0], colour);
+    draw.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], colour);
+    draw.fill([x, y + 2.0, w, h - 4.0], colour);
+    draw.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], colour);
+    draw.fill([x + 2.0, y + h - 1.0, w - 4.0, 1.0], colour);
+}
+
+/// An arrowhead of radius `size` round `centre`, turned `degrees`
+/// clockwise from up.
+fn arrow(draw: &mut dyn DrawContext, centre: [f32; 2], size: f32, degrees: f32, colour: u32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let point = |x: f32, y: f32| {
+        let (x, y) = (x * size, y * size);
+        [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos]
+    };
+    draw.quad(
+        [
+            point(0.0, -1.0),
+            point(0.75, 0.7),
+            point(0.0, 0.3),
+            point(-0.75, 0.7),
+        ],
+        colour,
+    );
+}
+
+/// Where the player is and looks.
+fn here(host: &dyn ClientHost) -> Option<Here> {
+    let player = host.local_player()?;
+    let entity = player.entity();
+    Some(Here {
+        dimension: player.dimension(host)?.to_string(),
+        pos: entity.position(host)?,
+        yaw: entity.rotation(host)?[0],
+    })
+}
+
+/// Goes from 1 to -1 and back every [`RING_EVERY`].
+fn pulse() -> f32 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let phase = now.as_millis() % RING_EVERY.as_millis();
+    (phase as f32 / RING_EVERY.as_millis() as f32 * std::f32::consts::TAU).cos()
+}
+
+/// A link rather than words to look for.
+fn is_link(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("http://") || text.starts_with("https://") || text.starts_with("www.")
 }
 
 fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera) {
@@ -1084,25 +1474,6 @@ fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera) {
     );
 }
 
-/// A notification sliding in at the top right, `shown` 0 (out) to 1.
-fn banner(
-    draw: &mut dyn DrawContext,
-    host: &dyn ClientHost,
-    w: f32,
-    title: &str,
-    text: &str,
-    item: &str,
-    shown: f32,
-) {
-    let width = draw.text_width(title).max(draw.text_width(text)).max(110.0) + 34.0;
-    let x = (w - (width + 8.0) * shown.clamp(0.0, 1.0)).floor();
-    draw.fill([x, 8.0, width, 28.0], 0xe01f_2026);
-    draw.fill([x, 8.0, 2.0, 28.0], 0xff1e_88e5);
-    icon(draw, host, item, [x + 6.0, 14.0]);
-    draw.text(title, [x + 26.0, 12.0], 0xffff_ffff, false);
-    draw.text(text, [x + 26.0, 23.0], 0xffb8_bcc8, false);
-}
-
 fn paint(draw: &mut dyn DrawContext, host: &dyn ClientHost, widget: &Widget) {
     let rect = widget.rect;
     match &widget.paint {
@@ -1131,6 +1502,12 @@ fn paint(draw: &mut dyn DrawContext, host: &dyn ClientHost, widget: &Widget) {
             draw.sprite(name, [0.0, 0.0, size[0], size[1]], rect, None);
         }
         Paint::Item(item) => icon(draw, host, item, [rect[0], rect[1]]),
+        Paint::Arrow { degrees, colour } => {
+            let centre = [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0];
+            let size = rect[2].min(rect[3]) / 2.0;
+            arrow(draw, centre, size, *degrees, 0xff00_0000);
+            arrow(draw, centre, size - 1.5, *degrees, *colour);
+        }
         Paint::Clip => {
             let _ = draw.push_clip(rect);
         }

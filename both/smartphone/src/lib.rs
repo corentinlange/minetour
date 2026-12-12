@@ -1,38 +1,42 @@
 //! A phone for every player. The use key with it in hand (or the up arrow)
 //! takes it out: a home screen with its apps, a camera that takes real
 //! screenshots (zoom, selfie, fisheye), a gallery, a phone number,
-//! contacts, text messages and calls.
+//! contacts, text and photo messages, group calls, shared positions with
+//! an arrow on the HUD, and music.
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! server keeps the photos, galleries, numbers, contacts and messages
 //! beside the world, in `smartphone/`, and connects the calls; the client
 //! draws the phone and takes the photos.
-mod call_voice;
 mod calls;
 mod client;
 mod clock;
 mod image;
 mod json;
+mod locate;
 mod png;
 mod proto;
 mod server;
 mod store;
 mod ui;
+mod voice;
 
 use client::Client;
 use mod_api::{
     CameraDistanceEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
     CommandSource, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, IPayloadContext,
     IPayloadHandler, InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent,
-    KeyRegistration, MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent, RegisterCommandsEvent,
-    Registrar, RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
+    ItemDecorationsEvent, ItemPart, ItemTossEvent, KeyRegistration, MouseScrollingEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
+    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
     ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -54,6 +58,9 @@ impl Hooks for Smartphone {
                 .label("key.smartphone.selfie")
                 .category("key.category.smartphone"),
         );
+        let phone = r.item_key(server::ITEM);
+        let unread = self.client.lock().unwrap().unread_flag();
+        r.item_part(phone, RedDot(unread));
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         for id in [proto::UPLOAD, proto::ASK] {
@@ -72,6 +79,8 @@ impl Hooks for Smartphone {
             proto::LOOKUP,
             proto::NOTICE,
             proto::CALL,
+            proto::LOCATE,
+            proto::MUSIC,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -116,6 +125,17 @@ impl Hooks for Smartphone {
         } else {
             Flow::Continue
         }
+    }
+
+    fn item_toss(&self, host: &mut dyn ServerHost, event: &mut ItemTossEvent) -> Flow {
+        let phone = event
+            .item
+            .stack(&*host)
+            .is_some_and(|s| server::is_phone(&*host, &s));
+        if phone {
+            self.server.lock().unwrap().dropped(host, event.player);
+        }
+        Flow::Continue
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
@@ -226,6 +246,16 @@ impl Hooks for Smartphone {
         if mine { Flow::Cancel } else { Flow::Continue }
     }
 
+    /// No grey veil nor blur over the world behind the phone: the screen's
+    /// own background isn't drawn.
+    fn screen_render_pre(&self, host: &dyn ClientHost, _: &mut ScreenRenderPreEvent<'_>) -> Flow {
+        if host.mod_screen() == Some(client::ID) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() == Some(client::ID) {
             let mouse = event.screen.mouse;
@@ -275,6 +305,23 @@ impl Hooks for Smartphone {
         let mine =
             host.mod_screen() == Some(client::ID) && self.client.lock().unwrap().key(event.key);
         if mine { Flow::Cancel } else { Flow::Continue }
+    }
+}
+
+/// A red dot on the phone's icon, in the hotbar and the inventory, while
+/// something is unread.
+struct RedDot(Arc<AtomicBool>);
+
+#[mod_api::horizon_part]
+impl ItemPart for RedDot {
+    fn item_decorations(&self, _: &dyn ClientHost, event: &mut ItemDecorationsEvent<'_>) {
+        if self.0.load(Ordering::Relaxed) {
+            let [x, y] = [event.x, event.y];
+            // A round dot of 6 pixels at the top right, over the icon.
+            event.draw.fill([x + 11.0, y - 1.0, 4.0, 6.0], 0xffff_3b30);
+            event.draw.fill([x + 10.0, y, 6.0, 4.0], 0xffff_3b30);
+            event.draw.fill([x + 12.0, y, 1.0, 1.0], 0xffff_a8a0);
+        }
     }
 }
 
@@ -357,6 +404,16 @@ impl IPayloadHandler for ToClient {
             proto::NOTICE => {
                 if let Some(notice) = proto::Notice::read(bytes) {
                     client.notice_received(notice);
+                }
+            }
+            proto::LOCATE => {
+                if let Some(locate) = proto::Locate::read(bytes) {
+                    client.locate_received(locate);
+                }
+            }
+            proto::MUSIC => {
+                if let Some(music) = proto::Music::read(bytes) {
+                    client.music_received(music);
                 }
             }
             _ => {

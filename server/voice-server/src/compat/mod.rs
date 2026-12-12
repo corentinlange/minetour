@@ -295,9 +295,91 @@ fn callers_hear_each_other_anywhere_and_the_others_nearby_as_usual() {
     assert_eq!(heard.len(), 1);
     assert_eq!(heard[0].0, addr(1));
 
-    assert_eq!(calls.end(STEVE), Some(ALEX));
+    assert_eq!(calls.end(STEVE), vec![ALEX]);
     hub.set_place(STEVE, at(5000.0, DimensionKey::NETHER));
     let heard = speak(&mut hub, &alex, addr(1), false);
     assert_eq!(heard.len(), 1, "after hanging up, only Sam");
     assert_eq!(heard[0].0, addr(3));
+}
+
+#[test]
+fn everyone_in_a_group_call_hears_everyone_else_once() {
+    let calls = Box::leak(Box::new(crate::calls::Calls::new()));
+    let mut hub = Hub::with_calls(calls);
+    let alex = join(&mut hub, ALEX, "Alex", proto::COMPAT_27);
+    let steve = join(&mut hub, STEVE, "Steve", proto::COMPAT_26);
+    let sam = join(&mut hub, 0x5A, "Sam", proto::COMPAT_27);
+    let kai = join(&mut hub, 0x4B, "Kai", proto::COMPAT_27);
+    for (link, port) in [(&alex, 1), (&steve, 2), (&sam, 3), (&kai, 4)] {
+        connect(&mut hub, link, addr(port));
+    }
+    hub.set_place(ALEX, at(0.0, DimensionKey::OVERWORLD));
+    hub.set_place(STEVE, at(5000.0, DimensionKey::NETHER));
+    hub.set_place(0x5A, at(3.0, DimensionKey::OVERWORLD));
+    hub.set_place(0x4B, at(6.0, DimensionKey::OVERWORLD));
+
+    assert!(calls.start(ALEX, STEVE));
+    assert!(calls.add(STEVE, 0x5A));
+    let mut heard = speak(&mut hub, &alex, addr(1), false);
+    heard.sort_by_key(|(to, _)| to.port());
+    let to: Vec<u16> = heard.iter().map(|(to, _)| to.port()).collect();
+    assert_eq!(
+        to,
+        vec![2, 3, 4],
+        "Steve and Sam by phone, Kai nearby, once each"
+    );
+    let kind = |link: &Link, bytes: &[u8]| match link.read(bytes).unwrap() {
+        Some(In::Sound(s)) => s.kind,
+        other => panic!("no sound: {other:?}"),
+    };
+    assert_eq!(kind(&steve, &heard[0].1), SoundKind::Group);
+    assert_eq!(kind(&sam, &heard[1].1), SoundKind::Group);
+    assert!(matches!(kind(&kai, &heard[2].1), SoundKind::Entity { .. }));
+
+    // Steve leaves: Alex and Sam go on, Steve hears Alex no more.
+    calls.leave(STEVE);
+    let heard = speak(&mut hub, &alex, addr(1), false);
+    assert!(heard.iter().all(|(to, _)| *to != addr(2)));
+    assert_eq!(heard.len(), 2);
+}
+
+#[test]
+fn music_plays_where_the_player_stands_on_its_own_channel() {
+    let mut hub = Hub::with_calls(Box::leak(Box::new(crate::calls::Calls::new())));
+    let alex = join(&mut hub, ALEX, "Alex", proto::COMPAT_27);
+    let steve = join(&mut hub, STEVE, "Steve", proto::COMPAT_26);
+    let sam = join(&mut hub, 0x5A, "Sam", proto::COMPAT_27);
+    connect(&mut hub, &alex, addr(1));
+    connect(&mut hub, &steve, addr(2));
+    connect(&mut hub, &sam, addr(3));
+    hub.set_place(ALEX, at(100.0, DimensionKey::OVERWORLD));
+    hub.set_place(STEVE, at(120.0, DimensionKey::OVERWORLD));
+    hub.set_place(0x5A, at(100.0, DimensionKey::NETHER));
+
+    let source = crate::music::source_of(ALEX);
+    let mut heard = hub.music(ALEX, source, &[7, 7, 7], 41);
+    heard.sort_by_key(|(to, _)| to.port());
+    assert_eq!(heard.len(), 2, "Alex and Steve; Sam is in the Nether");
+    let Some(In::Sound(own)) = alex.read(&heard[0].1).unwrap() else {
+        panic!("Alex hears no music");
+    };
+    assert_eq!(
+        (own.channel, own.sender, own.sequence),
+        (source, source, 41)
+    );
+    assert_eq!(own.data, vec![7, 7, 7]);
+    assert_eq!(
+        own.kind,
+        SoundKind::Location {
+            at: [100.0, 64.0, 0.0],
+            distance: 48.0
+        }
+    );
+    assert!(steve.read(&heard[1].1).unwrap().is_some());
+
+    hub.set_place(ALEX, None);
+    assert!(
+        hub.music(ALEX, source, &[7], 42).is_empty(),
+        "no place, no music"
+    );
 }

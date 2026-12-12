@@ -170,6 +170,15 @@ pub enum Out {
         data: Vec<u8>,
         sequence: i64,
     },
+    /// Music played at a place (`LocationSoundPacket`), from `source`: a
+    /// channel of its own, apart from the player's voice.
+    LocationSound {
+        source: u128,
+        at: [f64; 3],
+        data: Vec<u8>,
+        sequence: i64,
+        distance: f32,
+    },
     AuthenticateAck {
         nonce: Option<[u8; 16]>,
     },
@@ -247,6 +256,19 @@ pub fn write(crypt: &Crypt, packet: &Out) -> Vec<u8> {
                 .byte_array(data)
                 .i64(*sequence)
                 .u8(0);
+        }
+        Out::LocationSound {
+            source,
+            at,
+            data,
+            sequence,
+            distance,
+        } => {
+            body.u8(0x4).uuid(*source).uuid(*source);
+            for v in at {
+                body.f64(*v);
+            }
+            body.byte_array(data).i64(*sequence).f32(*distance).u8(0);
         }
         Out::AuthenticateAck { nonce } => {
             body.u8(0x6);

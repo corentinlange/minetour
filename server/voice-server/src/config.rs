@@ -1,5 +1,6 @@
 //! `config/voice_server.toml`, beside `server.properties`. Only flat
 //! `key = value` lines: a full TOML parser would be the mod's largest part.
+use crate::music::Tools;
 use std::path::Path;
 
 pub const FILE: &str = "config/voice_server.toml";
@@ -21,6 +22,12 @@ voice_host = \"\"
 # Empty: no browser voice.
 web_port = 24455
 web_url = \"\"
+
+# Music players start from their phone, streamed from YouTube by yt-dlp and
+# decoded by ffmpeg: both must be installed. Volume from 0.0 to 1.0.
+yt_dlp = \"yt-dlp\"
+ffmpeg = \"ffmpeg\"
+music_volume = 0.5
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +40,7 @@ pub struct Config {
     pub web_url: String,
     pub keep_alive_ms: i32,
     pub mtu: i32,
+    pub music: Tools,
 }
 
 impl Default for Config {
@@ -46,6 +54,7 @@ impl Default for Config {
             web_url: String::new(),
             keep_alive_ms: 1000,
             mtu: 1024,
+            music: Tools::default(),
         }
     }
 }
@@ -79,6 +88,21 @@ impl Config {
                 }
                 "web_url" => {
                     config.web_url = quoted(value).ok_or_else(|| bad("web_url: a quoted string"))?
+                }
+                "yt_dlp" => {
+                    config.music.yt_dlp =
+                        quoted(value).ok_or_else(|| bad("yt_dlp: a quoted string"))?
+                }
+                "ffmpeg" => {
+                    config.music.ffmpeg =
+                        quoted(value).ok_or_else(|| bad("ffmpeg: a quoted string"))?
+                }
+                "music_volume" => {
+                    config.music.volume = value
+                        .parse()
+                        .ok()
+                        .filter(|v: &f32| (0.0..=1.0).contains(v))
+                        .ok_or_else(|| bad("music_volume: 0.0 to 1.0"))?
                 }
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
@@ -137,6 +161,10 @@ mod tests {
         assert!(Config::parse("prot = 1").unwrap_err().contains("line 1"));
         assert!(Config::parse("distance = -3").is_err());
         assert!(Config::parse("port = 0").is_err());
+        let c = Config::parse("yt_dlp = \"/usr/local/bin/yt-dlp\"\nmusic_volume = 0.8").unwrap();
+        assert_eq!(c.music.yt_dlp, "/usr/local/bin/yt-dlp");
+        assert_eq!((c.music.ffmpeg.as_str(), c.music.volume), ("ffmpeg", 0.8));
+        assert!(Config::parse("music_volume = 2").is_err());
         let c = Config::parse("web_port = 8133\nweb_url = \"https://voix.example/\"").unwrap();
         assert_eq!(
             (c.web_port, c.web_url.as_str()),

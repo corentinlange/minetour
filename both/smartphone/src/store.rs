@@ -20,7 +20,7 @@ pub struct Photo {
     pub to: Vec<u128>,
 }
 
-/// A text message.
+/// A message: a text, or a photo sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub id: u32,
@@ -29,6 +29,8 @@ pub struct Message {
     /// Unix time.
     pub sent: i64,
     pub text: String,
+    /// The photo sent, 0 for a text.
+    pub photo: u32,
 }
 
 /// The longest text message, in characters.
@@ -149,6 +151,7 @@ impl Store {
                 to,
                 sent: message.get("sent").and_then(Json::number).unwrap_or(0.0) as i64,
                 text: text.to_owned(),
+                photo: message.get("photo").and_then(id).unwrap_or(0),
             });
             self.next_message = self.next_message.max(message_id + 1);
         }
@@ -186,6 +189,8 @@ impl Store {
             .chain(self.numbers.keys())
             .chain(self.contacts.keys())
             .chain(self.unread.iter().map(|(who, _)| who))
+            .chain(self.unseen.iter().map(|(who, _)| who))
+            .chain(self.removed.iter().map(|(who, _)| who))
             .copied()
             .collect();
         let players = everyone.into_iter().map(|who| {
@@ -212,13 +217,17 @@ impl Store {
             ])
         });
         let messages = self.messages.iter().map(|m| {
-            Json::Object(vec![
+            let mut fields = vec![
                 ("id".into(), Json::Number(f64::from(m.id))),
                 ("from".into(), string(&format_uuid(m.from))),
                 ("to".into(), string(&format_uuid(m.to))),
                 ("sent".into(), Json::Number(m.sent as f64)),
                 ("text".into(), string(&m.text)),
-            ])
+            ];
+            if m.photo != 0 {
+                fields.push(("photo".into(), Json::Number(f64::from(m.photo))));
+            }
+            Json::Object(fields)
         });
         Json::Object(vec![
             ("next".into(), Json::Number(f64::from(self.next))),
@@ -386,8 +395,26 @@ impl Store {
             to,
             sent,
             text: clean_text(text),
+            photo: 0,
         });
         self.unread.insert((to, id));
+        id
+    }
+
+    /// Keeps photo `photo` sent by `from` to `to` in their conversation. It
+    /// is new to `to` as long as the photo is ([`Store::is_unseen`]), not
+    /// an unread message: the gallery counts it.
+    pub fn photo_message(&mut self, from: u128, to: u128, sent: i64, photo: u32) -> u32 {
+        let id = self.next_message;
+        self.next_message += 1;
+        self.messages.push(Message {
+            id,
+            from,
+            to,
+            sent,
+            text: String::new(),
+            photo,
+        });
         id
     }
 
@@ -427,19 +454,28 @@ impl Store {
             .count()
     }
 
-    /// `who` read their conversation with `with`. False when nothing changed.
+    /// `who` read their conversation with `with`, and saw the photos in
+    /// it. False when nothing changed.
     pub fn mark_read(&mut self, who: u128, with: u128) -> bool {
-        let ids: Vec<u32> = self
+        let ids: Vec<(u32, u32)> = self
             .messages
             .iter()
             .filter(|m| m.from == with && m.to == who)
-            .map(|m| m.id)
+            .map(|m| (m.id, m.photo))
             .collect();
         let mut changed = false;
-        for id in ids {
+        for (id, photo) in ids {
             changed |= self.unread.remove(&(who, id));
+            changed |= self.unseen.remove(&(who, photo));
         }
         changed
+    }
+
+    /// Whether `who` may see photo `id`: they took it, or it was sent to
+    /// them, even if they took it out of their gallery since.
+    pub fn may_see(&self, who: u128, id: u32) -> bool {
+        self.photo(id)
+            .is_some_and(|p| p.author == who || p.to.contains(&who))
     }
 
     /// `who`'s album as their phone shows it.
@@ -640,6 +676,33 @@ mod tests {
         assert_eq!(store.unread_from(ALICE, BOB), 1);
         store.remove_contact(ALICE, BOB);
         assert!(store.contacts(ALICE).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn photos_sent_show_in_the_conversation() {
+        let dir = scratch("photo-messages");
+        let mut store = Store::open(&dir).unwrap();
+        let id = store.add(ALICE, 0, b"png").unwrap();
+        store.send(id, BOB);
+        store.photo_message(ALICE, BOB, 5, id);
+        // New in the gallery, not an unread text: counted once.
+        assert_eq!(store.unread_from(BOB, ALICE), 0);
+        assert!(store.is_unseen(BOB, id));
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        let thread = store.thread(BOB, ALICE, 10);
+        assert_eq!(thread.len(), 1);
+        assert_eq!(thread[0].photo, id);
+        assert_eq!(store.conversations(BOB), [ALICE]);
+        // Reading the conversation sees the photo.
+        assert!(store.mark_read(BOB, ALICE));
+        assert!(!store.is_unseen(BOB, id));
+        // Taken out of the gallery, it can still be shown in the conversation.
+        store.remove(BOB, id);
+        assert!(store.may_see(BOB, id));
+        assert!(!store.may_see(0xdead, id));
         let _ = fs::remove_dir_all(dir);
     }
 

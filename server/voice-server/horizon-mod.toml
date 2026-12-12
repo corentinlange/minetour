@@ -1,10 +1,10 @@
 id = "voice_server"
 name = "Voice Server"
-version = "0.2.0"
-description = "The server side of Simple Voice Chat for a Horizon dedicated server: proximity voice between players running the Voice Chat mod."
+version = "0.3.0"
+description = "The server side of Simple Voice Chat for a Horizon dedicated server: proximity voice, phone calls and music between players running the Voice Chat mod."
 authors = ["Corentin Lange"]
 license = "MIT"
-credits = "Protocol code adapted from JKearnsl's Voice Chat client (MIT)."
+credits = "Protocol code adapted from JKearnsl's Voice Chat client (MIT). Opus encoder: opus-rs (BSD-3-Clause)."
 api = "0.2"
 side = "server"
 capabilities = ["registries"]

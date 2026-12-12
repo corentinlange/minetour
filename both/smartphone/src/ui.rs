@@ -2,7 +2,7 @@
 //! clicked. Built as a plain list from the phone's state, so drawing and
 //! clicking always agree, and it can be tested without a game.
 use crate::clock::Local;
-use crate::proto::{Album, Call, Directory, Lookup, Thread};
+use crate::proto::{Album, Call, Directory, Locate, Lookup, Music, Spot, Thread};
 use std::collections::HashSet;
 
 /// `[x, y, width, height]` in GUI pixels.
@@ -21,9 +21,9 @@ pub enum Page {
         full: bool,
         confirm: bool,
     },
-    /// `photo` is the one being sent, if any.
+    /// What picking a contact does.
     Contacts {
-        photo: Option<u32>,
+        pick: Pick,
     },
     /// One contact, with what to do with them.
     Contact(u128),
@@ -37,6 +37,27 @@ pub enum Page {
     Dialer,
     /// The call, ringing or going.
     Call,
+    /// A photo of a conversation, full screen.
+    Picture {
+        id: u32,
+        chat: u128,
+    },
+    /// Who the player sees on the map, and who sees them.
+    Locate,
+    Music,
+}
+
+/// What picking someone in the contacts does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Opens their page.
+    Open,
+    /// Sends them this photo.
+    Photo(u32),
+    /// Adds them to the call.
+    Call,
+    /// Asks them to share their position.
+    Locate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +91,23 @@ pub enum Click {
     SendText,
     Answer(bool),
     HangUp,
+    Locate,
+    Music,
+    /// The contacts, to pick someone for this.
+    Pick(Pick),
+    /// Ask this player to share their position.
+    AskPosition(u128),
+    LocateAnswer(u128, bool),
+    StopSeeing(u128),
+    StopSharing(u128),
+    MusicSearch,
+    /// Play what is typed: a link, or the first track found.
+    MusicPlayTyped,
+    /// Play this result.
+    MusicPlay(usize),
+    MusicStop,
+    /// A photo of the conversation, full screen.
+    Picture(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +126,11 @@ pub enum Paint {
     },
     /// An item's icon, 16 pixels.
     Item(&'static str),
+    /// An arrow turned this many degrees clockwise from up, in `rect`.
+    Arrow {
+        degrees: f32,
+        colour: u32,
+    },
     /// Clicks and drawing outside `rect` are cut until `Unclip`.
     Clip,
     Unclip,
@@ -123,6 +166,66 @@ pub struct View<'a> {
     pub call: &'a Call,
     /// How long the call has lasted, in seconds.
     pub call_secs: u32,
+    pub locate: &'a Locate,
+    pub music: &'a Music,
+    /// Where the player is, to say how far the others are.
+    pub here: Option<&'a Here>,
+    /// The mouse, in GUI pixels.
+    pub mouse: [f32; 2],
+}
+
+/// Where the player is and where they look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Here {
+    pub dimension: String,
+    pub pos: [f64; 3],
+    /// Degrees, as the game counts them: 0 looks south, 90 west.
+    pub yaw: f32,
+}
+
+/// Where `spot` is from `here`: how far, in blocks, and which way, in
+/// degrees clockwise from straight ahead. None in another dimension.
+pub fn bearing(here: &Here, spot: &Spot) -> Option<(u32, f32)> {
+    if here.dimension != spot.dimension {
+        return None;
+    }
+    let [dx, dy, dz] = [0, 1, 2].map(|i| spot.pos[i] - here.pos[i]);
+    let distance = (dx * dx + dy * dy + dz * dz).sqrt().round() as u32;
+    let towards = (-dx).atan2(dz).to_degrees() as f32;
+    let turn = (towards - here.yaw).rem_euclid(360.0);
+    Some((distance, if turn > 180.0 { turn - 360.0 } else { turn }))
+}
+
+/// `Nether`, for `minecraft:the_nether`.
+pub fn dimension_name(id: &str) -> String {
+    match id {
+        "minecraft:overworld" => "Surface".into(),
+        "minecraft:the_nether" => "Nether".into(),
+        "minecraft:the_end" => "End".into(),
+        other => other.rsplit(':').next().unwrap_or(other).replace('_', " "),
+    }
+}
+
+/// `Musos · 143 blocs`, or where they are when it's elsewhere.
+pub fn distance_line(here: Option<&Here>, spot: &Spot) -> String {
+    match here.and_then(|h| bearing(h, spot)) {
+        Some(_) => format!("{} · {}", spot.name, blocks(here, spot)),
+        None if here.is_some() => format!(
+            "{} · autre dimension ({})",
+            spot.name,
+            dimension_name(&spot.dimension)
+        ),
+        None => spot.name.clone(),
+    }
+}
+
+/// `143 blocs`, or the dimension they are in when it's another.
+fn blocks(here: Option<&Here>, spot: &Spot) -> String {
+    match here.and_then(|h| bearing(h, spot)) {
+        Some((1, _)) => "1 bloc".into(),
+        Some((blocks, _)) => format!("{blocks} blocs"),
+        None => dimension_name(&spot.dimension),
+    }
 }
 
 pub const THUMB_TEXTURE: &str = "smartphone:thumb";
@@ -131,6 +234,7 @@ const WHITE: u32 = 0xffff_ffff;
 const GREY: u32 = 0xffb8_bcc8;
 const RED: u32 = 0xffe5_3935;
 const GREEN: u32 = 0xff43_a047;
+const BLUE: u32 = 0xff1e_88e5;
 const BUTTON: u32 = 0x40ff_ffff;
 const HEADER: f32 = 18.0;
 /// A character's width in the game's font, near enough to wrap text.
@@ -192,10 +296,21 @@ pub fn build(view: &View) -> Vec<Widget> {
     // Speaker and front camera.
     b.fill([x + w / 2.0 - 12.0, y + 8.0, 24.0, 2.0], 0xff3a_3c44);
     b.fill([x + w / 2.0 + 16.0, y + 7.0, 4.0, 4.0], 0xff2a_2c34);
-    // The home button.
-    let home = [x + w / 2.0 - 7.0, y + h - 14.0, 14.0, 10.0];
-    b.fill(home, 0xff2c_2e36);
-    b.fill([home[0] + 2.0, home[1] + 2.0, 10.0, 6.0], 0xff1f_2026);
+    // The home button: a light ring that lights up under the mouse.
+    let home = [(x + w / 2.0 - 11.0).floor(), y + h - 16.0, 22.0, 14.0];
+    let lit = inside(home, view.mouse);
+    let ring = if lit { WHITE } else { 0xffa4_a9b6 };
+    b.fill([home[0] + 1.0, home[1], home[2] - 2.0, home[3]], ring);
+    b.fill([home[0], home[1] + 1.0, home[2], home[3] - 2.0], ring);
+    let inner = [home[0] + 1.0, home[1] + 1.0, home[2] - 2.0, home[3] - 2.0];
+    b.fill(inner, if lit { 0xff4a_4e5a } else { 0xff2a_2c34 });
+    // A little house: roof and walls.
+    let [cx, cy] = [home[0] + 11.0, home[1] + 3.0];
+    b.fill([cx - 1.0, cy, 2.0, 1.0], ring);
+    b.fill([cx - 3.0, cy + 1.0, 6.0, 1.0], ring);
+    b.fill([cx - 4.0, cy + 2.0, 8.0, 1.0], ring);
+    b.fill([cx - 3.0, cy + 3.0, 6.0, 5.0], ring);
+    b.fill([cx - 1.0, cy + 5.0, 2.0, 3.0], inner_colour(lit));
     b.click(home, Click::Home);
 
     b.gradient(screen, 0xff23_3e8a, 0xffc0_6e7e);
@@ -206,20 +321,29 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Home => home_page(&mut b, content, view),
         Page::Gallery { scroll, pick } => gallery(&mut b, content, view, *scroll, pick),
         Page::Photo { id, confirm, .. } => photo(&mut b, content, view, *id, *confirm),
-        Page::Contacts { photo } => contacts(&mut b, content, view, *photo),
+        Page::Contacts { pick } => contacts(&mut b, content, view, *pick),
         Page::Contact(who) => contact(&mut b, content, view, *who),
         Page::AddContact => keypad_page(&mut b, content, view, "Ajouter un contact", "Ajouter"),
         Page::Messages => messages(&mut b, content, view),
-        Page::Chat(with) => chat(&mut b, content, view, *with),
+        Page::Chat(with) => chat_page(&mut b, content, view, *with),
         Page::Dialer => keypad_page(&mut b, content, view, "Téléphone", "Appeler"),
         Page::Call => call(&mut b, content, view),
+        Page::Picture { chat, .. } => chat_page(&mut b, content, view, *chat),
+        Page::Locate => locate(&mut b, content, view),
+        Page::Music => music(&mut b, content, view),
     }
     b.push(screen, Paint::Unclip, None);
 
-    if let Page::Photo { id, full: true, .. } = view.page {
-        full_screen(&mut b, view, *id);
+    match view.page {
+        Page::Photo { id, full: true, .. } => full_screen(&mut b, view, *id, Click::Full),
+        Page::Picture { id, .. } => full_screen(&mut b, view, *id, Click::Back),
+        _ => {}
     }
     b.0
+}
+
+fn inner_colour(lit: bool) -> u32 {
+    if lit { 0xff4a_4e5a } else { 0xff2a_2c34 }
 }
 
 fn status_bar(b: &mut Builder, screen: Rect, view: &View) {
@@ -244,10 +368,15 @@ fn status_bar(b: &mut Builder, screen: Rect, view: &View) {
         b.text(badge, &label, WHITE, true);
     }
     // In a call: a green pill that leads back to it.
-    if *view.call != Call::Idle {
+    let label = match view.call {
+        Call::Idle => None,
+        Call::On { secs: Some(_), .. } => Some(duration(view.call_secs)),
+        _ => Some("...".to_owned()),
+    };
+    if let Some(label) = label {
         let pill = [x + 34.0, y + 1.0, 26.0, 9.0];
         b.fill(pill, GREEN);
-        b.text(pill, &duration(view.call_secs), WHITE, true);
+        b.text(pill, &label, WHITE, true);
         b.click(pill, Click::Phone);
     }
 }
@@ -299,20 +428,29 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
             "Contacts",
             0,
         ),
+        (
+            Click::Locate,
+            "minecraft:compass",
+            0xffe5_3935,
+            "Localiser",
+            view.locate.asked_by.len(),
+        ),
+        (Click::Music, "minecraft:jukebox", 0xffff_8f00, "Musique", 0),
     ];
     let column = w / 3.0;
-    let rows = 2.0;
-    let top = y + h - 44.0 * rows - 4.0;
+    let rows = apps.len().div_ceil(3) as f32;
+    let pitch = ((h - 58.0) / rows).clamp(36.0, 44.0).floor();
+    let top = y + h - pitch * rows - 2.0;
     // The dock behind the apps.
     b.fill(
-        [x + 3.0, top - 5.0, w - 6.0, 44.0 * rows + 4.0],
+        [x + 3.0, top - 5.0, w - 6.0, pitch * rows + 4.0],
         0x3000_0000,
     );
     for (i, (click, item, colour, label, badge)) in apps.into_iter().enumerate() {
         let (row, col) = ((i / 3) as f32, (i % 3) as f32);
         let tile = [
             (x + column * col + column / 2.0 - 13.0).floor(),
-            top + row * 44.0,
+            top + row * pitch,
             26.0,
             26.0,
         ];
@@ -334,7 +472,7 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
             WHITE,
             true,
         );
-        b.click([tile[0] - 4.0, tile[1] - 4.0, 34.0, 44.0], click);
+        b.click([tile[0] - 4.0, tile[1] - 4.0, 34.0, pitch], click);
     }
 }
 
@@ -371,20 +509,7 @@ fn gallery(
         if at[1] > content[1] + content[3] {
             break;
         }
-        if view.thumbs.contains(&photo.id) {
-            let size = [crate::image::THUMB.0 as f32, crate::image::THUMB.1 as f32];
-            b.push(
-                at,
-                Paint::Sprite {
-                    name: thumb_texture(photo.id),
-                    size,
-                },
-                None,
-            );
-        } else {
-            b.fill(at, 0x6000_0000);
-            b.text(at, "...", GREY, true);
-        }
+        thumbnail(b, view, at, photo.id);
         if photo.new {
             b.fill([at[0] + tw - 7.0, at[1] + 2.0, 5.0, 5.0], RED);
         }
@@ -443,21 +568,19 @@ fn photo(b: &mut Builder, content: Rect, view: &View, id: u32, confirm: bool) {
     b.button([x + 6.0 + half, bottom, half, 16.0], delete, Click::Delete);
 }
 
-fn contacts(b: &mut Builder, content: Rect, view: &View, photo: Option<u32>) {
-    header(
-        b,
-        content,
-        if photo.is_some() {
-            "Envoyer à..."
-        } else {
-            "Contacts"
-        },
-    );
+fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
+    let title = match pick {
+        Pick::Open => "Contacts",
+        Pick::Photo(_) => "Envoyer à...",
+        Pick::Call => "Ajouter à l'appel",
+        Pick::Locate => "Localiser qui ?",
+    };
+    header(b, content, title);
     let [x, y, w, h] = content;
     let mut people: Vec<_> = view.directory.people.iter().filter(|p| p.contact).collect();
     people.sort_by_key(|p| p.name.to_lowercase());
     let mut top = y + HEADER + 3.0;
-    if photo.is_none() {
+    if pick == Pick::Open {
         b.button(
             [x + 3.0, top, w - 6.0, 16.0],
             "+ Ajouter",
@@ -502,7 +625,7 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, photo: Option<u32>) {
         if person.online {
             b.fill([row[0] + row[2] - 6.0, row[1] + 7.0, 4.0, 4.0], GREEN);
         }
-        // With a photo to send, the client sends it to the one clicked.
+        // The client does what the pick says with the one clicked.
         b.click(row, Click::Contact(person.uuid));
     }
 }
@@ -539,6 +662,7 @@ fn contact(b: &mut Builder, content: Rect, view: &View, who: u128) {
         ("Message", Click::Chat(who)),
         ("Appeler", Click::CallPerson(who)),
         ("Envoyer une photo", Click::PhotoFor(who)),
+        ("Demander sa position", Click::AskPosition(who)),
         ("Retirer", Click::RemoveContact(who)),
     ] {
         if label == "Retirer" && !person.contact {
@@ -606,7 +730,7 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
         .directory
         .people
         .iter()
-        .filter(|p| !p.last.is_empty())
+        .filter(|p| p.last_sent != 0)
         .collect();
     people.sort_by_key(|p| std::cmp::Reverse(p.last_sent));
     let top = y + HEADER + 3.0;
@@ -632,9 +756,14 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
             false,
         );
         let room = ((row[2] - 6.0) / CHAR) as usize;
+        let last = if person.last.is_empty() {
+            "[Photo]"
+        } else {
+            person.last.as_str()
+        };
         b.text(
             [row[0] + 3.0, row[1] + 11.0, row[2] - 6.0, 9.0],
-            &cut(&person.last, room),
+            &cut(last, room),
             GREY,
             false,
         );
@@ -647,7 +776,7 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
     }
 }
 
-fn chat(b: &mut Builder, content: Rect, view: &View, with: u128) {
+fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     let name = view
         .directory
         .person(with)
@@ -692,6 +821,26 @@ fn chat(b: &mut Builder, content: Rect, view: &View, with: u128) {
     let mut bottom = hint[1] - 2.0;
     let top = y + HEADER + 2.0;
     for line in thread.lines.iter().rev() {
+        if line.photo != 0 {
+            let (tw, th) = (64.0, 36.0);
+            let at_y = bottom - th - 4.0;
+            if at_y < top {
+                break;
+            }
+            let at_x = if line.mine {
+                x + w - 3.0 - tw - 4.0
+            } else {
+                x + 3.0
+            };
+            let colour = if line.mine { BLUE } else { 0xff42_4550 };
+            let bubble = [at_x, at_y, tw + 4.0, th + 4.0];
+            b.fill(bubble, colour);
+            let picture = [at_x + 2.0, at_y + 2.0, tw, th];
+            thumbnail(b, view, picture, line.photo);
+            b.click(bubble, Click::Picture(line.photo));
+            bottom = at_y - 3.0;
+            continue;
+        }
         let lines = wrap(&line.text, (width / CHAR) as usize);
         let bubble_w = lines
             .iter()
@@ -708,7 +857,7 @@ fn chat(b: &mut Builder, content: Rect, view: &View, with: u128) {
         } else {
             x + 3.0
         };
-        let colour = if line.mine { 0xff1e_88e5 } else { 0xff42_4550 };
+        let colour = if line.mine { BLUE } else { 0xff42_4550 };
         b.fill([at_x, at_y, bubble_w, bubble_h], colour);
         for (i, text) in lines.iter().enumerate() {
             b.text(
@@ -725,23 +874,30 @@ fn chat(b: &mut Builder, content: Rect, view: &View, with: u128) {
 fn call(b: &mut Builder, content: Rect, view: &View) {
     let [x, y, w, h] = content;
     b.fill(content, 0x9000_0000);
-    let (name, state) = match view.call {
-        Call::Idle => ("", "Appel terminé".to_owned()),
-        Call::Calling { name, .. } => (name.as_str(), "Appel en cours...".to_owned()),
-        Call::Ringing { name, .. } => (name.as_str(), "t'appelle".to_owned()),
-        Call::Active { name, .. } => (name.as_str(), duration(view.call_secs)),
-    };
-    b.push(
-        [x + w / 2.0 - 8.0, y + 30.0, 16.0, 16.0],
-        Paint::Item("minecraft:player_head"),
-        None,
-    );
-    b.text([x, y + 52.0, w, 9.0], name, WHITE, true);
-    b.text([x, y + 64.0, w, 9.0], &state, GREY, true);
     let round = 24.0;
-    let bottom = y + h - round - 16.0;
+    let bottom = y + h - round - 12.0;
     match view.call {
-        Call::Ringing { .. } => {
+        Call::Idle => {
+            b.text([x, y + 52.0, w, 9.0], "Appel terminé", GREY, true);
+            b.button([x + 3.0, bottom, w - 6.0, 16.0], "Accueil", Click::Home);
+        }
+        Call::Ringing { name, others, .. } => {
+            b.push(
+                [x + w / 2.0 - 8.0, y + 30.0, 16.0, 16.0],
+                Paint::Item("minecraft:player_head"),
+                None,
+            );
+            b.text([x, y + 52.0, w, 9.0], name, WHITE, true);
+            b.text([x, y + 64.0, w, 9.0], "t'appelle", GREY, true);
+            let room = ((w - 6.0) / CHAR) as usize;
+            for (i, line) in wrap(&others.join(", "), room).iter().take(3).enumerate() {
+                let label = if i == 0 {
+                    format!("avec {line}")
+                } else {
+                    line.clone()
+                };
+                b.text([x, y + 78.0 + 10.0 * i as f32, w, 9.0], &label, GREY, true);
+            }
             let decline = [x + w / 4.0 - round / 2.0, bottom, round, round];
             let accept = [x + 3.0 * w / 4.0 - round / 2.0, bottom, round, round];
             b.fill(decline, RED);
@@ -751,13 +907,281 @@ fn call(b: &mut Builder, content: Rect, view: &View) {
             b.text(accept, "OK", WHITE, true);
             b.click(accept, Click::Answer(true));
         }
-        Call::Calling { .. } | Call::Active { .. } => {
-            let hang_up = [x + w / 2.0 - round / 2.0, bottom, round, round];
+        Call::On { people, secs } => {
+            let state = match secs {
+                Some(_) => format!("En ligne · {}", duration(view.call_secs)),
+                None => "Appel en cours...".to_owned(),
+            };
+            b.text([x, y + 6.0, w, 9.0], &state, WHITE, true);
+            let mut line = y + 20.0;
+            for peer in people {
+                let row = [x + 3.0, line, w - 6.0, 18.0];
+                if row[1] + row[3] > bottom - 22.0 {
+                    break;
+                }
+                b.fill(row, 0x3000_0000);
+                b.push(
+                    [row[0] + 1.0, row[1] + 1.0, 16.0, 16.0],
+                    Paint::Item("minecraft:player_head"),
+                    None,
+                );
+                b.text(
+                    [row[0] + 20.0, row[1] + 1.0, row[2] - 22.0, 9.0],
+                    &peer.name,
+                    WHITE,
+                    false,
+                );
+                let (state, colour) = if peer.ringing {
+                    ("ça sonne...", GREY)
+                } else {
+                    ("en ligne", 0xff81_c784)
+                };
+                b.text(
+                    [row[0] + 20.0, row[1] + 9.0, row[2] - 22.0, 9.0],
+                    state,
+                    colour,
+                    false,
+                );
+                line += 20.0;
+            }
+            if people.len() + 1 < crate::calls::MAX_MEMBERS {
+                b.button(
+                    [x + 3.0, bottom - 20.0, w - 6.0, 16.0],
+                    "+ Ajouter",
+                    Click::Pick(Pick::Call),
+                );
+            }
+            let hang_up = [x + w / 2.0 - round / 2.0, bottom + 2.0, round, round - 2.0];
             b.fill(hang_up, RED);
-            b.text(hang_up, "X", WHITE, true);
+            b.text(hang_up, "Quitter", WHITE, true);
             b.click(hang_up, Click::HangUp);
         }
-        Call::Idle => b.button([x + 3.0, bottom, w - 6.0, 16.0], "Accueil", Click::Home),
+    }
+}
+
+fn locate(b: &mut Builder, content: Rect, view: &View) {
+    header(b, content, "Localiser");
+    let [x, y, w, h] = content;
+    let mut line = y + HEADER + 3.0;
+    b.button(
+        [x + 3.0, line, w - 6.0, 16.0],
+        "Demander une position",
+        Click::Pick(Pick::Locate),
+    );
+    line += 20.0;
+    let room = ((w - 30.0) / CHAR) as usize;
+    let fits = |line: f32, height: f32| line + height <= y + h;
+    let locate = view.locate;
+    if locate.is_empty() {
+        b.text(
+            [x, line + 16.0, w, 9.0],
+            "Personne pour l'instant.",
+            WHITE,
+            true,
+        );
+        b.text([x, line + 30.0, w, 9.0], "Demande à un contact", GREY, true);
+        b.text(
+            [x, line + 40.0, w, 9.0],
+            "de partager sa position.",
+            GREY,
+            true,
+        );
+        return;
+    }
+    for (who, name) in &locate.asked_by {
+        if !fits(line, 30.0) {
+            return;
+        }
+        b.fill([x + 3.0, line, w - 6.0, 30.0], 0x50b7_1c1c);
+        let text = cut(&format!("{name} veut te voir"), room + 4);
+        b.text([x + 6.0, line + 2.0, w - 9.0, 9.0], &text, WHITE, false);
+        let half = ((w - 15.0) / 2.0).floor();
+        let yes = [x + 6.0, line + 12.0, half, 15.0];
+        let no = [x + 9.0 + half, line + 12.0, half, 15.0];
+        b.fill(yes, GREEN);
+        b.text(yes, "Accepter", WHITE, true);
+        b.click(yes, Click::LocateAnswer(*who, true));
+        b.fill(no, RED);
+        b.text(no, "Refuser", WHITE, true);
+        b.click(no, Click::LocateAnswer(*who, false));
+        line += 33.0;
+    }
+    for spot in &locate.seeing {
+        if !fits(line, 20.0) {
+            return;
+        }
+        let row = [x + 3.0, line, w - 6.0, 20.0];
+        b.fill(row, 0x3000_0000);
+        let turn = view.here.and_then(|h| bearing(h, spot)).map(|(_, t)| t);
+        if let Some(degrees) = turn {
+            b.push(
+                [row[0] + 2.0, row[1] + 2.0, 16.0, 16.0],
+                Paint::Arrow {
+                    degrees,
+                    colour: 0xffff_d54f,
+                },
+                None,
+            );
+        }
+        let text = [row[0] + 20.0, row[1] + 2.0, row[2] - 34.0, 9.0];
+        b.text(text, &cut(&spot.name, room), WHITE, false);
+        let (far, colour) = match turn {
+            Some(_) => (blocks(view.here, spot), GREY),
+            None => (format!("! {}", blocks(view.here, spot)), 0xffff_b74d),
+        };
+        b.text([text[0], text[1] + 9.0, text[2], 9.0], &far, colour, false);
+        let stop = [row[0] + row[2] - 12.0, row[1] + 4.0, 11.0, 12.0];
+        b.fill(stop, 0x60ff_ffff);
+        b.text(stop, "x", WHITE, true);
+        b.click(stop, Click::StopSeeing(spot.uuid));
+        line += 22.0;
+    }
+    for (who, name) in &locate.shown_to {
+        if !fits(line, 20.0) {
+            return;
+        }
+        let row = [x + 3.0, line, w - 6.0, 20.0];
+        b.fill(row, 0x3000_0000);
+        b.text(
+            [row[0] + 3.0, row[1] + 2.0, row[2], 9.0],
+            &cut(name, room),
+            WHITE,
+            false,
+        );
+        b.text(
+            [row[0] + 3.0, row[1] + 11.0, row[2], 9.0],
+            "voit ta position",
+            GREY,
+            false,
+        );
+        let stop = [row[0] + row[2] - 42.0, row[1] + 3.0, 40.0, 14.0];
+        b.fill(stop, RED);
+        b.text(stop, "Arrêter", WHITE, true);
+        b.click(stop, Click::StopSharing(*who));
+        line += 22.0;
+    }
+    for (_, name) in &locate.asking {
+        if !fits(line, 10.0) {
+            return;
+        }
+        let text = cut(&format!("En attente : {name}"), room + 4);
+        b.text([x + 4.0, line, w - 6.0, 9.0], &text, GREY, false);
+        line += 10.0;
+    }
+}
+
+fn music(b: &mut Builder, content: Rect, view: &View) {
+    header(b, content, "Musique");
+    let [x, y, w, h] = content;
+    let music = view.music;
+    let mut line = y + HEADER + 3.0;
+    let room = ((w - 12.0) / CHAR) as usize;
+    if !music.available && music.error.is_empty() && music.playing.is_none() {
+        b.text(
+            [x, line + 30.0, w, 9.0],
+            "Le serveur ne peut pas",
+            WHITE,
+            true,
+        );
+        b.text([x, line + 40.0, w, 9.0], "jouer de musique.", WHITE, true);
+        return;
+    }
+    // The field: a link or words to look for.
+    let field = [x + 3.0, line, w - 6.0, 13.0];
+    b.fill(field, 0xc000_0000);
+    let typed = if view.draft.is_empty() {
+        "Lien YouTube ou recherche".to_owned()
+    } else {
+        let tail: String = view.draft.chars().rev().take(room - 1).collect();
+        format!("{}_", tail.chars().rev().collect::<String>())
+    };
+    let colour = if view.draft.is_empty() { GREY } else { WHITE };
+    b.text(
+        [field[0] + 3.0, field[1] + 3.0, field[2], 9.0],
+        &typed,
+        colour,
+        false,
+    );
+    line += 15.0;
+    let half = ((w - 9.0) / 2.0).floor();
+    if !view.draft.is_empty() && !music.busy {
+        b.button([x + 3.0, line, half, 14.0], "Chercher", Click::MusicSearch);
+        b.button(
+            [x + 6.0 + half, line, half, 14.0],
+            "Lire",
+            Click::MusicPlayTyped,
+        );
+    }
+    line += 17.0;
+    if music.busy {
+        b.text([x, line, w, 9.0], "Patiente...", GREY, true);
+        line += 11.0;
+    } else if !music.error.is_empty() {
+        for part in wrap(&music.error, room).iter().take(2) {
+            b.text([x + 4.0, line, w - 8.0, 9.0], part, 0xffff_8a80, false);
+            line += 9.0;
+        }
+        line += 2.0;
+    }
+    if let Some(track) = &music.playing {
+        let card = [x + 3.0, line, w - 6.0, 32.0];
+        b.fill(card, 0x60ff_8f00);
+        b.text(
+            [card[0] + 3.0, card[1] + 2.0, card[2], 9.0],
+            "En cours",
+            0xffff_e0b2,
+            false,
+        );
+        b.text(
+            [card[0] + 3.0, card[1] + 11.0, card[2] - 6.0, 9.0],
+            &cut(&track.title, room),
+            WHITE,
+            false,
+        );
+        b.text(
+            [card[0] + 3.0, card[1] + 21.0, card[2], 9.0],
+            &duration(track.seconds),
+            GREY,
+            false,
+        );
+        let stop = [card[0] + card[2] - 34.0, card[1] + 18.0, 32.0, 12.0];
+        b.fill(stop, RED);
+        b.text(stop, "Stop", WHITE, true);
+        b.click(stop, Click::MusicStop);
+        line += 35.0;
+    }
+    for (i, track) in music.results.iter().enumerate() {
+        let row = [x + 3.0, line, w - 6.0, 19.0];
+        if row[1] + row[3] > y + h {
+            break;
+        }
+        b.fill(row, 0x3000_0000);
+        b.text(
+            [row[0] + 3.0, row[1] + 1.0, row[2] - 6.0, 9.0],
+            &cut(&track.title, room),
+            WHITE,
+            false,
+        );
+        b.text(
+            [row[0] + 3.0, row[1] + 10.0, row[2] - 6.0, 9.0],
+            &duration(track.seconds),
+            GREY,
+            false,
+        );
+        b.click(row, Click::MusicPlay(i));
+        line += 21.0;
+    }
+}
+
+/// A photo's thumbnail, or a dark box while it comes.
+fn thumbnail(b: &mut Builder, view: &View, at: Rect, id: u32) {
+    if view.thumbs.contains(&id) {
+        let size = [crate::image::THUMB.0 as f32, crate::image::THUMB.1 as f32];
+        let name = thumb_texture(id);
+        b.push(at, Paint::Sprite { name, size }, None);
+    } else {
+        b.fill(at, 0x6000_0000);
+        b.text(at, "...", GREY, true);
     }
 }
 
@@ -809,10 +1233,10 @@ fn cut(text: &str, width: usize) -> String {
     short
 }
 
-fn full_screen(b: &mut Builder, view: &View, id: u32) {
+fn full_screen(b: &mut Builder, view: &View, id: u32, click: Click) {
     let [sw, sh] = view.size;
     let all = [0.0, 0.0, sw, sh];
-    b.fill(all, 0xee00_0000);
+    b.fill(all, 0xf00a_0a0c);
     let width = (sw - 40.0).min((sh - 40.0) * 16.0 / 9.0).floor();
     let height = (width * 9.0 / 16.0).floor();
     let at = [
@@ -831,6 +1255,9 @@ fn full_screen(b: &mut Builder, view: &View, id: u32) {
             },
             None,
         );
+    } else {
+        b.fill(at, 0xff20_2228);
+        b.text(at, "Chargement...", GREY, true);
     }
     b.text(
         [0.0, at[1] + height + 6.0, sw, 9.0],
@@ -838,7 +1265,7 @@ fn full_screen(b: &mut Builder, view: &View, id: u32) {
         GREY,
         true,
     );
-    b.click(all, Click::Full);
+    b.click(all, click);
 }
 
 #[derive(Default)]
@@ -900,7 +1327,7 @@ pub fn inside(rect: Rect, at: [f32; 2]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::Entry;
+    use crate::proto::{Entry, Peer};
 
     fn album(photos: usize) -> Album {
         Album {
@@ -929,7 +1356,26 @@ mod tests {
         draft: &str,
         call: &Call,
     ) -> Vec<Widget> {
+        let locate = Locate::default();
+        let music = Music::default();
+        full(album, directory, page, draft, call, &locate, &music)
+    }
+
+    fn full(
+        album: &Album,
+        directory: &Directory,
+        page: Page,
+        draft: &str,
+        call: &Call,
+        locate: &Locate,
+        music: &Music,
+    ) -> Vec<Widget> {
         let thumbs = HashSet::new();
+        let here = Here {
+            dimension: "minecraft:overworld".into(),
+            pos: [0.0, 64.0, 0.0],
+            yaw: 0.0,
+        };
         build(&View {
             album,
             page: &page,
@@ -944,7 +1390,21 @@ mod tests {
             draft,
             call,
             call_secs: 65,
+            locate,
+            music,
+            here: Some(&here),
+            mouse: [0.0, 0.0],
         })
+    }
+
+    fn texts(widgets: &[Widget]) -> Vec<&str> {
+        widgets
+            .iter()
+            .filter_map(|w| match &w.paint {
+                Paint::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn directory() -> Directory {
@@ -991,9 +1451,16 @@ mod tests {
             Click::Messages,
             Click::Phone,
             Click::Contacts,
+            Click::Locate,
+            Click::Music,
             Click::Home,
         ] {
             assert_eq!(click_at(&home, centre(&home, click)), Some(click));
+        }
+        // The apps fit on the phone, even a small one.
+        let phone = phone_rect([480.0, 270.0], 1.0);
+        for w in home.iter().filter(|w| w.click.is_some()) {
+            assert!(w.rect[1] + w.rect[3] <= phone[1] + phone[3]);
         }
         assert_eq!(click_at(&home, [1.0, 1.0]), None);
     }
@@ -1072,7 +1539,12 @@ mod tests {
     #[test]
     fn contacts_list_the_players() {
         let album = album(1);
-        let page = widgets(&album, Page::Contacts { photo: Some(0) });
+        let page = widgets(
+            &album,
+            Page::Contacts {
+                pick: Pick::Photo(0),
+            },
+        );
         assert_eq!(
             click_at(&page, centre(&page, Click::Contact(7))),
             Some(Click::Contact(7))
@@ -1086,6 +1558,7 @@ mod tests {
             Click::Chat(7),
             Click::CallPerson(7),
             Click::PhotoFor(7),
+            Click::AskPosition(7),
             Click::RemoveContact(7),
         ] {
             assert_eq!(click_at(&page, centre(&page, click)), Some(click));
@@ -1127,17 +1600,29 @@ mod tests {
         let album = album(0);
         let dir = directory();
         let ringing = Call::Ringing {
-            with: 7,
+            from: 7,
             name: "Bob".into(),
+            others: vec!["Alice".into()],
         };
         let page = with(&album, &dir, Page::Call, "", &ringing);
         for click in [Click::Answer(true), Click::Answer(false)] {
             assert_eq!(click_at(&page, centre(&page, click)), Some(click));
         }
-        let active = Call::Active {
-            with: 7,
-            name: "Bob".into(),
-            secs: 0,
+        assert!(texts(&page).contains(&"avec Alice"));
+        let active = Call::On {
+            people: vec![
+                Peer {
+                    uuid: 7,
+                    name: "Bob".into(),
+                    ringing: false,
+                },
+                Peer {
+                    uuid: 8,
+                    name: "Alice".into(),
+                    ringing: true,
+                },
+            ],
+            secs: Some(0),
         };
         let page = with(&album, &dir, Page::Home, "", &active);
         // The status bar leads back to the call, which shows how long it lasts.
@@ -1145,12 +1630,195 @@ mod tests {
             click_at(&page, centre(&page, Click::Phone)),
             Some(Click::Phone)
         );
-        assert!(page.iter().any(|w| matches!(&w.paint,
-            Paint::Text { text, .. } if text == "1:05")));
+        assert!(texts(&page).contains(&"1:05"));
         let page = with(&album, &dir, Page::Call, "", &active);
+        for click in [Click::HangUp, Click::Pick(Pick::Call)] {
+            assert_eq!(click_at(&page, centre(&page, click)), Some(click));
+        }
+        let names = texts(&page);
+        assert!(names.contains(&"Bob") && names.contains(&"Alice"));
+        assert!(names.contains(&"ça sonne..."));
+    }
+
+    #[test]
+    fn photos_show_in_the_conversation_and_open_full_screen() {
+        let album = album(0);
+        let dir = directory();
+        let thread = Thread {
+            with: 7,
+            lines: vec![crate::proto::Line {
+                mine: false,
+                sent: 1,
+                text: String::new(),
+                photo: 42,
+            }],
+        };
+        let thumbs = HashSet::new();
+        let (locate, music) = (Locate::default(), Music::default());
+        let view = |page| View {
+            album: &album,
+            page,
+            size: [480.0, 270.0],
+            slide: 1.0,
+            now: crate::clock::local(0),
+            thumbs: &thumbs,
+            shown: None,
+            directory: &dir,
+            thread: Some(&thread),
+            lookup: None,
+            draft: "",
+            call: &Call::Idle,
+            call_secs: 0,
+            locate: &locate,
+            music: &music,
+            here: None,
+            mouse: [0.0, 0.0],
+        };
+        let page = build(&view(&Page::Chat(7)));
         assert_eq!(
-            click_at(&page, centre(&page, Click::HangUp)),
-            Some(Click::HangUp)
+            click_at(&page, centre(&page, Click::Picture(42))),
+            Some(Click::Picture(42))
+        );
+        let picture = build(&view(&Page::Picture { id: 42, chat: 7 }));
+        // Full screen, opaque: a click anywhere goes back to the conversation.
+        assert_eq!(click_at(&picture, [5.0, 5.0]), Some(Click::Back));
+        assert!(
+            picture
+                .iter()
+                .any(|w| w.rect == [0.0, 0.0, 480.0, 270.0] && w.paint == Paint::Fill(0xf00a_0a0c))
+        );
+    }
+
+    #[test]
+    fn the_map_lists_requests_and_people_with_their_distance() {
+        let album = album(0);
+        let dir = directory();
+        let locate = Locate {
+            seeing: vec![
+                Spot {
+                    uuid: 1,
+                    name: "Musos".into(),
+                    dimension: "minecraft:overworld".into(),
+                    pos: [0.0, 64.0, 143.0],
+                },
+                Spot {
+                    uuid: 2,
+                    name: "Kéro".into(),
+                    dimension: "minecraft:the_nether".into(),
+                    pos: [0.0, 64.0, 0.0],
+                },
+            ],
+            shown_to: vec![(3, "Bob".into())],
+            asked_by: vec![(4, "Alice".into())],
+            asking: vec![],
+        };
+        let page = full(
+            &album,
+            &dir,
+            Page::Locate,
+            "",
+            &Call::Idle,
+            &locate,
+            &Music::default(),
+        );
+        for click in [
+            Click::LocateAnswer(4, true),
+            Click::LocateAnswer(4, false),
+            Click::StopSeeing(1),
+            Click::StopSharing(3),
+            Click::Pick(Pick::Locate),
+        ] {
+            assert_eq!(click_at(&page, centre(&page, click)), Some(click));
+        }
+        let lines = texts(&page);
+        assert!(lines.contains(&"Musos") && lines.contains(&"143 blocs"));
+        assert!(lines.contains(&"! Nether"), "{lines:?}");
+        let here = Here {
+            dimension: "minecraft:overworld".into(),
+            pos: [0.0, 64.0, 0.0],
+            yaw: 0.0,
+        };
+        let line = |i: usize| distance_line(Some(&here), &locate.seeing[i]);
+        assert_eq!(line(0), "Musos · 143 blocs");
+        assert_eq!(line(1), "Kéro · autre dimension (Nether)");
+    }
+
+    #[test]
+    fn bearings_turn_with_the_player() {
+        let here = |yaw| Here {
+            dimension: "d".into(),
+            pos: [0.0, 0.0, 0.0],
+            yaw,
+        };
+        let spot = |x, z| Spot {
+            uuid: 1,
+            name: "M".into(),
+            dimension: "d".into(),
+            pos: [x, 0.0, z],
+        };
+        // Looking south (+z): someone south is straight ahead.
+        assert_eq!(bearing(&here(0.0), &spot(0.0, 10.0)), Some((10, 0.0)));
+        // West (-x) is on the right when looking south.
+        let (_, turn) = bearing(&here(0.0), &spot(-10.0, 0.0)).unwrap();
+        assert!((turn - 90.0).abs() < 0.01);
+        // Looking west, someone south is on the left.
+        let (_, turn) = bearing(&here(90.0), &spot(0.0, 10.0)).unwrap();
+        assert!((turn + 90.0).abs() < 0.01);
+        let (_, turn) = bearing(&here(-720.0 + 180.0), &spot(0.0, 10.0)).unwrap();
+        assert!((turn.abs() - 180.0).abs() < 0.01);
+        let mut elsewhere = spot(0.0, 0.0);
+        elsewhere.dimension = "minecraft:the_end".into();
+        assert_eq!(bearing(&here(0.0), &elsewhere), None);
+        assert_eq!(dimension_name("minecraft:the_nether"), "Nether");
+        assert_eq!(dimension_name("aether:the_aether"), "the aether");
+    }
+
+    #[test]
+    fn music_searches_plays_and_stops() {
+        let album = album(0);
+        let dir = directory();
+        let track = crate::proto::Track {
+            title: "Titre".into(),
+            url: "https://youtu.be/a".into(),
+            seconds: 61,
+        };
+        let music = Music {
+            available: true,
+            busy: false,
+            error: String::new(),
+            results: vec![track.clone()],
+            playing: Some(track),
+        };
+        let page = full(
+            &album,
+            &dir,
+            Page::Music,
+            "daft",
+            &Call::Idle,
+            &Locate::default(),
+            &music,
+        );
+        for click in [
+            Click::MusicSearch,
+            Click::MusicPlayTyped,
+            Click::MusicStop,
+            Click::MusicPlay(0),
+        ] {
+            assert_eq!(click_at(&page, centre(&page, click)), Some(click));
+        }
+        assert!(texts(&page).contains(&"1:01"));
+        let off = full(
+            &album,
+            &dir,
+            Page::Music,
+            "",
+            &Call::Idle,
+            &Locate::default(),
+            &Music::default(),
+        );
+        assert!(
+            off.iter()
+                .all(|w| w.click.is_none_or(|c| c == Click::Back || c == Click::Home))
         );
     }
 

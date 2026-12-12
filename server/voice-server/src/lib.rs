@@ -9,6 +9,7 @@ mod compat;
 mod config;
 mod crypt;
 mod hub;
+pub mod music;
 mod page;
 mod proto;
 mod tokens;
@@ -76,6 +77,7 @@ impl Hooks for VoiceServer {
             }
         };
         let port = config.port;
+        let music = config.music.clone();
         if !config.web_url.is_empty() {
             match web::Server::start(self.web.clone(), &dir, config.web_port, config.distance) {
                 Ok(server) => {
@@ -94,6 +96,10 @@ impl Hooks for VoiceServer {
         match Udp::start(self.hub.clone()) {
             Ok(udp) => {
                 log::info!("voice server listening on UDP {port}");
+                match udp.socket() {
+                    Ok(socket) => music::attach(self.hub.clone(), socket, music),
+                    Err(e) => log::error!("music off: {e}"),
+                }
                 *self.udp.lock().unwrap() = Some(udp);
             }
             Err(e) => log::error!("voice server off: UDP port {port}: {e}"),
@@ -101,6 +107,7 @@ impl Hooks for VoiceServer {
     }
 
     fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
+        music::detach();
         if let Some(udp) = self.udp.lock().unwrap().take() {
             udp.stop();
         }
@@ -125,7 +132,8 @@ impl Hooks for VoiceServer {
     }
 
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
-        calls::end(event.player);
+        calls::leave(event.player);
+        music::stop(event.player);
         self.hub.lock().unwrap().remove(event.player);
     }
 
