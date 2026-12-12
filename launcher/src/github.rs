@@ -11,7 +11,7 @@ const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/corentinlange/minetour/main/launcher/minetour.json";
 
 /// The server when the manifest can't be read.
-pub const DEFAULT_SERVER: &str = "minetour.mamahub.fr";
+pub const DEFAULT_SERVER: &str = "minetour.fr:25566";
 
 /// launcher/minetour.json. Unknown fields are ignored, so later launchers' fields don't break
 /// this one (it is never updated).
