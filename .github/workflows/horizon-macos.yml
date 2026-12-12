@@ -1,0 +1,102 @@
+# Horizon publishes no macOS game or mod SDK for some commits (the "legacy" Nightlies). For the
+# commit the mods pin, this builds both on a Mac (scripts/horizon-macos.py) and publishes them as
+# the asset of the release horizon-macos-<commit>, which the Minetour launcher downloads on Macs.
+# That release is a prerelease, never "latest": players' launchers and the Horizon launcher's
+# "Add from GitHub" follow the latest release, which must stay the mods' v* one.
+name: Horizon for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['**/horizon-mod.toml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: horizon-macos
+  cancel-in-progress: false
+
+env:
+  ASSET: horizon-macos-arm64.tar.zst
+
+jobs:
+  pin:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+      tag: ${{ steps.pin.outputs.tag }}
+      built: ${{ steps.built.outputs.built }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pin
+        run: |
+          commit=$(python3 scripts/horizon-macos.py pin)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag=horizon-macos-${commit:0:7}" >> "$GITHUB_OUTPUT"
+      - id: built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pin.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null \
+              | grep -qx "$ASSET"; then
+            echo "$TAG already has $ASSET"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: pin
+    if: needs.pin.outputs.built != 'true'
+    # Apple silicon. Intel Macs would need a build on an Intel runner (the SDK's proc macros run in
+    # the player's own rustc).
+    runs-on: macos-latest
+    timeout-minutes: 330
+    env:
+      COMMIT: ${{ needs.pin.outputs.commit }}
+      TAG: ${{ needs.pin.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Horizon source
+        run: |
+          git init -q horizon
+          git -C horizon fetch -q --depth 1 https://gitlab.com/horizon-rust/horizon.git "$COMMIT"
+          git -C horizon -c advice.detachedHead=false checkout -q FETCH_HEAD
+          test "$(git -C horizon rev-parse HEAD)" = "$COMMIT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Rust and zstd
+        run: |
+          rustup toolchain install "$(cat horizon/tools/ci/rust-version)" --profile minimal
+          command -v zstd || brew install zstd
+          echo "cores=$(sysctl -n hw.ncpu) memory=$(( $(sysctl -n hw.memsize) / 1073741824 )) GiB"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: horizon-macos-cargo-${{ hashFiles('horizon/Cargo.lock') }}
+          restore-keys: horizon-macos-cargo-
+
+      - name: Build the game and the SDK
+        run: python scripts/horizon-macos.py build horizon dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          short=${COMMIT:0:7}
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Horizon $short for macOS" \
+              --notes "Horizon $short (Apple silicon), built from https://gitlab.com/horizon-rust/horizon/-/tree/$COMMIT because Horizon publishes no macOS build of it. The Minetour launcher downloads it on Macs. Horizon is under the GNU LGPL 3.0 or later: see NOTICE and LICENSE in the archive, which also holds the commit's complete source (base/developer-source.tar)."
+          fi
+          gh release upload "$TAG" "dist/$ASSET" "dist/$ASSET.sha256" --clobber
+          ls -l dist >> "$GITHUB_STEP_SUMMARY"

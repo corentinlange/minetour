@@ -2,7 +2,7 @@
 
 ## Download the launcher
 
-Download it once, it never needs updating (details in [Play](#play)):
+Download it once, it updates itself (details in [Play](#play)):
 
 - **Windows**: [minetour-launcher-windows.exe](https://github.com/corentinlange/minetour/releases/latest/download/minetour-launcher-windows.exe). First launch: SmartScreen, **More info > Run anyway**.
 - **macOS**: [minetour-launcher-macos.zip](https://github.com/corentinlange/minetour/releases/latest/download/minetour-launcher-macos.zip), unzip and move **Minetour** to Applications. First launch: **Done**, then **System Settings > Privacy & Security > Open Anyway**.
@@ -13,16 +13,22 @@ proximity voice chat in game and a smartphone to take real screenshots and send 
 
 ## Play
 
-You need the [Horizon launcher](https://playhorizon.dev) and a Minecraft Java account.
+You need a Minecraft Java account and the [Horizon launcher](https://playhorizon.dev), which the
+Minetour launcher installs for you if it's missing.
 
 ### With the Minetour launcher
 
-A small app that does it all with one button, **Jouer**: it finds the Horizon launcher, has you sign
+A small app that does it all with one button, **Jouer**: it finds the Horizon launcher (or installs
+it, see below), has you sign
 in to Microsoft there if needed, makes a "Minetour" instance, installs every mod of this repository
 (new ones too), builds them and joins our server. Your Microsoft sign-in stays in Horizon's launcher.
 
-You download it once and never update it: at every **Jouer** it reads again from this repository
-what may change (the mods, the Horizon version they are made for, and `launcher/minetour.json`).
+You download it once: at every **Jouer** it reads again from this repository what may change (the
+mods, the Horizon version they are made for, and `launcher/minetour.json`), and when a newer
+release of the app itself is out, it replaces itself with it and restarts, without asking ("Mise à
+jour du launcher…"). Each release file's SHA-256 is published beside it (`<file>.sha256`) and
+checked first. On macOS the app isn't signed, so after such an update macOS may ask again for the
+microphone.
 
 1. Download it once ([links above](#download-the-launcher), always the latest release):
    - macOS: `minetour-launcher-macos.zip`, unzip it and move **Minetour** to Applications.
@@ -35,19 +41,49 @@ what may change (the mods, the Horizon version they are made for, and `launcher/
 3. Accept the native-code notice, then **Jouer**. On macOS, allow the microphone when asked, for
    voice chat.
 
+**Macs**: when Horizon publishes no macOS build of the Horizon version the mods are made for, the
+app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on disk), from this
+repository's `horizon-macos-<commit>` release, and installs it in the Horizon launcher as a local
+developer build. Only Apple silicon Macs (M1 and later) are supported for now: on an Intel Mac the
+app says so.
+
+**No Horizon launcher**: the app downloads the latest one from Horizon's own site
+(`dl.playhorizon.dev`), checks it against Horizon's signed release list (Ed25519) and installs it
+for you alone, without administrator rights: `~/Applications/Horizon.app` on macOS,
+`~/.local/bin/horizon-launcher` on Linux, Horizon's installer (`setup --quiet`) on Windows, into
+`%LOCALAPPDATA%\Programs\Horizon Launcher`. Then you sign in to Microsoft as usual.
+
 If GitHub can't be reached (or limits requests), the app says so and offers to retry, or to play
 with the mods already installed. Nothing needs administrator rights; its few settings are kept in
 your user folder.
 
 `launcher/minetour.json` is read from the `main` branch: `server` (`host` or `host:port`; without
-the file, `minetour.mamahub.fr`), optional `horizon_version` (forces `native-build --version`) and
-optional `message` (a notice shown to players, in French). Other fields are ignored, so new ones
-can be added without breaking the launchers already downloaded.
+the file, `minetour.fr:25566`), optional `horizon_version` (forces `native-build --version`),
+optional `message` (a notice shown to players, in French) and optional `theme`, the window's look:
+
+```json
+"theme": {
+  "accent": "#7cb36b", "background": "#1d2b1f", "text": "#f2efe6", "secondary": "#b9c4b0",
+  "logo": "https://…/logo.png", "background_image": "https://…/background.png",
+  "title": "Minetour", "subtitle": "…", "news": "…"
+}
+```
+
+Every field is optional; colors are `#rrggbb`, pictures are HTTPS links to PNGs (4 MB and
+4096×4096 at most, kept on disk by link). A value that doesn't read is ignored and the default
+(Minetour's dark green) stays. The theme is read at start and at every **Jouer**. Other fields are
+ignored, so new ones can be added without breaking the launchers already downloaded.
 
 Options: `--dry-run` prints the Horizon launcher commands that would change something instead of
 running them, `--no-play` stops before starting the game, `--headless` runs without a window,
 `--installed-only` skips fetching the mods. For maintainers' tests: `MINETOUR_SERVER` replaces the
-server; a locally built Horizon is set with `--version` and the developer SDK in **Réglages >
+server; `MINETOUR_LAUNCHER_HOME` replaces the app's own folder (settings, downloads);
+`MINETOUR_HORIZON_MACOS_URL` replaces the URL (or path) of the macOS Horizon build;
+`MINETOUR_HORIZON_INSTALL_DIR` is where a missing Horizon launcher is installed;
+`MINETOUR_NO_SELF_UPDATE=1` turns the self-update off (builds without a release tag, "dev", never
+update); `MINETOUR_UPDATE_URL` is a folder or URL to update from instead of the latest release
+(`latest` holding a tag, then `<tag>/<file>` and `<tag>/<file>.sha256`); `--version` prints the
+app's version. A locally built Horizon is set with `--version` and the developer SDK in **Réglages >
 Avancé**, or `MINETOUR_HORIZON_VERSION` and `HORIZON_LAUNCHER_DEVELOPER_SDK`. The app is built in
 `launcher/` (`scripts/macos-app.sh` makes the macOS one).
 
@@ -85,7 +121,14 @@ mod's name. `resourcepacks/mamapack` is the resource pack the server offers on j
 
 Each mod pins the Horizon build it is made for (`[native]` in `horizon-mod.toml`). CI fetches that
 build's public mod SDK (`scripts/sdk.sh`) and runs rustfmt, clippy and the tests of every mod.
-A tag `vX.Y.Z` publishes a release, which players' launchers follow.
+A tag `vX.Y.Z` publishes a release, which players' launchers follow; the launchers built for it
+carry that tag as their version, and update themselves to it.
+
+Horizon publishes no macOS game or SDK for some commits. When a mod's pin changes on `main`,
+`.github/workflows/horizon-macos.yml` builds both on a Mac with `scripts/horizon-macos.py` (about
+an hour or two) and publishes them as the prerelease `horizon-macos-<commit>`, the Horizon source
+it was built from included (LGPL); the Minetour launcher installs them on Macs. Release the mods
+once that build is published, or Mac players are told to retry later.
 
 ```sh
 scripts/sdk.sh both/smartphone            # SDK into both/smartphone/.horizon/sdk

@@ -3,6 +3,9 @@
 
 use crate::github;
 use crate::horizon::{self, AccountStep, Launcher};
+use crate::install;
+#[cfg(target_os = "macos")]
+use crate::macos;
 use crate::settings::{Settings, valid_address};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -33,6 +36,15 @@ pub enum Event {
     },
     Playing,
     Finished(Result<String, String>),
+    /// The manifest's `theme`, read again.
+    Theme(Option<serde_json::Value>),
+    /// A theme picture, downloaded or from the cache.
+    Picture {
+        url: String,
+        image: Option<eframe::egui::ColorImage>,
+    },
+    /// A new launcher is in place: start it once nothing runs.
+    Updated(crate::update::Restart),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -108,13 +120,21 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
         out.log(format!("Message : {message}"));
         out.send(Event::Notice(message.to_string()));
     }
+    out.send(Event::Theme(manifest.theme.clone()));
     let server = server_address(manifest.server.as_deref(), out);
     out.log(format!("Serveur : {server}"));
     out.send(Event::Server(server.clone()));
 
     out.status("Recherche du launcher Horizon…");
-    let launcher =
-        horizon::locate(&settings.launcher_path).inspect_err(|_| out.send(Event::LauncherMissing))?;
+    let launcher = if options.dry_run {
+        horizon::locate(&settings.launcher_path)
+    } else {
+        install::locate_or_install(&settings.launcher_path, &mut |line| {
+            out.log(line.clone());
+            out.send(Event::Status(line));
+        })
+    };
+    let launcher = launcher.inspect_err(|_| out.send(Event::LauncherMissing))?;
     let mut env = Vec::new();
     if !settings.developer_sdk.trim().is_empty() {
         env.push((
@@ -147,6 +167,8 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     .map(str::trim)
     .find(|v| !v.is_empty());
     let base = base(&cli, chosen, options.installed_only)?;
+    #[cfg(target_os = "macos")]
+    let cli = with_mac_sdk(cli, base.as_deref().or(instance.version.as_deref()));
 
     let mods_list = ["mods", "list", "--instance", id.as_str()];
     let before = horizon::parse_mods(&cli.query(&mods_list).unwrap_or_default());
@@ -375,7 +397,9 @@ fn base(cli: &Cli, chosen: Option<&str>, installed_only: bool) -> Result<Option<
             ready(cli, &release.tag)?;
             return Ok(Some(release.tag.clone()));
         }
-        cli.out.log("Pas de build Horizon publié pour cette version sur cet ordinateur : on garde celle de l'instance.");
+        if let Some(tag) = unpublished(cli, pin)? {
+            return Ok(Some(tag));
+        }
     }
     let has_game = installed
         .iter()
@@ -391,6 +415,89 @@ fn base(cli: &Cli, chosen: Option<&str>, installed_only: bool) -> Result<Option<
         }
     }
     Ok(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unpublished(cli: &Cli, _pin: &str) -> Result<Option<String>, String> {
+    cli.out.log(
+        "Pas de build Horizon publié pour cette version sur cet ordinateur : on garde celle de l'instance.",
+    );
+    Ok(None)
+}
+
+/// Horizon publishes no macOS game of `pin`: Minetour's build of it, downloaded and installed once.
+#[cfg(target_os = "macos")]
+fn unpublished(cli: &Cli, pin: &str) -> Result<Option<String>, String> {
+    let short = &pin[..7];
+    cli.out.log(format!(
+        "Horizon ne publie pas {short} pour Mac : on prend la construction de Minetour."
+    ));
+    if !cfg!(target_arch = "aarch64") {
+        return Err(macos::INTEL.into());
+    }
+    let package = match macos::extracted(pin) {
+        Some(package) => package,
+        None if cli.dry_run => {
+            cli.out
+                .log(format!("[simulation] téléchargement d'Horizon {short} pour Mac"));
+            return Ok(None);
+        }
+        None => {
+            cli.out.status(format!(
+                "Téléchargement d'Horizon {short} pour Mac (une seule fois par version)…"
+            ));
+            let out = cli.out.clone();
+            macos::fetch(pin, &mut |line| {
+                out.log(line.clone());
+                out.send(Event::Status(line));
+            })?
+        }
+    };
+    let installed = || -> Result<bool, String> {
+        let list = horizon::parse_installed(&cli.query(&["--json", "versions", "--installed"])?)?;
+        Ok(list.contains(&package.tag))
+    };
+    if !installed()? {
+        if cli.dry_run {
+            cli.out
+                .log(format!("[simulation] installation de {}", package.tag));
+            return Ok(Some(package.tag));
+        }
+        cli.out.status(format!("Installation d'Horizon {short}…"));
+        macos::install(&package, &macos::horizon_home().join("versions"))?;
+        if !installed()? {
+            return Err(format!(
+                "Le launcher Horizon ne trouve pas Horizon {short} installé dans {}.",
+                macos::horizon_home().display()
+            ));
+        }
+        cli.out.log(format!("Horizon {short} installé : {}", package.tag));
+    }
+    ready(cli, &package.tag)?;
+    Ok(Some(package.tag))
+}
+
+/// The prebuilt game Minetour downloaded for the developer base `version` builds on, unless one is
+/// set by hand.
+#[cfg(target_os = "macos")]
+fn with_mac_sdk(mut cli: Cli, version: Option<&str>) -> Cli {
+    let Some(version) = version else {
+        return cli;
+    };
+    if cli.env.iter().any(|(key, _)| key == macos::SDK) {
+        return cli;
+    }
+    let text = cli.query(&["versions", "--installed"]).unwrap_or_default();
+    let revision = macos::developer_builds(&text)
+        .into_iter()
+        .find(|(_, tag)| *tag == version)
+        .map(|(revision, _)| revision.to_string());
+    if let Some(package) = revision.as_deref().and_then(macos::extracted) {
+        let sdk = package.dir.join("sdk").display().to_string();
+        cli.out.log(format!("Jeu précompilé pour les mods : {sdk}"));
+        cli.env.push((macos::SDK.into(), sdk));
+    }
+    cli
 }
 
 /// Prepares an installed version's resources if it isn't already: from the player's own

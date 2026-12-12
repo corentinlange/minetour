@@ -15,6 +15,15 @@ serde_json = "1"
 toml = "1"
 dirs = "7"
 webbrowser = "1"
+sha2 = "0.10"
+ed25519-dalek = "2"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Horizon builds for Macs Horizon publishes none for (src/macos.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+ruzstd = "0.9"
+tar = { version = "0.4", default-features = false }
 
 [profile.release]
 strip = true

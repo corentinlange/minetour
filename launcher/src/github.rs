@@ -23,6 +23,8 @@ pub struct Manifest {
     pub horizon_version: Option<String>,
     /// A notice for the players, in French.
     pub message: Option<String>,
+    /// The window's look (theme.rs): read leniently, a bad value is left out.
+    pub theme: Option<serde_json::Value>,
 }
 
 pub fn parse_manifest(text: &str) -> Result<Manifest, String> {

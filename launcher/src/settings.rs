@@ -58,7 +58,11 @@ impl Settings {
     }
 }
 
+/// MINETOUR_LAUNCHER_HOME replaces it, for tests that must leave the player's settings alone.
 pub fn config_dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("MINETOUR_LAUNCHER_HOME").filter(|h| !h.is_empty()) {
+        return Some(home.into());
+    }
     dirs::config_dir().map(|dir| dir.join("minetour-launcher"))
 }
 

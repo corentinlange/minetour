@@ -86,6 +86,11 @@ jobs:
             launcher/target
           key: launcher-${{ matrix.os }}-${{ hashFiles('launcher/Cargo.lock') }}
 
+      # Built in for the launcher's self-update (src/update.rs): a release's tag, "dev" elsewhere.
+      - name: Version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: echo "MINETOUR_LAUNCHER_VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+
       - name: Format
         run: cargo fmt --check
 

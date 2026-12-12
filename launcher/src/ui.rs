@@ -1,8 +1,11 @@
 //! The window: status, the "Jouer" button, the settings and the log.
 
 use crate::flow::{self, Event, Options, Out};
+use crate::github;
 use crate::settings::Settings;
-use eframe::egui::{self, Color32, RichText};
+use crate::theme::{self, Theme};
+use crate::update::{self, Restart};
+use eframe::egui::{self, Color32, RichText, TextureHandle};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -29,10 +32,21 @@ pub struct App {
     unreachable: Option<bool>,
     note: Option<String>,
     auto: bool,
+    theme: Theme,
+    logo: Option<(String, TextureHandle)>,
+    backdrop: Option<(String, TextureHandle)>,
+    /// A new launcher, started once nothing runs.
+    restart: Option<Restart>,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, settings: Settings, options: Options, auto: bool) -> App {
+    pub fn new(
+        ctx: &egui::Context,
+        settings: Settings,
+        options: Options,
+        auto: bool,
+        args: Vec<String>,
+    ) -> App {
         let (tx, rx) = mpsc::channel();
         let repaint = ctx.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint.request_repaint());
@@ -42,7 +56,7 @@ impl App {
         } else if options.no_play {
             status = "Prêt (le jeu ne sera pas lancé).".into();
         }
-        App {
+        let mut app = App {
             settings,
             options,
             tx,
@@ -60,6 +74,57 @@ impl App {
             unreachable: None,
             note: None,
             auto,
+            theme: Theme::default(),
+            logo: None,
+            backdrop: None,
+            restart: None,
+        };
+        app.set_theme(ctx, theme::remembered().as_ref());
+        app.start_up(args);
+        app
+    }
+
+    /// In the background: the theme as the manifest has it now, then the launcher's update.
+    fn start_up(&self, args: Vec<String>) {
+        let out = Out::new(self.tx.clone(), self.wake.clone());
+        let dry_run = self.options.dry_run;
+        std::thread::spawn(move || {
+            if let Ok(Some(manifest)) = github::manifest() {
+                out.send(Event::Theme(manifest.theme));
+            }
+            if dry_run {
+                return;
+            }
+            let status = |line: String| {
+                out.send(Event::Log(line.clone()));
+                out.send(Event::Status(line));
+            };
+            match update::run(&args, &status) {
+                Ok(Some(restart)) => out.send(Event::Updated(restart)),
+                Ok(None) => {}
+                Err(e) => out.send(Event::Log(format!("Mise à jour du launcher impossible : {e}"))),
+            }
+        });
+    }
+
+    fn set_theme(&mut self, ctx: &egui::Context, value: Option<&serde_json::Value>) {
+        self.theme = Theme::from_manifest(value);
+        self.theme.apply(ctx);
+        for url in [&self.theme.logo, &self.theme.background_image]
+            .into_iter()
+            .flatten()
+        {
+            let loaded = [&self.logo, &self.backdrop]
+                .into_iter()
+                .flatten()
+                .any(|(u, _)| u == url);
+            if !loaded {
+                let (url, out) = (url.clone(), Out::new(self.tx.clone(), self.wake.clone()));
+                std::thread::spawn(move || {
+                    let image = theme::picture(&url);
+                    out.send(Event::Picture { url, image });
+                });
+            }
         }
     }
 
@@ -88,7 +153,20 @@ impl App {
         }
     }
 
-    fn receive(&mut self) {
+    /// Starts the new launcher and ends this one, unless the game or a step still runs.
+    fn restart_when_idle(&mut self) {
+        if self.running {
+            return;
+        }
+        if let Some(restart) = self.restart.take() {
+            match restart.start() {
+                Ok(()) => std::process::exit(0),
+                Err(e) => self.log(e),
+            }
+        }
+    }
+
+    fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Log(line) => self.log(line),
@@ -105,6 +183,23 @@ impl App {
                 Event::Notice(text) => self.notice = Some(text),
                 Event::Server(server) => self.server = Some(server),
                 Event::ModsUnreachable { installed } => self.unreachable = Some(installed),
+                Event::Theme(value) => {
+                    theme::remember(value.as_ref());
+                    self.set_theme(ctx, value.as_ref());
+                }
+                Event::Picture { url, image } => {
+                    let Some(image) = image else { continue };
+                    let texture = ctx.load_texture(url.clone(), image, egui::TextureOptions::LINEAR);
+                    if self.theme.logo.as_ref() == Some(&url) {
+                        self.logo = Some((url, texture));
+                    } else if self.theme.background_image.as_ref() == Some(&url) {
+                        self.backdrop = Some((url, texture));
+                    }
+                }
+                Event::Updated(restart) => {
+                    self.restart = Some(restart);
+                    self.restart_when_idle();
+                }
                 Event::Finished(result) => {
                     self.running = false;
                     self.playing = false;
@@ -120,6 +215,7 @@ impl App {
                             self.error = Some(e);
                         }
                     }
+                    self.restart_when_idle();
                 }
             }
         }
@@ -151,7 +247,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.settings.launcher_path)
-                            .hint_text("trouvé tout seul")
+                            .hint_text("trouvé ou installé tout seul")
                             .desired_width(220.0),
                     );
                     if ui.button("Choisir…").clicked() {
@@ -193,33 +289,61 @@ impl App {
             }
         });
     }
+
+    /// The background picture, covering the window, darkened under the text.
+    fn backdrop(&self, ui: &egui::Ui) {
+        let Some((_, texture)) = &self.backdrop else {
+            return;
+        };
+        let rect = ui.max_rect();
+        let [w, h] = texture.resolution().map(|n| n as f32);
+        let scale = (rect.width() / w).max(rect.height() / h);
+        let (u, v) = (rect.width() / (w * scale), rect.height() / (h * scale));
+        let uv = egui::Rect::from_min_max(
+            egui::pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0),
+            egui::pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0),
+        );
+        ui.painter().image(texture.id(), rect, uv, Color32::from_gray(90));
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.receive();
+        let ctx = ui.ctx().clone();
+        self.receive(&ctx);
         if self.auto {
             self.auto = false;
             self.start(false);
         }
+        let theme = self.theme.clone();
         egui::CentralPanel::default().show(ui, |ui| {
+            self.backdrop(ui);
             ui.horizontal(|ui| {
-                ui.heading(RichText::new("Minetour").strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(format!("v{}", env!("CARGO_PKG_VERSION")));
+                if let Some((_, logo)) = &self.logo {
+                    ui.add(egui::Image::new(logo).max_height(56.0));
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&theme.title).size(30.0).strong());
+                    if let Some(subtitle) = &theme.subtitle {
+                        ui.label(RichText::new(subtitle).color(theme.secondary));
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    ui.label(RichText::new(update::VERSION).small().color(theme.secondary));
                 });
             });
 
-            if let Some(notice) = &self.notice {
+            for text in [&theme.news, &self.notice].into_iter().flatten() {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(RichText::new(notice).strong());
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(text).strong());
                 });
             }
 
             ui.add_space(8.0);
             ui.label(RichText::new(&self.status).size(16.0));
             if let Some(error) = &self.error {
-                ui.label(RichText::new(error).color(Color32::from_rgb(230, 80, 70)));
+                ui.label(RichText::new(error).color(Color32::from_rgb(240, 110, 90)));
             }
             if let Some(installed) = self.unreachable
                 && !self.running
@@ -267,7 +391,7 @@ impl eframe::App for App {
                 });
             }
 
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             ui.vertical_centered(|ui| {
                 let label = if self.playing {
                     "En jeu…"
@@ -276,22 +400,25 @@ impl eframe::App for App {
                 } else {
                     "Jouer"
                 };
-                let button = egui::Button::new(RichText::new(label).size(26.0).strong())
-                    .min_size(egui::vec2(240.0, 56.0));
+                let button =
+                    egui::Button::new(RichText::new(label).size(26.0).strong().color(theme.background))
+                        .fill(theme.accent)
+                        .corner_radius(10.0)
+                        .min_size(egui::vec2(240.0, 58.0));
                 let ready = self.settings.native_code_accepted || self.options.dry_run;
                 if ui.add_enabled(!self.running && ready, button).clicked() {
                     self.start(false);
                 }
                 if let Some(server) = &self.server {
-                    ui.weak(format!("Serveur : {server}"));
+                    ui.label(RichText::new(format!("Serveur : {server}")).color(theme.secondary));
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(14.0);
 
             egui::CollapsingHeader::new("Réglages").show(ui, |ui| self.settings_ui(ui));
 
             ui.horizontal(|ui| {
-                ui.label("Journal");
+                ui.label(RichText::new("Journal").color(theme.secondary));
                 if ui.small_button("Copier").clicked() {
                     let text = self.log.iter().cloned().collect::<Vec<_>>().join("\n");
                     ui.ctx().copy_text(text);
@@ -303,7 +430,7 @@ impl eframe::App for App {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         for line in &self.log {
-                            ui.label(RichText::new(line).monospace().size(11.0));
+                            ui.label(RichText::new(line).monospace().size(11.0).color(theme.secondary));
                         }
                     });
             });

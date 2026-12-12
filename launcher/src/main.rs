@@ -1,17 +1,23 @@
 //! Minetour: installs and updates the Minetour mods through the Horizon launcher, then joins the server.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod download;
 mod flow;
 mod github;
 mod horizon;
+mod install;
+#[cfg(target_os = "macos")]
+mod macos;
 mod settings;
+mod theme;
 mod ui;
+mod update;
 
 use flow::{Event, Options, Out};
 use settings::Settings;
 use std::sync::{Arc, mpsc};
 
-const USAGE: &str = "Utilisation : minetour-launcher [--dry-run] [--no-play] [--headless] [--auto] [--installed-only] [--trust-native-code]
+const USAGE: &str = "Utilisation : minetour-launcher [--dry-run] [--no-play] [--headless] [--auto] [--installed-only] [--trust-native-code] [--version]
 
   --dry-run    affiche les commandes du launcher Horizon qui changeraient quelque chose, sans les lancer
   --no-play    installe et compile les mods, mais ne lance pas le jeu
@@ -45,6 +51,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--trust-native-code" => parsed.trust_native_code = true,
             "--installed-only" => parsed.options.installed_only = true,
             "-h" | "--help" => return Err(USAGE.into()),
+            "--version" => {
+                println!("{}", update::VERSION);
+                std::process::exit(0);
+            }
             // macOS adds this when an app is opened from Finder for the first time.
             other if other.starts_with("-psn_") => {}
             other => return Err(format!("Argument inconnu : {other}\n\n{USAGE}")),
@@ -54,7 +64,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() {
-    let args = match parse_args(std::env::args().skip(1)) {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let args = match parse_args(words.clone()) {
         Ok(args) => args,
         Err(message) => {
             eprintln!("{message}");
@@ -68,7 +79,18 @@ fn main() {
             eprintln!("Réglages non enregistrés : {e}");
         }
     }
+    update::clean_up();
     if args.headless {
+        if !args.options.dry_run {
+            match update::run(&words, &|line| println!("{line}")) {
+                Ok(Some(restart)) => match restart.run() {
+                    Ok(code) => std::process::exit(code),
+                    Err(e) => eprintln!("{e}"),
+                },
+                Ok(None) => {}
+                Err(e) => eprintln!("Mise à jour du launcher impossible : {e}"),
+            }
+        }
         std::process::exit(headless(&settings, args.options));
     }
     let native = eframe::NativeOptions {
@@ -82,7 +104,15 @@ fn main() {
     let result = eframe::run_native(
         "Minetour",
         native,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(&cc.egui_ctx, settings, options, auto)))),
+        Box::new(move |cc| {
+            Ok(Box::new(ui::App::new(
+                &cc.egui_ctx,
+                settings,
+                options,
+                auto,
+                words,
+            )))
+        }),
     );
     if let Err(e) = result {
         eprintln!("Impossible d'ouvrir la fenêtre : {e}");
@@ -113,6 +143,9 @@ fn headless(settings: &Settings, options: Options) -> i32 {
                 println!(">> Pour jouer avec les mods installés : --installed-only")
             }
             Event::Status(_)
+            | Event::Theme(_)
+            | Event::Picture { .. }
+            | Event::Updated(_)
             | Event::LauncherMissing
             | Event::Playing
             | Event::Server(_)

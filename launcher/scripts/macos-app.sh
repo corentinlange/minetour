@@ -4,7 +4,9 @@
 # for a quick try).
 set -eu
 cd "$(dirname "$0")/.."
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+# The release tag CI builds from (src/update.rs), else Cargo.toml's version.
+version=${MINETOUR_LAUNCHER_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}
+version=${version#v}
 targets=${MINETOUR_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}
 
 programs=

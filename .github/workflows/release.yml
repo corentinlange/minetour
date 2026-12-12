@@ -26,10 +26,17 @@ jobs:
           pattern: launcher-*
           path: dist
           merge-multiple: true
+      # Each file's SHA-256 beside it: launchers check their self-update against it.
+      - name: Checksums
+        working-directory: dist
+        run: |
+          for file in minetour-pack.zip minetour-launcher-macos.zip minetour-launcher-windows.exe minetour-launcher-linux; do
+            sha256sum "$file" > "$file.sha256"
+          done
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/minetour-pack.zip dist/minetour-launcher-macos.zip \
-            dist/minetour-launcher-windows.exe dist/minetour-launcher-linux \
+            dist/minetour-launcher-windows.exe dist/minetour-launcher-linux dist/*.sha256 \
             --title "$GITHUB_REF_NAME" --generate-notes

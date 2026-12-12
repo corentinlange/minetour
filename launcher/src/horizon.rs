@@ -12,7 +12,7 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    fn at(program: PathBuf) -> Launcher {
+    pub fn at(program: PathBuf) -> Launcher {
         Launcher {
             program,
             prefix: Vec::new(),
