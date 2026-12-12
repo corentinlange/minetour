@@ -1885,7 +1885,9 @@ fn tone_detect(in_buf: &[f32], cc: usize, n: usize, fs: i32) -> (f32, f32) {
         let toneishness = -lpc[1];
         // acos needs libm in no_std
         #[cfg(feature = "std")]
-        let freq = (0.5 * lpc[0]).acos() / delay as f32;
+        // acos in f64: the f32 acosf from a recent glibc (2.43) won't load on the
+        // server's older one, and the server mod is built on a newer system.
+        let freq = (0.5 * lpc[0] as f64).acos() as f32 / delay as f32;
         #[cfg(not(feature = "std"))]
         let freq = crate::compat::Math::acos(0.5 * lpc[0]) / delay as f32;
         (freq, toneishness)
