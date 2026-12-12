@@ -66,7 +66,7 @@ jobs:
       fail-fast: false
       matrix:
         # Linux on the oldest runner, for the oldest glibc the binary then needs.
-        os: [ubuntu-22.04, windows-latest, macos-14]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     defaults:
       run:
         shell: bash
