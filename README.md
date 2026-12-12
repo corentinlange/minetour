@@ -74,6 +74,7 @@ source first if you don't know us.
 |---|---|---|
 | `client/voice-chat` | [Voice Chat](https://github.com/JKearnsl/voice-chat) by JKearnsl, proximity voice chat (Simple Voice Chat protocol) | client |
 | `server/voice-server` | Voice Server: the server side of that voice chat | server |
+| `server/fast-leaf-decay` | Fast Leaf Decay: leaves fall within a second or two once their tree's trunk is cut | server |
 | `both/smartphone` | Smartphone: photos, messages, video messages, video calls, music and videos | both |
 | `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons; also a delivery courier and a brass band | both |
 
