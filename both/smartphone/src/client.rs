@@ -32,6 +32,12 @@ const BANNER: Duration = Duration::from_secs(4);
 const FLASH: Duration = Duration::from_millis(250);
 const RING_EVERY: Duration = Duration::from_millis(1600);
 const MAX_ZOOM: f32 = 8.0;
+/// The front camera, at arm's length from the face, in blocks.
+const SELFIE_DISTANCE: f32 = 1.2;
+/// The fisheye widens the view up to this many degrees, at most
+/// [`MAX_FOV`]: more and the near ground goes see-through.
+const FISHEYE_FOV: f32 = 35.0;
+const MAX_FOV: f32 = 110.0;
 
 const SHUTTER: &str = "minecraft:ui.cartography_table.take_result";
 const TEXT_SOUND: &str = "minecraft:block.note_block.bell";
@@ -607,8 +613,8 @@ impl Client {
         }
         let up = amount > 0.0;
         if camera.selfie {
-            let step = if up { 0.1 } else { -0.1 };
-            camera.fisheye = ((camera.fisheye + step) * 10.0).round().clamp(0.0, 10.0) / 10.0;
+            let step = if up { 1.0 } else { -1.0 };
+            camera.fisheye = ((camera.fisheye * 20.0).round() + step).clamp(0.0, 20.0) / 20.0;
         } else {
             let step = if up { 1.25 } else { 1.0 / 1.25 };
             camera.zoom = (camera.zoom * step).clamp(1.0, MAX_ZOOM);
@@ -621,10 +627,18 @@ impl Client {
     pub fn fov(&self, degrees: f32) -> Option<f32> {
         let camera = self.camera.as_ref()?;
         Some(if camera.selfie {
-            (degrees * (1.0 + 0.9 * camera.fisheye)).min(170.0)
+            (degrees + FISHEYE_FOV * camera.fisheye).min(MAX_FOV.max(degrees))
         } else {
             degrees / camera.zoom
         })
+    }
+
+    /// How far the camera is from the player: close with the front camera.
+    pub fn camera_distance(&self) -> Option<f32> {
+        self.camera
+            .as_ref()
+            .filter(|c| c.selfie)
+            .map(|_| SELFIE_DISTANCE)
     }
 
     pub fn clicked(&mut self, at: [f32; 2], button: i32) -> bool {

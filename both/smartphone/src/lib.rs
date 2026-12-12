@@ -21,14 +21,15 @@ mod ui;
 
 use client::Client;
 use mod_api::{
-    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandSource,
-    ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, IPayloadContext, IPayloadHandler,
-    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration,
-    MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
-    PlayerLoggedOutEvent, PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar,
-    RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent, ServerTickPhase, Text,
+    CameraDistanceEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
+    CommandSource, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, IPayloadContext,
+    IPayloadHandler, InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent,
+    KeyRegistration, MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent, RegisterCommandsEvent,
+    Registrar, RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
+    ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
@@ -198,6 +199,12 @@ impl Hooks for Smartphone {
     fn compute_fov(&self, _: &dyn ClientHost, event: &mut ComputeFovEvent) {
         if let Some(degrees) = self.client.lock().unwrap().fov(event.degrees) {
             event.degrees = degrees;
+        }
+    }
+
+    fn camera_distance(&self, _: &dyn ClientHost, event: &mut CameraDistanceEvent<'_>) {
+        if let Some(distance) = self.client.lock().unwrap().camera_distance() {
+            event.distance = distance;
         }
     }
 

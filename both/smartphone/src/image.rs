@@ -50,8 +50,9 @@ pub fn fit(image: &Image, width: u32, height: u32) -> Image {
     }
 }
 
-/// A fisheye lens of `strength` 0 (none) to 1: the middle swells, the
-/// edges squeeze, the corners stay put and darken a little.
+/// A fisheye lens of `strength` 0 (none) to 1, an action camera's at most:
+/// the middle bulges a little, the corners stay put, the edges darken
+/// slightly.
 pub fn fisheye(image: &Image, strength: f32) -> Image {
     let strength = strength.clamp(0.0, 1.0);
     if strength == 0.0 {
@@ -59,7 +60,7 @@ pub fn fisheye(image: &Image, strength: f32) -> Image {
     }
     let (w, h) = (image.width as f32, image.height as f32);
     let aspect = h / w;
-    let k = strength * 1.6;
+    let k = strength * 0.25;
     // The corner's radius, which stays where it is.
     let corner = 1.0 + aspect * aspect;
     let mut rgba = Vec::with_capacity(image.rgba.len());
@@ -71,7 +72,7 @@ pub fn fisheye(image: &Image, strength: f32) -> Image {
             let scale = (1.0 + k * r2) / (1.0 + k * corner);
             let sx = (nx * scale + 1.0) / 2.0 * w - 0.5;
             let sy = (ny * scale / aspect + 1.0) / 2.0 * h - 0.5;
-            let shade = 1.0 - 0.35 * strength * (r2 / corner).powi(2);
+            let shade = 1.0 - 0.1 * strength * (r2 / corner).powi(2);
             let pixel = sample(image, sx, sy);
             for c in &pixel[..3] {
                 rgba.push((f32::from(*c) * shade).round() as u8);

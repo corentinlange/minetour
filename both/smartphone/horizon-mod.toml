@@ -1,6 +1,6 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.3.0"
+version = "0.3.1"
 description = "A phone for every player: real screenshots with zoom, selfie and fisheye, a gallery, phone numbers, contacts, text messages and calls."
 authors = ["Corentin Lange"]
 license = "MIT"

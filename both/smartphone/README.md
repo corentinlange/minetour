@@ -11,8 +11,9 @@ A phone for every player, GTA style. Installed on the server and on each player'
 - **Photo**: the phone goes away, a viewfinder shows and the HUD hides. Left click takes a real
   screenshot (no file in `screenshots/`) and goes back to the gallery on the new photo; right click
   goes to the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns
-  to the front camera (the game's front third-person view): there the wheel adds a fisheye, a wider
-  field of view on screen and a barrel distortion on the photo.
+  to the front camera (the game's front third-person view, held at arm's length): there the wheel
+  adds a fisheye in 5 % steps, a field of view up to 35 degrees wider on screen (110 at most) and a
+  gentle barrel distortion on the photo.
 - **Galerie**: the player's photos, taken and received, newest first. A photo opens large; click it
   for full screen. Envoyer, Supprimer (only from one's own phone), arrows for the next ones.
 - **Contacts**: added by number on a keypad (the owner's name shows once the four digits are in).
