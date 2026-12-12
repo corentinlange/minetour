@@ -1,6 +1,6 @@
 [package]
 name = "voice_server"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,5 +11,6 @@ aes-gcm = "0.10"
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 log = "0.4"
 # Pure-Rust Opus (BSD-3-Clause, COPYING.OPUS), vendored as the Voice Chat client does.
-opus-rs = { path = "src/opus-rs" }
+# Renamed: voice_chat ships its own opus-rs, and a player installs both mods.
+opus-rs = { path = "src/opus-rs", package = "voice-server-opus" }
 sha1 = "0.10"
