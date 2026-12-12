@@ -5,8 +5,8 @@
 //! value that means "no log within reach". Such a leaf then only falls on a
 //! random tick, which can take minutes. This mod hears every leaf that
 //! reaches `distance=7` without being `persistent` (those a player placed),
-//! and breaks it a few ticks later, dropping what vanilla decay drops
-//! (saplings, sticks, apples). A leaf that found a log again in between
+//! and removes it a few ticks later, silently, dropping what vanilla decay
+//! drops (saplings, sticks, apples). A leaf that found a log again in between
 //! (one put back beside it) stays.
 //!
 //! Server only: players need nothing.
@@ -107,9 +107,25 @@ impl Hooks for FastLeafDecay {
             if event.level.block_state(&*host, pos) != Some(state) {
                 continue;
             }
-            // `Level.destroyBlock` with the leaf's own drops, as an empty hand gets them.
-            if let Err(e) = event.level.destroy_block(host, pos, true, None, false) {
-                log::warn!("fast_leaf_decay: the leaf at {pos:?} stays: {e:?}");
+            // Not `destroy_block`, whose break event plays the block's break sound and
+            // particles: the drops are rolled as an empty hand gets them, the leaf is
+            // removed quietly, and the drops fall where it was.
+            let drops = match event.level.block_drops(host, pos, None, None) {
+                Ok(Some(drops)) => drops,
+                Ok(None) => continue,
+                Err(e) => {
+                    log::warn!("fast_leaf_decay: the leaf at {pos:?} stays: {e:?}");
+                    continue;
+                }
+            };
+            if !event.level.remove_block(host, pos, false) {
+                continue;
+            }
+            let [x, y, z] = pos.map(|c| f64::from(c) + 0.5);
+            for stack in drops {
+                if let Err(e) = event.level.spawn_item(host, x, y, z, stack, 10) {
+                    log::warn!("fast_leaf_decay: a drop at {pos:?} is lost: {e:?}");
+                }
             }
             fallen += 1;
         }

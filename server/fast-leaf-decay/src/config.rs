@@ -8,8 +8,8 @@ pub const DEFAULT: &str = "\
 # Fast Leaf Decay: leaves fall soon after their tree's trunk is cut. Restart to apply.
 
 # A leaf cut off from every log falls between these many ticks later (20 ticks = 1 second).
-min_delay_ticks = 2
-max_delay_ticks = 20
+min_delay_ticks = 10
+max_delay_ticks = 80
 # At most this many leaves fall in one level each tick; the rest wait for the next.
 per_tick = 256
 ";
@@ -24,8 +24,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            min_delay_ticks: 2,
-            max_delay_ticks: 20,
+            min_delay_ticks: 10,
+            max_delay_ticks: 80,
             per_tick: 256,
         }
     }
