@@ -50,8 +50,10 @@ pub enum Page {
     /// Who the player sees on the map, and who sees them.
     Locate,
     Music,
-    /// Le Bon Plan: instruments for sale.
+    /// leboncoin: instruments for sale.
     Shop,
+    /// One of its ads (the offer's id), as a chat with the seller.
+    Ad(u32),
     /// The video playing: YouTube's or a video message. `full`: across
     /// the whole screen.
     Watch {
@@ -139,6 +141,8 @@ pub enum Click {
     /// Play this video message.
     Clip(u32),
     Shop,
+    /// Open this offer's ad.
+    Offer(u32),
     /// Buy this offer.
     Buy(u32),
     /// Haggle over this offer.
@@ -172,6 +176,11 @@ pub enum Paint {
     },
     /// An item's icon, 16 pixels.
     Item(&'static str),
+    /// An item's icon with this much damage, as an instrument's wear.
+    Stack {
+        item: String,
+        damage: u32,
+    },
     /// An arrow turned this many degrees clockwise from up, in `rect`.
     Arrow {
         degrees: f32,
@@ -235,7 +244,9 @@ pub struct View<'a> {
     /// The video message played last, its poster shown until it plays.
     pub watching: Option<u32>,
     pub shop: &'a Shop,
-    /// Unix time of Le Bon Plan's next offers.
+    /// What was said about each offer, by its id.
+    pub talks: &'a HashMap<u32, Vec<Say>>,
+    /// Unix time of leboncoin's next offers.
     pub shop_renew: i64,
 }
 
@@ -361,6 +372,8 @@ const GREEN: u32 = 0xff43_a047;
 const BLUE: u32 = 0xff1e_88e5;
 const BUTTON: u32 = 0x40ff_ffff;
 const HEADER: f32 = 18.0;
+/// leboncoin's orange.
+const ORANGE: u32 = 0xffec_5a13;
 /// A character's width in the game's font, near enough to wrap text.
 const CHAR: f32 = 6.0;
 
@@ -457,6 +470,7 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Locate => locate(&mut b, content, view),
         Page::Music => music(&mut b, content, view),
         Page::Shop => shop(&mut b, content, view),
+        Page::Ad(id) => ad(&mut b, content, view, *id),
         Page::Watch { .. } => watch(&mut b, content, view),
     }
     b.push(screen, Paint::Unclip, None);
@@ -526,9 +540,13 @@ pub fn duration(secs: u32) -> String {
 }
 
 fn header(b: &mut Builder, content: Rect, title: &str) {
+    header_in(b, content, title, 0x3300_0000);
+}
+
+fn header_in(b: &mut Builder, content: Rect, title: &str, colour: u32) {
     let [x, y, w, _] = content;
     let back = [x, y, 18.0, HEADER];
-    b.fill([x, y, w, HEADER], 0x3300_0000);
+    b.fill([x, y, w, HEADER], colour);
     b.text(back, "<", WHITE, true);
     b.click(back, Click::Back);
     b.text([x + 18.0, y + 5.0, w - 20.0, 9.0], title, WHITE, false);
@@ -579,13 +597,8 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
             view.locate.asked_by.len(),
         ),
         (Click::Music, "minecraft:jukebox", 0xffff_8f00, "Musique", 0),
-        (
-            Click::Shop,
-            "minecraft:name_tag",
-            0xff00_838f,
-            "Bon Plan",
-            0,
-        ),
+        // Its icon is drawn below: a house outline, not an item.
+        (Click::Shop, "", ORANGE, "leboncoin", 0),
     ];
     let column = w / 3.0;
     let rows = apps.len().div_ceil(3) as f32;
@@ -606,11 +619,15 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
         ];
         b.fill([tile[0] + 1.0, tile[1], 24.0, 26.0], colour);
         b.fill([tile[0], tile[1] + 1.0, 26.0, 24.0], colour);
-        b.push(
-            [tile[0] + 5.0, tile[1] + 5.0, 16.0, 16.0],
-            Paint::Item(item),
-            None,
-        );
+        if click == Click::Shop {
+            house_outline(b, tile);
+        } else {
+            b.push(
+                [tile[0] + 5.0, tile[1] + 5.0, 16.0, 16.0],
+                Paint::Item(item),
+                None,
+            );
+        }
         if badge > 0 {
             let badge_rect = [tile[0] + 19.0, tile[1] - 3.0, 10.0, 10.0];
             b.fill(badge_rect, RED);
@@ -1413,8 +1430,92 @@ fn cap_icon(b: &mut Builder, at: [f32; 2]) {
     b.fill([x + 2.0, y + 2.0, 2.0, 2.0], 0xffff_f59d);
 }
 
+/// A house drawn as an outline, white on leboncoin's orange, in a 26 pixel tile.
+fn house_outline(b: &mut Builder, tile: Rect) {
+    let [x, y, _, _] = tile;
+    // The roof, two pixels thick, from the top down to the eaves.
+    for i in 0..8 {
+        let i = i as f32;
+        b.fill([x + 12.0 - i, y + 5.0 + i, 2.0, 1.0], WHITE);
+        b.fill([x + 12.0 + i, y + 5.0 + i, 2.0, 1.0], WHITE);
+    }
+    // The walls and the floor.
+    b.fill([x + 7.0, y + 12.0, 2.0, 9.0], WHITE);
+    b.fill([x + 17.0, y + 12.0, 2.0, 9.0], WHITE);
+    b.fill([x + 7.0, y + 19.0, 12.0, 2.0], WHITE);
+    // The door.
+    b.fill([x + 11.0, y + 14.0, 2.0, 5.0], WHITE);
+    b.fill([x + 14.0, y + 14.0, 2.0, 5.0], WHITE);
+    b.fill([x + 11.0, y + 14.0, 5.0, 2.0], WHITE);
+}
+
+/// "1 capsule", "5 capsules".
+fn caps_text(n: u32) -> String {
+    format!("{n} capsule{}", if n > 1 { "s" } else { "" })
+}
+
+/// A square with its corners cut by a pixel.
+fn rounded(b: &mut Builder, rect: Rect, colour: u32) {
+    let [x, y, w, h] = rect;
+    b.fill([x + 1.0, y, w - 2.0, h], colour);
+    b.fill([x, y + 1.0, w, h - 2.0], colour);
+}
+
+/// The offer's instrument, as the game draws it worn as it is, on a square
+/// tinted with its rarity's colour.
+fn offer_icon(b: &mut Builder, at: [f32; 2], offer: &crate::proto::Listing) {
+    let rarity = usize::from(offer.rarity.min(4));
+    let tint = (RARITY_COLOURS[rarity] & 0x00ff_ffff) | 0x5000_0000;
+    rounded(b, [at[0], at[1], 20.0, 20.0], tint);
+    // The instruments mod's ids, and how worn its items are for each wear.
+    let suffix = ["", "_uncommon", "_rare", "_epic", "_legendary"][rarity];
+    let durability: f64 = [250.0, 400.0, 700.0, 1100.0, 1700.0][rarity];
+    let wear: f64 = [0.0, 0.6, 0.85][usize::from(offer.wear.min(2))];
+    let paint = Paint::Stack {
+        item: format!("instruments:{}{suffix}", offer.kind),
+        damage: (wear * durability).round() as u32,
+    };
+    b.push([at[0] + 2.0, at[1] + 2.0, 16.0, 16.0], paint, None);
+}
+
+/// What the player and the seller said about an offer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Say {
+    pub mine: bool,
+    pub text: String,
+}
+
+/// Adds to `talks` what the seller answered to the player's haggles,
+/// from the offers just received; talks about offers gone are dropped.
+/// `heard` keeps the last price and reply seen for each offer.
+pub fn hear_haggles(
+    talks: &mut HashMap<u32, Vec<Say>>,
+    heard: &mut HashMap<u32, (u32, String)>,
+    shop: &Shop,
+) {
+    let there = |id: &u32| shop.offers.iter().any(|o| o.id == *id);
+    talks.retain(|id, _| there(id));
+    heard.retain(|id, _| there(id));
+    for offer in shop.offers.iter().filter(|o| !o.reply.is_empty()) {
+        let now = (offer.price, offer.reply.clone());
+        if heard.get(&offer.id) == Some(&now) {
+            continue;
+        }
+        let talk = talks.entry(offer.id).or_default();
+        talk.push(Say {
+            mine: true,
+            text: "Tu me la fais à moins ?".into(),
+        });
+        talk.push(Say {
+            mine: false,
+            text: format!("{} Nouveau prix : {}.", offer.reply, caps_text(offer.price)),
+        });
+        heard.insert(offer.id, now);
+    }
+}
+
 fn shop(b: &mut Builder, content: Rect, view: &View) {
-    header(b, content, "Le Bon Plan");
+    header_in(b, content, "leboncoin", ORANGE);
     let [x, y, w, h] = content;
     let shop = view.shop;
     let mut line = y + HEADER + 3.0;
@@ -1444,81 +1545,166 @@ fn shop(b: &mut Builder, content: Rect, view: &View) {
         b.text([x, line + 10.0, w, 9.0], "Chargement...", GREY, true);
         return;
     }
-    let room = ((w - 12.0) / CHAR) as usize;
     for offer in &shop.offers {
-        if line + 48.0 > y + h {
+        if line + 34.0 > y + h {
             return;
         }
-        let card = [x + 3.0, line, w - 6.0, 48.0];
-        b.fill(card, 0x4000_0000);
-        let [cx, cy, cw, _] = card;
-        let price = offer.price.to_string();
-        let price_width = CHAR * price.chars().count() as f32;
-        let name_room = ((cw - price_width - 16.0) / CHAR) as usize;
+        let row = [x + 3.0, line, w - 6.0, 34.0];
+        let [rx, ry, rw, _] = row;
+        b.fill(row, 0x4000_0000);
+        b.click(row, Click::Offer(offer.id));
+        offer_icon(b, [rx + 3.0, ry + 7.0], offer);
+        let room = ((rw - 30.0) / CHAR) as usize;
+        let text = [rx + 27.0, rw];
         b.text(
-            [cx + 3.0, cy + 2.0, cw, 9.0],
-            &cut(&offer.name, name_room),
+            [text[0], ry + 3.0, text[1], 9.0],
+            &cut(&offer.name, room),
             WHITE,
             false,
         );
-        let price_at = cx + cw - price_width - 11.0;
+        let condition = CONDITIONS[usize::from(offer.wear.min(2))];
+        b.text([text[0], ry + 13.0, text[1], 9.0], condition, GREY, false);
+        // The price on the right, and the one before it when haggled.
+        let price = offer.price.to_string();
+        let price_width = CHAR * price.chars().count() as f32;
+        let price_y = ry + 23.0;
         b.text(
-            [price_at, cy + 2.0, price_width, 9.0],
+            [rx + rw - price_width - 11.0, price_y, price_width, 9.0],
             &price,
             0xffff_d54f,
             false,
         );
-        cap_icon(b, [cx + cw - 9.0, cy + 2.0]);
-        let rarity = RARITIES[usize::from(offer.rarity.min(4))];
-        b.text(
-            [cx + 3.0, cy + 11.0, cw, 9.0],
-            rarity,
-            RARITY_COLOURS[usize::from(offer.rarity.min(4))],
-            false,
-        );
-        let condition = format!("· {}", CONDITIONS[usize::from(offer.wear.min(2))]);
-        let after = cx + 3.0 + CHAR * (rarity.chars().count() + 1) as f32;
-        b.text([after, cy + 11.0, cw, 9.0], &condition, GREY, false);
-        // Haggled: the price before, struck through.
+        cap_icon(b, [rx + rw - 9.0, price_y]);
         if offer.price != offer.base {
             let base = offer.base.to_string();
             let width = CHAR * base.chars().count() as f32;
-            let at = [cx + cw - width - 3.0, cy + 11.0, width, 9.0];
+            let at = [rx + rw - price_width - width - 15.0, price_y, width, 9.0];
             b.text(at, &base, GREY, false);
-            b.fill([at[0] - 1.0, at[1] + 3.0, width + 1.0, 1.0], GREY);
+            b.fill([at[0] - 1.0, at[1] + 4.0, width + 1.0, 1.0], GREY);
         }
-        // The ad, or what the seller said to the last haggle.
-        let (said, colour) = if offer.reply.is_empty() {
-            (&offer.text, GREY)
+        if offer.sold {
+            let badge = [text[0], price_y, 30.0, 9.0];
+            b.fill(badge, 0xc0b7_1c1c);
+            b.text(badge, "Vendu", WHITE, true);
+        }
+        line += 36.0;
+    }
+}
+
+/// One offer's ad: a chat with the seller, the latest bubble at the bottom.
+fn ad(b: &mut Builder, content: Rect, view: &View, id: u32) {
+    let [x, y, w, h] = content;
+    let Some(offer) = view.shop.offers.iter().find(|o| o.id == id) else {
+        header_in(b, content, "leboncoin", ORANGE);
+        b.text(
+            [x, y + 50.0, w, 9.0],
+            "Cette annonce n'existe plus.",
+            GREY,
+            true,
+        );
+        return;
+    };
+    header_in(b, content, &offer.seller, ORANGE);
+    // The instrument, its rarity, its condition and its price.
+    let strip = y + HEADER + 2.0;
+    offer_icon(b, [x + 3.0, strip], offer);
+    let rarity = usize::from(offer.rarity.min(4));
+    let name = cut(&offer.name, ((w - 30.0) / CHAR) as usize);
+    b.text([x + 27.0, strip, w, 9.0], &name, WHITE, false);
+    b.text(
+        [x + 27.0, strip + 10.0, w, 9.0],
+        RARITIES[rarity],
+        RARITY_COLOURS[rarity],
+        false,
+    );
+    let condition = CONDITIONS[usize::from(offer.wear.min(2))];
+    b.text([x + 27.0, strip + 20.0, w, 9.0], condition, GREY, false);
+    let price = offer.price.to_string();
+    let price_width = CHAR * price.chars().count() as f32;
+    b.text(
+        [x + w - price_width - 12.0, strip + 20.0, price_width, 9.0],
+        &price,
+        0xffff_d54f,
+        false,
+    );
+    cap_icon(b, [x + w - 10.0, strip + 20.0]);
+
+    // The buttons, then the conversation above them.
+    let buy = [x + 3.0, y + h - 23.0, w - 6.0, 21.0];
+    let haggle = [x + 3.0, buy[1] - 14.0, w - 6.0, 12.0];
+    let price_text = format!("({})", caps_text(offer.price));
+    if offer.sold {
+        for rect in [haggle, buy] {
+            b.fill(rect, 0x20ff_ffff);
+        }
+        b.text(haggle, "Marchander", GREY, true);
+        b.text([buy[0], buy[1] + 2.0, buy[2], 9.0], "Acheter", GREY, true);
+        b.text(
+            [buy[0], buy[1] + 11.0, buy[2], 9.0],
+            &price_text,
+            GREY,
+            true,
+        );
+    } else {
+        b.button(haggle, "Marchander", Click::Haggle(id));
+        b.fill(buy, GREEN);
+        b.text([buy[0], buy[1] + 2.0, buy[2], 9.0], "Acheter", WHITE, true);
+        b.text(
+            [buy[0], buy[1] + 11.0, buy[2], 9.0],
+            &price_text,
+            WHITE,
+            true,
+        );
+        b.click(buy, Click::Buy(id));
+    }
+    let ad = Say {
+        mine: false,
+        text: format!(
+            "{} ({}, {})",
+            offer.text,
+            CONDITIONS[usize::from(offer.wear.min(2))],
+            caps_text(offer.base)
+        ),
+    };
+    let sold = Say {
+        mine: false,
+        text: "Désolé, c'est parti !".into(),
+    };
+    let talk = view.talks.get(&id).map_or(&[][..], Vec::as_slice);
+    let says = std::iter::once(&ad)
+        .chain(talk)
+        .chain(offer.sold.then_some(&sold));
+    let says: Vec<&Say> = says.collect();
+    let top = strip + 31.0;
+    let mut bottom = haggle[1] - 3.0;
+    for say in says.iter().rev() {
+        let lines = wrap(&say.text, ((w - 14.0) / CHAR) as usize);
+        let width = lines
+            .iter()
+            .map(|l| l.chars().count() as f32 * CHAR)
+            .fold(0.0, f32::max)
+            + 6.0;
+        let height = 9.0 * lines.len() as f32 + 3.0;
+        let at_y = bottom - height;
+        if at_y < top {
+            break;
+        }
+        let at_x = if say.mine {
+            x + w - 3.0 - width
         } else {
-            (&offer.reply, 0xffff_e082)
+            x + 3.0
         };
-        let lines = wrap(&format!("{} : « {said} »", offer.seller), room);
-        for (i, text) in lines.iter().take(2).enumerate() {
-            let text = if i == 1 && lines.len() > 2 {
-                cut(&format!("{text} {}", lines[2]), room)
-            } else {
-                text.clone()
-            };
+        let colour = if say.mine { ORANGE } else { 0xff42_4550 };
+        b.fill([at_x, at_y, width, height], colour);
+        for (i, text) in lines.iter().enumerate() {
             b.text(
-                [cx + 3.0, cy + 20.0 + 9.0 * i as f32, cw - 6.0, 9.0],
-                &text,
-                colour,
+                [at_x + 3.0, at_y + 2.0 + 9.0 * i as f32, width, 9.0],
+                text,
+                WHITE,
                 false,
             );
         }
-        let buy = [cx + cw - 42.0, cy + 37.0, 40.0, 10.0];
-        if offer.sold {
-            b.fill(buy, 0x80b7_1c1c);
-            b.text(buy, "Vendu", WHITE, true);
-        } else {
-            let haggle = [buy[0] - 62.0, buy[1], 60.0, 10.0];
-            b.button(haggle, "Marchander", Click::Haggle(offer.id));
-            b.fill(buy, GREEN);
-            b.text(buy, "Acheter", WHITE, true);
-            b.click(buy, Click::Buy(offer.id));
-        }
-        line += 50.0;
+        bottom = at_y - 3.0;
     }
 }
 
@@ -1934,7 +2120,7 @@ pub fn inside(rect: Rect, at: [f32; 2]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::{Entry, Peer};
+    use crate::proto::{Entry, Listing, Peer};
 
     fn album(photos: usize) -> Album {
         Album {
@@ -2023,17 +2209,27 @@ mod tests {
             posters: &HashMap::new(),
             watching: None,
             shop: &Shop::default(),
+            talks: &HashMap::new(),
             shop_renew: 0,
         })
     }
 
     fn shop_page(shop: &Shop, size: [f32; 2]) -> Vec<Widget> {
+        ad_page(shop, &Page::Shop, &HashMap::new(), size)
+    }
+
+    fn ad_page(
+        shop: &Shop,
+        page: &Page,
+        talks: &HashMap<u32, Vec<Say>>,
+        size: [f32; 2],
+    ) -> Vec<Widget> {
         let (album, directory) = (Album::default(), directory());
         let (locate, music) = (Locate::default(), Music::default());
         let thumbs = HashSet::new();
         build(&View {
             album: &album,
-            page: &Page::Shop,
+            page,
             size,
             slide: 1.0,
             now: crate::clock::local(0),
@@ -2058,13 +2254,13 @@ mod tests {
             posters: &HashMap::new(),
             watching: None,
             shop,
+            talks,
             shop_renew: 7200 + 462,
         })
     }
 
-    #[test]
-    fn le_bon_plan_shows_its_offers_and_sells_the_unsold() {
-        let listing = |id, name: &str, rarity, wear, price, sold| crate::proto::Listing {
+    fn listing(id: u32, name: &str, rarity: u8, wear: u8, price: u32, sold: bool) -> Listing {
+        Listing {
             id,
             name: name.into(),
             rarity,
@@ -2075,11 +2271,15 @@ mod tests {
             base: price,
             reply: String::new(),
             sold,
-        };
+            kind: "trumpet".into(),
+        }
+    }
+
+    fn some_shop() -> Shop {
         let mut haggled = listing(3, "Caisse claire", 2, 0, 65, false);
         haggled.base = 72;
         haggled.reply = "Allez, parce que c'est toi… −10 %".into();
-        let shop = Shop {
+        Shop {
             open: true,
             caps: 42,
             left: 462,
@@ -2088,34 +2288,85 @@ mod tests {
                 listing(2, "Soubassophone", 4, 2, 624, true),
                 haggled,
             ],
-        };
-        let page = shop_page(&shop, [480.0, 270.0]);
+        }
+    }
+
+    #[test]
+    fn leboncoin_lists_its_offers_one_row_each() {
+        let page = shop_page(&some_shop(), [480.0, 270.0]);
         let shown = texts(&page);
+        assert!(shown.contains(&"leboncoin"));
         assert!(shown.contains(&"Tes capsules : 42"));
         assert!(shown.contains(&"Nouvelles annonces dans 7:42"));
-        assert!(shown.contains(&"Légendaire") && shown.contains(&"· très poqué"));
+        assert!(shown.contains(&"Soubassophone") && shown.contains(&"très poqué"));
         assert!(shown.contains(&"624") && shown.contains(&"Vendu"));
-        for id in [1, 3] {
-            for click in [Click::Buy(id), Click::Haggle(id)] {
-                assert_eq!(click_at(&page, centre(&page, click)), Some(click));
-            }
-        }
-        let sold = |w: &Widget| matches!(w.click, Some(Click::Buy(2) | Click::Haggle(2)));
-        assert!(!page.iter().any(sold));
-        // A haggled price, the one before struck through, and the seller's word.
+        // A haggled price, the one before struck through.
         assert!(shown.contains(&"65") && shown.contains(&"72"));
-        assert!(shown.iter().any(|t| t.starts_with("Allez, parce")));
+        // Each row opens its ad, and its instrument's icon is drawn worn.
+        for id in [1, 2, 3] {
+            assert_eq!(
+                click_at(&page, centre(&page, Click::Offer(id))),
+                Some(Click::Offer(id))
+            );
+        }
+        assert!(page.iter().any(|w| matches!(
+            &w.paint,
+            Paint::Stack { item, damage }
+                if item == "instruments:trumpet_legendary" && *damage == 1445
+        )));
         // The three fit on a small phone, inside its screen.
         let screen = screen_rect(phone_rect([480.0, 270.0], 1.0));
         for w in page
             .iter()
-            .filter(|w| matches!(w.click, Some(Click::Buy(_))))
+            .filter(|w| matches!(w.click, Some(Click::Offer(_))))
         {
             assert!(w.rect[1] + w.rect[3] <= screen[1] + screen[3]);
         }
         // Without the instruments mod, nothing to buy.
         let closed = shop_page(&Shop::default(), [480.0, 270.0]);
         assert!(texts(&closed).contains(&"Rien à vendre :"));
+    }
+
+    #[test]
+    fn an_ad_is_a_chat_with_the_seller() {
+        let shop = some_shop();
+        let mut talks = HashMap::new();
+        let mut heard = HashMap::new();
+        hear_haggles(&mut talks, &mut heard, &shop);
+        // The haggle is heard once, however many times the shop comes.
+        hear_haggles(&mut talks, &mut heard, &shop);
+        assert_eq!(talks[&3].len(), 2);
+        assert!(talks[&3][0].mine && !talks[&3][1].mine);
+        let size = [480.0, 270.0];
+        let screen = screen_rect(phone_rect(size, 1.0));
+        let page = ad_page(&shop, &Page::Ad(3), &talks, size);
+        let shown = texts(&page);
+        assert!(shown.contains(&"Mamie Josette"));
+        assert!(shown.iter().any(|t| t.starts_with("Tu me la fais")));
+        assert!(shown.iter().any(|t| t.starts_with("Allez, parce")));
+        assert!(shown.contains(&"Acheter") && shown.contains(&"(65 capsules)"));
+        for click in [Click::Haggle(3), Click::Buy(3), Click::Back] {
+            assert_eq!(click_at(&page, centre(&page, click)), Some(click));
+        }
+        for w in page
+            .iter()
+            .filter(|w| matches!(w.paint, Paint::Text { .. }))
+        {
+            assert!(w.rect[1] + w.rect[3] <= screen[1] + screen[3]);
+        }
+        // Sold: the seller's last word, and nothing left to press.
+        let sold = ad_page(&shop, &Page::Ad(2), &talks, size);
+        assert!(texts(&sold).iter().any(|t| t.starts_with("Désolé")));
+        assert!(
+            !sold
+                .iter()
+                .any(|w| matches!(w.click, Some(Click::Buy(_) | Click::Haggle(_))))
+        );
+        // New offers: the old talks are forgotten.
+        let mut renewed = shop.clone();
+        renewed.offers = vec![listing(9, "Tuba", 1, 0, 30, false)];
+        hear_haggles(&mut talks, &mut heard, &renewed);
+        assert!(talks.is_empty() && heard.is_empty());
     }
 
     fn texts(widgets: &[Widget]) -> Vec<&str> {
@@ -2468,6 +2719,7 @@ mod tests {
         let videos = HashMap::new();
         let posters = HashMap::new();
         let shop = Shop::default();
+        let talks = HashMap::new();
         let (locate, music) = (Locate::default(), Music::default());
         let view = |page| View {
             album: &album,
@@ -2496,6 +2748,7 @@ mod tests {
             posters: &posters,
             watching: None,
             shop: &shop,
+            talks: &talks,
             shop_renew: 0,
         };
         let page = build(&view(&Page::Chat(7)));

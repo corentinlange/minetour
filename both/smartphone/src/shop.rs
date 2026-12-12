@@ -1,4 +1,4 @@
-//! Le Bon Plan: second-hand instruments for bottle caps. The same few
+//! leboncoin: second-hand instruments for bottle caps. The same few
 //! offers for everyone, new ones every ten minutes; the first to pay gets
 //! it, and the others see « Vendu » until the next ones. Every number is in
 //! `smartphone/le-bon-plan.json`, written with the defaults on the first

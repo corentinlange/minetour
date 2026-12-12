@@ -33,7 +33,7 @@ pub const VIDEO: &str = "smartphone:video";
 pub const POSTER: &str = "smartphone:poster";
 /// Server to client: how a number dialed that isn't a player's went ([`Dialed`]).
 pub const DIALED: &str = "smartphone:dialed";
-/// Le Bon Plan's offers and the player's caps ([`Shop`]).
+/// leboncoin's offers and the player's caps ([`Shop`]).
 pub const SHOP: &str = "smartphone:shop";
 
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
@@ -190,7 +190,7 @@ pub enum Ask {
     Dial(String),
     /// The poster of the video message with this id.
     Poster(u32),
-    /// Le Bon Plan's offers.
+    /// leboncoin's offers.
     Shop,
     /// Buy the offer with this id.
     Buy(u32),
@@ -684,7 +684,7 @@ impl Dialed {
     }
 }
 
-/// One of Le Bon Plan's offers, as the phone shows it.
+/// One of leboncoin's offers, as the phone shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     pub id: u32,
@@ -701,9 +701,11 @@ pub struct Listing {
     /// What the seller said to the player's last haggle.
     pub reply: String,
     pub sold: bool,
+    /// The instrument's id for the instruments mod (`trumpet`): its icon.
+    pub kind: String,
 }
 
-/// Le Bon Plan, for one player.
+/// leboncoin, for one player.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shop {
     /// The instruments mod is there: things can be bought.
@@ -733,6 +735,7 @@ impl Shop {
             w.u32(o.base);
             w.string(&o.reply);
             w.u8(u8::from(o.sold));
+            w.string(&o.kind);
         }
         w.0
     }
@@ -757,6 +760,7 @@ impl Shop {
                 base: r.u32()?,
                 reply: r.string()?,
                 sold: r.u8()? != 0,
+                kind: r.string()?,
             });
         }
         r.0.is_empty().then_some(shop)
@@ -1225,6 +1229,7 @@ mod tests {
                 base: 54,
                 reply: "Allez, parce que c'est toi… −10 %".into(),
                 sold: true,
+                kind: "trumpet".into(),
             }],
         };
         assert_eq!(Shop::read(&shop.write()), Some(shop));

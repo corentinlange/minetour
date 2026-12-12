@@ -42,7 +42,7 @@ const FRAME_PAUSE: Duration = Duration::from_millis(60);
 /// The least time between two haggles of a player.
 const HAGGLE_PAUSE: Duration = Duration::from_secs(1);
 
-/// Le Bon Plan, once the server started: its numbers, its offers, and
+/// leboncoin, once the server started: its numbers, its offers, and
 /// where they are kept.
 pub struct BonPlan {
     pub config: shop::Config,
@@ -96,7 +96,7 @@ impl BonPlan {
     }
 }
 
-/// A buyer's inventory, as Le Bon Plan sees it.
+/// A buyer's inventory, as leboncoin sees it.
 struct Pocket<'a> {
     host: &'a mut dyn ServerHost,
     player: PlayerRef,
@@ -1252,7 +1252,7 @@ impl Server {
         drops.extend(ItemStack::new(cap, caps));
     }
 
-    /// Le Bon Plan's offers, and the caps `player` has.
+    /// leboncoin's offers, and the caps `player` has.
     fn shop(&mut self, host: &dyn ServerHost, player: PlayerRef) {
         let Some(bon_plan) = &mut self.bon_plan else {
             return;
@@ -1279,6 +1279,7 @@ impl Server {
                 .deal(o.id, uuid)
                 .map_or(String::new(), |d| d.reply.clone()),
             sold: o.buyer.is_some(),
+            kind: o.kind.clone(),
         });
         let shop = proto::Shop {
             open: instruments::installed(host),
@@ -1323,7 +1324,7 @@ impl Server {
             return;
         };
         let line = if !instruments::installed(&*host) {
-            "Le Bon Plan ne vend rien : il manque le mod des instruments.".to_owned()
+            "leboncoin ne vend rien : il manque le mod des instruments.".to_owned()
         } else {
             let mut pocket = Pocket {
                 host: &mut *host,

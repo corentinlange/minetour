@@ -16,7 +16,7 @@ use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
 use crate::{clock, movie, server, video};
 use mod_api::client::hud_layout::PoseOp;
 use mod_api::{
-    CameraType, ClientHost, DrawContext, GuiDraw, Hand, HudMode, Identifier, LivingRef,
+    CameraType, ClientHost, DrawContext, GuiDraw, Hand, HudMode, Identifier, ItemStack, LivingRef,
     PayloadBytes, PayloadId, PayloadSendError, SoundPlay, Text,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -58,7 +58,7 @@ const MAX_FOV: f32 = 110.0;
 const POSTERS: usize = 12;
 /// A video stops showing when no frame came for this long.
 const VIDEO_GONE: Duration = Duration::from_secs(2);
-/// Le Bon Plan open asks for its offers this often.
+/// leboncoin open asks for its offers this often.
 const SHOP_EVERY: Duration = Duration::from_secs(2);
 /// Phone away in a call on the face, the last picture of it goes again
 /// this often, well before the other side takes it for gone.
@@ -100,11 +100,15 @@ pub struct Client {
     thread: Option<Thread>,
     lookup: Option<Lookup>,
     dialed: Option<Dialed>,
-    /// Le Bon Plan, as last told, when its next offers come (Unix time),
+    /// leboncoin, as last told, when its next offers come (Unix time),
     /// and when it was last asked for.
     shop: Shop,
     shop_renew: i64,
     shop_asked: Option<Instant>,
+    /// The haggling with each seller, by offer, and the last price and reply
+    /// heard for it.
+    talks: HashMap<u32, Vec<ui::Say>>,
+    heard: HashMap<u32, (u32, String)>,
     /// What is being typed: a number or a message.
     draft: String,
     call: Call,
@@ -355,6 +359,7 @@ impl Client {
 
     pub fn shop_received(&mut self, shop: Shop) {
         self.shop_renew = clock::now_secs() + i64::from(shop.left);
+        ui::hear_haggles(&mut self.talks, &mut self.heard, &shop);
         self.shop = shop;
     }
 
@@ -525,9 +530,9 @@ impl Client {
                 }
             }
         }
-        // Le Bon Plan open: its offers and the caps kept fresh.
+        // leboncoin open: its offers and the caps kept fresh.
         if self.opened.is_some()
-            && self.page == Some(Page::Shop)
+            && matches!(self.page, Some(Page::Shop | Page::Ad(_)))
             && self.shop_asked.is_none_or(|t| t.elapsed() >= SHOP_EVERY)
         {
             self.shop_asked = Some(Instant::now());
@@ -1278,6 +1283,7 @@ impl Client {
             }),
             Some(Page::Contact(_) | Page::AddContact) => Some(contacts),
             Some(Page::Chat(_)) => Some(Page::Messages),
+            Some(Page::Ad(_)) => Some(Page::Shop),
             Some(Page::Watch { full: true }) => Some(Page::Watch { full: false }),
             Some(Page::Watch { full: false }) => Some(Page::Music),
             Some(Page::Home) | None => {
@@ -1315,6 +1321,7 @@ impl Client {
                 self.asks.push_back(Ask::Shop);
                 Page::Shop
             }
+            (Click::Offer(id), _) => Page::Ad(id),
             (Click::Buy(id), _) => {
                 self.asks.push_back(Ask::Buy(id));
                 page
@@ -1683,6 +1690,7 @@ impl Client {
             posters: &self.posters,
             watching: self.watching,
             shop: &self.shop,
+            talks: &self.talks,
             shop_renew: self.shop_renew,
         })
     }
@@ -2141,6 +2149,18 @@ impl Painter {
                 let [x, y, _, _] = self.at(rect);
                 if let Some(key) = server::item(host, item) {
                     draw.item(key, [x, y], 16.0 * self.scale);
+                }
+            }
+            Paint::Stack { item, damage } => {
+                self.flush(draw);
+                let [x, y, _, _] = self.at(rect);
+                let stack = server::item(host, item).and_then(|key| {
+                    let mut stack = ItemStack::new(key, 1)?;
+                    stack.set_damage(*damage);
+                    Some(stack)
+                });
+                if let Some(stack) = stack {
+                    draw.item_stack(&stack, [x, y], 16.0 * self.scale);
                 }
             }
             Paint::Arrow { degrees, colour } => {

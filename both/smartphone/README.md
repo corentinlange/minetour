@@ -64,14 +64,17 @@ A phone for every player, GTA style. Installed on the server and on each player'
   from the phone (the `voice_server` mod, through the voice chat): from the player, or from where
   the phone lies once thrown on the ground; picked up by someone else or gone, it stops. A video
   plays on the phone (« Écran »), 10 frames a second, full screen with a click.
-- **Le Bon Plan** (a price tag): second-hand instruments for bottle caps. Three offers at a
-  time, the same for everyone, new ones every 10 minutes (« Nouvelles annonces dans 7:42 »).
-  Each says the instrument, its rarity (in its colour), its condition (neuf, poqué, très poqué),
-  a seller, a little ad and its price; the app shows the caps the player has. The first to pay
+- **leboncoin** (a white house outline on orange): second-hand instruments for bottle caps.
+  Three offers at a time, the same for everyone, new ones every 10 minutes (« Nouvelles annonces dans 7:42 »).
+  The list has one row per offer: the instrument's icon (worn as it is) on a square in its
+  rarity's colour, its name, its condition (neuf, poqué, très poqué) and its price; the app shows
+  the caps the player has. A row opens the ad, a chat with the seller: the ad is the first
+  bubble, each « Marchander » adds the player's bubble and the seller's answer with the new price
+  (kept until the next offers), with « Marchander » and « Acheter » at the bottom. The first to pay
   gets it: the caps leave the inventory, the instrument comes in (at the player's feet when it
   is full), and the others see « Vendu » until the next offers; without enough caps, « Il te
   manque 12 capsules ». « Marchander » is a gamble: the seller takes 10 % off, or, vexed, puts
-  10 % on, and says so; each new try is less likely to work. The haggled price is the player's
+  10 % on, and says so in the chat; each new try is less likely to work. The haggled price is the player's
   own (the others keep theirs), shown with the one before struck through, and is what they pay.
   The offers, and the haggling, outlive a restart; new offers start over.
 - Texts, photos and missed calls reach players who are away when they come back. Notifications
@@ -81,7 +84,7 @@ A phone for every player, GTA style. Installed on the server and on each player'
   dot on the phone's icon, in the hotbar and the inventory.
 - The phone stays in the main hand: the swap-hands key doesn't move it.
 
-### Le Bon Plan
+### leboncoin
 
 The optional dependency `instruments` 0.1 makes the instruments and the bottle caps
 (`instruments:bottle_cap`); the phone asks it for `instrument_stack`, `count_caps` and `take_caps`
@@ -147,7 +150,7 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
 - `src/ui.rs`: the phone's screen as a list of places to draw and click, testable without a game.
 - `src/proto.rs`: the messages between client and server. `src/store.rs`: galleries, numbers,
   contacts, texts and photos sent. `src/calls.rs`: the calls' states, any number on a call.
-  `src/locate.rs`: who sees whom. `src/shop.rs`: Le Bon Plan's offers, prices and caps;
+  `src/locate.rs`: who sees whom. `src/shop.rs`: leboncoin's offers, prices and caps;
   `src/instruments.rs`: what it asks the instruments mod. `src/voice.rs`: the voice of calls, music and video messages.
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
   messages. `src/tube.rs`: YouTube's picture.

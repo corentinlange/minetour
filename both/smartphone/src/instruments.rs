@@ -1,5 +1,5 @@
 //! What the optional `instruments` mod gives the phone: the instruments Le
-//! Bon Plan sells, and the bottle caps they are paid with. Without it, the
+//! leboncoin sells, and the bottle caps they are paid with. Without it, the
 //! app shows its offers but sells nothing, and no cap drops anywhere.
 //!
 //! What the phone calls, from `instruments`:

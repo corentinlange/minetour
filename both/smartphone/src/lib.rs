@@ -152,7 +152,7 @@ impl Hooks for Smartphone {
         Flow::Continue
     }
 
-    /// Le Bon Plan's caps: from some mobs a player kills...
+    /// leboncoin's caps: from some mobs a player kills...
     fn loot_drops(&self, _: &mut dyn ServerHost, event: &mut LootDropsEvent<'_>) {
         let context = event.context;
         // A death (not shears or a brush): it has a damage source.
