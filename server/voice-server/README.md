@@ -7,9 +7,37 @@ hear each other by proximity, as on a Paper or Fabric server running the origina
 - Speaks both protocol versions the client knows: 2.6 (compatibility 20) and 2.7 (21).
 - Proximity voice in the same dimension, 48 blocks by default, 24 when whispering.
 - Player states: who has voice chat, who turned it off, who muted their microphone.
+- Phone calls for other mods: the two players hear each other wherever they are (below).
 - No groups yet: the client's group menu stays empty.
 
 It is a server-only native mod (`side = "server"`): players install only the client mod.
+
+## Phone calls
+
+Another mod starts and ends calls; while one lasts, the two players hear each other at full volume,
+non-positional, at any distance and across dimensions, and the players around them as usual. The
+other end gets the voice as a group sound (`GroupSoundPacket`), which the client plays beside the
+listener without any group being set up. A logout ends the player's call.
+
+```rust
+voice_server::calls::start(caller, callee); // false if either is already in a call
+voice_server::calls::in_call(callee);       // Some(caller)
+voice_server::calls::end(caller);           // Some(callee)
+```
+
+Player ids are the `u128` UUIDs of `mod_api`. Declare the dependency in `horizon-mod.toml` as
+optional, and guard the calls, so the mod still builds and runs where this one isn't installed:
+
+```toml
+[dependencies]
+voice_server = { version = "^0.2", optional = true }
+```
+
+```rust
+mod_api::if_installed!(host, voice_server, {
+    voice_server::calls::start(caller, callee);
+});
+```
 
 ## Configuration
 

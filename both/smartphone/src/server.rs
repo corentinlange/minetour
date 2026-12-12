@@ -1,19 +1,27 @@
-//! The server half: every player's gallery, the photos phones send in, and
-//! what goes back to each phone.
-use crate::proto::{self, Album, Ask, Saved, Upload};
+//! The server half: every player's gallery, number, contacts, messages and
+//! calls, the photos phones send in, and what goes back to each phone.
+use crate::calls::{self, Calls, Refusal};
+use crate::proto::{
+    self, Album, Ask, Call, Directory, Line, Lookup, Notice, NoticeKind, Person, Saved, Thread,
+    Upload,
+};
 use crate::store::Store;
-use crate::{clock, png};
+use crate::{call_voice, clock, png};
 use mod_api::{
     Host, Identifier, ItemKey, ItemStack, PayloadBytes, PayloadId, PayloadSendError, PlayerRef,
     ServerHost, Text,
 };
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
+use std::hash::BuildHasher;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const ITEM: &str = "smartphone:smartphone";
 /// The least time between two photos of a player.
 const PAUSE: Duration = Duration::from_millis(1500);
+/// Messages of a conversation a phone gets.
+const THREAD: usize = 50;
 
 #[derive(Default)]
 pub struct Server {
@@ -24,6 +32,7 @@ pub struct Server {
     last_photo: HashMap<u128, Instant>,
     /// What waits to be sent to each player, in order.
     outbox: HashMap<u128, VecDeque<(&'static str, Vec<u8>)>>,
+    calls: Calls,
 }
 
 impl Server {
@@ -40,6 +49,7 @@ impl Server {
             return;
         };
         store.set_name(uuid, name);
+        store.number_for(uuid, random_number);
         let first = store.give_phone(uuid);
         save(store);
         if first && let Some(player) = host.player(uuid) {
@@ -50,14 +60,19 @@ impl Server {
                 "Tu as reçu un smartphone ! Clic droit avec, ou flèche du haut, pour le sortir.",
             );
         }
-        // Everyone's contacts change.
+        // Everyone's list of who is online changes.
         self.album_for_everyone(host, None);
+        self.directory_for_everyone(host, None);
+        self.queue(uuid, proto::CALL, Call::Idle.write());
     }
 
     pub fn left(&mut self, host: &mut dyn ServerHost, uuid: u128) {
+        let events = self.calls.hang_up(uuid);
+        self.call_events(host, events);
         self.uploads.remove(&uuid);
         self.outbox.remove(&uuid);
         self.album_for_everyone(host, Some(uuid));
+        self.directory_for_everyone(host, Some(uuid));
     }
 
     /// `/smartphone`: a phone for a player who has none.
@@ -165,7 +180,8 @@ impl Server {
         };
         let mine = |id| store.album(uuid).contains(&id);
         match ask {
-            Ask::Album => {}
+            // The phone came out: everything it shows, fresh.
+            Ask::Album => self.directory(host, uuid),
             Ask::Photo(id) => {
                 if mine(id)
                     && let Some(file) = store.png(id)
@@ -184,38 +200,251 @@ impl Server {
             }
             Ask::Send { photo, to } => {
                 if mine(photo) {
-                    self.send(host, player, photo, to);
+                    self.send(host, uuid, photo, to);
                 }
+            }
+            Ask::Lookup(number) => {
+                let found = store
+                    .owner(number)
+                    .map(|who| (who, store.name(who).to_owned()));
+                self.queue(uuid, proto::LOOKUP, Lookup { number, found }.write());
+                return;
+            }
+            Ask::AddContact(number) => {
+                let line = match store.owner(number) {
+                    None => format!("Personne n'a le numéro {number:04}."),
+                    Some(who) if who == uuid => "C'est ton propre numéro !".into(),
+                    Some(who) => {
+                        let name = store.name(who).to_owned();
+                        if store.add_contact(uuid, who) {
+                            save(store);
+                            format!("{name} est dans tes contacts.")
+                        } else {
+                            format!("{name} est déjà dans tes contacts.")
+                        }
+                    }
+                };
+                self.notice(uuid, Notice::info(&line));
+                self.directory(host, uuid);
+                return;
+            }
+            Ask::RemoveContact(who) => {
+                store.remove_contact(uuid, who);
+                save(store);
+                self.directory(host, uuid);
+                return;
+            }
+            Ask::Text { to, text } => {
+                self.text(host, uuid, to, &text);
+                return;
+            }
+            Ask::Thread(with) => {
+                if store.mark_read(uuid, with) {
+                    save(store);
+                    self.directory(host, uuid);
+                }
+                self.thread(uuid, with);
+                return;
+            }
+            Ask::Call(who) => {
+                let online = host.player(who).is_some();
+                let events = self.calls.dial(uuid, who, online, Instant::now());
+                self.call_events(host, events);
+                return;
+            }
+            Ask::Answer(accept) => {
+                let events = self.calls.answer(uuid, accept, Instant::now());
+                self.call_events(host, events);
+                return;
+            }
+            Ask::HangUp => {
+                let events = self.calls.hang_up(uuid);
+                self.call_events(host, events);
+                return;
             }
         }
         self.album(host, uuid);
     }
 
-    fn send(&mut self, host: &mut dyn ServerHost, from: PlayerRef, photo: u32, to: u128) {
+    /// Puts a photo in `to`'s gallery, even while they are away.
+    fn send(&mut self, host: &mut dyn ServerHost, from: u128, photo: u32, to: u128) {
         let Some(store) = &mut self.store else {
             return;
         };
-        let to_name = store.name(to).to_owned();
-        if to == from.uuid() {
+        if to == from {
             return;
         }
-        let Some(recipient) = host.player(to) else {
-            tell(host, from, &format!("{to_name} n'est pas connecté."));
-            return;
-        };
+        let to_name = store.name(to).to_owned();
         if !store.send(photo, to) {
-            tell(host, from, &format!("{to_name} a déjà cette photo."));
+            self.notice(
+                from,
+                Notice::info(&format!("{to_name} a déjà cette photo.")),
+            );
             return;
         }
         save(store);
-        let from_name = store.name(from.uuid()).to_owned();
-        tell(host, from, &format!("Photo envoyée à {to_name}."));
-        tell(
-            host,
-            recipient,
-            &format!("{from_name} t'a envoyé une photo ! Elle est dans ta galerie."),
+        let from_name = store.name(from).to_owned();
+        self.notice(from, Notice::info(&format!("Photo envoyée à {to_name}.")));
+        self.notice(
+            to,
+            Notice {
+                kind: NoticeKind::Photo,
+                from,
+                title: from_name,
+                text: "t'a envoyé une photo".into(),
+            },
         );
         self.album(host, to);
+    }
+
+    fn text(&mut self, host: &mut dyn ServerHost, from: u128, to: u128, text: &str) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let text = crate::store::clean_text(text);
+        // Only to someone who has a phone number: a player of this server.
+        if text.is_empty() || to == from || store.number(to).is_none() {
+            return;
+        }
+        store.text(from, to, clock::now_secs(), &text);
+        save(store);
+        let from_name = store.name(from).to_owned();
+        self.thread(from, to);
+        self.directory(host, from);
+        self.directory(host, to);
+        self.notice(
+            to,
+            Notice {
+                kind: NoticeKind::Text,
+                from,
+                title: from_name,
+                text,
+            },
+        );
+    }
+
+    fn thread(&mut self, uuid: u128, with: u128) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let lines = store
+            .thread(uuid, with, THREAD)
+            .into_iter()
+            .map(|m| Line {
+                mine: m.from == uuid,
+                sent: m.sent,
+                text: m.text.clone(),
+            })
+            .collect();
+        self.queue(uuid, proto::THREAD, Thread { with, lines }.write());
+    }
+
+    /// Tells the players and the voice what happened to their calls.
+    fn call_events(&mut self, host: &dyn ServerHost, events: Vec<calls::Event>) {
+        let name = |server: &Server, who: u128| {
+            server
+                .store
+                .as_ref()
+                .map_or_else(|| "?".to_owned(), |s| s.name(who).to_owned())
+        };
+        for event in events {
+            match event {
+                calls::Event::Changed(who) => {
+                    let call = match self.calls.line(who) {
+                        None => Call::Idle,
+                        Some(line) => {
+                            let with = line.peer;
+                            let name = name(self, with);
+                            match line.state {
+                                calls::State::Calling => Call::Calling { with, name },
+                                calls::State::Ringing => Call::Ringing { with, name },
+                                calls::State::Active => Call::Active {
+                                    with,
+                                    name,
+                                    secs: line.since.elapsed().as_secs() as u32,
+                                },
+                            }
+                        }
+                    };
+                    self.queue(who, proto::CALL, call.write());
+                }
+                calls::Event::Refused { to, why } => {
+                    let line = match why {
+                        Refusal::InCall => "Tu es déjà en ligne.",
+                        Refusal::Busy => "La ligne est occupée.",
+                        Refusal::Offline => "Ce joueur n'est pas connecté.",
+                        Refusal::Yourself => "Tu ne peux pas t'appeler toi-même.",
+                    };
+                    self.notice(to, Notice::info(line));
+                }
+                calls::Event::Missed { caller, callee } => {
+                    let notice = Notice {
+                        kind: NoticeKind::MissedCall,
+                        from: caller,
+                        title: name(self, caller),
+                        text: "Appel manqué".into(),
+                    };
+                    self.notice(callee, notice);
+                }
+                calls::Event::Declined { caller } => {
+                    self.notice(caller, Notice::info("Appel terminé : pas de réponse."));
+                }
+                calls::Event::Started(a, b) => call_voice::started(host, a, b),
+                calls::Event::Ended(a, _) => call_voice::ended(host, a),
+            }
+        }
+    }
+
+    /// `uuid`'s number, contacts and conversations.
+    fn directory(&mut self, host: &dyn ServerHost, uuid: u128) {
+        self.directory_without(host, uuid, None);
+    }
+
+    fn directory_without(&mut self, host: &dyn ServerHost, uuid: u128, leaving: Option<u128>) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let online = |who: u128| Some(who) != leaving && host.player(who).is_some();
+        let mut people: Vec<u128> = store.contacts(uuid).to_vec();
+        for other in store.conversations(uuid) {
+            if !people.contains(&other) {
+                people.push(other);
+            }
+        }
+        let people = people
+            .into_iter()
+            .map(|who| {
+                let last = store.thread(uuid, who, 1).first().map(|m| (*m).clone());
+                Person {
+                    uuid: who,
+                    name: store.name(who).to_owned(),
+                    number: store.number(who).unwrap_or(0),
+                    online: online(who),
+                    contact: store.contacts(uuid).contains(&who),
+                    unread: store.unread_from(uuid, who).min(999) as u16,
+                    last: last.as_ref().map_or_else(String::new, |m| m.text.clone()),
+                    last_sent: last.map_or(0, |m| m.sent),
+                }
+            })
+            .collect();
+        let directory = Directory {
+            number: store.number(uuid).unwrap_or(0),
+            people,
+        };
+        self.queue(uuid, proto::DIRECTORY, directory.write());
+    }
+
+    fn directory_for_everyone(&mut self, host: &dyn ServerHost, leaving: Option<u128>) {
+        for player in host.players().server_players() {
+            if Some(player.uuid()) != leaving {
+                self.directory_without(host, player.uuid(), leaving);
+            }
+        }
+    }
+
+    /// A banner on `uuid`'s screen, if they are on.
+    fn notice(&mut self, uuid: u128, notice: Notice) {
+        self.queue(uuid, proto::NOTICE, notice.write());
     }
 
     /// Sends `uuid` their gallery and who else is online.
@@ -252,15 +481,27 @@ impl Server {
 
     fn queue(&mut self, uuid: u128, id: &'static str, bytes: Vec<u8>) {
         let outbox = self.outbox.entry(uuid).or_default();
-        // A newer gallery replaces one not sent yet.
-        if id == proto::ALBUM {
-            outbox.retain(|(waiting, _)| *waiting != proto::ALBUM);
+        // A newer gallery or directory replaces one not sent yet.
+        if id == proto::ALBUM || id == proto::DIRECTORY {
+            outbox.retain(|(waiting, _)| *waiting != id);
         }
         outbox.push_back((id, bytes));
     }
 
+    /// Every tick: calls that rang too long end.
+    pub fn tick(&mut self, host: &mut dyn ServerHost) {
+        let events = self.calls.tick(Instant::now());
+        for event in &events {
+            if let calls::Event::Missed { caller, .. } = event {
+                self.notice(*caller, Notice::info("Pas de réponse."));
+            }
+        }
+        self.call_events(host, events);
+        self.flush(host);
+    }
+
     /// Sends what waits, as far as each connection takes it this tick.
-    pub fn flush(&mut self, host: &mut dyn ServerHost) {
+    fn flush(&mut self, host: &mut dyn ServerHost) {
         for (&uuid, outbox) in &mut self.outbox {
             let Some(player) = host.player(uuid) else {
                 outbox.clear();
@@ -299,6 +540,11 @@ fn give_phone(host: &mut dyn ServerHost, player: PlayerRef) {
     if let Err(e) = player.give_stack(host, stack) {
         log::warn!("smartphone: giving a phone: {e:?}");
     }
+}
+
+/// A phone number, drawn at random.
+fn random_number() -> u16 {
+    (RandomState::new().hash_one(Instant::now()) % 10_000) as u16
 }
 
 fn save(store: &Store) {

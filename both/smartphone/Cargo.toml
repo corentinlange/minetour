@@ -1,6 +1,6 @@
 [package]
 name = "smartphone"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,3 +11,8 @@ horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 log = "0.4"
 # The version, and features, the prebuilt game already uses: its lock must not change.
 miniz_oxide = { version = "=0.8.9", features = ["simd"] }
+
+# The launcher turns on the feature `voice_server` when that mod is installed
+# (`if_installed!`); without it the feature is unknown to a plain `cargo check`.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("voice_server"))'] }

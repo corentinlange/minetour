@@ -1,6 +1,6 @@
 id = "voice_server"
 name = "Voice Server"
-version = "0.1.0"
+version = "0.2.0"
 description = "The server side of Simple Voice Chat for a Horizon dedicated server: proximity voice between players running the Voice Chat mod."
 authors = ["Corentin Lange"]
 license = "MIT"

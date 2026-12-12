@@ -164,6 +164,12 @@ pub enum Out {
         distance: f32,
         whispering: bool,
     },
+    /// A caller's voice, heard as if beside the player (`GroupSoundPacket`).
+    CallSound {
+        sender: u128,
+        data: Vec<u8>,
+        sequence: i64,
+    },
     AuthenticateAck {
         nonce: Option<[u8; 16]>,
     },
@@ -229,6 +235,18 @@ pub fn write(crypt: &Crypt, packet: &Out) -> Vec<u8> {
                 .i64(*sequence)
                 .f32(*distance)
                 .u8(u8::from(*whispering));
+        }
+        Out::CallSound {
+            sender,
+            data,
+            sequence,
+        } => {
+            body.u8(0x3)
+                .uuid(*sender) // the same channel as their voice nearby
+                .uuid(*sender)
+                .byte_array(data)
+                .i64(*sequence)
+                .u8(0);
         }
         Out::AuthenticateAck { nonce } => {
             body.u8(0x6);

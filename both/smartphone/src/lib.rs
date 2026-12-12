@@ -1,10 +1,14 @@
 //! A phone for every player. The use key with it in hand (or the up arrow)
 //! takes it out: a home screen with its apps, a camera that takes real
-//! screenshots, a gallery, and contacts to send photos to.
+//! screenshots (zoom, selfie, fisheye), a gallery, a phone number,
+//! contacts, text messages and calls.
 //!
 //! Installed on the server and on every client (`side = "both"`): the
-//! server keeps the photos and each player's gallery beside the world, in
-//! `smartphone/`; the client draws the phone and takes the photos.
+//! server keeps the photos, galleries, numbers, contacts and messages
+//! beside the world, in `smartphone/`, and connects the calls; the client
+//! draws the phone and takes the photos.
+mod call_voice;
+mod calls;
 mod client;
 mod clock;
 mod image;
@@ -17,14 +21,14 @@ mod ui;
 
 use client::Client;
 use mod_api::{
-    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandSource, Flow,
-    GuiRenderPostEvent, Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt,
-    InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
-    RegisterCommandsEvent, Registrar, RegistrationContext, RunModCommandEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
-    ServerTickPhase, Text,
+    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandSource,
+    ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, IPayloadContext, IPayloadHandler,
+    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration,
+    MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
+    PlayerLoggedOutEvent, PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar,
+    RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent, ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
@@ -44,6 +48,11 @@ impl Hooks for Smartphone {
                 .label("key.smartphone.open")
                 .category("key.category.smartphone"),
         );
+        r.register_key_mapping(
+            KeyRegistration::new(client::SELFIE_KEY, "key.keyboard.r")
+                .label("key.smartphone.selfie")
+                .category("key.category.smartphone"),
+        );
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         for id in [proto::UPLOAD, proto::ASK] {
@@ -53,7 +62,16 @@ impl Hooks for Smartphone {
             };
             channels.play_to_server(PayloadId(id.into()), Arc::new(handler));
         }
-        for id in [proto::ALBUM, proto::PHOTO, proto::SAVED] {
+        for id in [
+            proto::ALBUM,
+            proto::PHOTO,
+            proto::SAVED,
+            proto::DIRECTORY,
+            proto::THREAD,
+            proto::LOOKUP,
+            proto::NOTICE,
+            proto::CALL,
+        ] {
             let handler = ToClient {
                 client: self.client.clone(),
                 channel: id,
@@ -122,7 +140,7 @@ impl Hooks for Smartphone {
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
-            self.server.lock().unwrap().flush(host);
+            self.server.lock().unwrap().tick(host);
         }
     }
 
@@ -175,6 +193,30 @@ impl Hooks for Smartphone {
             event.image.rgba = frame.rgba;
             Flow::Continue
         }
+    }
+
+    fn compute_fov(&self, _: &dyn ClientHost, event: &mut ComputeFovEvent) {
+        if let Some(degrees) = self.client.lock().unwrap().fov(event.degrees) {
+            event.degrees = degrees;
+        }
+    }
+
+    fn mouse_scrolling(&self, _: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
+        if self.client.lock().unwrap().camera_scroll(event.scroll[1]) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn screen_char_typed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenCharTypedPreEvent<'_>,
+    ) -> Flow {
+        let mine =
+            host.mod_screen() == Some(client::ID) && self.client.lock().unwrap().typed(event.c);
+        if mine { Flow::Cancel } else { Flow::Continue }
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
@@ -285,9 +327,34 @@ impl IPayloadHandler for ToClient {
                     client.photo_received(id, file);
                 }
             }
-            _ => {
+            proto::SAVED => {
                 if let Some(saved) = proto::Saved::read(bytes) {
                     client.saved(saved);
+                }
+            }
+            proto::DIRECTORY => {
+                if let Some(directory) = proto::Directory::read(bytes) {
+                    client.directory_received(directory);
+                }
+            }
+            proto::THREAD => {
+                if let Some(thread) = proto::Thread::read(bytes) {
+                    client.thread_received(thread);
+                }
+            }
+            proto::LOOKUP => {
+                if let Some(lookup) = proto::Lookup::read(bytes) {
+                    client.lookup_received(lookup);
+                }
+            }
+            proto::NOTICE => {
+                if let Some(notice) = proto::Notice::read(bytes) {
+                    client.notice_received(notice);
+                }
+            }
+            _ => {
+                if let Some(call) = proto::Call::read(bytes) {
+                    client.call_received(call);
                 }
             }
         }

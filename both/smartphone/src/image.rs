@@ -1,5 +1,6 @@
 //! Making a photo out of a screenshot: the middle of the frame at 16:9,
-//! scaled down by averaging the pixels each new pixel covers.
+//! scaled down by averaging the pixels each new pixel covers, and the
+//! selfie camera's fisheye.
 use crate::png::Image;
 
 /// A photo's size.
@@ -49,6 +50,68 @@ pub fn fit(image: &Image, width: u32, height: u32) -> Image {
     }
 }
 
+/// A fisheye lens of `strength` 0 (none) to 1: the middle swells, the
+/// edges squeeze, the corners stay put and darken a little.
+pub fn fisheye(image: &Image, strength: f32) -> Image {
+    let strength = strength.clamp(0.0, 1.0);
+    if strength == 0.0 {
+        return image.clone();
+    }
+    let (w, h) = (image.width as f32, image.height as f32);
+    let aspect = h / w;
+    let k = strength * 1.6;
+    // The corner's radius, which stays where it is.
+    let corner = 1.0 + aspect * aspect;
+    let mut rgba = Vec::with_capacity(image.rgba.len());
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let nx = (x as f32 + 0.5) / w * 2.0 - 1.0;
+            let ny = ((y as f32 + 0.5) / h * 2.0 - 1.0) * aspect;
+            let r2 = nx * nx + ny * ny;
+            let scale = (1.0 + k * r2) / (1.0 + k * corner);
+            let sx = (nx * scale + 1.0) / 2.0 * w - 0.5;
+            let sy = (ny * scale / aspect + 1.0) / 2.0 * h - 0.5;
+            let shade = 1.0 - 0.35 * strength * (r2 / corner).powi(2);
+            let pixel = sample(image, sx, sy);
+            for c in &pixel[..3] {
+                rgba.push((f32::from(*c) * shade).round() as u8);
+            }
+            rgba.push(255);
+        }
+    }
+    Image {
+        width: image.width,
+        height: image.height,
+        rgba,
+    }
+}
+
+/// The colour at `(x, y)`, between the four nearest pixels.
+fn sample(image: &Image, x: f32, y: f32) -> [u8; 4] {
+    let max_x = image.width as f32 - 1.0;
+    let max_y = image.height as f32 - 1.0;
+    let (x, y) = (x.clamp(0.0, max_x), y.clamp(0.0, max_y));
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let at = |px: f32, py: f32| {
+        let p = (py.min(max_y) as usize * image.width as usize + px.min(max_x) as usize) * 4;
+        &image.rgba[p..p + 4]
+    };
+    let (a, b, c, d) = (
+        at(x0, y0),
+        at(x0 + 1.0, y0),
+        at(x0, y0 + 1.0),
+        at(x0 + 1.0, y0 + 1.0),
+    );
+    let mut out = [0u8; 4];
+    for i in 0..4 {
+        let top = f32::from(a[i]) * (1.0 - fx) + f32::from(b[i]) * fx;
+        let bottom = f32::from(c[i]) * (1.0 - fx) + f32::from(d[i]) * fx;
+        out[i] = (top * (1.0 - fy) + bottom * fy).round() as u8;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +152,31 @@ mod tests {
         }
         let photo = fit(&image, 16, 9);
         assert!(photo.rgba.chunks(4).all(|p| p[0] == 127));
+    }
+
+    #[test]
+    fn the_fisheye_swells_the_middle_and_keeps_the_corners() {
+        // A white cross on black: through the lens it gets wider.
+        let (w, h) = (64u32, 36u32);
+        let mut image = plain(w, h, [0, 0, 0]);
+        for y in 0..h {
+            for x in 30..34 {
+                let p = ((y * w + x) * 4) as usize;
+                image.rgba[p..p + 3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        let width = |img: &Image| {
+            let row = (h / 2 * w * 4) as usize;
+            (0..w as usize)
+                .filter(|x| img.rgba[row + x * 4] > 128)
+                .count()
+        };
+        assert_eq!(fisheye(&image, 0.0), image);
+        let lens = fisheye(&image, 1.0);
+        assert!(width(&lens) > width(&image));
+        // The top-left corner still shows the top-left corner.
+        assert_eq!(lens.rgba[0], 0);
+        assert_eq!((lens.width, lens.height), (w, h));
     }
 
     #[test]

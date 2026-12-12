@@ -1,12 +1,16 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.2.0"
-description = "A phone for every player: take real screenshots with it, keep them in its gallery and send them to friends on the server."
+version = "0.3.0"
+description = "A phone for every player: real screenshots with zoom, selfie and fisheye, a gallery, phone numbers, contacts, text messages and calls."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
 side = "both"
 capabilities = ["registries"]
+
+[dependencies]
+# Calls carry voice through the voice server when it is installed.
+voice_server = { version = "^0.2", optional = true }
 
 [native]
 game = "26.3"

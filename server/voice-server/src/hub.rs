@@ -3,6 +3,7 @@
 //! The game thread writes secrets, states and positions here; the UDP
 //! thread reads them to answer datagrams. Neither does I/O under the lock:
 //! the hub only returns what to send.
+use crate::calls::Calls;
 use crate::config::Config;
 use crate::crypt::{Crypt, random};
 use crate::proto::{self, COMPAT_27, In, Out, PlayerState, Secret};
@@ -52,14 +53,20 @@ impl Player {
 
 pub type Datagram = (SocketAddr, Vec<u8>);
 
-#[derive(Default)]
 pub struct Hub {
     pub config: Config,
+    calls: &'static Calls,
     players: HashMap<u128, Player>,
     /// The UUID a client's datagrams start with, to the player's.
     headers: HashMap<u128, u128>,
     changed: Vec<u128>,
     removed: Vec<u128>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::with_calls(Calls::global())
+    }
 }
 
 /// State changes to tell everyone with voice chat, in each one's version.
@@ -70,6 +77,18 @@ pub struct Updates {
 }
 
 impl Hub {
+    /// A hub reading its calls from `calls` rather than the shared table.
+    pub fn with_calls(calls: &'static Calls) -> Self {
+        Self {
+            config: Config::default(),
+            calls,
+            players: HashMap::new(),
+            headers: HashMap::new(),
+            changed: Vec::new(),
+            removed: Vec::new(),
+        }
+    }
+
     /// A fresh secret for a player asking in version `compat`; a new one
     /// replaces their connection.
     pub fn open(&mut self, uuid: u128, name: &str, compat: i32) -> Secret {
@@ -218,12 +237,34 @@ impl Hub {
         }
     }
 
+    /// A voice goes to whoever the speaker is on the phone with, as a call
+    /// (heard beside them, at any distance), and to the others in range.
     fn relay(&self, sender: u128, data: Vec<u8>, sequence: i64, whispering: bool) -> Vec<Datagram> {
         let Some(from) = self.players.get(&sender) else {
             return Vec::new();
         };
-        let Some(at) = from.place.filter(|_| from.connected && !from.disabled) else {
+        if !from.connected || from.disabled {
             return Vec::new();
+        }
+        let listening = |p: &&Player| p.connected && !p.disabled;
+        let mut out = Vec::new();
+
+        let partner = self.calls.in_call(sender);
+        if let Some(p) = partner
+            .and_then(|id| self.players.get(&id))
+            .filter(listening)
+            && let Some(addr) = p.addr
+        {
+            let call = Out::CallSound {
+                sender,
+                data: data.clone(),
+                sequence,
+            };
+            out.push((addr, proto::write(&p.crypt, &call)));
+        }
+
+        let Some(at) = from.place else {
+            return out;
         };
         let range = if whispering {
             self.config.whisper_distance
@@ -237,12 +278,16 @@ impl Hub {
             distance: range as f32,
             whispering,
         };
-        self.players
-            .iter()
-            .filter(|(id, p)| **id != sender && p.connected && !p.disabled)
-            .filter(|(_, p)| p.place.is_some_and(|there| there.within(&at, range)))
-            .filter_map(|(_, p)| Some((p.addr?, proto::write(&p.crypt, &sound))))
-            .collect()
+        out.extend(
+            self.players
+                .iter()
+                .filter(|(id, _)| **id != sender && Some(**id) != partner)
+                .map(|(_, p)| p)
+                .filter(listening)
+                .filter(|p| p.place.is_some_and(|there| there.within(&at, range)))
+                .filter_map(|p| Some((p.addr?, proto::write(&p.crypt, &sound)))),
+        );
+        out
     }
 
     /// Keep-alives for every connection, and the end of those that went quiet.

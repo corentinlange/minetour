@@ -1,6 +1,7 @@
-//! The photos and every player's album, kept in `smartphone/` beside the
-//! world: `photos/<id>.png` for each photo and `index.json` for who took
-//! it, when, and who has it.
+//! What the phones keep, in `smartphone/` beside the world:
+//! `photos/<id>.png` for each photo, and `index.json` for who took each
+//! photo and who has it, every player's number and contacts, and the
+//! text messages.
 use crate::clock;
 use crate::json::Json;
 use crate::proto::Entry;
@@ -19,6 +20,20 @@ pub struct Photo {
     pub to: Vec<u128>,
 }
 
+/// A text message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub id: u32,
+    pub from: u128,
+    pub to: u128,
+    /// Unix time.
+    pub sent: i64,
+    pub text: String,
+}
+
+/// The longest text message, in characters.
+pub const MAX_TEXT: usize = 200;
+
 #[derive(Default)]
 pub struct Store {
     dir: PathBuf,
@@ -31,6 +46,14 @@ pub struct Store {
     removed: BTreeSet<(u128, u32)>,
     /// Photos players received and haven't looked at yet.
     unseen: BTreeSet<(u128, u32)>,
+    /// Every player's phone number, 0 to 9999.
+    numbers: BTreeMap<u128, u16>,
+    /// Every player's contacts, in the order they were added.
+    contacts: BTreeMap<u128, Vec<u128>>,
+    messages: Vec<Message>,
+    next_message: u32,
+    /// Messages players received and haven't read yet.
+    unread: BTreeSet<(u128, u32)>,
 }
 
 impl Store {
@@ -39,6 +62,7 @@ impl Store {
         let mut store = Store {
             dir: dir.to_owned(),
             next: 1,
+            next_message: 1,
             ..Store::default()
         };
         let text = match fs::read_to_string(dir.join("index.json")) {
@@ -93,6 +117,40 @@ impl Store {
             };
             self.removed.extend(ids("removed").map(|n| (who, n)));
             self.unseen.extend(ids("unseen").map(|n| (who, n)));
+            self.unread.extend(ids("unread").map(|n| (who, n)));
+            if let Some(number) = player.get("number").and_then(id)
+                && number < 10_000
+                && self.owner(number as u16).is_none()
+            {
+                self.numbers.insert(who, number as u16);
+            }
+            let contacts: Vec<u128> = player
+                .get("contacts")
+                .map_or(&[][..], Json::array)
+                .iter()
+                .filter_map(uuid)
+                .collect();
+            if !contacts.is_empty() {
+                self.contacts.insert(who, contacts);
+            }
+        }
+        for message in index.get("messages").map_or(&[][..], Json::array) {
+            let (Some(message_id), Some(from), Some(to), Some(text)) = (
+                message.get("id").and_then(id),
+                message.get("from").and_then(uuid),
+                message.get("to").and_then(uuid),
+                message.get("text").and_then(Json::str),
+            ) else {
+                continue;
+            };
+            self.messages.push(Message {
+                id: message_id,
+                from,
+                to,
+                sent: message.get("sent").and_then(Json::number).unwrap_or(0.0) as i64,
+                text: text.to_owned(),
+            });
+            self.next_message = self.next_message.max(message_id + 1);
         }
         if let Some(next) = index.get("next").and_then(id) {
             self.next = self.next.max(next);
@@ -121,24 +179,52 @@ impl Store {
                 ),
             ])
         });
-        let everyone: BTreeSet<u128> = self.names.keys().chain(&self.phones).copied().collect();
+        let everyone: BTreeSet<u128> = self
+            .names
+            .keys()
+            .chain(&self.phones)
+            .chain(self.numbers.keys())
+            .chain(self.contacts.keys())
+            .chain(self.unread.iter().map(|(who, _)| who))
+            .copied()
+            .collect();
         let players = everyone.into_iter().map(|who| {
             let ids = |set: &BTreeSet<(u128, u32)>| {
                 let ids = set.range((who, 0)..=(who, u32::MAX));
                 Json::Array(ids.map(|&(_, id)| Json::Number(f64::from(id))).collect())
             };
+            let number = self
+                .number(who)
+                .map_or(Json::Null, |n| Json::Number(f64::from(n)));
+            let contacts = self.contacts(who).iter();
             Json::Object(vec![
                 ("uuid".into(), string(&format_uuid(who))),
                 ("name".into(), string(self.name(who))),
                 ("phone".into(), Json::Bool(self.phones.contains(&who))),
+                ("number".into(), number),
+                (
+                    "contacts".into(),
+                    Json::Array(contacts.map(|&c| string(&format_uuid(c))).collect()),
+                ),
                 ("removed".into(), ids(&self.removed)),
                 ("unseen".into(), ids(&self.unseen)),
+                ("unread".into(), ids(&self.unread)),
+            ])
+        });
+        let messages = self.messages.iter().map(|m| {
+            Json::Object(vec![
+                ("id".into(), Json::Number(f64::from(m.id))),
+                ("from".into(), string(&format_uuid(m.from))),
+                ("to".into(), string(&format_uuid(m.to))),
+                ("sent".into(), Json::Number(m.sent as f64)),
+                ("text".into(), string(&m.text)),
             ])
         });
         Json::Object(vec![
             ("next".into(), Json::Number(f64::from(self.next))),
             ("photos".into(), Json::Array(photos.collect())),
             ("players".into(), Json::Array(players.collect())),
+            ("messages".into(), Json::Array(messages.collect())),
         ])
     }
 
@@ -232,6 +318,130 @@ impl Store {
         self.unseen.contains(&(who, id))
     }
 
+    // ---- Numbers and contacts ----
+
+    pub fn number(&self, who: u128) -> Option<u16> {
+        self.numbers.get(&who).copied()
+    }
+
+    /// Whose number `number` is.
+    pub fn owner(&self, number: u16) -> Option<u128> {
+        self.numbers
+            .iter()
+            .find(|(_, n)| **n == number)
+            .map(|(who, _)| *who)
+    }
+
+    /// `who`'s number, given one the first time: the first free one
+    /// `draw` comes up with (it is asked again while the number is taken).
+    pub fn number_for(&mut self, who: u128, mut draw: impl FnMut() -> u16) -> u16 {
+        if let Some(number) = self.number(who) {
+            return number;
+        }
+        let taken: BTreeSet<u16> = self.numbers.values().copied().collect();
+        let mut number = draw() % 10_000;
+        for _ in 0..100 {
+            if !taken.contains(&number) {
+                break;
+            }
+            number = draw() % 10_000;
+        }
+        // Bad luck a hundred times over: the first free one.
+        if taken.contains(&number) {
+            number = (0..10_000).find(|n| !taken.contains(n)).unwrap_or(0);
+        }
+        self.numbers.insert(who, number);
+        number
+    }
+
+    pub fn contacts(&self, who: u128) -> &[u128] {
+        self.contacts.get(&who).map_or(&[], Vec::as_slice)
+    }
+
+    /// Adds `other` to `who`'s contacts. False when already there.
+    pub fn add_contact(&mut self, who: u128, other: u128) -> bool {
+        let contacts = self.contacts.entry(who).or_default();
+        if other == who || contacts.contains(&other) {
+            return false;
+        }
+        contacts.push(other);
+        true
+    }
+
+    pub fn remove_contact(&mut self, who: u128, other: u128) {
+        if let Some(contacts) = self.contacts.get_mut(&who) {
+            contacts.retain(|&c| c != other);
+        }
+    }
+
+    // ---- Text messages ----
+
+    /// Keeps a message, unread by `to`. Its id.
+    pub fn text(&mut self, from: u128, to: u128, sent: i64, text: &str) -> u32 {
+        let id = self.next_message;
+        self.next_message += 1;
+        self.messages.push(Message {
+            id,
+            from,
+            to,
+            sent,
+            text: clean_text(text),
+        });
+        self.unread.insert((to, id));
+        id
+    }
+
+    /// The last `count` messages between `a` and `b`, oldest first.
+    pub fn thread(&self, a: u128, b: u128, count: usize) -> Vec<&Message> {
+        let mut thread: Vec<&Message> = self
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| (m.from == a && m.to == b) || (m.from == b && m.to == a))
+            .take(count)
+            .collect();
+        thread.reverse();
+        thread
+    }
+
+    /// Who `who` exchanged messages with, the latest conversation first.
+    pub fn conversations(&self, who: u128) -> Vec<u128> {
+        let mut seen = BTreeSet::new();
+        self.messages
+            .iter()
+            .rev()
+            .filter_map(|m| match (m.from == who, m.to == who) {
+                (true, _) => Some(m.to),
+                (_, true) => Some(m.from),
+                _ => None,
+            })
+            .filter(|&other| seen.insert(other))
+            .collect()
+    }
+
+    /// Messages from `from` that `who` hasn't read.
+    pub fn unread_from(&self, who: u128, from: u128) -> usize {
+        self.unread
+            .range((who, 0)..=(who, u32::MAX))
+            .filter(|(_, id)| self.messages.iter().any(|m| m.id == *id && m.from == from))
+            .count()
+    }
+
+    /// `who` read their conversation with `with`. False when nothing changed.
+    pub fn mark_read(&mut self, who: u128, with: u128) -> bool {
+        let ids: Vec<u32> = self
+            .messages
+            .iter()
+            .filter(|m| m.from == with && m.to == who)
+            .map(|m| m.id)
+            .collect();
+        let mut changed = false;
+        for id in ids {
+            changed |= self.unread.remove(&(who, id));
+        }
+        changed
+    }
+
     /// `who`'s album as their phone shows it.
     pub fn entries(&self, who: u128) -> Vec<Entry> {
         self.album(who)
@@ -251,6 +461,17 @@ impl Store {
             .collect()
     }
 }
+/// A message as it is kept: one line, no control characters, at most
+/// [`MAX_TEXT`] characters.
+pub fn clean_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_TEXT)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 /// `2026-12-12 21:04`, French time.
 fn date(secs: i64) -> String {
     let t = clock::local(secs);
@@ -364,5 +585,67 @@ mod tests {
 
         assert_eq!(store.add(BOB, 0, b"png").unwrap(), id + 1);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn numbers_are_unique_and_kept() {
+        let dir = scratch("numbers");
+        let mut store = Store::open(&dir).unwrap();
+        // A die that always says 42: the second player can't have it.
+        let first = store.number_for(ALICE, || 42);
+        assert_eq!(first, 42);
+        assert_eq!(store.number_for(ALICE, || 7), 42);
+        let mut rolls = [42, 42, 1234].into_iter();
+        let second = store.number_for(BOB, || rolls.next().unwrap_or(5));
+        assert_eq!(second, 1234);
+        assert_eq!(store.owner(1234), Some(BOB));
+        assert_eq!(store.owner(9), None);
+        store.save().unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(
+            (store.number(ALICE), store.number(BOB)),
+            (Some(42), Some(1234))
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn contacts_and_messages_survive_a_restart() {
+        let dir = scratch("messages");
+        let mut store = Store::open(&dir).unwrap();
+        assert!(store.add_contact(ALICE, BOB));
+        assert!(!store.add_contact(ALICE, BOB));
+        assert!(!store.add_contact(ALICE, ALICE));
+        store.text(ALICE, BOB, 10, "salut\nça va ?");
+        store.text(BOB, ALICE, 20, "oui");
+        store.text(ALICE, BOB, 30, "cool");
+        assert_eq!(store.unread_from(BOB, ALICE), 2);
+        assert_eq!(store.unread_from(ALICE, BOB), 1);
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        assert_eq!(store.contacts(ALICE), [BOB]);
+        assert!(store.contacts(BOB).is_empty());
+        let thread: Vec<&str> = store
+            .thread(BOB, ALICE, 10)
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(thread, ["salut ça va ?", "oui", "cool"]);
+        assert_eq!(store.thread(ALICE, BOB, 1)[0].text, "cool");
+        assert_eq!(store.conversations(BOB), [ALICE]);
+        assert!(store.mark_read(BOB, ALICE));
+        assert!(!store.mark_read(BOB, ALICE));
+        assert_eq!(store.unread_from(BOB, ALICE), 0);
+        assert_eq!(store.unread_from(ALICE, BOB), 1);
+        store.remove_contact(ALICE, BOB);
+        assert!(store.contacts(ALICE).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn messages_are_one_short_line() {
+        assert_eq!(clean_text("  a\tb\n "), "a b");
+        assert_eq!(clean_text(&"x".repeat(500)).len(), MAX_TEXT);
     }
 }

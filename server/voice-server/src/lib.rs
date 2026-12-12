@@ -3,6 +3,7 @@
 //! UDP port that relays each voice to the players close enough to hear it.
 //! Players without the mod talk through a page in their browser instead.
 mod buf;
+pub mod calls;
 #[cfg(test)]
 mod compat;
 mod config;
@@ -124,6 +125,7 @@ impl Hooks for VoiceServer {
     }
 
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
+        calls::end(event.player);
         self.hub.lock().unwrap().remove(event.player);
     }
 

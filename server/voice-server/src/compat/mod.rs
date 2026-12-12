@@ -246,3 +246,58 @@ fn a_player_who_leaves_is_removed_for_everyone() {
     assert_eq!(updates.removed, [ALEX]);
     assert_eq!(updates.recipients, [(STEVE, proto::COMPAT_26)]);
 }
+
+#[test]
+fn callers_hear_each_other_anywhere_and_the_others_nearby_as_usual() {
+    let calls = Box::leak(Box::new(crate::calls::Calls::new()));
+    let mut hub = Hub::with_calls(calls);
+    let alex = join(&mut hub, ALEX, "Alex", proto::COMPAT_27);
+    let steve = join(&mut hub, STEVE, "Steve", proto::COMPAT_26);
+    let sam = join(&mut hub, 0x5A, "Sam", proto::COMPAT_27);
+    connect(&mut hub, &alex, addr(1));
+    connect(&mut hub, &steve, addr(2));
+    connect(&mut hub, &sam, addr(3));
+    hub.set_place(ALEX, at(0.0, DimensionKey::OVERWORLD));
+    hub.set_place(STEVE, at(5000.0, DimensionKey::NETHER));
+    hub.set_place(0x5A, at(10.0, DimensionKey::OVERWORLD));
+
+    let heard = speak(&mut hub, &alex, addr(1), false);
+    assert_eq!(heard.len(), 1, "only Sam is close enough");
+    assert_eq!(heard[0].0, addr(3));
+
+    assert!(calls.start(ALEX, STEVE));
+    let mut heard = speak(&mut hub, &alex, addr(1), true);
+    heard.sort_by_key(|(to, _)| to.port());
+    assert_eq!(heard.len(), 2);
+    let Some(In::Sound(call)) = steve.read(&heard[0].1).unwrap() else {
+        panic!("Steve hears no call");
+    };
+    assert_eq!((call.channel, call.sender, call.sequence), (ALEX, ALEX, 9));
+    assert_eq!((call.data, call.kind), (vec![1, 2, 3], SoundKind::Group));
+    let Some(In::Sound(near)) = sam.read(&heard[1].1).unwrap() else {
+        panic!("Sam hears nothing");
+    };
+    assert!(matches!(near.kind, SoundKind::Entity { .. }));
+
+    // Close by, the other end still hears the call, once.
+    hub.set_place(STEVE, at(2.0, DimensionKey::OVERWORLD));
+    let heard = speak(&mut hub, &alex, addr(1), false);
+    let to_steve: Vec<_> = heard.iter().filter(|(to, _)| *to == addr(2)).collect();
+    assert_eq!(to_steve.len(), 1);
+    let Some(In::Sound(call)) = steve.read(&to_steve[0].1).unwrap() else {
+        panic!("no call");
+    };
+    assert_eq!(call.kind, SoundKind::Group);
+
+    // Both ways, and a player without a place yet still reaches the call.
+    hub.set_place(STEVE, None);
+    let heard = speak(&mut hub, &steve, addr(2), false);
+    assert_eq!(heard.len(), 1);
+    assert_eq!(heard[0].0, addr(1));
+
+    assert_eq!(calls.end(STEVE), Some(ALEX));
+    hub.set_place(STEVE, at(5000.0, DimensionKey::NETHER));
+    let heard = speak(&mut hub, &alex, addr(1), false);
+    assert_eq!(heard.len(), 1, "after hanging up, only Sam");
+    assert_eq!(heard[0].0, addr(3));
+}
