@@ -1,0 +1,296 @@
+//! A phone for every player. The use key with it in hand (or the up arrow)
+//! takes it out: a home screen with its apps, a camera that takes real
+//! screenshots, a gallery, and contacts to send photos to.
+//!
+//! Installed on the server and on every client (`side = "both"`): the
+//! server keeps the photos and each player's gallery beside the world, in
+//! `smartphone/`; the client draws the phone and takes the photos.
+mod client;
+mod clock;
+mod image;
+mod json;
+mod png;
+mod proto;
+mod server;
+mod store;
+mod ui;
+
+use client::Client;
+use mod_api::{
+    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandSource, Flow,
+    GuiRenderPostEvent, Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt,
+    InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
+    RegisterCommandsEvent, Registrar, RegistrationContext, RunModCommandEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
+    ServerTickPhase, Text,
+};
+use png::Image;
+use server::Server;
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct Smartphone {
+    server: Arc<Mutex<Server>>,
+    client: Arc<Mutex<Client>>,
+}
+
+#[mod_api::horizon_mod]
+impl Hooks for Smartphone {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        r.register_key_mapping(
+            KeyRegistration::new(client::OPEN_KEY, "key.keyboard.up")
+                .label("key.smartphone.open")
+                .category("key.category.smartphone"),
+        );
+        let mut events = r.payload_handlers();
+        let mut channels = events.registrar("1");
+        for id in [proto::UPLOAD, proto::ASK] {
+            let handler = ToServer {
+                server: self.server.clone(),
+                channel: id,
+            };
+            channels.play_to_server(PayloadId(id.into()), Arc::new(handler));
+        }
+        for id in [proto::ALBUM, proto::PHOTO, proto::SAVED] {
+            let handler = ToClient {
+                client: self.client.clone(),
+                channel: id,
+            };
+            channels.play_to_client(PayloadId(id.into()), Some(Arc::new(handler)));
+        }
+    }
+
+    // ---- Server ----
+
+    fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        let dir = std::env::current_dir()
+            .unwrap_or_default()
+            .join("smartphone");
+        self.server.lock().unwrap().start(&dir);
+    }
+
+    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        self.server
+            .lock()
+            .unwrap()
+            .joined(host, event.player, event.name);
+    }
+
+    fn player_logged_out(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
+        self.server.lock().unwrap().left(host, event.player);
+    }
+
+    fn player_swap_hands(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut PlayerSwapHandsEvent<'_>,
+    ) -> Flow {
+        // The phone is held in the right hand only.
+        if event
+            .to_off_hand
+            .as_ref()
+            .is_some_and(|s| server::is_phone(&*host, s))
+        {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event.commands.push(Command::new("smartphone"));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        if event.command.literals.first().map(String::as_str) != Some("smartphone") {
+            return Flow::Continue;
+        }
+        match event.source {
+            CommandSource::Player { player, .. } => {
+                self.server.lock().unwrap().give_if_missing(host, *player);
+            }
+            _ => log::info!("smartphone: only players have a phone"),
+        }
+        Flow::Cancel
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            self.server.lock().unwrap().flush(host);
+        }
+    }
+
+    // ---- Client ----
+
+    fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        self.client.lock().unwrap().tick(host);
+    }
+
+    fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {
+        self.client.lock().unwrap().disconnected();
+    }
+
+    fn interaction_key_mapping_triggered(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut InteractionKeyMappingTriggeredEvent,
+    ) -> Flow {
+        let attack = match event.key {
+            InteractionKey::Attack => true,
+            InteractionKey::Use => false,
+            _ => return Flow::Continue,
+        };
+        let press = event.attempt == InteractionAttempt::Press;
+        if self
+            .client
+            .lock()
+            .unwrap()
+            .interaction(host, attack, press, event.hand)
+        {
+            event.swing_hand = false;
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn screenshot(&self, host: &mut dyn ClientHost, event: &mut ScreenshotEvent<'_>) -> Flow {
+        let frame = Image {
+            width: event.image.width,
+            height: event.image.height,
+            rgba: std::mem::take(&mut event.image.rgba),
+        };
+        let mine = self.client.lock().unwrap().screenshot(host, &frame);
+        if mine {
+            *event.message = Some(Text::literal("Clic !"));
+            Flow::Cancel
+        } else {
+            // Someone else's screenshot (F2): give the pixels back.
+            event.image.rgba = frame.rgba;
+            Flow::Continue
+        }
+    }
+
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if host.mod_screen() == Some(client::ID) {
+            let mouse = event.screen.mouse;
+            self.client
+                .lock()
+                .unwrap()
+                .draw_phone(&mut *event.draw, host, mouse);
+        }
+    }
+
+    fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        self.client
+            .lock()
+            .unwrap()
+            .draw_overlay(&mut *event.batch, host);
+    }
+
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        let mine = host.mod_screen() == Some(client::ID)
+            && self
+                .client
+                .lock()
+                .unwrap()
+                .clicked(event.screen.mouse, event.button);
+        if mine { Flow::Cancel } else { Flow::Continue }
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        let mine = host.mod_screen() == Some(client::ID)
+            && self.client.lock().unwrap().scrolled(event.scroll[1]);
+        if mine { Flow::Cancel } else { Flow::Continue }
+    }
+
+    fn screen_key_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyPressedPreEvent<'_>,
+    ) -> Flow {
+        let mine =
+            host.mod_screen() == Some(client::ID) && self.client.lock().unwrap().key(event.key);
+        if mine { Flow::Cancel } else { Flow::Continue }
+    }
+}
+
+/// What a phone sends on one of the mod's channels.
+struct ToServer {
+    server: Arc<Mutex<Server>>,
+    channel: &'static str,
+}
+
+impl IPayloadHandler for ToServer {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        cx: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let Ok(player) = cx.player() else {
+            return Ok(());
+        };
+        let Ok(host) = cx.server_host() else {
+            return Ok(());
+        };
+        let mut server = self.server.lock().unwrap();
+        // A malformed message is ignored: failing would end the player's session.
+        if self.channel == proto::UPLOAD {
+            if let Some(part) = proto::Upload::read(&payload.0) {
+                server.upload(host, player, part);
+            }
+        } else if let Some(ask) = proto::Ask::read(&payload.0) {
+            server.ask(host, player, ask);
+        }
+        Ok(())
+    }
+}
+
+/// What the server sends the phone.
+struct ToClient {
+    client: Arc<Mutex<Client>>,
+    channel: &'static str,
+}
+
+impl IPayloadHandler for ToClient {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        _: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let mut client = self.client.lock().unwrap();
+        let bytes = &payload.0;
+        match self.channel {
+            proto::ALBUM => {
+                if let Some(album) = proto::Album::read(bytes) {
+                    client.album_received(album);
+                }
+            }
+            proto::PHOTO => {
+                if let Some((id, file)) = proto::read_photo(bytes) {
+                    client.photo_received(id, file);
+                }
+            }
+            _ => {
+                if let Some(saved) = proto::Saved::read(bytes) {
+                    client.saved(saved);
+                }
+            }
+        }
+        Ok(())
+    }
+}

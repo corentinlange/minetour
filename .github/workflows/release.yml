@@ -1,0 +1,25 @@
+# Push a tag such as v0.2.0: the checks run, then a GitHub release is made.
+# Players' launchers follow the latest release ("Add from GitHub", then update).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/pack.sh dist/minetour-pack.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/minetour-pack.zip --title "$GITHUB_REF_NAME" --generate-notes

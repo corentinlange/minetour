@@ -1,0 +1,14 @@
+[package]
+name = "voice_chat"
+version = "1.0.3"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+aes-gcm = "0.10"
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+opus-rs = { path = "src/opus-rs" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }

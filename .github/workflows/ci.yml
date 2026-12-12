@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  mods:
+    name: ${{ matrix.mod }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mod: [client/voice-chat, server/voice-server, both/smartphone]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config cmake
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/horizon-sdk
+          key: horizon-sdk-${{ hashFiles(format('{0}/horizon-mod.toml', matrix.mod)) }}
+
+      - name: Horizon SDK
+        id: sdk
+        run: echo "rust=$(scripts/sdk.sh ${{ matrix.mod }})" >> "$GITHUB_OUTPUT"
+
+      - name: Rust ${{ steps.sdk.outputs.rust }}
+        run: |
+          rustup toolchain install ${{ steps.sdk.outputs.rust }} --profile minimal -c clippy,rustfmt
+          rustup override set ${{ steps.sdk.outputs.rust }}
+        working-directory: ${{ matrix.mod }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ matrix.mod }}/target
+          key: cargo-${{ matrix.mod }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.mod)) }}
+
+      - name: Format
+        run: cargo fmt --check
+        working-directory: ${{ matrix.mod }}
+
+      # Not --locked: a lock written by the launcher's native-build lists only what links
+      # against the prebuilt game, while these checks build the SDK's API crates from source.
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+        working-directory: ${{ matrix.mod }}
+
+      - name: Tests
+        run: cargo test
+        working-directory: ${{ matrix.mod }}
+
+  resource-pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the JSON files
+        run: find resourcepacks -name '*.json' -o -name '*.mcmeta' | xargs -n1 python3 -m json.tool > /dev/null
+      - run: scripts/pack.sh dist/minetour-pack.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resource-pack
+          path: dist/minetour-pack.zip

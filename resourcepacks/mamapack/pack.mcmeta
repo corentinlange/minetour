@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "Mamapack : le smartphone et les autres objets du serveur",
+    "min_format": [97, 0],
+    "max_format": [97, 1]
+  }
+}
