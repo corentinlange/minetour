@@ -9,7 +9,7 @@ use crate::image::{self, PHOTO, THUMB};
 use crate::png::{self, Image};
 use crate::proto::{
     self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, Music, Notice, NoticeKind, Saved,
-    Thread, Upload,
+    Shop, Thread, Upload,
 };
 use crate::store::MAX_TEXT;
 use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
@@ -58,6 +58,8 @@ const MAX_FOV: f32 = 110.0;
 const POSTERS: usize = 12;
 /// A video stops showing when no frame came for this long.
 const VIDEO_GONE: Duration = Duration::from_secs(2);
+/// Le Bon Plan open asks for its offers this often.
+const SHOP_EVERY: Duration = Duration::from_secs(2);
 /// Phone away in a call on the face, the last picture of it goes again
 /// this often, well before the other side takes it for gone.
 const FACE_AGAIN: Duration = Duration::from_secs(1);
@@ -98,6 +100,11 @@ pub struct Client {
     thread: Option<Thread>,
     lookup: Option<Lookup>,
     dialed: Option<Dialed>,
+    /// Le Bon Plan, as last told, when its next offers come (Unix time),
+    /// and when it was last asked for.
+    shop: Shop,
+    shop_renew: i64,
+    shop_asked: Option<Instant>,
     /// What is being typed: a number or a message.
     draft: String,
     call: Call,
@@ -346,6 +353,11 @@ impl Client {
         self.lookup = Some(lookup);
     }
 
+    pub fn shop_received(&mut self, shop: Shop) {
+        self.shop_renew = clock::now_secs() + i64::from(shop.left);
+        self.shop = shop;
+    }
+
     pub fn dialed(&mut self, dialed: Dialed) {
         self.dialed = Some(dialed);
     }
@@ -512,6 +524,14 @@ impl Client {
                     action_bar(host, "Tu n'as pas de téléphone sur toi : /smartphone");
                 }
             }
+        }
+        // Le Bon Plan open: its offers and the caps kept fresh.
+        if self.opened.is_some()
+            && self.page == Some(Page::Shop)
+            && self.shop_asked.is_none_or(|t| t.elapsed() >= SHOP_EVERY)
+        {
+            self.shop_asked = Some(Instant::now());
+            self.asks.push_back(Ask::Shop);
         }
         while host.consume_click(ID, SELFIE_KEY) {
             if let Some(recording) = &mut self.recording {
@@ -1290,6 +1310,19 @@ impl Client {
             (Click::Pick(pick), _) => Page::Contacts { pick },
             (Click::Messages, _) => Page::Messages,
             (Click::Locate, _) => Page::Locate,
+            (Click::Shop, _) => {
+                self.shop_asked = Some(Instant::now());
+                self.asks.push_back(Ask::Shop);
+                Page::Shop
+            }
+            (Click::Buy(id), _) => {
+                self.asks.push_back(Ask::Buy(id));
+                page
+            }
+            (Click::Haggle(id), _) => {
+                self.asks.push_back(Ask::Haggle(id));
+                page
+            }
             (Click::Music, _) => {
                 self.draft.clear();
                 Page::Music
@@ -1649,6 +1682,8 @@ impl Client {
             elapsed: self.elapsed(),
             posters: &self.posters,
             watching: self.watching,
+            shop: &self.shop,
+            shop_renew: self.shop_renew,
         })
     }
 

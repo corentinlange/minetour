@@ -113,6 +113,7 @@ source first if you don't know us.
 | `server/fast-leaf-decay` | Fast Leaf Decay: leaves fall within a second or two once their tree's trunk is cut | server |
 | `both/smartphone` | Smartphone: photos, messages, video messages, video calls, music and videos | both |
 | `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons; also a delivery courier and a brass band | both |
+| `both/instruments` | Instruments: a brass band's seven instruments to play alone or together in time, in five qualities, for an audience that dances and tips in bottle caps; they also make fine clubs | both |
 
 `both` mods are checked when you join: a player without the server's version is refused, with the
 mod's name. `resourcepacks/mamapack` is the resource pack the server offers on join.

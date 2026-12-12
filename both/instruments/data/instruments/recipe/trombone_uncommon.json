@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:trombone",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:trombone_uncommon"
+  }
+}

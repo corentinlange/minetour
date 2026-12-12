@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " G ",
+    "CCC",
+    "CBC"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "G": "minecraft:gold_ingot",
+    "B": "minecraft:copper_block"
+  },
+  "result": {
+    "id": "instruments:euphonium"
+  }
+}

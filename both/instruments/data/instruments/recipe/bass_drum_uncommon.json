@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:bass_drum",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:bass_drum_uncommon"
+  }
+}

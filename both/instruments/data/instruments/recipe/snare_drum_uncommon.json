@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:snare_drum",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:snare_drum_uncommon"
+  }
+}

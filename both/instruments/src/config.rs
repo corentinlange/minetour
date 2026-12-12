@@ -1,0 +1,193 @@
+//! `config/instruments.toml`, beside `server.properties`: the audience and
+//! its tips. Only flat `key = value` lines, as the other mods of this
+//! repository read theirs.
+use std::path::Path;
+
+pub const FILE: &str = "config/instruments.toml";
+
+pub const DEFAULT: &str = "\
+# Instruments: the audience that comes to hear players play, and its tips
+# (bottle caps). Restart to apply.
+
+# Whether people come to listen at all.
+audience = true
+# The most people around one group of players.
+audience_max = 12
+# Seconds of playing before the first ones come.
+warmup_seconds = 30
+# How far away they appear, in blocks.
+arrival_distance = 28
+# Seconds between two arrivals, for the best of bands (longer for the others).
+arrival_seconds = 8
+# Players this close to each other play as one group, in blocks.
+group_distance = 16
+# A player who played nothing for this long stops counting, in seconds.
+quiet_seconds = 6
+# How fast more players make a better show: the size at which a group reaches
+# 63 % of the most interest it can have.
+size_scale = 3.0
+# The rate of wrong notes at which an instrument interests nobody.
+wrong_tolerance = 0.2
+# The interest a band of bad instruments keeps anyway, 0 to 1.
+accuracy_floor = 0.15
+# How much the wrong notes actually played in the last seconds put people off.
+slip_weight = 1.5
+# The chance someone stays is the interest to this power: higher, fewer stay.
+stay_exponent = 1.5
+# How long someone who stops to watch stays, in seconds.
+watch_min_seconds = 20
+watch_max_seconds = 60
+
+# Tips: bottle caps tossed to the players who play. Caps an hour one player
+# earns at most interest (the most players, the best instruments, no slip).
+tips_peak_per_hour = 80
+# Caps a player can get in an hour, whatever happens.
+tips_max_per_hour = 60
+# A player who played nothing for this long gets none, in seconds.
+tip_active_seconds = 5
+# Playing in the same place: full tips for this many hours, then halved
+# each `farm_halving_hours`, down to `farm_floor` of them.
+farm_free_hours = 1.0
+farm_halving_hours = 1.0
+farm_floor = 0.1
+";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub audience: bool,
+    pub audience_max: usize,
+    pub warmup_seconds: u32,
+    pub arrival_distance: f64,
+    pub arrival_seconds: f64,
+    pub group_distance: f64,
+    pub quiet_seconds: u32,
+    pub size_scale: f64,
+    pub wrong_tolerance: f64,
+    pub accuracy_floor: f64,
+    pub slip_weight: f64,
+    pub stay_exponent: f64,
+    pub watch_min_seconds: u32,
+    pub watch_max_seconds: u32,
+    pub tips_peak_per_hour: f64,
+    pub tips_max_per_hour: u32,
+    pub tip_active_seconds: u32,
+    pub farm_free_hours: f64,
+    pub farm_halving_hours: f64,
+    pub farm_floor: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            audience: true,
+            audience_max: 12,
+            warmup_seconds: 30,
+            arrival_distance: 28.0,
+            arrival_seconds: 8.0,
+            group_distance: 16.0,
+            quiet_seconds: 6,
+            size_scale: 3.0,
+            wrong_tolerance: 0.2,
+            accuracy_floor: 0.15,
+            slip_weight: 1.5,
+            stay_exponent: 1.5,
+            watch_min_seconds: 20,
+            watch_max_seconds: 60,
+            tips_peak_per_hour: 80.0,
+            tips_max_per_hour: 60,
+            tip_active_seconds: 5,
+            farm_free_hours: 1.0,
+            farm_halving_hours: 1.0,
+            farm_floor: 0.1,
+        }
+    }
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut c = Self::default();
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let bad = |what: &str| format!("{FILE} line {}: {what}", n + 1);
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| bad("expected key = value"))?;
+            let (key, value) = (key.trim(), value.trim());
+            let number = |low: f64, high: f64| {
+                value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| (low..=high).contains(v))
+                    .ok_or_else(|| bad(&format!("{key}: {low} to {high}")))
+            };
+            match key {
+                "audience" => {
+                    c.audience = value.parse().map_err(|_| bad("audience: true or false"))?
+                }
+                "audience_max" => c.audience_max = number(0.0, 32.0)? as usize,
+                "warmup_seconds" => c.warmup_seconds = number(0.0, 600.0)? as u32,
+                "arrival_distance" => c.arrival_distance = number(12.0, 64.0)?,
+                "arrival_seconds" => c.arrival_seconds = number(1.0, 600.0)?,
+                "group_distance" => c.group_distance = number(4.0, 64.0)?,
+                "quiet_seconds" => c.quiet_seconds = number(1.0, 60.0)? as u32,
+                "size_scale" => c.size_scale = number(0.5, 32.0)?,
+                "wrong_tolerance" => c.wrong_tolerance = number(0.01, 1.0)?,
+                "accuracy_floor" => c.accuracy_floor = number(0.0, 1.0)?,
+                "slip_weight" => c.slip_weight = number(0.0, 10.0)?,
+                "stay_exponent" => c.stay_exponent = number(0.1, 10.0)?,
+                "watch_min_seconds" => c.watch_min_seconds = number(1.0, 3600.0)? as u32,
+                "watch_max_seconds" => c.watch_max_seconds = number(1.0, 3600.0)? as u32,
+                "tips_peak_per_hour" => c.tips_peak_per_hour = number(0.0, 3600.0)?,
+                "tips_max_per_hour" => c.tips_max_per_hour = number(0.0, 3600.0)? as u32,
+                "tip_active_seconds" => c.tip_active_seconds = number(1.0, 60.0)? as u32,
+                "farm_free_hours" => c.farm_free_hours = number(0.0, 1000.0)?,
+                "farm_halving_hours" => c.farm_halving_hours = number(0.01, 1000.0)?,
+                "farm_floor" => c.farm_floor = number(0.0, 1.0)?,
+                other => return Err(bad(&format!("unknown key {other}"))),
+            }
+        }
+        if c.watch_max_seconds < c.watch_min_seconds {
+            return Err(format!("{FILE}: watch_max_seconds below watch_min_seconds"));
+        }
+        Ok(c)
+    }
+
+    /// The server's config, writing the default file the first time.
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let path = dir.join(FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&path, DEFAULT);
+                Ok(Self::default())
+            }
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_file_is_the_default_config() {
+        assert_eq!(Config::parse(DEFAULT).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn reads_values_and_names_mistakes() {
+        let c = Config::parse("audience = false\naudience_max = 4\nfarm_floor = 0.5").unwrap();
+        assert_eq!((c.audience, c.audience_max, c.farm_floor), (false, 4, 0.5));
+        assert!(Config::parse("public = 3").unwrap_err().contains("line 1"));
+        assert!(Config::parse("audience = oui").is_err());
+        assert!(Config::parse("audience_max = 100").is_err());
+        assert!(Config::parse("watch_min_seconds = 50\nwatch_max_seconds = 10").is_err());
+    }
+}

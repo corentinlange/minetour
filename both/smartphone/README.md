@@ -64,12 +64,46 @@ A phone for every player, GTA style. Installed on the server and on each player'
   from the phone (the `voice_server` mod, through the voice chat): from the player, or from where
   the phone lies once thrown on the ground; picked up by someone else or gone, it stops. A video
   plays on the phone (« Écran »), 10 frames a second, full screen with a click.
+- **Le Bon Plan** (a price tag): second-hand instruments for bottle caps. Three offers at a
+  time, the same for everyone, new ones every 10 minutes (« Nouvelles annonces dans 7:42 »).
+  Each says the instrument, its rarity (in its colour), its condition (neuf, poqué, très poqué),
+  a seller, a little ad and its price; the app shows the caps the player has. The first to pay
+  gets it: the caps leave the inventory, the instrument comes in (at the player's feet when it
+  is full), and the others see « Vendu » until the next offers; without enough caps, « Il te
+  manque 12 capsules ». « Marchander » is a gamble: the seller takes 10 % off, or, vexed, puts
+  10 % on, and says so; each new try is less likely to work. The haggled price is the player's
+  own (the others keep theirs), shown with the one before struck through, and is what they pay.
+  The offers, and the haggling, outlive a restart; new offers start over.
 - Texts, photos and missed calls reach players who are away when they come back. Notifications
   slide in at the bottom right (beside the phone when it is out), three at most, with the app's
   icon, who, a line of text or the photo; a call rings until answered, as a card there, and a
   call going shows as a green pill with its length and who is on it. Something unread puts a red
   dot on the phone's icon, in the hotbar and the inventory.
 - The phone stays in the main hand: the swap-hands key doesn't move it.
+
+### Le Bon Plan
+
+The optional dependency `instruments` 0.1 makes the instruments and the bottle caps
+(`instruments:bottle_cap`); the phone asks it for `instrument_stack`, `count_caps` and `take_caps`
+(`src/instruments.rs`). Without it the app says there is nothing to sell and no cap drops.
+
+Every number is in `smartphone/le-bon-plan.json`, written with the defaults on the first start;
+the offers are in `le-bon-plan-annonces.json` beside it. Defaults (`src/shop.rs`):
+
+- Price: the instrument's (caisse claire 8, trompette 10, trombone 12, saxophone alto 14, grosse caisse
+  15, euphonium 16, soubassophone 22) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 27,
+  Légendaire 81) x its condition's (neuf 1, poqué 0.6, très poqué 0.35), rounded, at least 1. A
+  legendary sousaphone, new: 1782 caps.
+- Rarity of an offer: Normal 50 %, Peu commun 28 %, Rare 15 %, Épique 6 %, Légendaire 1 %;
+  condition: neuf 30 %, poqué 45 %, très poqué 25 %. Three different instruments.
+- Haggling (`haggle`): 10 % off or on each try, rounded, at least a cap and never below 1; the
+  tries work 50 %, 35 %, 25 %, 15 %, 10 % of the time, then 5 %. One try a second at most; the
+  server rolls the dice.
+- Caps: mostly tips from the audience when players make music together (instruments mod). Here,
+  only a little extra: 1, 2 % of the time, from a zombie (husk, drowned, zombie villager), a
+  skeleton (stray), a piglin or a zombified piglin a player kills; 1 or 2, 30 % of the time, in a
+  village chest or a dungeon chest opened for the first time. Each beer drunk (instruments mod)
+  gives its cap back too.
 
 ### Voice and music
 
@@ -113,7 +147,8 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
 - `src/ui.rs`: the phone's screen as a list of places to draw and click, testable without a game.
 - `src/proto.rs`: the messages between client and server. `src/store.rs`: galleries, numbers,
   contacts, texts and photos sent. `src/calls.rs`: the calls' states, any number on a call.
-  `src/locate.rs`: who sees whom. `src/voice.rs`: the voice of calls, music and video messages.
+  `src/locate.rs`: who sees whom. `src/shop.rs`: Le Bon Plan's offers, prices and caps;
+  `src/instruments.rs`: what it asks the instruments mod. `src/voice.rs`: the voice of calls, music and video messages.
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
   messages. `src/tube.rs`: YouTube's picture.
 - `src/png.rs`, `src/image.rs`: pictures, and the fisheye.

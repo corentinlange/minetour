@@ -1,0 +1,2298 @@
+{
+  "trumpet.g0.53": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.57": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.60": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.63": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.67": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/67"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.70": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.74": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.77": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.81": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/81"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g0.84": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g0/84"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.53": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.57": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.60": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.63": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.67": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/67"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.70": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.74": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.77": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.81": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/81"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g1.84": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g1/84"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.53": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.57": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.60": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.63": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.67": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/67"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.70": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.74": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.77": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.81": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/81"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g2.84": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g2/84"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.53": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.57": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.60": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.63": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.67": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/67"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.70": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.74": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.77": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.81": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/81"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g3.84": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g3/84"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.53": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.57": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.60": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.63": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.67": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/67"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.70": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.74": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.77": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.81": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/81"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.g4.84": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/g4/84"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trumpet.crack": {
+    "sounds": [
+      {
+        "name": "instruments:trumpet/crack"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trumpet"
+  },
+  "trombone.g0.41": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.46": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.50": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.53": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.60": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.63": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.65": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.74": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g0.77": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.41": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.46": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.50": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.53": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.60": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.63": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.65": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.74": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.77": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.41": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.46": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.50": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.53": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.60": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.63": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.65": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.74": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g2.77": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.41": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.46": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.50": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.53": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.60": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.63": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.65": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.74": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g3.77": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.41": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.46": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.50": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.53": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.60": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.63": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.65": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.74": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.77": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.crack": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/crack"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "euphonium.g0.34": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.39": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.41": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.46": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.50": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.53": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.57": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.60": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.63": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.65": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.34": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.39": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.41": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.46": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.50": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.53": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.57": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.60": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.63": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.65": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.34": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.39": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.41": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.46": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.50": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.53": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.57": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.60": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.63": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.65": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.34": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.39": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.41": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.46": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.50": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.53": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.57": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.60": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.63": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.65": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.34": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.39": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.41": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.46": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.50": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.53": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.57": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/57"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.60": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/60"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.63": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/63"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.65": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.crack": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/crack"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "sousaphone.g0.29": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.34": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.39": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.41": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.46": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.50": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.53": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.58": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g0.62": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g0/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.29": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.34": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.39": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.41": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.46": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.50": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.53": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.58": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g1.62": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g1/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.29": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.34": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.39": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.41": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.46": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.50": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.53": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.58": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g2.62": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g2/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.29": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.34": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.39": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.41": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.46": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.50": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.53": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.58": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g3.62": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g3/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.29": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.34": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/34"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.39": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.41": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/41"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.46": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.50": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.53": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/53"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.58": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.g4.62": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/g4/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "sousaphone.crack": {
+    "sounds": [
+      {
+        "name": "instruments:sousaphone/crack"
+      }
+    ],
+    "subtitle": "subtitles.instruments.sousaphone"
+  },
+  "alto_sax.g0.50": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.54": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/54"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.58": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.62": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.66": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/66"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.70": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.74": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.78": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.50": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.54": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/54"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.58": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.62": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.66": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/66"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.70": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.74": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.78": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.50": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.54": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/54"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.58": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.62": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.66": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/66"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.70": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.74": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.78": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.50": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.54": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/54"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.58": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.62": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.66": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/66"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.70": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.74": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.78": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.50": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/50"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.54": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/54"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.58": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/58"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.62": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/62"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.66": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/66"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.70": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/70"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.74": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.78": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.crack": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/crack"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "bass_drum.g0.forte": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g0/forte"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g0.piano": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g0/piano"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g0.muted": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g0/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g0.cymbal": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g0/cymbal"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g1.forte": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g1/forte"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g1.piano": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g1/piano"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g1.muted": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g1/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g1.cymbal": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g1/cymbal"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g2.forte": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g2/forte"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g2.piano": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g2/piano"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g2.muted": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g2/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g2.cymbal": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g2/cymbal"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g3.forte": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g3/forte"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g3.piano": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g3/piano"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g3.muted": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g3/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g3.cymbal": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g3/cymbal"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g4.forte": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g4/forte"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g4.piano": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g4/piano"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g4.muted": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g4/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "bass_drum.g4.cymbal": {
+    "sounds": [
+      {
+        "name": "instruments:bass_drum/g4/cymbal"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bass_drum"
+  },
+  "snare_drum.g0.hit": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g0/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g0.accent": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g0/accent"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g0.ghost": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g0/ghost"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g0.rimshot": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g0/rimshot"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g0.click": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g0/click"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g1.hit": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g1/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g1.accent": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g1/accent"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g1.ghost": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g1/ghost"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g1.rimshot": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g1/rimshot"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g1.click": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g1/click"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g2.hit": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g2/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g2.accent": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g2/accent"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g2.ghost": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g2/ghost"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g2.rimshot": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g2/rimshot"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g2.click": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g2/click"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g3.hit": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g3/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g3.accent": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g3/accent"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g3.ghost": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g3/ghost"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g3.rimshot": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g3/rimshot"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g3.click": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g3/click"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g4.hit": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g4/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g4.accent": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g4/accent"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g4.ghost": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g4/ghost"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g4.rimshot": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g4/rimshot"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "snare_drum.g4.click": {
+    "sounds": [
+      {
+        "name": "instruments:snare_drum/g4/click"
+      }
+    ],
+    "subtitle": "subtitles.instruments.snare_drum"
+  },
+  "bonk.trumpet": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/trumpet"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.trombone": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/trombone"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.euphonium": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/euphonium"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.sousaphone": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/sousaphone"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.alto_sax": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/alto_sax"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.bass_drum": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/bass_drum"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.snare_drum": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/snare_drum"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  }
+}

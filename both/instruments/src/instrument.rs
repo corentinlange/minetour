@@ -1,0 +1,619 @@
+//! The seven instruments, their five qualities and their wear: ranges,
+//! samples, item ids and what a played note sounds like.
+
+/// An instrument of the band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Instrument {
+    Trumpet,
+    Trombone,
+    BassDrum,
+    SnareDrum,
+    Euphonium,
+    Sousaphone,
+    AltoSax,
+}
+
+/// What a drum can play: the keys 1 to 7 hold them in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hit {
+    /// Bass drum: a full stroke.
+    Forte,
+    /// Bass drum: a soft stroke.
+    Piano,
+    /// Bass drum: a stroke with the hand on the skin.
+    Muted,
+    /// Bass drum: the cymbal on top.
+    Cymbal,
+    /// Bass drum: stroke and cymbal together.
+    Crash,
+    /// Snare drum: a plain stroke.
+    Stroke,
+    /// Snare drum: a loud stroke.
+    Accent,
+    /// Snare drum: a very soft stroke.
+    Ghost,
+    /// Snare drum: stick on the skin and the rim at once.
+    Rimshot,
+    /// Snare drum: stick on the rim only.
+    Click,
+    /// Snare drum: a soft grace stroke just before a stroke.
+    Flam,
+    /// Snare drum: strokes every tick for as long as it lasts.
+    Roll,
+}
+
+impl Hit {
+    pub const ALL: [Hit; 12] = [
+        Hit::Forte,
+        Hit::Piano,
+        Hit::Muted,
+        Hit::Cymbal,
+        Hit::Crash,
+        Hit::Stroke,
+        Hit::Accent,
+        Hit::Ghost,
+        Hit::Rimshot,
+        Hit::Click,
+        Hit::Flam,
+        Hit::Roll,
+    ];
+
+    pub fn index(self) -> u8 {
+        Hit::ALL.iter().position(|h| *h == self).unwrap_or(0) as u8
+    }
+
+    pub fn from_index(index: u8) -> Option<Hit> {
+        Hit::ALL.get(usize::from(index)).copied()
+    }
+
+    /// The sample this hit plays (`instruments:<drum>.g<k>.<name>`); a
+    /// crash, a flam and a roll are made of other hits.
+    pub fn sample(self) -> &'static str {
+        match self {
+            Hit::Forte | Hit::Crash => "forte",
+            Hit::Piano => "piano",
+            Hit::Muted => "muted",
+            Hit::Cymbal => "cymbal",
+            Hit::Stroke | Hit::Flam | Hit::Roll => "hit",
+            Hit::Accent => "accent",
+            Hit::Ghost => "ghost",
+            Hit::Rimshot => "rimshot",
+            Hit::Click => "click",
+        }
+    }
+}
+
+/// A sound an instrument makes: a note (MIDI key, concert pitch, middle C
+/// 60) or a drum hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sound {
+    Note(u8),
+    Hit(Hit),
+}
+
+impl Sound {
+    /// One byte on the wire: a MIDI key below 128, a hit from 128.
+    pub fn code(self) -> u8 {
+        match self {
+            Sound::Note(key) => key.min(127),
+            Sound::Hit(hit) => 128 + hit.index(),
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Sound> {
+        if code < 128 {
+            Some(Sound::Note(code))
+        } else {
+            Hit::from_index(code - 128).map(Sound::Hit)
+        }
+    }
+}
+
+impl Instrument {
+    pub const ALL: [Instrument; 7] = [
+        Instrument::Trumpet,
+        Instrument::Trombone,
+        Instrument::Euphonium,
+        Instrument::Sousaphone,
+        Instrument::AltoSax,
+        Instrument::SnareDrum,
+        Instrument::BassDrum,
+    ];
+
+    /// Its id, in item ids, sound events and textures.
+    pub fn id(self) -> &'static str {
+        match self {
+            Instrument::Trumpet => "trumpet",
+            Instrument::Trombone => "trombone",
+            Instrument::BassDrum => "bass_drum",
+            Instrument::SnareDrum => "snare_drum",
+            Instrument::Euphonium => "euphonium",
+            Instrument::Sousaphone => "sousaphone",
+            Instrument::AltoSax => "alto_sax",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Instrument> {
+        Instrument::ALL.into_iter().find(|i| i.id() == id)
+    }
+
+    pub fn index(self) -> u8 {
+        Instrument::ALL.iter().position(|i| *i == self).unwrap_or(0) as u8
+    }
+
+    pub fn from_index(index: u8) -> Option<Instrument> {
+        Instrument::ALL.get(usize::from(index)).copied()
+    }
+
+    /// Its name, in French.
+    pub fn name(self) -> &'static str {
+        match self {
+            Instrument::Trumpet => "Trompette",
+            Instrument::Trombone => "Trombone",
+            Instrument::BassDrum => "Grosse caisse",
+            Instrument::SnareDrum => "Caisse claire",
+            Instrument::Euphonium => "Euphonium",
+            Instrument::Sousaphone => "Soubassophone",
+            Instrument::AltoSax => "Saxophone alto",
+        }
+    }
+
+    /// Whether its French name is feminine (la trompette, le trombone).
+    pub fn feminine(self) -> bool {
+        matches!(
+            self,
+            Instrument::Trumpet | Instrument::BassDrum | Instrument::SnareDrum
+        )
+    }
+
+    /// How it plays and how it hits, in one line, in French.
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Instrument::Trumpet => {
+                "La mélodie, brillante. Frappe vite, et sa sonnerie peut aveugler."
+            }
+            Instrument::Trombone => "Contre-chant et glissés. Frappe de plus loin que les autres.",
+            Instrument::Euphonium => "Le chant doux du milieu. Équilibré pour se battre.",
+            Instrument::Sousaphone => "La basse qui fait marcher. Lourd, lent, frappe très fort.",
+            Instrument::AltoSax => "Mélodie et riffs. Rapide, ses coups critiques font plus mal.",
+            Instrument::SnareDrum => "Le rythme serré, roulements. Petits coups très rapides.",
+            Instrument::BassDrum => "Les temps forts et la cymbale. Coup lent qui envoie valser.",
+        }
+    }
+
+    pub fn is_drum(self) -> bool {
+        matches!(self, Instrument::BassDrum | Instrument::SnareDrum)
+    }
+
+    /// Its range, lowest and highest MIDI key, concert pitch.
+    pub fn range(self) -> (u8, u8) {
+        match self {
+            Instrument::Trumpet => (54, 84),    // F#3 to C6
+            Instrument::Trombone => (40, 77),   // E2 to F5
+            Instrument::Euphonium => (34, 70),  // Bb1 to Bb4
+            Instrument::Sousaphone => (28, 65), // E1 to F4
+            Instrument::AltoSax => (49, 81),    // Db3 to A5
+            Instrument::BassDrum | Instrument::SnareDrum => (0, 0),
+        }
+    }
+
+    /// The keys its samples were recorded at: a note plays the nearest one,
+    /// pitched (`assets/instruments/sounds/<id>/g<k>/<key>.ogg`).
+    pub fn roots(self) -> &'static [u8] {
+        match self {
+            Instrument::Trumpet => &[53, 57, 60, 63, 67, 70, 74, 77, 81, 84],
+            Instrument::Trombone => &[41, 46, 50, 53, 60, 63, 65, 74, 77],
+            Instrument::Euphonium => &[34, 39, 41, 46, 50, 53, 57, 60, 63, 65],
+            Instrument::Sousaphone => &[29, 34, 39, 41, 46, 50, 53, 58, 62],
+            Instrument::AltoSax => &[50, 54, 58, 62, 66, 70, 74, 78],
+            Instrument::BassDrum | Instrument::SnareDrum => &[],
+        }
+    }
+
+    /// The key its "canard" sample sounds at.
+    pub fn crack_root(self) -> u8 {
+        match self {
+            Instrument::Trumpet => 67,
+            Instrument::Trombone => 53,
+            Instrument::Euphonium => 53,
+            Instrument::Sousaphone => 41,
+            Instrument::AltoSax => 62,
+            Instrument::BassDrum | Instrument::SnareDrum => 60,
+        }
+    }
+
+    /// The scale the keys 1 to 8 play: a major scale from this tonic, the
+    /// lowest B flat in its range (the brass band's key).
+    pub fn tonic(self) -> u8 {
+        match self {
+            Instrument::Trumpet | Instrument::AltoSax => 58, // Bb3
+            Instrument::Trombone => 46,                      // Bb2
+            Instrument::Euphonium | Instrument::Sousaphone => 34, // Bb1
+            Instrument::BassDrum | Instrument::SnareDrum => 0,
+        }
+    }
+
+    /// The highest octave above the tonic the keys can be moved to.
+    pub fn octaves(self) -> i8 {
+        match self {
+            Instrument::Trumpet | Instrument::Trombone | Instrument::Sousaphone => 2,
+            Instrument::Euphonium => 3,
+            Instrument::AltoSax => 1,
+            Instrument::BassDrum | Instrument::SnareDrum => 0,
+        }
+    }
+
+    /// The octave the keys start in, where it sounds best.
+    pub fn home_octave(self) -> i8 {
+        match self {
+            Instrument::Euphonium => 1,
+            _ => 0,
+        }
+    }
+
+    /// The hits keys 1 to 7 play on a drum; the use key plays the first.
+    pub fn hits(self) -> &'static [Hit] {
+        match self {
+            Instrument::BassDrum => &[Hit::Forte, Hit::Piano, Hit::Muted, Hit::Cymbal, Hit::Crash],
+            Instrument::SnareDrum => &[
+                Hit::Stroke,
+                Hit::Accent,
+                Hit::Ghost,
+                Hit::Rimshot,
+                Hit::Click,
+                Hit::Flam,
+                Hit::Roll,
+            ],
+            _ => &[],
+        }
+    }
+
+    /// Whether it can make `sound`.
+    pub fn plays(self, sound: Sound) -> bool {
+        match sound {
+            Sound::Note(key) => {
+                let (low, high) = self.range();
+                !self.is_drum() && (low..=high).contains(&key)
+            }
+            Sound::Hit(hit) => self.hits().contains(&hit),
+        }
+    }
+
+    /// The note the key `degree` (0 to 7, the keys 1 to 8) plays, `octave`
+    /// octaves above the tonic, a semitone up when `sharp`: folded into the
+    /// instrument's range by whole octaves.
+    pub fn scale_note(self, degree: u8, octave: i8, sharp: bool) -> Option<u8> {
+        const MAJOR: [i32; 8] = [0, 2, 4, 5, 7, 9, 11, 12];
+        if self.is_drum() {
+            return None;
+        }
+        let step = MAJOR.get(usize::from(degree))?;
+        let mut key = i32::from(self.tonic()) + 12 * i32::from(octave) + step + i32::from(sharp);
+        let (low, high) = self.range();
+        while key > i32::from(high) {
+            key -= 12;
+        }
+        while key < i32::from(low) {
+            key += 12;
+        }
+        u8::try_from(key).ok()
+    }
+}
+
+/// An item's quality: the colour of its name, how good it sounds and how
+/// often it misses a note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rarity {
+    Normal,
+    Uncommon,
+    Rare,
+    Epic,
+    Legendary,
+}
+
+impl Rarity {
+    pub const ALL: [Rarity; 5] = [
+        Rarity::Normal,
+        Rarity::Uncommon,
+        Rarity::Rare,
+        Rarity::Epic,
+        Rarity::Legendary,
+    ];
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_index(index: u8) -> Option<Rarity> {
+        Rarity::ALL.get(usize::from(index)).copied()
+    }
+
+    /// The end of its item id: `trumpet`, `trumpet_uncommon`...
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Rarity::Normal => "",
+            Rarity::Uncommon => "_uncommon",
+            Rarity::Rare => "_rare",
+            Rarity::Epic => "_epic",
+            Rarity::Legendary => "_legendary",
+        }
+    }
+
+    /// Its name, in French (the item's name doesn't say it: its colour does).
+    pub fn name(self) -> &'static str {
+        match self {
+            Rarity::Normal => "Normal",
+            Rarity::Uncommon => "Peu commun",
+            Rarity::Rare => "Rare",
+            Rarity::Epic => "Épique",
+            Rarity::Legendary => "Légendaire",
+        }
+    }
+
+    /// The colour of its name, as vanilla's rarities have it, gold for the last.
+    pub fn color(self) -> &'static str {
+        match self {
+            Rarity::Normal => "white",
+            Rarity::Uncommon => "yellow",
+            Rarity::Rare => "aqua",
+            Rarity::Epic => "light_purple",
+            Rarity::Legendary => "gold",
+        }
+    }
+
+    /// How many blows it takes before it is out of order (its item's
+    /// `minecraft:max_damage`).
+    pub fn durability(self) -> u32 {
+        [250, 400, 700, 1100, 1700][self as usize]
+    }
+
+    /// Chance that a note goes wrong.
+    fn wrong(self) -> f64 {
+        [0.12, 0.07, 0.03, 0.01, 0.0][self as usize]
+    }
+
+    /// How far off a note can be, in cents.
+    fn detune(self) -> f64 {
+        [25.0, 12.0, 6.0, 2.0, 0.0][self as usize]
+    }
+}
+
+/// The item id of `instrument` at `rarity`, without its namespace.
+pub fn item_path(instrument: Instrument, rarity: Rarity) -> String {
+    format!("{}{}", instrument.id(), rarity.suffix())
+}
+
+/// The instrument and rarity of an item id (`instruments:trumpet_rare`).
+#[cfg(test)]
+pub fn parse_item(id: &str) -> Option<(Instrument, Rarity)> {
+    let path = id.strip_prefix("instruments:")?;
+    Instrument::ALL.into_iter().find_map(|instrument| {
+        let rest = path.strip_prefix(instrument.id())?;
+        let rarity = Rarity::ALL.into_iter().find(|r| r.suffix() == rest)?;
+        Some((instrument, rarity))
+    })
+}
+
+/// How worn an instrument is: dented ("poqué") it sounds worse and misses
+/// more; out of order it neither plays nor hits until mended at an anvil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wear {
+    Fine,
+    Dented,
+    VeryDented,
+    Broken,
+}
+
+impl Wear {
+    /// From the item's damage and maximum damage. It never breaks: its
+    /// wear stops one point short of the end, which is "out of order".
+    pub fn of(damage: u32, max: u32) -> Wear {
+        if max == 0 {
+            return Wear::Fine;
+        }
+        let used = f64::from(damage) / f64::from(max);
+        if damage + 1 >= max {
+            Wear::Broken
+        } else if used >= 0.8 {
+            Wear::VeryDented
+        } else if used >= 0.5 {
+            Wear::Dented
+        } else {
+            Wear::Fine
+        }
+    }
+
+    /// The tooltip's line, in French.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Wear::Fine => None,
+            Wear::Dented => Some("Poqué"),
+            Wear::VeryDented => Some("Très poqué"),
+            Wear::Broken => Some("Hors d'usage"),
+        }
+    }
+}
+
+/// How a player's instrument sounds: which set of samples, how far off its
+/// notes can be and how often one goes wrong. The server works it out from
+/// the held item and tells the players around.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    /// The sample set, 0 (Normal's) to 4 (Legendary's).
+    pub tier: u8,
+    /// Each note is off by up to this many cents.
+    pub detune: f64,
+    /// Chance that a note goes wrong, 0 to 1.
+    pub wrong: f64,
+}
+
+impl Quality {
+    /// `rarity` with Lustré (`shine`, 0 to 3: better tone) and Justesse
+    /// (`accuracy`, 0 to 3: fewer wrong notes), and the wear.
+    pub fn of(rarity: Rarity, shine: u8, accuracy: u8, wear: Wear) -> Quality {
+        let next = Rarity::from_index(rarity.index() + 1).unwrap_or(rarity);
+        let shine = shine.min(3);
+        // Lustré I and II tune it a third and two thirds of the way to the
+        // next quality; Lustré III gives it the next quality's tone.
+        let mut tier = rarity.index();
+        let mut detune =
+            rarity.detune() + (next.detune() - rarity.detune()) * f64::from(shine) / 3.0;
+        if shine == 3 {
+            tier = next.index();
+        }
+        let mut wrong = rarity.wrong();
+        let dents = match wear {
+            Wear::Fine => 0,
+            Wear::Dented => 1,
+            Wear::VeryDented | Wear::Broken => 2,
+        };
+        tier = tier.saturating_sub(dents);
+        detune += 10.0 * f64::from(dents);
+        wrong = wrong * (1.0 + 0.5 * f64::from(dents)) + 0.025 * f64::from(dents);
+        wrong *= 1.0 - 0.25 * f64::from(accuracy.min(3));
+        Quality {
+            tier,
+            detune,
+            wrong: wrong.clamp(0.0, 1.0),
+        }
+    }
+
+    /// The perfect player.
+    #[cfg(test)]
+    pub fn best() -> Quality {
+        Quality::of(Rarity::Legendary, 0, 0, Wear::Fine)
+    }
+
+    /// Four bytes on the wire: tier, cents, wrong notes per ten thousand.
+    pub fn write(self, out: &mut Vec<u8>) {
+        out.push(self.tier);
+        out.push(self.detune.round().clamp(0.0, 255.0) as u8);
+        out.extend_from_slice(&((self.wrong * 10_000.0).round() as u16).to_le_bytes());
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Quality> {
+        let [tier, detune, a, b] = *bytes.first_chunk::<4>()?;
+        Some(Quality {
+            tier: tier.min(4),
+            detune: f64::from(detune),
+            wrong: (f64::from(u16::from_le_bytes([a, b])) / 10_000.0).min(1.0),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_note_of_the_range_has_a_sample_close_by() {
+        for instrument in Instrument::ALL {
+            if instrument.is_drum() {
+                assert!(instrument.roots().is_empty());
+                continue;
+            }
+            let (low, high) = instrument.range();
+            for key in low..=high {
+                let nearest = instrument
+                    .roots()
+                    .iter()
+                    .map(|r| (i32::from(key) - i32::from(*r)).abs())
+                    .min()
+                    .unwrap();
+                assert!(nearest <= 5, "{instrument:?} {key}: {nearest} semitones");
+            }
+        }
+    }
+
+    #[test]
+    fn the_scale_keys_stay_in_range() {
+        for instrument in Instrument::ALL {
+            if instrument.is_drum() {
+                assert_eq!(instrument.scale_note(0, 0, false), None);
+                continue;
+            }
+            let (low, high) = instrument.range();
+            for octave in -1..=instrument.octaves() + 1 {
+                for degree in 0..8 {
+                    for sharp in [false, true] {
+                        let key = instrument.scale_note(degree, octave, sharp).unwrap();
+                        assert!((low..=high).contains(&key), "{instrument:?} {key}");
+                    }
+                }
+            }
+            // The tonic itself is in range, and each octave the keys reach.
+            for octave in 0..=instrument.octaves() {
+                let tonic = i32::from(instrument.tonic()) + 12 * i32::from(octave);
+                assert!(
+                    (i32::from(low)..=i32::from(high)).contains(&tonic),
+                    "{instrument:?}"
+                );
+            }
+        }
+        // The trumpet's keys play B flat major from B flat 3.
+        let trumpet: Vec<u8> = (0..8)
+            .map(|d| Instrument::Trumpet.scale_note(d, 0, false).unwrap())
+            .collect();
+        assert_eq!(trumpet, [58, 60, 62, 63, 65, 67, 69, 70]);
+    }
+
+    #[test]
+    fn ids_and_codes_go_both_ways() {
+        for instrument in Instrument::ALL {
+            assert_eq!(Instrument::from_id(instrument.id()), Some(instrument));
+            assert_eq!(Instrument::from_index(instrument.index()), Some(instrument));
+            for rarity in Rarity::ALL {
+                let id = format!("instruments:{}", item_path(instrument, rarity));
+                assert_eq!(parse_item(&id), Some((instrument, rarity)));
+            }
+            for hit in instrument.hits() {
+                assert!(instrument.plays(Sound::Hit(*hit)));
+            }
+        }
+        assert_eq!(parse_item("instruments:bottle_cap"), None);
+        assert_eq!(parse_item("minecraft:trumpet"), None);
+        for code in 0..=255u8 {
+            if let Some(sound) = Sound::from_code(code) {
+                assert_eq!(sound.code(), code);
+            }
+        }
+    }
+
+    #[test]
+    fn better_items_sound_better_and_wear_makes_it_worse() {
+        let mut last = Quality::of(Rarity::Normal, 0, 0, Wear::Fine);
+        for rarity in &Rarity::ALL[1..] {
+            let q = Quality::of(*rarity, 0, 0, Wear::Fine);
+            assert!(q.tier > last.tier && q.detune < last.detune && q.wrong < last.wrong);
+            last = q;
+        }
+        assert_eq!(Quality::best().wrong, 0.0);
+        assert_eq!(Quality::best().detune, 0.0);
+        // Lustré III: the next quality's tone, but not its accuracy.
+        let shiny = Quality::of(Rarity::Rare, 3, 0, Wear::Fine);
+        assert_eq!(shiny.tier, 3);
+        assert_eq!(shiny.wrong, Rarity::Rare.wrong());
+        assert_eq!(Quality::of(Rarity::Legendary, 3, 0, Wear::Fine).tier, 4);
+        // Justesse III takes away three quarters of the wrong notes.
+        let accurate = Quality::of(Rarity::Normal, 0, 3, Wear::Fine);
+        assert!((accurate.wrong - 0.03).abs() < 1e-9);
+        // Dented, worse; very dented, worse still.
+        let dented = Quality::of(Rarity::Epic, 0, 0, Wear::Dented);
+        let very = Quality::of(Rarity::Epic, 0, 0, Wear::VeryDented);
+        assert!(dented.tier < 3 && very.tier < dented.tier && very.wrong > dented.wrong);
+        let bytes = &mut Vec::new();
+        very.write(bytes);
+        let back = Quality::read(bytes).unwrap();
+        assert_eq!(back.tier, very.tier);
+        assert!((back.wrong - very.wrong).abs() < 1e-4);
+    }
+
+    #[test]
+    fn wear_steps() {
+        assert_eq!(Wear::of(0, 250), Wear::Fine);
+        assert_eq!(Wear::of(125, 250), Wear::Dented);
+        assert_eq!(Wear::of(200, 250), Wear::VeryDented);
+        assert_eq!(Wear::of(249, 250), Wear::Broken);
+        assert_eq!(Wear::of(0, 0), Wear::Fine);
+    }
+}

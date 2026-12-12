@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:euphonium",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:euphonium_uncommon"
+  }
+}

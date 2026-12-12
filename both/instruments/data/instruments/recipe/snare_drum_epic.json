@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:snare_drum_rare",
+  "addition": "minecraft:netherite_ingot",
+  "result": {
+    "id": "instruments:snare_drum_epic"
+  }
+}

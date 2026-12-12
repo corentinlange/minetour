@@ -14,12 +14,14 @@ mod client;
 mod clock;
 mod emergency;
 mod image;
+mod instruments;
 mod json;
 mod locate;
 mod movie;
 mod png;
 mod proto;
 mod server;
+mod shop;
 mod store;
 mod tube;
 mod ui;
@@ -29,15 +31,15 @@ mod voice;
 use client::Client;
 use mod_api::{
     CameraDistanceEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
-    CommandSource, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, IPayloadContext,
-    IPayloadHandler, InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent,
-    ItemDecorationsEvent, ItemPart, ItemTossEvent, KeyRegistration, MouseScrollingEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
-    PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
-    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
-    ServerTickPhase, Text,
+    CommandSource, ComputeFovEvent, ContainerLootFilledEvent, Flow, GuiRenderPostEvent, Hooks,
+    IPayloadContext, IPayloadHandler, InteractionAttempt, InteractionKey,
+    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemTossEvent,
+    KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
+    RegisterCommandsEvent, Registrar, RegistrationContext, RunModCommandEvent,
+    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ScreenRenderPreEvent, ScreenshotEvent,
+    ServerHost, ServerStartedEvent, ServerTickEvent, ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
@@ -89,6 +91,7 @@ impl Hooks for Smartphone {
             proto::VIDEO,
             proto::DIALED,
             proto::POSTER,
+            proto::SHOP,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -147,6 +150,23 @@ impl Hooks for Smartphone {
                 .dropped(host, event.player, event.item);
         }
         Flow::Continue
+    }
+
+    /// Le Bon Plan's caps: from some mobs a player kills...
+    fn loot_drops(&self, _: &mut dyn ServerHost, event: &mut LootDropsEvent<'_>) {
+        let context = event.context;
+        // A death (not shears or a brush): it has a damage source.
+        if context.entity.is_some() && context.damage_source.is_some() {
+            let by_player = context.player.is_some();
+            let mut server = self.server.lock().unwrap();
+            server.mob_died(context.table, by_player, event.drops);
+        }
+    }
+
+    /// ...from some chests...
+    fn container_loot_filled(&self, _: &dyn LevelHost, event: &mut ContainerLootFilledEvent<'_>) {
+        let table = event.context.table;
+        self.server.lock().unwrap().chest_filled(table, event.drops);
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
@@ -434,6 +454,11 @@ impl IPayloadHandler for ToClient {
             proto::POSTER => {
                 if let Some((clip, frame)) = proto::read_poster(bytes) {
                     client.poster_received(clip, frame);
+                }
+            }
+            proto::SHOP => {
+                if let Some(shop) = proto::Shop::read(bytes) {
+                    client.shop_received(shop);
                 }
             }
             proto::DIALED => {

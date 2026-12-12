@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "LLL",
+    "P P",
+    "LLL"
+  ],
+  "key": {
+    "L": "minecraft:leather",
+    "P": "#minecraft:planks"
+  },
+  "result": {
+    "id": "instruments:bass_drum"
+  }
+}

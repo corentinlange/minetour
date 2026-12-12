@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:alto_sax_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:alto_sax_legendary"
+  }
+}

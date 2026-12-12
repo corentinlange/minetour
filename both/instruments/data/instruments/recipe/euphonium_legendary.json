@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:euphonium_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:euphonium_legendary"
+  }
+}

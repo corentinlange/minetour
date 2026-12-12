@@ -33,6 +33,8 @@ pub const VIDEO: &str = "smartphone:video";
 pub const POSTER: &str = "smartphone:poster";
 /// Server to client: how a number dialed that isn't a player's went ([`Dialed`]).
 pub const DIALED: &str = "smartphone:dialed";
+/// Le Bon Plan's offers and the player's caps ([`Shop`]).
+pub const SHOP: &str = "smartphone:shop";
 
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
 pub const CHUNK: usize = 30_000;
@@ -188,6 +190,12 @@ pub enum Ask {
     Dial(String),
     /// The poster of the video message with this id.
     Poster(u32),
+    /// Le Bon Plan's offers.
+    Shop,
+    /// Buy the offer with this id.
+    Buy(u32),
+    /// Haggle over the offer with this id.
+    Haggle(u32),
 }
 
 /// The longest number the keypad types.
@@ -304,6 +312,15 @@ impl Ask {
                 w.u8(27);
                 w.u32(*clip);
             }
+            Ask::Shop => w.u8(28),
+            Ask::Buy(id) => {
+                w.u8(29);
+                w.u32(*id);
+            }
+            Ask::Haggle(id) => {
+                w.u8(30);
+                w.u32(*id);
+            }
         }
         w.0
     }
@@ -358,6 +375,9 @@ impl Ask {
                 Ask::Dial(number)
             }
             27 => Ask::Poster(r.u32()?),
+            28 => Ask::Shop,
+            29 => Ask::Buy(r.u32()?),
+            30 => Ask::Haggle(r.u32()?),
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -661,6 +681,85 @@ impl Dialed {
             text: r.string()?,
         };
         r.0.is_empty().then_some(dialed)
+    }
+}
+
+/// One of Le Bon Plan's offers, as the phone shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub id: u32,
+    pub name: String,
+    /// 0 (Normal) to 4 (Légendaire).
+    pub rarity: u8,
+    /// 0 (neuf) to 2 (très poqué).
+    pub wear: u8,
+    pub seller: String,
+    pub text: String,
+    /// What it costs the player, haggled or not, and its price before.
+    pub price: u32,
+    pub base: u32,
+    /// What the seller said to the player's last haggle.
+    pub reply: String,
+    pub sold: bool,
+}
+
+/// Le Bon Plan, for one player.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shop {
+    /// The instruments mod is there: things can be bought.
+    pub open: bool,
+    /// The caps the player has.
+    pub caps: u32,
+    /// Seconds before new offers.
+    pub left: u32,
+    pub offers: Vec<Listing>,
+}
+
+impl Shop {
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u8(u8::from(self.open));
+        w.u32(self.caps);
+        w.u32(self.left);
+        w.u16(self.offers.len() as u16);
+        for o in &self.offers {
+            w.u32(o.id);
+            w.string(&o.name);
+            w.u8(o.rarity);
+            w.u8(o.wear);
+            w.string(&o.seller);
+            w.string(&o.text);
+            w.u32(o.price);
+            w.u32(o.base);
+            w.string(&o.reply);
+            w.u8(u8::from(o.sold));
+        }
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Shop> {
+        let mut r = Reader(bytes);
+        let mut shop = Shop {
+            open: r.u8()? != 0,
+            caps: r.u32()?,
+            left: r.u32()?,
+            offers: Vec::new(),
+        };
+        for _ in 0..r.u16()? {
+            shop.offers.push(Listing {
+                id: r.u32()?,
+                name: r.string()?,
+                rarity: r.u8()?.min(4),
+                wear: r.u8()?.min(2),
+                seller: r.string()?,
+                text: r.string()?,
+                price: r.u32()?,
+                base: r.u32()?,
+                reply: r.string()?,
+                sold: r.u8()? != 0,
+            });
+        }
+        r.0.is_empty().then_some(shop)
     }
 }
 
@@ -1095,6 +1194,9 @@ mod tests {
             Ask::Dial("55".into()),
             Ask::Dial("0420".into()),
             Ask::Poster(14),
+            Ask::Shop,
+            Ask::Buy(15),
+            Ask::Haggle(16),
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
@@ -1104,6 +1206,29 @@ mod tests {
         assert_eq!(Ask::read(&Ask::Dial(String::new()).write()), None);
         assert_eq!(Ask::read(&[1, 0, 0]), None);
         assert_eq!(Ask::read(&[0, 0]), None);
+    }
+
+    #[test]
+    fn shops_round_trip() {
+        let shop = Shop {
+            open: true,
+            caps: 42,
+            left: 462,
+            offers: vec![Listing {
+                id: 3,
+                name: "Trompette".into(),
+                rarity: 2,
+                wear: 1,
+                seller: "Mamie Josette".into(),
+                text: "Trompette de mon oncle, quelques bosses, sonne encore".into(),
+                price: 49,
+                base: 54,
+                reply: "Allez, parce que c'est toi… −10 %".into(),
+                sold: true,
+            }],
+        };
+        assert_eq!(Shop::read(&shop.write()), Some(shop));
+        assert_eq!(Shop::read(&[1, 0]), None);
     }
 
     #[test]

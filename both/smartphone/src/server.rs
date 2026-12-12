@@ -3,12 +3,15 @@
 //! phones send in, and what goes back to each phone.
 use crate::calls::{self, Calls, Refusal};
 use crate::emergency::{self, Route};
+use crate::instruments;
+use crate::json::Json;
 use crate::locate::{self, Sharing};
 use crate::movie::{self, Movie};
 use crate::proto::{
     self, Album, Ask, Call, Directory, Line, Locate, Lookup, Music, Notice, NoticeKind, Peer,
     Person, Saved, Spot, Thread, Upload,
 };
+use crate::shop::{self, Dice, Market, Offer, Till};
 use crate::store::Store;
 use crate::tube::Tube;
 use crate::voice::{self, Done, Job, Jukebox};
@@ -20,7 +23,7 @@ use mod_api::{
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::BuildHasher;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const ITEM: &str = "smartphone:smartphone";
@@ -36,6 +39,90 @@ const CHECK_EVERY: u32 = 20;
 const SOURCES_EVERY: u32 = 5;
 /// The least time between two frames of a player's camera.
 const FRAME_PAUSE: Duration = Duration::from_millis(60);
+/// The least time between two haggles of a player.
+const HAGGLE_PAUSE: Duration = Duration::from_secs(1);
+
+/// Le Bon Plan, once the server started: its numbers, its offers, and
+/// where they are kept.
+pub struct BonPlan {
+    pub config: shop::Config,
+    market: Market,
+    dice: Dice,
+    file: PathBuf,
+}
+
+impl BonPlan {
+    fn open(dir: &Path) -> BonPlan {
+        let config_file = dir.join("le-bon-plan.json");
+        let config = match std::fs::read_to_string(&config_file) {
+            Ok(text) => match Json::parse(&text) {
+                Some(json) => shop::Config::read(&json),
+                None => {
+                    log::warn!(
+                        "smartphone: {} is not JSON: defaults",
+                        config_file.display()
+                    );
+                    shop::Config::default()
+                }
+            },
+            Err(_) => {
+                let config = shop::Config::default();
+                let written = std::fs::create_dir_all(dir)
+                    .and_then(|()| std::fs::write(&config_file, config.write().write()));
+                if let Err(e) = written {
+                    log::warn!("smartphone: writing {}: {e}", config_file.display());
+                }
+                config
+            }
+        };
+        let file = dir.join("le-bon-plan-annonces.json");
+        let market = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| Json::parse(&text))
+            .map(|json| Market::read(&json))
+            .unwrap_or_default();
+        BonPlan {
+            config,
+            market,
+            dice: Dice::new(RandomState::new().hash_one(Instant::now())),
+            file,
+        }
+    }
+
+    fn save(&self) {
+        if let Err(e) = std::fs::write(&self.file, self.market.write().write()) {
+            log::error!("smartphone: writing {}: {e}", self.file.display());
+        }
+    }
+}
+
+/// A buyer's inventory, as Le Bon Plan sees it.
+struct Pocket<'a> {
+    host: &'a mut dyn ServerHost,
+    player: PlayerRef,
+}
+
+impl Till for Pocket<'_> {
+    fn caps(&self) -> u32 {
+        instruments::caps(&*self.host, self.player)
+    }
+
+    fn take(&mut self, n: u32) -> bool {
+        instruments::take_caps(self.host, self.player, n)
+    }
+
+    fn give(&mut self, offer: &Offer) -> bool {
+        let stack = instruments::stack(&*self.host, &offer.kind, offer.rarity, offer.wear);
+        // What doesn't fit in the inventory falls at the player's feet.
+        stack.is_some_and(|stack| self.player.give_stack(self.host, stack).is_ok())
+    }
+
+    fn refund(&mut self, n: u32) {
+        for stack in instruments::cap_stacks(&*self.host, n) {
+            let _ = self.player.give_stack(self.host, stack);
+        }
+    }
+}
 
 /// A video a player watches on their phone.
 enum Screen {
@@ -125,10 +212,17 @@ pub struct Server {
     /// The frames waiting for each player, the latest of each sender:
     /// `(to, from)`, `from` 0 for the player's own video.
     frames: HashMap<(u128, u128), Vec<u8>>,
+    pub bon_plan: Option<BonPlan>,
+    /// When each player last haggled.
+    last_haggle: HashMap<u128, Instant>,
+    /// The caps' item, once the game knows it: chests are filled where the
+    /// item can't be looked up.
+    cap: Option<ItemKey>,
 }
 
 impl Server {
     pub fn start(&mut self, dir: &Path) {
+        self.bon_plan = Some(BonPlan::open(dir));
         match Store::open(dir) {
             Ok(store) => self.store = Some(store),
             // Starting empty would overwrite every gallery at the next save.
@@ -471,6 +565,18 @@ impl Server {
             }
             Ask::PlayClip(clip) => {
                 self.play_clip(host, uuid, clip);
+                return;
+            }
+            Ask::Shop => {
+                self.shop(host, player);
+                return;
+            }
+            Ask::Buy(id) => {
+                self.buy(host, player, id);
+                return;
+            }
+            Ask::Haggle(id) => {
+                self.haggle(host, player, id);
                 return;
             }
             Ask::Poster(clip) => {
@@ -1126,6 +1232,119 @@ impl Server {
     }
 
     /// A banner on `uuid`'s screen, if they are on.
+    /// A mob died: one cap more in its drops, now and then.
+    pub fn mob_died(&mut self, table: &str, by_player: bool, drops: &mut Vec<ItemStack>) {
+        let (Some(bon_plan), Some(cap)) = (&mut self.bon_plan, self.cap) else {
+            return;
+        };
+        let roll = bon_plan.dice.roll();
+        let caps = bon_plan.config.caps.mob_drop(table, by_player, roll);
+        drops.extend(ItemStack::new(cap, caps));
+    }
+
+    /// A chest was filled: some caps in it, now and then.
+    pub fn chest_filled(&mut self, table: &str, drops: &mut Vec<ItemStack>) {
+        let (Some(bon_plan), Some(cap)) = (&mut self.bon_plan, self.cap) else {
+            return;
+        };
+        let (roll, how_many) = (bon_plan.dice.roll(), bon_plan.dice.roll());
+        let caps = bon_plan.config.caps.in_chest(table, roll, how_many);
+        drops.extend(ItemStack::new(cap, caps));
+    }
+
+    /// Le Bon Plan's offers, and the caps `player` has.
+    fn shop(&mut self, host: &dyn ServerHost, player: PlayerRef) {
+        let Some(bon_plan) = &mut self.bon_plan else {
+            return;
+        };
+        let now = clock::now_secs();
+        if bon_plan
+            .market
+            .tick(now, &bon_plan.config, &mut bon_plan.dice)
+        {
+            bon_plan.save();
+        }
+        let market = &bon_plan.market;
+        let uuid = player.uuid();
+        let offers = market.offers.iter().map(|o| proto::Listing {
+            id: o.id,
+            name: o.name.clone(),
+            rarity: o.rarity,
+            wear: o.wear,
+            seller: o.seller.clone(),
+            text: o.text.clone(),
+            price: market.price_for(o, uuid),
+            base: o.price,
+            reply: market
+                .deal(o.id, uuid)
+                .map_or(String::new(), |d| d.reply.clone()),
+            sold: o.buyer.is_some(),
+        });
+        let shop = proto::Shop {
+            open: instruments::installed(host),
+            caps: instruments::caps(host, player),
+            left: (market.renew_at - now).max(0) as u32,
+            offers: offers.collect(),
+        };
+        self.queue(player.uuid(), proto::SHOP, shop.write());
+    }
+
+    /// `player` haggles over offer `id`, once a second at most.
+    fn haggle(&mut self, host: &dyn ServerHost, player: PlayerRef, id: u32) {
+        let uuid = player.uuid();
+        if self
+            .last_haggle
+            .get(&uuid)
+            .is_some_and(|t| t.elapsed() < HAGGLE_PAUSE)
+        {
+            return;
+        }
+        self.last_haggle.insert(uuid, Instant::now());
+        let Some(bon_plan) = &mut self.bon_plan else {
+            return;
+        };
+        let (roll, pick) = (bon_plan.dice.roll(), bon_plan.dice.roll());
+        let haggled = bon_plan
+            .market
+            .haggle(id, uuid, &bon_plan.config, roll, pick);
+        match haggled {
+            Ok(_) => bon_plan.save(),
+            Err(shop::Refusal::Sold) => {
+                self.notice(uuid, Notice::info("Trop tard, c'est déjà vendu !"));
+            }
+            Err(_) => self.notice(uuid, Notice::info("Cette annonce n'existe plus.")),
+        }
+        self.shop(host, player);
+    }
+
+    fn buy(&mut self, host: &mut dyn ServerHost, player: PlayerRef, id: u32) {
+        let uuid = player.uuid();
+        let Some(bon_plan) = &mut self.bon_plan else {
+            return;
+        };
+        let line = if !instruments::installed(&*host) {
+            "Le Bon Plan ne vend rien : il manque le mod des instruments.".to_owned()
+        } else {
+            let mut pocket = Pocket {
+                host: &mut *host,
+                player,
+            };
+            match bon_plan.market.buy(id, uuid, &mut pocket) {
+                Ok(offer) => {
+                    bon_plan.save();
+                    let price = caps_text(offer.price);
+                    format!("Tu as acheté : {} pour {price}.", offer.name)
+                }
+                Err(shop::Refusal::Short(n)) => format!("Il te manque {}.", caps_text(n)),
+                Err(shop::Refusal::Sold) => "Trop tard, c'est déjà vendu !".into(),
+                Err(shop::Refusal::Gone) => "Cette annonce n'existe plus.".into(),
+                Err(shop::Refusal::Failed) => "L'achat n'a pas pu se faire.".into(),
+            }
+        };
+        self.notice(uuid, Notice::info(&line));
+        self.shop(host, player);
+    }
+
     fn notice(&mut self, uuid: u128, notice: Notice) {
         self.queue(uuid, proto::NOTICE, notice.write());
     }
@@ -1154,6 +1373,17 @@ impl Server {
     /// waits to be sent.
     pub fn tick(&mut self, host: &mut dyn ServerHost) {
         self.ticks = self.ticks.wrapping_add(1);
+        if self.cap.is_none() && self.ticks.is_multiple_of(CHECK_EVERY) {
+            self.cap = item(&*host, instruments::CAP);
+        }
+        if self.ticks.is_multiple_of(CHECK_EVERY)
+            && let Some(bon_plan) = &mut self.bon_plan
+            && bon_plan
+                .market
+                .tick(clock::now_secs(), &bon_plan.config, &mut bon_plan.dice)
+        {
+            bon_plan.save();
+        }
         let now = Instant::now();
         let events = self.calls.tick(now);
         self.call_events(host, events);
@@ -1385,6 +1615,15 @@ fn give_phone(host: &mut dyn ServerHost, player: PlayerRef) {
 /// A phone number, drawn at random.
 fn random_number() -> u16 {
     (RandomState::new().hash_one(Instant::now()) % 10_000) as u16
+}
+
+/// `1 capsule`, `12 capsules`.
+fn caps_text(n: u32) -> String {
+    if n == 1 {
+        "1 capsule".into()
+    } else {
+        format!("{n} capsules")
+    }
 }
 
 fn save(store: &Store) {

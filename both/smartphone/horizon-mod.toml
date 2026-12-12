@@ -1,7 +1,7 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.5.5"
-description = "A phone for every player: photos with zoom, selfie and fisheye, a gallery, contacts, messages with photos and video messages, video calls, the world's time, music and YouTube videos played from the phone."
+version = "0.6.0"
+description = "A phone for every player: photos with zoom, selfie and fisheye, a gallery, contacts, messages with photos and video messages, video calls, the world's time, music and YouTube videos played from the phone, and Le Bon Plan, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -13,6 +13,8 @@ capabilities = ["registries"]
 voice_server = { version = "^0.4", optional = true }
 # Numbers only those who know them call (the police...), when it is installed.
 police = { version = "^0.2", optional = true }
+# Le Bon Plan sells its instruments, for its bottle caps, when it is installed.
+instruments = { version = "^0.1", optional = true }
 
 [native]
 game = "26.3"

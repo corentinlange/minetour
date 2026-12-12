@@ -1,0 +1,290 @@
+"""Writes the instruments mod's data and item models (both/instruments):
+its 35 instrument items (7 instruments, 5 qualities), the bottle cap and
+the beer, their recipes, tags, enchantments and creative tab, the
+audience's entity types and the names.
+
+The instruments are melee weapons: each one's damage, speed and quirks are
+in STATS below, the qualities' in RARITIES. None beats a netherite sword or
+axe, which the script checks.
+Usage: python3 scripts/donnees-instruments.py"""
+import json
+import pathlib
+
+MOD = pathlib.Path(__file__).resolve().parent.parent / "both" / "instruments"
+DATA = MOD / "data"
+ASSETS = MOD / "assets" / "instruments"
+
+# Damage per blow (with the hand's 1), blows a second, and what else it does
+# in the main hand: extra reach (blocks), knockback, walking speed
+# (fraction), seconds a blow stops a shield.
+STATS = {
+    "trumpet": dict(damage=4.0, speed=1.8),
+    "trombone": dict(damage=5.5, speed=1.3, reach=1.0),
+    "euphonium": dict(damage=5.0, speed=1.5),
+    "sousaphone": dict(damage=8.0, speed=0.7, knockback=0.8, walk=-0.10, shield=3.0),
+    "alto_sax": dict(damage=4.0, speed=1.8),
+    "snare_drum": dict(damage=3.0, speed=2.2),
+    "bass_drum": dict(damage=7.0, speed=0.8, knockback=1.0, walk=-0.05, shield=2.0),
+}
+
+# Item id suffix, vanilla rarity, name colour, durability, and what the
+# smithing table adds to the quality below to make it.
+RARITIES = [
+    ("", "common", "white", 250, None),
+    ("_uncommon", "uncommon", "yellow", 400, "minecraft:gold_block"),
+    ("_rare", "rare", "aqua", 700, "minecraft:diamond"),
+    ("_epic", "epic", "light_purple", 1100, "minecraft:netherite_ingot"),
+    ("_legendary", "epic", "gold", 1700, "minecraft:nether_star"),
+]
+# Each quality hits a little harder and faster.
+DAMAGE_STEP = 0.5
+SPEED_STEP = 0.05
+
+# The beer: what drinking one does (ticks), and what three cost.
+BEER_EFFECTS = [("minecraft:nausea", 160, 0), ("minecraft:regeneration", 100, 0)]
+BEER_FOOD = dict(nutrition=2, saturation=0.4)
+BEER_RECIPE = ["minecraft:wheat"] * 3 + ["minecraft:sugar", "minecraft:water_bucket"] + ["minecraft:glass_bottle"] * 3
+
+# The best vanilla weapons: (damage, blows a second).
+NETHERITE_SWORD = (8.0, 1.6)
+NETHERITE_AXE = (10.0, 1.0)
+
+BRASS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax"]
+DRUMS = ["snare_drum", "bass_drum"]
+
+# Crafting the Normal quality: copper is the brass, gold the bell's rim.
+RECIPES = {
+    "trumpet": (["N  ", "CCC", "  G"], {"N": "minecraft:iron_nugget"}),
+    "trombone": (["CCC", "C  ", "CCG"], {}),
+    "euphonium": ([" G ", "CCC", "CBC"], {"B": "minecraft:copper_block"}),
+    "sousaphone": (["CCG", "C C", "BCC"], {"B": "minecraft:copper_block"}),
+    "alto_sax": (["N G", " C ", "CC "], {"N": "minecraft:iron_nugget"}),
+    "snare_drum": (["S S", "LLL", "PNP"], {"S": "minecraft:stick", "N": "minecraft:iron_nugget"}),
+    "bass_drum": (["LLL", "P P", "LLL"], {}),
+}
+KEYS = {
+    "C": "minecraft:copper_ingot",
+    "G": "minecraft:gold_ingot",
+    "L": "minecraft:leather",
+    "P": "#minecraft:planks",
+}
+
+
+# The names, French and English.
+NAMES = {
+    "trumpet": ("Trompette", "Trumpet"),
+    "trombone": ("Trombone", "Trombone"),
+    "euphonium": ("Euphonium", "Euphonium"),
+    "sousaphone": ("Soubassophone", "Sousaphone"),
+    "alto_sax": ("Saxophone alto", "Alto Saxophone"),
+    "snare_drum": ("Caisse claire", "Snare Drum"),
+    "bass_drum": ("Grosse caisse", "Bass Drum"),
+}
+LANG = {
+    "item.instruments.bottle_cap": ("Capsule de bière", "Bottle Cap"),
+    "item.instruments.beer": ("Bière", "Beer"),
+    "enchantment.instruments.lustre": ("Lustré", "Lustre"),
+    "enchantment.instruments.justesse": ("Justesse", "Accuracy"),
+    "key.instruments.sharp": ("Jouer un demi-ton plus haut (dièse)", "Play a semitone up (sharp)"),
+    "key.category.instruments": ("Instruments", "Instruments"),
+    "itemGroup.instruments.instruments": ("Fanfare", "Brass Band"),
+    "subtitles.instruments.bonk": ("Bonk d'instrument", "Instrument bonks"),
+}
+SUBTITLES = {
+    "trumpet": ("Trompette qui joue", "Trumpet plays"),
+    "trombone": ("Trombone qui joue", "Trombone plays"),
+    "euphonium": ("Euphonium qui joue", "Euphonium plays"),
+    "sousaphone": ("Soubassophone qui joue", "Sousaphone plays"),
+    "alto_sax": ("Saxophone qui joue", "Saxophone plays"),
+    "snare_drum": ("Caisse claire qui roule", "Snare drum plays"),
+    "bass_drum": ("Grosse caisse qui tape", "Bass drum booms"),
+}
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+
+
+def modifier(attribute, name, amount, operation="add_value"):
+    return {
+        "type": f"minecraft:{attribute}",
+        "id": name,
+        "amount": round(amount, 3),
+        "operation": operation,
+        "slot": "mainhand",
+    }
+
+
+def item(instrument, level):
+    suffix, rarity, color, durability, _ = RARITIES[level]
+    stats = STATS[instrument]
+    damage = stats["damage"] + DAMAGE_STEP * level
+    speed = stats["speed"] + SPEED_STEP * level
+    # No harder than the axe, no more damage a second than the sword.
+    assert damage <= NETHERITE_AXE[0], (instrument, level)
+    assert damage * speed <= NETHERITE_SWORD[0] * NETHERITE_SWORD[1], (instrument, level)
+    modifiers = [
+        modifier("attack_damage", "minecraft:base_attack_damage", damage - 1.0),
+        modifier("attack_speed", "minecraft:base_attack_speed", speed - 4.0),
+    ]
+    if "reach" in stats:
+        modifiers.append(modifier("entity_interaction_range", "instruments:reach", stats["reach"]))
+    if "knockback" in stats:
+        modifiers.append(modifier("attack_knockback", "instruments:knockback", stats["knockback"]))
+    if "walk" in stats:
+        modifiers.append(
+            modifier("movement_speed", "instruments:weight", stats["walk"], "add_multiplied_total")
+        )
+    weapon = {"item_damage_per_attack": 1}
+    if "shield" in stats:
+        weapon["disable_blocking_for_seconds"] = stats["shield"]
+    material = "minecraft:leather" if instrument in DRUMS else "minecraft:copper_ingot"
+    return {
+        "template": "minecraft:iron_sword",
+        "max_stack_size": 1,
+        "rarity": rarity,
+        "components": {
+            "minecraft:item_name": {"translate": f"item.instruments.{instrument}", "color": color},
+            "minecraft:max_damage": durability,
+            "minecraft:attribute_modifiers": modifiers,
+            "minecraft:weapon": weapon,
+            "minecraft:repairable": {"items": material},
+            "minecraft:enchantable": {"value": 10 + 3 * level},
+        },
+    }
+
+
+def model(texture, parent="minecraft:item/handheld"):
+    return {"parent": parent, "textures": {"layer0": f"instruments:item/{texture}"}}
+
+
+def model_ref(path):
+    return {"type": "minecraft:model", "model": f"instruments:item/{path}"}
+
+
+def main():
+    ids = []
+    for instrument in STATS:
+        for level, (suffix, *_) in enumerate(RARITIES):
+            item_id = instrument + suffix
+            ids.append(f"instruments:{item_id}")
+            write(DATA / "instruments/horizon/item" / f"{item_id}.json", item(instrument, level))
+            # Worn past half, then past four fifths, it looks dented.
+            write(ASSETS / "items" / f"{item_id}.json", {
+                "model": {
+                    "type": "minecraft:range_dispatch",
+                    "property": "minecraft:damage",
+                    "entries": [
+                        {"threshold": 0.5, "model": model_ref(f"{instrument}_dented")},
+                        {"threshold": 0.8, "model": model_ref(f"{instrument}_very_dented")},
+                    ],
+                    "fallback": model_ref(instrument),
+                }
+            })
+            if level > 0:
+                below = instrument + RARITIES[level - 1][0]
+                write(DATA / "instruments/recipe" / f"{item_id}.json", {
+                    "type": "minecraft:smithing_transform",
+                    "base": f"instruments:{below}",
+                    "addition": RARITIES[level][4],
+                    "result": {"id": f"instruments:{item_id}"},
+                })
+        for look in ("", "_dented", "_very_dented"):
+            write(ASSETS / "models/item" / f"{instrument}{look}.json", model(instrument + look))
+        pattern, keys = RECIPES[instrument]
+        used = {k: v for k, v in {**KEYS, **keys}.items() if any(k in row for row in pattern)}
+        write(DATA / "instruments/recipe" / f"{instrument}.json", {
+            "type": "minecraft:crafting_shaped",
+            "category": "equipment",
+            "pattern": pattern,
+            "key": used,
+            "result": {"id": f"instruments:{instrument}"},
+        })
+
+    write(DATA / "instruments/horizon/item/bottle_cap.json", {
+        "template": "minecraft:iron_nugget",
+        "max_stack_size": 64,
+    })
+    write(ASSETS / "items/bottle_cap.json", {"model": model_ref("bottle_cap")})
+    write(ASSETS / "models/item/bottle_cap.json", model("bottle_cap", "minecraft:item/generated"))
+
+    # A beer: drunk like honey, it leaves its cap (into the inventory, or
+    # dropped when full).
+    write(DATA / "instruments/horizon/item/beer.json", {
+        "template": "minecraft:honey_bottle",
+        "max_stack_size": 16,
+        "components": {
+            "minecraft:food": {**BEER_FOOD, "can_always_eat": True},
+            "minecraft:consumable": {
+                "consume_seconds": 1.6,
+                "animation": "drink",
+                "sound": "minecraft:entity.generic.drink",
+                "has_consume_particles": False,
+                "on_consume_effects": [{
+                    "type": "minecraft:apply_effects",
+                    "effects": [{"id": e, "duration": t, "amplifier": a} for e, t, a in BEER_EFFECTS],
+                }],
+            },
+            "minecraft:use_remainder": {"id": "instruments:bottle_cap", "count": 1},
+        },
+    })
+    write(ASSETS / "items/beer.json", {"model": model_ref("beer")})
+    write(ASSETS / "models/item/beer.json", model("beer", "minecraft:item/generated"))
+    write(DATA / "instruments/recipe/beer.json", {
+        "type": "minecraft:crafting_shapeless",
+        "category": "misc",
+        "ingredients": BEER_RECIPE,
+        "result": {"id": "instruments:beer", "count": 3},
+    })
+
+    write(DATA / "instruments/tags/item/instruments.json", {"values": ids})
+    write(DATA / "instruments/horizon/creative_tab/instruments.json", {
+        "title": "itemGroup.instruments.instruments",
+        "icon": "instruments:trumpet",
+        "items": ids + ["instruments:bottle_cap", "instruments:beer"],
+    })
+
+    # The audience: people, drawn by the mod, of the wandering trader's class.
+    for n in range(1, 7):
+        write(DATA / "instruments/horizon/entity_type" / f"listener_{n}.json", {
+            "template": "minecraft:wandering_trader",
+            "sounds": {
+                "ambient": "none",
+                "hurt": "minecraft:entity.player.hurt",
+                "death": "minecraft:entity.player.death",
+            },
+        })
+
+    lang = dict(LANG)
+    for n in range(1, 7):
+        lang[f"entity.instruments.listener_{n}"] = ("Spectateur", "Listener")
+    for instrument, names in NAMES.items():
+        for suffix, *_ in RARITIES:
+            lang[f"item.instruments.{instrument}{suffix}"] = names
+        lang[f"subtitles.instruments.{instrument}"] = SUBTITLES[instrument]
+    write(ASSETS / "lang/fr_fr.json", {k: v[0] for k, v in sorted(lang.items())})
+    write(ASSETS / "lang/en_us.json", {k: v[1] for k, v in sorted(lang.items())})
+
+    # Two enchantments of their own, and none of vanilla's: Lustré (a
+    # better tone) and Justesse (fewer wrong notes). The mod reads them.
+    for name, weight in (("lustre", 5), ("justesse", 5)):
+        write(DATA / "instruments/enchantment" / f"{name}.json", {
+            "anvil_cost": 2,
+            "description": {"translate": f"enchantment.instruments.{name}"},
+            "effects": {},
+            "max_cost": {"base": 40, "per_level_above_first": 10},
+            "max_level": 3,
+            "min_cost": {"base": 8, "per_level_above_first": 10},
+            "primary_items": "#instruments:instruments",
+            "slots": ["mainhand"],
+            "supported_items": "#instruments:instruments",
+            "weight": weight,
+        })
+    enchantments = ["instruments:lustre", "instruments:justesse"]
+    for tag in ("in_enchanting_table", "non_treasure", "tradeable", "on_random_loot"):
+        write(DATA / "minecraft/tags/enchantment" / f"{tag}.json", {"values": enchantments})
+
+
+if __name__ == "__main__":
+    main()

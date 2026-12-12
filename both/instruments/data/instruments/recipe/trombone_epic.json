@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:trombone_rare",
+  "addition": "minecraft:netherite_ingot",
+  "result": {
+    "id": "instruments:trombone_epic"
+  }
+}

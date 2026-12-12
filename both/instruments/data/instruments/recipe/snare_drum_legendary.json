@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:snare_drum_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:snare_drum_legendary"
+  }
+}

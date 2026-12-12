@@ -1,0 +1,26 @@
+{
+  "model": {
+    "type": "minecraft:range_dispatch",
+    "property": "minecraft:damage",
+    "entries": [
+      {
+        "threshold": 0.5,
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/snare_drum_dented"
+        }
+      },
+      {
+        "threshold": 0.8,
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/snare_drum_very_dented"
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "instruments:item/snare_drum"
+    }
+  }
+}

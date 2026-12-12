@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:trumpet",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:trumpet_uncommon"
+  }
+}

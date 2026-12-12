@@ -1,0 +1,164 @@
+# Sound credits
+
+Every sound in `assets/instruments/sounds/` is made from public domain (CC0)
+recordings by Versilian Studios, processed by `scripts/sons-instruments.py`
+(run it again to rebuild them; `scripts/rendre-instruments.py` renders a score
+with them, to listen without the game).
+
+## Sources
+
+**VS Chamber Orchestra: Community Edition (VSCO 2 CE)**, Versilian Studios
+(Sam Gossner, Simon Dalzell; sample cutting by Elan Hickler / Soundemote).
+<https://github.com/sgossner/VSCO-2-CE>, commit `440300901dfe9275fd84e0b7763af1f8443ae62e`.
+License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
+([LICENSE](https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/LICENSE)).
+Its readme asks for credit to Versilian Studios and a link to the
+[VSCO CE homepage](http://vis.versilstudios.net/vsco-community.html), and that
+the samples are not sold as they are: this file is that credit.
+
+Base URL of the files: `https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/`
+
+| Folder | Files |
+| --- | --- |
+| [Brass/Trumpet/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Trumpet/sus) | `Sum_SHTrumpet_sus_{F2,A2,C3,D#3,G3,A#3,D4,F4,A4,C5}_v3_rr1.wav`, `Sum_SHTrumpet_sus_{D4,F4}_v1_rr1.wav` |
+| [Brass/Trumpet/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Trumpet/stac) | `Sum_SHTrumpet_stac_F2_v3_rr1.wav` |
+| [Brass/Tenor Trombone/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tenor%20Trombone/sus) | `tenortbn_sus_{F1,A#1,D2,F2,C3,D#3,F3}_v3_1.wav` |
+| [Brass/Tenor Trombone/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tenor%20Trombone/stac) | `tenortbn_stac_F1_v4_rr1.wav` |
+| [Brass/F Horn/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/F%20Horn/sus) | `MOHorn_sus_{A#1,F2,A2}_v3_1.wav`, `MOHorn_sus_{D2,C3}_v4_1.wav` |
+| [Brass/F Horn/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/F%20Horn/stac) | `MOHorn_stac_A#1_v3_rr1.wav` |
+| [Brass/Tuba/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tuba/sus) | `Tuba3_sus_{A#0,D#1,F1,A#1,D2,F2,A#2}_v3_rr1_Mid.wav`, `Tuba3_sus_{F0,D3}_v1_rr1_Mid.wav` |
+| [Brass/Tuba/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tuba/stac) | `Tuba3_stac_A#0_v2_rr1_Sum.wav` |
+| [VSCO 1 Percussion/drums/bass](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/VSCO%201%20Percussion/drums/bass) | `bdrum_ff_1.wav`, `bdrum_p_1.wav`, `bdrum_muted_ff_1.wav`, `bdrum_muted_fff_1.wav` |
+| [VSCO 1 Percussion/drums/snare/drum3_marching](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/VSCO%201%20Percussion/drums/snare/drum3_marching) | `snare3_f_1.wav`, `snare3_fff_1.wav`, `snare3_p_1.wav`, `snare3_rimshot_ff_1.wav`, `snare3_click_1.wav` |
+
+**Versilian Community Sample Library (VCSL)**, Versilian Studios (saxophones
+played by Brett).
+<https://github.com/sgossner/VCSL>, commit `c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e`.
+License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
+([LICENSE](https://github.com/sgossner/VCSL/blob/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/LICENSE)).
+
+Base URL of the files: `https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/`
+
+| Folder | Files |
+| --- | --- |
+| [Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Aerophones/Reed%20Aerophones/Tenor%20Saxophone/Non-Vibrato) | `BrettTenor_NV_Main_{D2,F#2,A#2,D3}_vl3_rr1.wav` |
+| [Aerophones/Reed Aerophones/Tenor Saxophone/Staccato](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Aerophones/Reed%20Aerophones/Tenor%20Saxophone/Staccato) | `BrettTenor_Staccato_Main_G#1_vl2_rr1.wav` |
+| [Aerophones/Reed Aerophones/Saxello/Non-Vibrato](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Aerophones/Reed%20Aerophones/Saxello/Non-Vibrato) | `BrettSaxello_SusNV_MainSpirit_{F#3,A#3,D4,F#4}_vl3_rr1.wav` |
+| [Idiophones/Struck Idiophones/Anvil](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Anvil) | `Anvil_Hit2_v3_rr1_Mid.wav`, `Anvil_Hit3_v3_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Brake Drum](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Brake%20Drum) | `BrakeDrum1_Hammer_v3_rr1_Mid.wav`, `BrakeDrum2_Hammer1_v2_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Clash Cymbals 1](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Clash%20Cymbals%201) | `cymbal_crash1_mf2.wav` |
+| [Idiophones/Struck Idiophones/Slapstick](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Slapstick) | `slapstick_rr2.wav`, `slapstick_rr3.wav` |
+
+Note names: both libraries name the brass and saxophone files one octave below
+the pitch they sound (measured: the trumpet's `C3` sounds C4, MIDI 60). Below,
+all notes are concert pitch, MIDI numbers, middle C = C4 = 60.
+
+## Instruments
+
+Each pitched instrument has several samples ("roots") across its range; the
+game plays a note from the nearest root, resampled (a note never moves more
+than 4 semitones from its root, 5 at the very top of the euphonium).
+
+| Instrument | Range | Roots and where they come from |
+| --- | --- | --- |
+| trumpet | 54–84 | 53 57 60 63 67 70 74 77 81 84: VSCO trumpet, loudest layer |
+| trombone | 40–77 | 41 46 50 53 60 63 65: VSCO tenor trombone; 74 77: VSCO trumpet, soft layer, slightly darkened (VSCO has no trombone sample above F4, and its soft trumpet is closer to a high trombone than its horn) |
+| euphonium | 34–70 | 34 39 41: VSCO tuba; 46 50 53 57 60: VSCO horn; 63 65: VSCO tenor trombone |
+| sousaphone | 28–65 | 29 34 39 41 46 50 53 58 62: VSCO tuba (29 and 62 from the soft layer, the only one recorded) |
+| alto_sax | 49–81 | 50 54 58 62: VCSL tenor saxophone; 66 70 74 78: VCSL saxello (a soprano saxophone) |
+
+**The euphonium is derived**: no CC0 euphonium recording exists. It is built
+from the tuba (bottom), the French horn (middle) and the tenor trombone (top),
+all mellowed (gentle low-pass at 5 kHz, -3 dB around 2.5 kHz) so that the three
+families blend into a warm, round, conical tone; the tuba roots are lightened
+(-2 dB below 120 Hz) and the trombone roots darkened further (low-pass 1.2 kHz).
+
+**The alto saxophone is derived**: no CC0 alto saxophone recording exists. It is
+built from the tenor saxophone (lower and middle register, -3 dB below 200 Hz to
+lighten it) and the saxello (top, +2 dB below 300 Hz and -2 dB above 3 kHz to
+make it less nasal). Some recordings brighter than their neighbours are evened
+out: the tuba's F3 (low-pass 2.5 kHz) and the tenor saxophone's A#3 (-5 dB
+above 1.5 kHz).
+
+Drum hits:
+
+| Instrument | Hit | Source |
+| --- | --- | --- |
+| bass_drum | forte | `bdrum_ff_1` |
+| bass_drum | piano | `bdrum_p_1` |
+| bass_drum | muted | `bdrum_muted_ff_1` |
+| bass_drum | cymbal | VCSL clash cymbals `cymbal_crash1_mf2` (a French marching bass drum carries a cymbal) |
+| snare_drum | hit | `snare3_f_1` |
+| snare_drum | accent | `snare3_fff_1`, cut to 0.7 s |
+| snare_drum | ghost | `snare3_p_1` |
+| snare_drum | rimshot | `snare3_rimshot_ff_1` |
+| snare_drum | click | `snare3_click_1` (rim click) |
+
+## Processing
+
+All sounds are mono Ogg Vorbis, 44.1 kHz, quality 3 (Minecraft only attenuates
+mono sounds with distance).
+
+- Stereo sources are mixed to mono and resampled to 44.1 kHz.
+- The start is cut 2 ms before the sound first reaches 5 % of its peak, so the
+  attack plays at once (the game has no timing finer than a tick).
+- Pitched notes keep 2 s, faded out over the last 0.35 s. Drums keep their
+  natural decay up to 1.2 s (0.8 s for the muted bass drum, 2 s for the cymbal),
+  with a short fade at the end.
+- Loudness: the RMS of the first 0.8 s (0.3 s for drums) is the same for every
+  root of an instrument and every grade, and set per instrument for a band:
+  trumpet -19 dBFS, alto saxophone -18, trombone and euphonium -18,
+  sousaphone -16; drums by hit (snare hit -22, bass drum forte -19, ...).
+  Peaks stay at -1 dBFS or below.
+- No detuning is baked in (the game detunes at play time).
+
+### Quality grades
+
+Five sets of the same sounds, worst to best:
+
+| Grade | | Treatment |
+| --- | --- | --- |
+| g0 | Normal | high-pass 90 Hz (60 Hz for euphonium, sousaphone, bass drum), low-pass 2.2 kHz (4-pole), +4 dB around 500 Hz (boxy), breath noise (pink noise, 0.8–5 kHz) 32 dB under the note with the note's fades, soft clipping (tanh, 9 dB of drive) |
+| g1 | Peu commun | high-pass 60 Hz (35 Hz), low-pass 3.5 kHz, +2 dB around 500 Hz, noise 40 dB under, light soft clipping (4 dB) |
+| g2 | Rare | low-pass 7 kHz, noise 58 dB under, dry |
+| g3 | Épique | full bandwidth, clean, small room (reverb time 0.35 s, 12 % wet), file 0.2 s longer |
+| g4 | Légendaire | full bandwidth, +2.5 dB low shelf at 180 Hz, +1.5 dB around 3 kHz, hall (reverb time 1.1 s, 20 % wet), file 0.5 s longer |
+
+Drums get the same treatment without the noise. The reverbs convolve with an
+impulse response the script generates (decaying noise that gets darker with
+time, 12 ms pre-delay).
+
+### Extra sounds (one grade)
+
+- `<instrument>/crack.ogg`, the "canard" of a missed note, for the trumpet,
+  trombone, euphonium, sousaphone and alto saxophone: 0.1 s of a mid-range root
+  (trumpet 67, trombone 53, euphonium 53, sousaphone 41, alto saxophone 62),
+  then the note jumping up a fifth (an octave for the saxophone, a squeak) with
+  a fast, deep vibrato, then falling a little flat with a fluttering tremolo,
+  plus breath noise and soft clipping; 0.45 s. Its root is that of the sample
+  it comes from, so the game can pitch it toward the intended note.
+- `bonk/<instrument>.ogg`, hitting someone with the instrument, 0.55 s: a
+  metal hit pitched down and low-passed with a short low staccato note of the
+  instrument (trumpet: brake drum and trumpet staccato; trombone: anvil and
+  trombone staccato; euphonium: brake drum and horn staccato; sousaphone: anvil
+  and tuba staccato; alto saxophone: brake drum and tenor saxophone staccato);
+  bass drum: muted bass drum hit and slapstick; snare drum: rimshot and
+  slapstick.
+
+## Size
+
+287 files, about 4.7 MiB: 46 roots × 5 grades of 2 to 2.5 s notes (about
+19 KiB each), 45 drum files, 5 cracks and 7 bonks. Mono and Vorbis quality 3
+keep it small; the grades cost five times the notes, which is most of the size.
+
+| | g0 | g1 | g2 | g3 | g4 | extra | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| trumpet | 192 | 187 | 174 | 210 | 232 | 7 | 1003 KiB |
+| trombone | 168 | 163 | 143 | 181 | 200 | 7 | 862 KiB |
+| euphonium | 183 | 176 | 144 | 150 | 169 | 7 | 828 KiB |
+| sousaphone | 166 | 159 | 134 | 165 | 181 | 7 | 811 KiB |
+| alto_sax | 151 | 147 | 150 | 184 | 201 | 7 | 841 KiB |
+| bass_drum | 46 | 46 | 48 | 53 | 62 | | 255 KiB |
+| snare_drum | 34 | 35 | 35 | 40 | 54 | | 198 KiB |
+| bonk | | | | | | 54 | 54 KiB |
+| **total** | | | | | | | **4853 KiB** |

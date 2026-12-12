@@ -1,0 +1,539 @@
+//! A brass band's instruments: trumpet, trombone, euphonium, sousaphone,
+//! alto sax, snare drum and bass drum, each in five qualities.
+//!
+//! In hand, the number keys play the notes of a scale (or a drum's hits)
+//! and the use key plays the last one again; everyone around hears them,
+//! from where the player stands. Sneaking, they start one of the band's
+//! tunes, each instrument playing its own part; starting one close to
+//! someone already playing joins them, in time (`session`). The attack key
+//! hits with the instrument: each has its own weight and reach, and wears
+//! out ("poqué") until it is mended at an anvil.
+//!
+//! Players who play for a while draw an audience (`audience`), who may toss
+//! them bottle caps.
+//!
+//! Installed on the server and on every client (`side = "both"`): the
+//! items, sounds, enchantments and the audience's people are the mod's, the
+//! server keeps the sessions and the first instrument given to each player,
+//! and each client plays what it hears.
+mod audience;
+mod client;
+mod config;
+mod crowd;
+#[cfg(test)]
+mod demo;
+mod instrument;
+mod people;
+mod play;
+mod proto;
+mod server;
+mod session;
+mod spot;
+mod tunes;
+
+pub use instrument::{Instrument, Rarity, Wear};
+
+use client::Client;
+use mod_api::{
+    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandArgumentValue,
+    CommandSource, CriticalHitEvent, DamageItemEvent, DataLoadContext, EntityInteractEvent,
+    EntityJoinLevelEvent, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks, HostSide,
+    IPayloadContext, IPayloadHandler, InteractionResult, ItemPart, ItemStack, ItemTooltipEvent,
+    KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
+    LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent, MouseScrollingEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    PlayerRef, RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
+    ServerTickPhase,
+};
+use server::{Blow, Server};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+
+static SERVER: LazyLock<Mutex<Server>> = LazyLock::new(Default::default);
+static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(Default::default);
+
+fn server() -> MutexGuard<'static, Server> {
+    SERVER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn client() -> MutexGuard<'static, Client> {
+    CLIENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An instrument as an item, for other mods (the phone's shop): `kind` one
+/// of `trumpet`, `trombone`, `bass_drum`, `snare_drum`, `euphonium`,
+/// `sousaphone`, `alto_sax`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
+/// 0 (new), 1 ("poqué") or 2 ("très poqué"), never out of order.
+pub fn instrument_stack(
+    host: &dyn ServerHost,
+    kind: &str,
+    rarity: u8,
+    wear: u8,
+) -> Option<ItemStack> {
+    let instrument = Instrument::from_id(kind)?;
+    let rarity = Rarity::from_index(rarity)?;
+    let wear = match wear {
+        0 => 0.0,
+        1 => 0.6,
+        _ => server::STARTER_WEAR,
+    };
+    server::instrument_stack(host, instrument, rarity, wear)
+}
+
+/// The instruments' ids, as `instrument_stack` takes them.
+pub fn instrument_kinds() -> Vec<&'static str> {
+    Instrument::ALL.iter().map(|i| i.id()).collect()
+}
+
+/// Bottle caps (`instruments:bottle_cap`) in `player`'s inventory.
+pub fn count_caps(host: &dyn ServerHost, player: PlayerRef) -> u32 {
+    server::count_caps(host, player)
+}
+
+/// Takes `count` bottle caps from `player`: all of them, or none (false)
+/// when they have fewer.
+pub fn take_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool {
+    server::take_caps(host, player, count)
+}
+
+/// Gives `player` `count` bottle caps.
+pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool {
+    server::give_caps(host, player, count)
+}
+
+#[derive(Default)]
+struct Instruments;
+
+#[mod_api::horizon_mod]
+impl Hooks for Instruments {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        r.register_key_mapping(
+            KeyRegistration::new(client::SHARP_KEY, "key.keyboard.left.alt")
+                .label("key.instruments.sharp")
+                .category("key.category.instruments"),
+        );
+        let mut items = Vec::new();
+        for instrument in Instrument::ALL {
+            for rarity in Rarity::ALL {
+                let key = r.item_key(&format!(
+                    "instruments:{}",
+                    instrument::item_path(instrument, rarity)
+                ));
+                items.push((key, instrument, rarity));
+                r.item_part(key, InstrumentItem);
+            }
+        }
+        server::set_items(items);
+        let mut events = r.payload_handlers();
+        let mut channels = events.registrar("1");
+        for id in [proto::NOTE, proto::ASK, proto::CHOOSE] {
+            channels.play_to_server(PayloadId(id.into()), Arc::new(ToServer(id)));
+        }
+        for id in [
+            proto::HEARD,
+            proto::SESSION,
+            proto::STARTER,
+            audience::DANCE,
+            audience::TOSS,
+        ] {
+            channels.play_to_client(PayloadId(id.into()), Some(Arc::new(ToClient(id))));
+        }
+    }
+
+    // ---- Server ----
+
+    fn register_entity_renderers(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterEntityRenderersEvent<'_>,
+    ) {
+        for (n, kind) in audience::KINDS.iter().enumerate() {
+            let sprite = format!("instruments:entity/listener_{}", n + 1);
+            let listener = people::Listener::new(sprite);
+            event
+                .renderers
+                .register(kind.to_string(), Arc::new(listener));
+        }
+    }
+
+    fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        let here = std::env::current_dir().unwrap_or_default();
+        let config = config::Config::load(&here).unwrap_or_else(|e| {
+            log::error!("instruments: {e}; using the defaults");
+            config::Config::default()
+        });
+        let mut server = server();
+        server.start(&here.join("instruments"));
+        server.audience.config = config;
+    }
+
+    fn server_stopping(&self, host: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
+        server().stop(host);
+    }
+
+    fn level_tick_post(&self, host: HostSide, event: &mut LevelTickPostEvent) {
+        if let HostSide::Server(host) = host {
+            server().level_ticked(host, event.level);
+        }
+    }
+
+    /// One of the audience from an old save (they are never saved, but a
+    /// crash may leave one) stays out of the world.
+    fn entity_join_level(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut EntityJoinLevelEvent<'_>,
+    ) -> Flow {
+        if event.loaded_from_disk && audience::KINDS.contains(&event.kind) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// The audience drops nothing...
+    fn living_drops(&self, _: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
+        if audience::KINDS.contains(&event.kind) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// ...nor experience...
+    fn living_experience_drop(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut LivingExperienceDropEvent<'_>,
+    ) -> Flow {
+        if audience::KINDS.contains(&event.kind) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// ...and doesn't trade or get tied up.
+    fn entity_interact(
+        &self,
+        _: HostSide,
+        event: &mut EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        audience::KINDS
+            .contains(&event.kind)
+            .then_some(InteractionResult::Fail)
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            server().tick(host);
+        }
+    }
+
+    /// A beer or two, sometimes, in village houses' chests.
+    fn loot_table_load(&self, _: &dyn DataLoadContext, event: &mut LootTableLoadEvent<'_>) {
+        let house = event.id.starts_with("minecraft:chests/village/village_")
+            && event.id.ends_with("_house");
+        let Some(pools) = event
+            .table
+            .get_mut("pools")
+            .and_then(|p| p.as_array_mut())
+            .filter(|_| house)
+        else {
+            return;
+        };
+        pools.push(mod_api::serde_json::json!({
+            "rolls": 1,
+            "entries": [
+                {
+                    "type": "minecraft:item",
+                    "name": "instruments:beer",
+                    "weight": 1,
+                    "functions": [{
+                        "function": "minecraft:set_count",
+                        "count": { "type": "minecraft:uniform", "min": 1, "max": 2 }
+                    }]
+                },
+                { "type": "minecraft:empty", "weight": 2 }
+            ]
+        }));
+    }
+
+    fn player_logged_in(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        server().joined(event.player);
+    }
+
+    fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
+        server().left(event.player);
+    }
+
+    /// A hit with an instrument: a bonk, and none at all with one out of
+    /// order. The audience is never hurt.
+    fn living_incoming_damage(
+        &self,
+        _: &mut dyn LevelRandomHost,
+        event: &mut LivingIncomingDamageEvent<'_>,
+    ) -> Flow {
+        if audience::KINDS.contains(&event.kind) {
+            return Flow::Cancel;
+        }
+        let melee = event.source.causing > 0 && event.source.causing == event.source.direct;
+        let Some(weapon) = event.weapon.filter(|_| melee) else {
+            return Flow::Continue;
+        };
+        let Some((instrument, rarity)) = server::identify(weapon) else {
+            return Flow::Continue;
+        };
+        let broken = Wear::of(weapon.damage(), rarity.durability()) == Wear::Broken;
+        server().blow(Blow {
+            victim: event.entity as u32,
+            instrument,
+            broken,
+        });
+        if broken { Flow::Cancel } else { Flow::Continue }
+    }
+
+    /// The saxophone's critical hits hurt more.
+    fn critical_hit(&self, host: &mut dyn ServerHost, event: &mut CriticalHitEvent<'_>) {
+        let sax = host
+            .players()
+            .acting_player()
+            .and_then(|p| server::holding(&*host, p))
+            .is_some_and(|(i, _, _)| i == Instrument::AltoSax);
+        if sax && event.critical {
+            event.damage_multiplier = event.damage_multiplier.max(1.8);
+        }
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event.commands.push(Command::new("instruments starter"));
+        event
+            .commands
+            .push(Command::op("instruments starter reset <player:player>", 2));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        let words: Vec<&str> = event.command.literals.iter().map(String::as_str).collect();
+        if words.first() != Some(&"instruments") {
+            return Flow::Continue;
+        }
+        let me = match event.source {
+            CommandSource::Player { player, .. } => Some(*player),
+            _ => None,
+        };
+        let answer = if words.get(2) == Some(&"reset") {
+            match event.command.argument("player") {
+                Some(CommandArgumentValue::Player(p)) => {
+                    let p = *p;
+                    if server().reset_starter(p.uuid()) {
+                        server().offer_starter(host, p);
+                        "Il pourra choisir un nouvel instrument.".to_owned()
+                    } else {
+                        "Il n'avait pas encore choisi d'instrument.".to_owned()
+                    }
+                }
+                _ => "Nomme le joueur.".to_owned(),
+            }
+        } else {
+            match me {
+                Some(p) if server().offer_starter(host, p) => return Flow::Cancel,
+                Some(_) => "Tu as déjà reçu ton premier instrument.".to_owned(),
+                None => "Seul un joueur choisit son instrument.".to_owned(),
+            }
+        };
+        match me {
+            Some(p) => server::tell(host, p, &answer),
+            None => log::info!("instruments: {answer}"),
+        }
+        Flow::Cancel
+    }
+
+    // ---- Client ----
+
+    fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        picker_tick(host);
+        client().tick(host);
+    }
+
+    fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {
+        client().disconnected();
+    }
+
+    fn key_mapping_pre(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut KeyMappingPreEvent<'_>,
+    ) -> Flow {
+        if client().key(host, event.mapping, event.pressed) && event.pressed {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
+        if client().scroll(host, event.scroll[1]) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        client::tooltip(host, event.stack, event.lines);
+    }
+
+    fn get_arm_pose(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut GetArmPoseEvent<'_>,
+    ) -> Option<mod_api::ArmPose> {
+        client().arm_pose(event.entity_id, event.stack, host)
+    }
+
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if host.mod_screen() == Some(client::ID) {
+            client().draw_picker(&mut *event.draw, host, event.screen.mouse);
+        }
+    }
+
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(client::ID) || event.button != 0 {
+            return Flow::Continue;
+        }
+        let size = [event.screen.rect[2], event.screen.rect[3]];
+        let mut picks = PICKS.lock().unwrap_or_else(|e| e.into_inner());
+        picks.push((size, event.screen.mouse));
+        Flow::Cancel
+    }
+
+    fn screen_closing(&self, _: &dyn ClientHost, event: &mut ScreenClosingEvent<'_>) {
+        if event.screen.id == "mod" && client().picking() {
+            CLOSED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// Clicks in the picker, acted on at the next tick (the screen hooks can't
+/// send or close).
+static PICKS: Mutex<Vec<([f32; 2], [f32; 2])>> = Mutex::new(Vec::new());
+/// The picker was closed without a pick.
+static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs what the screen hooks left for the tick.
+fn picker_tick(host: &mut dyn ClientHost) {
+    let picks = std::mem::take(&mut *PICKS.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut client = client();
+    for (size, mouse) in picks {
+        client.picker_click(host, size, mouse);
+    }
+    if CLOSED.swap(false, std::sync::atomic::Ordering::Relaxed)
+        && host.mod_screen() != Some(client::ID)
+    {
+        client.screen_closed(host);
+    }
+}
+
+/// What the instruments' items do besides the game's own: they never break,
+/// and their name keeps their quality's colour.
+struct InstrumentItem;
+
+#[mod_api::horizon_part]
+impl ItemPart for InstrumentItem {
+    /// Worn down to its last point, it stays "out of order" instead of breaking.
+    fn damage_item(&self, _: &mut dyn ServerHost, event: &mut DamageItemEvent<'_>) -> Flow {
+        if let Some((_, rarity)) = server::identify(event.stack) {
+            let left = (rarity.durability() - 1).saturating_sub(event.stack.damage());
+            event.amount = event.amount.min(left as i32);
+            event.break_now = false;
+        }
+        Flow::Continue
+    }
+
+    fn highlight_tip(&self, _: &dyn ClientHost, event: &mut HighlightTipEvent<'_>) {
+        client::highlight(event.stack, event.name);
+    }
+}
+
+/// What a client sends.
+struct ToServer(&'static str);
+
+impl IPayloadHandler for ToServer {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        cx: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let Ok(player) = cx.player() else {
+            return Ok(());
+        };
+        let Ok(host) = cx.server_host() else {
+            return Ok(());
+        };
+        let bytes = &payload.0;
+        // A malformed message is ignored: failing would end the player's session.
+        match self.0 {
+            proto::NOTE => {
+                if let Some((seq, sound, on)) = proto::read_note(bytes) {
+                    server().note(host, player, seq, sound, on);
+                }
+            }
+            proto::ASK => {
+                if let [tune, toggle] = bytes[..] {
+                    server().ask(host, player, usize::from(tune), toggle != 0);
+                }
+            }
+            _ => {
+                if let Some(instrument) = bytes.first().and_then(|i| Instrument::from_index(*i)) {
+                    server().choose(host, player, instrument);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the server sends.
+struct ToClient(&'static str);
+
+impl IPayloadHandler for ToClient {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        cx: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let Ok(host) = cx.client_host() else {
+            return Ok(());
+        };
+        let bytes = &payload.0;
+        match self.0 {
+            proto::HEARD => {
+                if let Some(note) = proto::read_heard(bytes) {
+                    client().heard(host, note);
+                }
+            }
+            proto::SESSION => {
+                if let Some(session) = proto::read_session(bytes) {
+                    client().session(host, session);
+                }
+            }
+            audience::DANCE => {
+                people::dancers(bytes);
+            }
+            audience::TOSS => {
+                people::tossed(bytes);
+            }
+            _ => client().offer_starter(host),
+        }
+        Ok(())
+    }
+}
