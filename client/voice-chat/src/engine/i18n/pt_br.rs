@@ -8,6 +8,7 @@ pub(super) static STRINGS: Strings = Strings {
     automatic: "Automático",
     available_groups: "Grupos disponíveis",
     back: "Voltar",
+    bluetooth_hint: "Bluetooth: o microfone dele silencia o fone ou a caixa de som",
     cancel: "Cancelar",
     change_keys: "Alterar teclas em Opções \u{203A} Controles \u{203A} {}",
     connected_proto: "Conectado (protocolo {})",

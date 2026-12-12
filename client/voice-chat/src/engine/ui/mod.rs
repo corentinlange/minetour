@@ -126,6 +126,8 @@ pub struct View {
     pub hotkeys: Vec<(String, String)>,
     /// Input and output device names for the settings screen.
     pub devices: (Vec<String>, Vec<String>),
+    /// The input devices that are Bluetooth.
+    pub bluetooth_inputs: Vec<String>,
     pub volume_sources: Vec<VolumeRow>,
 }
 

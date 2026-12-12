@@ -8,6 +8,7 @@ pub(super) static STRINGS: Strings = Strings {
     automatic: "自动",
     available_groups: "可用群组",
     back: "返回",
+    bluetooth_hint: "蓝牙：使用其麦克风会使耳机或音箱静音",
     cancel: "取消",
     change_keys: "在 选项 \u{203A} 控制 \u{203A} {} 中改键",
     connected_proto: "已连接（协议 {}）",

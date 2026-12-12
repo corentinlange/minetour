@@ -27,6 +27,7 @@ pub(super) struct Voice {
     pub(super) ui_click: bool,
     /// Device names for the settings screen, refreshed while it is open.
     pub(super) device_list: Option<(Vec<String>, Vec<String>)>,
+    pub(super) bluetooth_inputs: Vec<String>,
     pub(super) devices_scanned: Option<Instant>,
     pub(super) volume_order: Option<Vec<u128>>,
 }
@@ -48,6 +49,7 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             menu: ui::Menu::default(),
             ui_click: false,
             device_list: None,
+            bluetooth_inputs: Vec::new(),
             devices_scanned: None,
             volume_order: None,
         })

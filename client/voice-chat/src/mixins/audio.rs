@@ -6,6 +6,7 @@ use cpal::{SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfi
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, mpsc};
 use std::time::{Duration, Instant};
+use voice_chat::engine::audio::bluetooth::{self, Choice};
 use voice_chat::engine::audio::{AudioBackend, AudioStream, Devices, MicQueue, install_backend};
 use voice_chat::engine::mix::{Mixer, Resampler};
 use voice_chat::engine::opus::SAMPLE_RATE;
@@ -174,11 +175,13 @@ fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -
             return !names.contains(requested);
         }
         let default = if input {
-            host.default_input_device()
+            default_input(host).map(|(name, choice)| match choice {
+                Choice::Instead(wired) => wired,
+                _ => name,
+            })
         } else {
-            host.default_output_device()
-        }
-        .and_then(|d| d.name().ok());
+            host.default_output_device().and_then(|d| d.name().ok())
+        };
         current.as_ref().ok() != default.as_ref()
     };
     changed(&choice.0, true, &active.input) || changed(&choice.1, false, &active.output)
@@ -239,26 +242,57 @@ pub fn list_devices() -> (Vec<String>, Vec<String>) {
 }
 
 /// The device with this exact name, or the OS default when it is not found.
+/// A Bluetooth default microphone gives way to a wired one: opening it would
+/// switch the headset or speaker to hands-free and drop the game's sound.
 fn pick_device(host: &cpal::Host, want: &Option<String>, input: bool) -> Option<cpal::Device> {
     if let Some(name) = want {
-        let found = if input {
-            host.input_devices().ok().and_then(|mut devices| {
-                devices.find(|d| d.name().ok().as_deref() == Some(name.as_str()))
-            })
-        } else {
-            host.output_devices().ok().and_then(|mut devices| {
-                devices.find(|d| d.name().ok().as_deref() == Some(name.as_str()))
-            })
-        };
-        if found.is_some() {
-            return found;
+        if let Some(found) = find_device(host, name, input) {
+            if input && !bluetooth::bluetooth_names(std::slice::from_ref(name)).is_empty() {
+                eprintln!("voice_chat: microphone {name} (chosen in the settings) is Bluetooth");
+            }
+            return Some(found);
         }
     }
-    if input {
-        host.default_input_device()
-    } else {
-        host.default_output_device()
+    if !input {
+        return host.default_output_device();
     }
+    match default_input(host) {
+        Some((default, Choice::Instead(wired))) => {
+            if let Some(found) = find_device(host, &wired, true) {
+                eprintln!(
+                    "voice_chat: default microphone {default} is Bluetooth, using {wired} \
+                     so it stays out of hands-free mode"
+                );
+                return Some(found);
+            }
+        }
+        Some((default, Choice::OnlyBluetooth)) => eprintln!(
+            "voice_chat: warning: microphone {default} is Bluetooth and there is no other; \
+             opening it switches it to hands-free mode and drops its sound"
+        ),
+        _ => {}
+    }
+    host.default_input_device()
+}
+
+fn find_device(host: &cpal::Host, name: &str, input: bool) -> Option<cpal::Device> {
+    let named = |d: &cpal::Device| d.name().ok().as_deref() == Some(name);
+    if input {
+        host.input_devices().ok()?.find(named)
+    } else {
+        host.output_devices().ok()?.find(named)
+    }
+}
+
+/// The system default microphone's name and which one to open for it.
+fn default_input(host: &cpal::Host) -> Option<(String, Choice)> {
+    let name = host.default_input_device()?.name().ok()?;
+    let names: Vec<String> = host
+        .input_devices()
+        .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
+        .unwrap_or_default();
+    let choice = bluetooth::choose_input(&name, &names);
+    Some((name, choice))
 }
 
 fn open_output(

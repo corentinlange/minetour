@@ -167,6 +167,11 @@ impl Voice {
             } else {
                 Default::default()
             },
+            bluetooth_inputs: if screen == ui::Screen::Settings {
+                self.bluetooth_inputs.clone()
+            } else {
+                Vec::new()
+            },
             volume_sources: if screen == ui::Screen::Volumes {
                 self.volume_sources()
             } else {
@@ -310,7 +315,9 @@ pub fn menu_draw(
             || v.devices_scanned
                 .is_none_or(|at| at.elapsed() >= Duration::from_secs(1)))
     {
-        v.device_list = Some(audio::list_devices());
+        let list = audio::list_devices();
+        v.bluetooth_inputs = audio::bluetooth::bluetooth_names(&list.0);
+        v.device_list = Some(list);
         v.devices_scanned = Some(Instant::now());
     }
     if v.menu.screen == ui::Screen::Volumes {

@@ -11,10 +11,13 @@
 ## Minetour version
 
 This copy comes from [JKearnsl/voice-chat](https://github.com/JKearnsl/voice-chat) (MIT), pinned to the
-Horizon build our server runs. Changes from upstream, version 1.1.0:
+Horizon build our server runs. Changes from upstream, version 1.1.1:
 
 - No heads of speaking players in the top-left corner.
 - Voice activation by default instead of push-to-talk on Caps Lock. A saved setting is kept.
+- When the system's default microphone is a Bluetooth headset or speaker, the built-in (or a USB)
+  microphone opens instead: opening a Bluetooth microphone switches the device to hands-free and
+  mutes the game. A microphone picked in the settings is always used; Bluetooth ones are marked there.
 
 ## Features
 

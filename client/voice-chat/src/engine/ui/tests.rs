@@ -31,7 +31,11 @@ fn view() -> View {
             ("voice_chat.hk_mute".into(), "J".into()),
             ("voice_chat.hk_disable".into(), "K".into()),
         ],
-        devices: (vec!["USB Mic".into()], vec!["HDMI Out".into()]),
+        devices: (
+            vec!["USB Mic".into(), "MINIRIG 4".into()],
+            vec!["HDMI Out".into()],
+        ),
+        bluetooth_inputs: vec!["MINIRIG 4".into()],
         volume_sources: vec![
             VolumeRow {
                 uuid: 10,
@@ -444,6 +448,9 @@ fn device_dropdown_lists_and_picks() {
     assert!(m.dropdown.is_some());
     let d = texts(&m.draw(&v, [480.0, 270.0], [-1.0, -1.0], &measure));
     assert!(d.iter().any(|x| x == "USB Mic"), "{d:?}");
+    // A Bluetooth microphone is marked: opening it mutes the speaker.
+    assert!(d.iter().any(|x| x == " (Bluetooth)"), "{d:?}");
+    assert_eq!(d.iter().filter(|x| x.contains("Bluetooth")).count(), 1);
     // Picking a device closes the list and hands the choice to the session.
     let pick = Action::PickDevice {
         input: true,

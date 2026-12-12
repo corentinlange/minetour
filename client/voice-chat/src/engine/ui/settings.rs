@@ -177,7 +177,23 @@ impl Menu {
             if is_current {
                 out.fill([x, ry, 2.0, 14.0], 0xFF4A_B64E);
             }
-            out.text_sh(&out.fit(&label, w - 22.0), [x + 4.0, ry + 3.0], 0xFFFFFFFF);
+            let bluetooth = dd.input
+                && name
+                    .as_ref()
+                    .is_some_and(|n| view.bluetooth_inputs.contains(n));
+            if bluetooth {
+                // Opening it switches the headset to hands-free: say so.
+                let tag = " (Bluetooth)";
+                let label = out.fit(&label, w - 22.0 - out.width(tag));
+                let tag_x = x + 4.0 + out.width(&label);
+                out.text_sh(&label, [x + 4.0, ry + 3.0], 0xFFFFFFFF);
+                out.text_sh(tag, [tag_x, ry + 3.0], 0xFFFF_B040);
+                if inside(row, out.mouse) {
+                    out.tip = Some(strings().bluetooth_hint.to_owned());
+                }
+            } else {
+                out.text_sh(&out.fit(&label, w - 22.0), [x + 4.0, ry + 3.0], 0xFFFFFFFF);
+            }
             out.widgets.push(Widget {
                 rect: row,
                 action: Action::PickDevice {

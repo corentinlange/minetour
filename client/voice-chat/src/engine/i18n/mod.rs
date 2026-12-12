@@ -21,6 +21,7 @@ pub struct Strings {
     pub automatic: &'static str,
     pub available_groups: &'static str,
     pub back: &'static str,
+    pub bluetooth_hint: &'static str,
     pub cancel: &'static str,
     pub change_keys: &'static str,
     pub connected_proto: &'static str,
