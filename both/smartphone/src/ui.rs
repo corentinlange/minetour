@@ -307,9 +307,19 @@ pub fn dimension_name(id: &str) -> String {
     }
 }
 
-/// `Musos · 143 blocs`, or where they are when it's elsewhere.
+/// Closer than this, in blocks, someone is « à côté de toi ».
+pub const NEAR: u32 = 8;
+/// Closer than this, the arrow has no sense: a dot instead.
+pub const BESIDE: u32 = 3;
+
+/// `Musos · 143 blocs`, `Musos · à côté de toi · 6 blocs`, or where they
+/// are when it's elsewhere. However close, they stay shown: only one of the
+/// two stops it.
 pub fn distance_line(here: Option<&Here>, spot: &Spot) -> String {
     match here.and_then(|h| bearing(h, spot)) {
+        Some((blocks_away, _)) if blocks_away <= NEAR => {
+            format!("{} · à côté de toi · {}", spot.name, blocks(here, spot))
+        }
         Some(_) => format!("{} · {}", spot.name, blocks(here, spot)),
         None if here.is_some() => format!(
             "{} · autre dimension ({})",
@@ -2336,6 +2346,13 @@ mod tests {
         };
         // Looking south (+z): someone south is straight ahead.
         assert_eq!(bearing(&here(0.0), &spot(0.0, 10.0)), Some((10, 0.0)));
+        // Close, they are still there, said so.
+        let near = distance_line(Some(&here(0.0)), &spot(0.0, 6.0));
+        assert_eq!(near, "M · à côté de toi · 6 blocs");
+        assert_eq!(
+            distance_line(Some(&here(0.0)), &spot(0.0, 30.0)),
+            "M · 30 blocs"
+        );
         // West (-x) is on the right when looking south.
         let (_, turn) = bearing(&here(0.0), &spot(-10.0, 0.0)).unwrap();
         assert!((turn - 90.0).abs() < 0.01);

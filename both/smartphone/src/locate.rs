@@ -126,6 +126,24 @@ mod tests {
     const C: u128 = 3;
 
     #[test]
+    fn sharing_never_ends_by_itself() {
+        let mut sharing = Sharing::default();
+        let start = Instant::now();
+        sharing.ask(A, B, start).unwrap();
+        assert!(sharing.answer(B, A, true));
+        // Hours of ticks, the two of them close or not: still shared.
+        for minute in 0..600 {
+            let late = sharing.tick(start + Duration::from_secs(60 * minute));
+            assert!(late.is_empty());
+        }
+        assert_eq!(sharing.seeing(A), [B]);
+        assert_eq!(sharing.shown_to(B), [A]);
+        // Only one of them ends it.
+        assert!(sharing.stop(A, B));
+        assert!(sharing.seeing(A).is_empty());
+    }
+
+    #[test]
     fn a_request_accepted_shows_the_position_until_stopped() {
         let mut sharing = Sharing::default();
         let t = Instant::now();

@@ -49,11 +49,14 @@ A phone for every player, GTA style. Installed on the server and on each player'
   dropping the phone (Q, a chest, death: no phone on the player for a second), hangs up.
   Once connected, « Ma vue » or « Mon visage » (the selfie camera) sends the player's camera to
   the call, 8 frames a second: the others see it on their phone, and at the top right while the
-  phone is away.
+  phone is away. « Mon visage » with the phone away sends the last picture of the face again
+  (see below), and the player's view is their own.
 - **Localiser**: asks a contact to share their position. They get a notification and accept or
   refuse in the app (unanswered, the request goes after 2 minutes); either can stop at any time,
-  and leaving the game stops it. While it lasts an arrow at the top of the screen points to them,
-  with the distance (`Musos · 143 blocs`), or says which dimension they are in. Positions come
+  and leaving the game stops it; nothing else does, however close they get. While it lasts an
+  arrow at the top of the screen points to them, with the distance (`Musos · 143 blocs`;
+  `Musos · à côté de toi · 6 blocs` within 8 blocks, a dot instead of the arrow under 3), or says
+  which dimension they are in. Positions come
   twice a second, only for accepted pairs.
 - **Musique**: a field for a YouTube link or words to look for, the results (title, length),
   each to listen to or to watch (the red button), what plays with how far it is, Pause, Stop and
@@ -94,8 +97,10 @@ thumbnails 128 x 72, the open photo 640 x 360.
 The phone's camera for calls and video messages is a second view of the world, drawn by the game
 from where the phone is (two mixins on Horizon's world views, `src/mixins/`) and copied off the GPU
 (`src/capture.rs`). Such a view has no sun, moon, clouds or particles, and the player's own body
-shows only when the game's camera is not in their eyes: filming the face turns the game's view to
-the selfie camera (front, close) until it stops. Frames are 192 x 108, in 16-bit colour, compressed (`src/video.rs`), under 30 KB
+shows only when the game's camera is not in their eyes, for the whole frame (Horizon cannot draw
+it in one view alone). So filming the face turns the game's view to the selfie camera (front,
+close) while the phone is out or a video message records; phone away during a call, the view is
+the player's own again and the last picture of the face goes again every second. Frames are 192 x 108, in 16-bit colour, compressed (`src/video.rs`), under 30 KB
 each; the server passes each on to whoever is on the call, the latest only when a connection is
 slow. A video message is its frames and the voice the voice server kept
 (`smartphone/clips/<id>.clip`); the voice server keeps no silence between phrases, so a long pause

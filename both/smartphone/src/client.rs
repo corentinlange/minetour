@@ -58,6 +58,9 @@ const MAX_FOV: f32 = 110.0;
 const POSTERS: usize = 12;
 /// A video stops showing when no frame came for this long.
 const VIDEO_GONE: Duration = Duration::from_secs(2);
+/// Phone away in a call on the face, the last picture of it goes again
+/// this often, well before the other side takes it for gone.
+const FACE_AGAIN: Duration = Duration::from_secs(1);
 /// The camera of calls and video messages.
 const CAMERA_FOV: f32 = 70.0;
 /// A standing player's eyes above their feet.
@@ -156,6 +159,8 @@ pub struct Client {
     before_call: Option<Page>,
     /// The camera films the player's face from close, as a selfie.
     selfie_filming: bool,
+    /// The last frame of the player's face sent in a call.
+    face_frame: Option<Vec<u8>>,
     /// Video messages' posters with a texture, their size, oldest first.
     posters: HashMap<u32, [f32; 2]>,
     poster_order: VecDeque<u32>,
@@ -602,10 +607,15 @@ impl Client {
             None => Lens::Off,
         };
         // Filming the face is the selfie camera: the game's front view,
-        // close, as in the camera app; the player's body is drawn only so.
+        // close, as in the camera app. The player's own body is drawn only
+        // in that view, for the whole frame: the game has no way to draw it
+        // in the phone's camera alone. So the selfie view is on only while
+        // the player looks at the phone; put away, their eyes are theirs
+        // again and the call keeps the last picture of their face.
         // A video message's back camera is the player's eyes.
+        let looking = self.opened.is_some() || self.recording.is_some();
         let view = match (lens, &self.recording) {
-            (Lens::Face, _) => Some(CameraType::ThirdPersonFront),
+            (Lens::Face, _) if looking => Some(CameraType::ThirdPersonFront),
             (Lens::View, Some(_)) => Some(CameraType::FirstPerson),
             _ => None,
         };
@@ -624,6 +634,20 @@ impl Client {
             }
         }
         self.selfie_filming = view == Some(CameraType::ThirdPersonFront);
+        if lens == Lens::Face && !looking {
+            capture::aim(None);
+            if let Some(frame) = &self.face_frame
+                && self.frame_at.is_none_or(|t| t.elapsed() >= FACE_AGAIN)
+            {
+                self.frame_at = Some(Instant::now());
+                let _ = send(
+                    host,
+                    proto::FRAME,
+                    proto::write_frame(proto::FOR_CALL, frame),
+                );
+            }
+            return;
+        }
         let aim = match lens {
             Lens::Off => None,
             _ => aim(host, lens == Lens::Face),
@@ -631,6 +655,7 @@ impl Client {
         capture::aim(aim);
         if aim.is_none() {
             self.frame_at = None;
+            self.face_frame = None;
             return;
         }
         if let Some(still) = capture::take()
@@ -645,6 +670,9 @@ impl Client {
                 };
                 // A frame late is a frame lost: the next one comes soon.
                 let _ = send(host, proto::FRAME, proto::write_frame(purpose, &frame));
+                if lens == Lens::Face && self.recording.is_none() {
+                    self.face_frame = Some(frame);
+                }
             }
             self.incoming.insert(ui::SELF, picture);
         }
@@ -1804,11 +1832,9 @@ impl Client {
     fn draw_arrows(&self, draw: &mut dyn DrawContext, w: f32) {
         for (i, spot) in self.locate.seeing.iter().take(ARROWS).enumerate() {
             let line = ui::distance_line(self.here.as_ref(), spot);
-            let turn = self
-                .here
-                .as_ref()
-                .and_then(|h| ui::bearing(h, spot))
-                .map(|(_, t)| t);
+            let bearing = self.here.as_ref().and_then(|h| ui::bearing(h, spot));
+            let turn = bearing.map(|(_, t)| t);
+            let beside = bearing.is_some_and(|(blocks, _)| blocks < ui::BESIDE);
             let width = (draw.text_width(&line) + 30.0).floor();
             let pill = [
                 ((w - width) / 2.0).floor(),
@@ -1819,6 +1845,11 @@ impl Client {
             rounded(draw, pill, 0xb010_1216);
             let centre = [pill[0] + 11.0, pill[1] + 8.5];
             match turn {
+                // Right there: a dot, as an arrow would spin.
+                Some(_) if beside => {
+                    draw.fill([centre[0] - 2.0, centre[1] - 3.0, 4.0, 6.0], 0xffff_d54f);
+                    draw.fill([centre[0] - 3.0, centre[1] - 2.0, 6.0, 4.0], 0xffff_d54f);
+                }
                 Some(degrees) => {
                     arrow(draw, centre, 8.5, degrees, 0xff00_0000);
                     arrow(draw, centre, 7.0, degrees, 0xffff_d54f);
