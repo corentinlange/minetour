@@ -483,6 +483,8 @@ mod tests {
         assert!(!needs_preparing(text, "nightly-a"));
     }
 
+    // .desktop entries only exist on Linux, and "/home/..." isn't an absolute path on Windows.
+    #[cfg(unix)]
     #[test]
     fn desktop_entries() {
         let entry = "[Desktop Entry]\nName=Horizon\nExec=/home/a/Apps/horizon-launcher.AppImage %U\n";
