@@ -2,7 +2,7 @@
 //! clicked. Built as a plain list from the phone's state, so drawing and
 //! clicking always agree, and it can be tested without a game.
 use crate::clock::{GameTime, Local};
-use crate::proto::{Album, Call, Dialed, Directory, Locate, Lookup, Music, Spot, Thread};
+use crate::proto::{Album, Call, Dialed, Directory, Locate, Lookup, Music, Person, Spot, Thread};
 use std::collections::{HashMap, HashSet};
 
 /// `[x, y, width, height]` in GUI pixels.
@@ -188,6 +188,8 @@ pub struct View<'a> {
     /// 0 hidden below the screen, 1 all the way up.
     pub slide: f32,
     pub now: Local,
+    /// The same, Unix time.
+    pub unix: i64,
     /// Photos with a thumbnail ready.
     pub thumbs: &'a HashSet<u32>,
     /// The photo in the big picture texture.
@@ -228,6 +230,36 @@ pub struct View<'a> {
 pub const PLAYER: u128 = 0;
 /// The player's own camera.
 pub const SELF: u128 = u128::MAX;
+
+/// Whether a contact is on: `(true, "En ligne")`, or `(false, "Hors
+/// ligne · vu il y a 2 h")`. None for someone not in the contacts: the
+/// phone knows nothing of them.
+pub fn presence(person: &Person, now: i64) -> Option<(bool, String)> {
+    if !person.contact {
+        return None;
+    }
+    if person.online {
+        return Some((true, "En ligne".to_owned()));
+    }
+    if person.last_seen <= 0 {
+        return Some((false, "Hors ligne".to_owned()));
+    }
+    let ago = (now - person.last_seen).max(0);
+    let when = match ago {
+        0..60 => "à l'instant".to_owned(),
+        60..3600 => format!("il y a {} min", ago / 60),
+        3600..86_400 => format!("il y a {} h", ago / 3600),
+        _ => format!("il y a {} j", ago / 86_400),
+    };
+    Some((false, format!("Hors ligne · vu {when}")))
+}
+
+/// A presence dot, 4 pixels round, at `at`: green when on, grey when not.
+fn dot(b: &mut Builder, at: [f32; 2], online: bool) {
+    let colour = if online { GREEN } else { 0xff75_7575 };
+    b.fill([at[0] + 1.0, at[1], 2.0, 4.0], colour);
+    b.fill([at[0], at[1] + 1.0, 4.0, 2.0], colour);
+}
 
 /// The texture of a video message's poster.
 pub fn poster_texture(clip: u32) -> String {
@@ -665,7 +697,8 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
     header(b, content, title);
     let [x, y, w, h] = content;
     let mut people: Vec<_> = view.directory.people.iter().filter(|p| p.contact).collect();
-    people.sort_by_key(|p| p.name.to_lowercase());
+    // Those online first.
+    people.sort_by_key(|p| (!p.online, p.name.to_lowercase()));
     let mut top = y + HEADER + 3.0;
     if pick == Pick::Open {
         b.button(
@@ -697,20 +730,34 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
             Paint::Item("minecraft:player_head"),
             None,
         );
+        let room = ((row[2] - 24.0) / CHAR) as usize;
+        let number = format!("{:04}", person.number);
         b.text(
             [row[0] + 21.0, row[1] + 2.0, row[2] - 24.0, 9.0],
-            &person.name,
+            &cut(&person.name, room.saturating_sub(5)),
             WHITE,
             false,
         );
         b.text(
-            [row[0] + 21.0, row[1] + 11.0, row[2] - 24.0, 9.0],
-            &format!("{:04}", person.number),
+            [
+                row[0] + row[2] - 3.0 - 4.0 * CHAR,
+                row[1] + 2.0,
+                4.0 * CHAR,
+                9.0,
+            ],
+            &number,
             GREY,
             false,
         );
-        if person.online {
-            b.fill([row[0] + row[2] - 6.0, row[1] + 7.0, 4.0, 4.0], GREEN);
+        if let Some((online, line)) = presence(person, view.unix) {
+            dot(b, [row[0] + 21.0, row[1] + 13.0], online);
+            let colour = if online { 0xff81_c784 } else { GREY };
+            b.text(
+                [row[0] + 27.0, row[1] + 11.0, row[2] - 30.0, 9.0],
+                &cut(&line, room.saturating_sub(1)),
+                colour,
+                false,
+            );
         }
         // The client does what the pick says with the one clicked.
         b.click(row, Click::Contact(person.uuid));
@@ -738,12 +785,13 @@ fn contact(b: &mut Builder, content: Rect, view: &View, who: u128) {
         true,
     );
     line += 10.0;
-    let state = if person.online {
-        "connecté"
-    } else {
-        "pas connecté"
-    };
-    b.text([x, line, w, 9.0], state, GREY, true);
+    if let Some((online, state)) = presence(person, view.unix) {
+        let width = CHAR * state.chars().count() as f32;
+        let left = x + ((w - width - 6.0) / 2.0).floor();
+        dot(b, [left, line + 2.0], online);
+        let colour = if online { 0xff81_c784 } else { GREY };
+        b.text([left + 6.0, line, width, 9.0], &state, colour, false);
+    }
     line += 16.0;
     for (label, click) in [
         ("Message", Click::Chat(who)),
@@ -780,7 +828,26 @@ fn keypad_page(b: &mut Builder, content: Rect, view: &View, title: &str, dial: b
         _ => None,
     };
     if let Some(name) = found {
-        b.text([x, y + HEADER + 17.0, w, 9.0], name, GREY, true);
+        // A contact's presence, too: someone else's isn't known.
+        let contact = view
+            .lookup
+            .and_then(|l| l.found.as_ref())
+            .and_then(|(who, _)| {
+                view.directory
+                    .person(*who)
+                    .and_then(|p| presence(p, view.unix))
+            });
+        let line = match contact {
+            Some((_, state)) => format!("{name} · {state}"),
+            None => name.to_owned(),
+        };
+        let room = (w / CHAR) as usize;
+        b.text(
+            [x, y + HEADER + 17.0, w, 9.0],
+            &cut(&line, room),
+            GREY,
+            true,
+        );
     }
     let key_w = ((w - 12.0) / 3.0).floor();
     let key_h = ((h - HEADER - 52.0) / 5.0).clamp(12.0, 20.0).floor();
@@ -884,8 +951,13 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
             break;
         }
         b.fill(row, 0x3000_0000);
+        let mut name_x = row[0] + 3.0;
+        if let Some((online, _)) = presence(person, view.unix) {
+            dot(b, [name_x, row[1] + 4.0], online);
+            name_x += 6.0;
+        }
         b.text(
-            [row[0] + 3.0, row[1] + 2.0, row[2] - 20.0, 9.0],
+            [name_x, row[1] + 2.0, row[2] - 20.0, 9.0],
             &person.name,
             WHITE,
             false,
@@ -1727,7 +1799,6 @@ mod tests {
                     sent_to: vec![],
                 })
                 .collect(),
-            players: vec![(7, "Bob".into())],
         }
     }
 
@@ -1782,6 +1853,7 @@ mod tests {
             size: [480.0, 270.0],
             slide: 1.0,
             now: crate::clock::local(0),
+            unix: 7200,
             thumbs: &thumbs,
             shown: None,
             directory,
@@ -1826,6 +1898,7 @@ mod tests {
                 unread: 1,
                 last: "salut".into(),
                 last_sent: 10,
+                last_seen: 0,
             }],
         }
     }
@@ -1998,6 +2071,59 @@ mod tests {
     }
 
     #[test]
+    fn contacts_say_who_is_on_and_since_when_not() {
+        let person = |uuid, name: &str, online, last_seen| Person {
+            uuid,
+            name: name.into(),
+            number: 7,
+            online,
+            contact: true,
+            last_seen,
+            ..Person::default()
+        };
+        let now = 1_000_000;
+        let on = person(1, "Zoé", true, 0);
+        assert_eq!(presence(&on, now), Some((true, "En ligne".into())));
+        let never = person(2, "Bob", false, 0);
+        assert_eq!(presence(&never, now), Some((false, "Hors ligne".into())));
+        for (ago, line) in [
+            (10, "Hors ligne · vu à l'instant"),
+            (300, "Hors ligne · vu il y a 5 min"),
+            (7300, "Hors ligne · vu il y a 2 h"),
+            (3 * 86_400, "Hors ligne · vu il y a 3 j"),
+        ] {
+            let away = person(3, "Ana", false, now - ago);
+            assert_eq!(presence(&away, now), Some((false, line.into())));
+        }
+        // Not a contact: nothing is known.
+        let stranger = Person {
+            contact: false,
+            ..on.clone()
+        };
+        assert_eq!(presence(&stranger, now), None);
+
+        // Online first in the contacts, whatever the names.
+        let dir = Directory {
+            number: 1,
+            people: vec![person(2, "Ana", false, 0), on],
+        };
+        let page = with(
+            &album(0),
+            &dir,
+            Page::Contacts { pick: Pick::Open },
+            "",
+            &Call::Idle,
+        );
+        let names: Vec<&str> = texts(&page)
+            .into_iter()
+            .filter(|t| *t == "Ana" || *t == "Zoé")
+            .collect();
+        assert_eq!(names, ["Zoé", "Ana"]);
+        assert!(texts(&page).contains(&"En ligne"));
+        assert!(texts(&page).contains(&"Hors ligne"));
+    }
+
+    #[test]
     fn the_police_answer_on_the_phone() {
         let album = album(0);
         let dir = directory();
@@ -2105,6 +2231,7 @@ mod tests {
             size: [480.0, 270.0],
             slide: 1.0,
             now: crate::clock::local(0),
+            unix: 7200,
             thumbs: &thumbs,
             shown: None,
             directory: &dir,

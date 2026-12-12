@@ -23,7 +23,11 @@ A phone for every player, GTA style. Installed on the server and on each player'
 - **Galerie**: the player's photos, taken and received, newest first. A photo opens large; click it
   for full screen. Envoyer, Supprimer (only from one's own phone), arrows for the next ones.
 - **Contacts**: added by number on a keypad (the owner's name shows once the four digits are in).
-  A contact can be texted, called, sent a photo, or removed.
+  A contact can be texted, called, sent a photo, or removed. Each contact shows whether they
+  are on: a green dot « En ligne », or a grey one « Hors ligne · vu il y a 2 h » (when they last
+  left, kept by the server), in the contacts (those online first), on their page, in the
+  messages and on the keypad. Calling one who isn't on says « Hors ligne » instead of ringing.
+  The server tells it only to players who have them as a contact, when they come and go.
 - **Messages**: the conversations, latest first, with unread counts; a conversation shows the
   bubbles and a field to type in (Enter sends, 200 characters at most). Photos sent show in it as
   thumbnails, texts and photos in one thread; a click shows the photo full screen. Sending a photo
@@ -82,7 +86,7 @@ keeps it beside the world, in `smartphone/`:
 
 - `photos/<id>.png`, the photos, readable anywhere;
 - `index.json`: each photo's author, date and recipients; each player's deleted and new photos,
-  number, contacts and unread messages; the messages.
+  number, contacts, unread messages and when they were last on; the messages.
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
 thumbnails 128 x 72, the open photo 640 x 360.

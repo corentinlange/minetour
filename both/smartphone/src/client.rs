@@ -1386,10 +1386,7 @@ impl Client {
                 self.asks.push_back(Ask::Thread(with));
                 Page::Chat(with)
             }
-            (Click::CallPerson(who), _) => {
-                self.asks.push_back(Ask::Call(who));
-                Page::Call
-            }
+            (Click::CallPerson(who), _) => self.call(who),
             (Click::RemoveContact(who), _) => {
                 self.asks.push_back(Ask::RemoveContact(who));
                 Page::Contacts { pick: Pick::Open }
@@ -1495,10 +1492,7 @@ impl Client {
             (Click::Contact(to), Page::Contacts { pick }) => match pick {
                 Pick::Open => Page::Contact(to),
                 Pick::Photo(id) => self.send_photo(*id, to),
-                Pick::Call => {
-                    self.asks.push_back(Ask::Call(to));
-                    Page::Call
-                }
+                Pick::Call => self.call(to),
                 Pick::Locate => {
                     self.asks.push_back(Ask::Locate(to));
                     Page::Locate
@@ -1511,6 +1505,31 @@ impl Client {
             self.before_call = Some(before);
         }
         self.page = Some(next);
+    }
+
+    /// Calls a player; a contact who isn't on doesn't ring: the phone
+    /// says so, and since when.
+    fn call(&mut self, who: u128) -> Page {
+        let person = self.directory.person(who);
+        let away = person.and_then(|p| ui::presence(p, clock::now_secs()));
+        if let (Some(person), Some((false, state))) = (person, away) {
+            // Added to a call going: the call stays on screen.
+            if self.call != Call::Idle {
+                let line = format!("{} : {}", person.name, state.to_lowercase());
+                self.info(&line);
+                return Page::Call;
+            }
+            let number = format!("{:04}", person.number);
+            self.dialed = Some(Dialed {
+                number: number.clone(),
+                name: person.name.clone(),
+                ok: false,
+                text: state,
+            });
+            return Page::Dialing(number);
+        }
+        self.asks.push_back(Ask::Call(who));
+        Page::Call
     }
 
     /// Calls a number that may be nobody's: the server answers.
@@ -1582,6 +1601,7 @@ impl Client {
             size: self.phone_size(),
             slide,
             now: clock::local(clock::now_secs()),
+            unix: clock::now_secs(),
             thumbs: &self.thumb_set,
             shown: self.shown,
             directory: &self.directory,
@@ -2226,6 +2246,36 @@ mod tests {
         client.sending = Some((2, b"png".to_vec()));
         client.saved(Saved { shot: 2, id: 43 });
         assert!(client.asks.iter().all(|a| !matches!(a, Ask::Send { .. })));
+    }
+
+    #[test]
+    fn an_offline_contact_does_not_ring() {
+        let person = |uuid, online| crate::proto::Person {
+            uuid,
+            name: "Bob".into(),
+            number: 42,
+            online,
+            contact: true,
+            last_seen: clock::now_secs() - 2 * 3600 - 30,
+            ..crate::proto::Person::default()
+        };
+        let mut client = Client {
+            directory: Directory {
+                number: 1,
+                people: vec![person(BOB, false), person(8, true)],
+            },
+            ..Client::default()
+        };
+        client.act(Click::CallPerson(BOB));
+        assert_eq!(client.page, Some(Page::Dialing("0042".into())));
+        let dialed = client.dialed.clone().unwrap();
+        assert_eq!(dialed.text, "Hors ligne · vu il y a 2 h");
+        assert!(!dialed.ok);
+        assert!(client.asks.is_empty());
+        // Online, it rings.
+        client.act(Click::CallPerson(8));
+        assert_eq!(client.page, Some(Page::Call));
+        assert_eq!(client.asks.pop_front(), Some(Ask::Call(8)));
     }
 
     #[test]

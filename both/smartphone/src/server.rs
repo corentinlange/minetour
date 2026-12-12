@@ -159,9 +159,7 @@ impl Server {
                 "Tu as reçu un smartphone ! Clic droit avec, ou flèche du haut, pour le sortir.",
             );
         }
-        // Everyone's list of who is online changes.
-        self.album_for_everyone(host, None);
-        self.directory_for_everyone(host, None);
+        self.presence(host, uuid, true);
         self.queue(uuid, proto::CALL, Call::Idle.write());
     }
 
@@ -191,8 +189,7 @@ impl Server {
         self.recordings.remove(&uuid);
         self.frames
             .retain(|(to, from), _| *to != uuid && *from != uuid);
-        self.album_for_everyone(host, Some(uuid));
-        self.directory_for_everyone(host, Some(uuid));
+        self.presence(host, uuid, false);
     }
 
     /// `/smartphone`: a phone for a player who has none.
@@ -256,7 +253,7 @@ impl Server {
             }
             .write(),
         );
-        self.album(host, uuid);
+        self.album(uuid);
     }
 
     /// Keeps a photo a player sent; its id, 0 if refused.
@@ -488,10 +485,14 @@ impl Server {
             Ask::Dial(number) => {
                 let service = emergency::dial(host, uuid, &number);
                 let (name, result) = match emergency::route(&number, service, |n| store.owner(n)) {
-                    // A player's number calls them, as from the contacts.
-                    Route::Player(who) => {
+                    // A player's number calls them, as from the contacts;
+                    // one who isn't on doesn't ring.
+                    Route::Player(who) if host.player(who).is_some() => {
                         self.ask(host, player, Ask::Call(who));
                         return;
+                    }
+                    Route::Player(who) => {
+                        (store.name(who).to_owned(), Err("Hors ligne".to_owned()))
                     }
                     Route::Service(name, said) => {
                         log::info!("smartphone: {uuid:032x} called {number} ({name})");
@@ -509,7 +510,7 @@ impl Server {
                 return;
             }
         }
-        self.album(host, uuid);
+        self.album(uuid);
     }
 
     /// A frame of `player`'s camera: for their call, or the video message
@@ -883,7 +884,7 @@ impl Server {
                 photo,
             },
         );
-        self.album(host, to);
+        self.album(to);
     }
 
     fn text(&mut self, host: &mut dyn ServerHost, from: u128, to: u128, text: &str) {
@@ -1057,7 +1058,9 @@ impl Server {
             return;
         };
         let online = |who: u128| Some(who) != leaving && host.player(who).is_some();
+        // Contacts first, those online first; then the others written to.
         let mut people: Vec<u128> = store.contacts(uuid).to_vec();
+        people.sort_by_key(|&who| !online(who));
         for other in store.conversations(uuid) {
             if !people.contains(&other) {
                 people.push(other);
@@ -1067,12 +1070,20 @@ impl Server {
             .into_iter()
             .map(|who| {
                 let last = store.thread(uuid, who, 1).first().map(|m| (*m).clone());
+                // Whether someone is on, and since when not, only for
+                // the player's contacts.
+                let contact = store.contacts(uuid).contains(&who);
                 Person {
                     uuid: who,
                     name: store.name(who).to_owned(),
                     number: store.number(who).unwrap_or(0),
-                    online: online(who),
-                    contact: store.contacts(uuid).contains(&who),
+                    online: contact && online(who),
+                    contact,
+                    last_seen: if contact {
+                        store.last_seen(who).unwrap_or(0)
+                    } else {
+                        0
+                    },
                     unread: store.unread_from(uuid, who).min(999) as u16,
                     last: last.as_ref().map_or_else(String::new, |m| {
                         if m.clip != 0 {
@@ -1094,10 +1105,22 @@ impl Server {
         self.queue(uuid, proto::DIRECTORY, directory.write());
     }
 
-    fn directory_for_everyone(&mut self, host: &dyn ServerHost, leaving: Option<u128>) {
-        for player in host.players().server_players() {
-            if Some(player.uuid()) != leaving {
-                self.directory_without(host, player.uuid(), leaving);
+    /// `uuid` came (`here`) or left: when, kept, and told to the players
+    /// online who have them in their contacts. Nobody else learns of it.
+    fn presence(&mut self, host: &dyn ServerHost, uuid: u128, here: bool) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        store.seen(uuid, clock::now_secs());
+        save(store);
+        let leaving = (!here).then_some(uuid);
+        let mut told = store.contact_of(uuid);
+        if here {
+            told.push(uuid);
+        }
+        for who in told {
+            if Some(who) != leaving && host.player(who).is_some() {
+                self.directory_without(host, who, leaving);
             }
         }
     }
@@ -1107,36 +1130,15 @@ impl Server {
         self.queue(uuid, proto::NOTICE, notice.write());
     }
 
-    /// Sends `uuid` their gallery and who else is online.
-    fn album(&mut self, host: &dyn ServerHost, uuid: u128) {
-        self.album_without(host, uuid, None);
-    }
-
-    /// The same, `leaving` left out of the players.
-    fn album_without(&mut self, host: &dyn ServerHost, uuid: u128, leaving: Option<u128>) {
+    /// Sends `uuid` their gallery.
+    fn album(&mut self, uuid: u128) {
         let Some(store) = &self.store else {
             return;
         };
-        let players = host
-            .players()
-            .server_players()
-            .into_iter()
-            .filter(|p| p.uuid() != uuid && Some(p.uuid()) != leaving)
-            .map(|p| (p.uuid(), p.name(host).unwrap_or_default()))
-            .collect();
         let album = Album {
             photos: store.entries(uuid),
-            players,
         };
         self.queue(uuid, proto::ALBUM, album.write());
-    }
-
-    fn album_for_everyone(&mut self, host: &dyn ServerHost, leaving: Option<u128>) {
-        for player in host.players().server_players() {
-            if Some(player.uuid()) != leaving {
-                self.album_without(host, player.uuid(), leaving);
-            }
-        }
     }
 
     fn queue(&mut self, uuid: u128, id: &'static str, bytes: Vec<u8>) {

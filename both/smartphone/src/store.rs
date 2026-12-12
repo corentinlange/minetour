@@ -53,6 +53,9 @@ pub struct Store {
     unseen: BTreeSet<(u128, u32)>,
     /// Every player's phone number, 0 to 9999.
     numbers: BTreeMap<u128, u16>,
+    /// When each player was last on the server (Unix time): when they left,
+    /// or came.
+    seen: BTreeMap<u128, i64>,
     /// Every player's contacts, in the order they were added.
     contacts: BTreeMap<u128, Vec<u128>>,
     messages: Vec<Message>,
@@ -114,6 +117,9 @@ impl Store {
             }
             if player.get("phone") == Some(&Json::Bool(true)) {
                 self.phones.insert(who);
+            }
+            if let Some(seen) = player.get("seen").and_then(Json::number) {
+                self.seen.insert(who, seen as i64);
             }
             let ids = |key| {
                 player
@@ -196,6 +202,7 @@ impl Store {
             .keys()
             .chain(&self.phones)
             .chain(self.numbers.keys())
+            .chain(self.seen.keys())
             .chain(self.contacts.keys())
             .chain(self.unread.iter().map(|(who, _)| who))
             .chain(self.unseen.iter().map(|(who, _)| who))
@@ -211,11 +218,15 @@ impl Store {
                 .number(who)
                 .map_or(Json::Null, |n| Json::Number(f64::from(n)));
             let contacts = self.contacts(who).iter();
+            let seen = self
+                .last_seen(who)
+                .map_or(Json::Null, |t| Json::Number(t as f64));
             Json::Object(vec![
                 ("uuid".into(), string(&format_uuid(who))),
                 ("name".into(), string(self.name(who))),
                 ("phone".into(), Json::Bool(self.phones.contains(&who))),
                 ("number".into(), number),
+                ("seen".into(), seen),
                 (
                     "contacts".into(),
                     Json::Array(contacts.map(|&c| string(&format_uuid(c))).collect()),
@@ -341,6 +352,25 @@ impl Store {
     }
 
     // ---- Numbers and contacts ----
+
+    /// `who` is, or was until now, on the server.
+    pub fn seen(&mut self, who: u128, now: i64) {
+        self.seen.insert(who, now);
+    }
+
+    /// When `who` was last on the server, Unix time.
+    pub fn last_seen(&self, who: u128) -> Option<i64> {
+        self.seen.get(&who).copied()
+    }
+
+    /// The players who have `who` in their contacts.
+    pub fn contact_of(&self, who: u128) -> Vec<u128> {
+        self.contacts
+            .iter()
+            .filter(|(_, contacts)| contacts.contains(&who))
+            .map(|(&owner, _)| owner)
+            .collect()
+    }
 
     pub fn number(&self, who: u128) -> Option<u16> {
         self.numbers.get(&who).copied()
@@ -744,10 +774,15 @@ mod tests {
         store.text(ALICE, BOB, 30, "cool");
         assert_eq!(store.unread_from(BOB, ALICE), 2);
         assert_eq!(store.unread_from(ALICE, BOB), 1);
+        store.seen(BOB, 1_797_000_000);
         store.save().unwrap();
 
         let mut store = Store::open(&dir).unwrap();
         assert_eq!(store.contacts(ALICE), [BOB]);
+        assert_eq!(store.contact_of(BOB), [ALICE]);
+        assert!(store.contact_of(ALICE).is_empty());
+        assert_eq!(store.last_seen(BOB), Some(1_797_000_000));
+        assert_eq!(store.last_seen(ALICE), None);
         assert!(store.contacts(BOB).is_empty());
         let thread: Vec<&str> = store
             .thread(BOB, ALICE, 10)

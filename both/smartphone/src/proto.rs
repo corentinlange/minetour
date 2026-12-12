@@ -120,7 +120,7 @@ impl Upload {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// The gallery and the players online, again.
+    /// The gallery, again.
     Album,
     /// A photo's PNG.
     Photo(u32),
@@ -377,11 +377,10 @@ pub struct Entry {
     pub sent_to: Vec<String>,
 }
 
-/// The player's gallery, newest first, and the other players online.
+/// The player's gallery, newest first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Album {
     pub photos: Vec<Entry>,
-    pub players: Vec<(u128, String)>,
 }
 
 impl Album {
@@ -397,11 +396,6 @@ impl Album {
             for name in &photo.sent_to {
                 w.string(name);
             }
-        }
-        w.u16(self.players.len() as u16);
-        for (uuid, name) in &self.players {
-            w.u128(*uuid);
-            w.string(name);
         }
         w.0
     }
@@ -424,9 +418,6 @@ impl Album {
                 new,
                 sent_to,
             });
-        }
-        for _ in 0..r.u16()? {
-            album.players.push((r.u128()?, r.string()?));
         }
         r.0.is_empty().then_some(album)
     }
@@ -489,6 +480,9 @@ pub struct Person {
     /// The last message between them, and when (Unix time); empty for none.
     pub last: String,
     pub last_sent: i64,
+    /// When they were last on the server, Unix time; 0 when not known,
+    /// and always for someone not in the player's contacts.
+    pub last_seen: i64,
 }
 
 /// The player's number and the people their phone knows: contacts first,
@@ -513,6 +507,7 @@ impl Directory {
             w.u16(p.unread);
             w.string(&p.last);
             w.i64(p.last_sent);
+            w.i64(p.last_seen);
         }
         w.0
     }
@@ -535,6 +530,7 @@ impl Directory {
                 unread: r.u16()?,
                 last: r.string()?,
                 last_sent: r.i64()?,
+                last_seen: r.i64()?,
             });
         }
         r.0.is_empty().then_some(Directory { number, people })
@@ -1129,7 +1125,6 @@ mod tests {
                     sent_to: vec!["Alice".into(), "Kéro".into()],
                 },
             ],
-            players: vec![(42, "Alice".into())],
         };
         assert_eq!(Album::read(&album.write()), Some(album.clone()));
         assert_eq!(album.new_photos(), 1);
@@ -1166,6 +1161,7 @@ mod tests {
                     unread: 2,
                     last: "à toute".into(),
                     last_sent: 99,
+                    last_seen: 1_797_000_000,
                 },
                 Person {
                     uuid: 2,
