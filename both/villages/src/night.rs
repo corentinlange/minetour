@@ -133,9 +133,115 @@ impl Complaint {
     }
 }
 
+/// A block a player pushed by the police could land on or in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Air, grass, flowers: a fall goes on through it.
+    Free,
+    Firm,
+    /// Water, lava, fire, or not loaded.
+    Danger,
+}
+
+/// One block of a push: the column from the feet down three blocks. None
+/// to go on to the next block; Some(safe) once it is clear.
+fn step_safe(column: [Ground; 4]) -> Option<bool> {
+    if column.contains(&Ground::Danger) {
+        // Water beside, or under the planks of a pier.
+        return Some(false);
+    }
+    if column[0] == Ground::Firm {
+        // A wall: the push stops against it.
+        return Some(true);
+    }
+    if column[1..].contains(&Ground::Firm) {
+        None
+    } else {
+        // A drop of more than two blocks.
+        Some(false)
+    }
+}
+
+/// Whether a push along the given columns (one a block, the nearest
+/// first) leaves the player on safe ground.
+pub fn safe_way(columns: impl IntoIterator<Item = [Ground; 4]>) -> bool {
+    for column in columns {
+        if let Some(safe) = step_safe(column) {
+            return safe;
+        }
+    }
+    true
+}
+
+/// Which way the police may push a player they strike: away from the
+/// officer, or turned up to a right angle, the first way `safe` allows;
+/// none if no way is. A player already low on health isn't pushed at all
+/// when any way around them is unsafe.
+pub fn push_way(
+    away: [f64; 2],
+    low: bool,
+    safe: &mut dyn FnMut([f64; 2]) -> bool,
+) -> Option<[f64; 2]> {
+    let length = away[0].hypot(away[1]);
+    let away = if length < 1e-6 {
+        [1.0, 0.0]
+    } else {
+        [away[0] / length, away[1] / length]
+    };
+    let turned = |degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [away[0] * cos - away[1] * sin, away[0] * sin + away[1] * cos]
+    };
+    if low {
+        let around = (0..8).all(|k| safe(turned(f64::from(k) * 45.0)));
+        return around.then_some(away);
+    }
+    [0.0, 45.0, -45.0, 90.0, -90.0]
+        .into_iter()
+        .map(turned)
+        .find(|&way| safe(way))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use Ground::{Danger, Firm, Free};
+
+    const FLAT: [Ground; 4] = [Free, Firm, Firm, Firm];
+
+    #[test]
+    fn a_push_ends_on_firm_ground_only() {
+        assert!(safe_way([FLAT, FLAT, FLAT]));
+        // Down two blocks is a step; three is a drop.
+        assert!(safe_way([FLAT, [Free, Free, Free, Firm]]));
+        assert!(!safe_way([FLAT, [Free, Free, Free, Free]]));
+        // Water or lava within three blocks, or under the planks of a pier.
+        assert!(!safe_way([FLAT, FLAT, [Danger, Firm, Firm, Firm]]));
+        assert!(!safe_way([[Free, Firm, Danger, Danger]]));
+        assert!(!safe_way([[Free, Danger, Firm, Firm]]));
+        // A wall stops the push before the water behind it.
+        assert!(safe_way([[Firm, Firm, Firm, Firm], [Danger; 4]]));
+    }
+
+    #[test]
+    fn the_police_push_away_from_danger() {
+        let close =
+            |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        // Dry all around: straight away from the officer.
+        let way = push_way([2.0, 0.0], false, &mut |_| true).unwrap();
+        assert!(close(way, [1.0, 0.0]));
+        // Water to the east (x > 0): turned, never back toward the officer.
+        let mut dry = |w: [f64; 2]| w[0] < 0.5;
+        let way = push_way([1.0, 0.0], false, &mut dry).unwrap();
+        assert!(way[0] >= -1e-9 && way[0] < 0.5);
+        // Water on every side but the officer's: no push.
+        assert_eq!(push_way([1.0, 0.0], false, &mut |w| w[0] < -0.5), None);
+        // Low on health: no push at all near water, whichever way it is.
+        assert_eq!(push_way([1.0, 0.0], true, &mut |w| w[1] > -0.9), None);
+        let way = push_way([0.0, 3.0], true, &mut |_| true).unwrap();
+        assert!(close(way, [0.0, 1.0]));
+    }
 
     /// Plays (`Some(teuf)`) or not each second from `start`, returning the events.
     fn run(c: &mut Complaint, start: i64, seconds: &[Option<u32>], police: bool) -> Vec<Event> {

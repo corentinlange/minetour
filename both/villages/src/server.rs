@@ -11,7 +11,7 @@
 use crate::build::{self, Canvas, Cell};
 use crate::client::{CHATTING, DANCING, SITTING, SLEEPING, STANDING};
 use crate::music::{self, Phase};
-use crate::night::{self, Complaint, Event, Stage};
+use crate::night::{self, Complaint, Event, Ground, Stage};
 use crate::palette::Block;
 use crate::people::{self, Job, Resident};
 use crate::plan::{Facing, Kind, Plan, Style};
@@ -735,24 +735,32 @@ impl Villages {
             }
             mob.look_at(host, [at[0], at[1] + 1.0, at[2]]);
             living.swing(host, mod_api::Hand::Main, false);
-            // Blows that hurt, but never kill: past that, only a shove.
+            // Blows that hurt, but never kill: past that, only a shove. The
+            // push is ours, never toward water, lava or a drop: the blow
+            // itself (no direct source) knocks nobody back.
             let health = host
                 .living(player.entity())
                 .and_then(|l| l.health(&*host))
                 .unwrap_or(0.0);
-            if health > SPARED {
-                let _ = player.entity().hurt(
-                    host,
-                    "minecraft:mob_attack",
-                    BLOW,
-                    Some(entity),
-                    Some(entity),
-                );
-            } else if let Some(from) = entity.position(&*host) {
-                let away = [at[0] - from[0], at[2] - from[2]];
-                let length = away[0].hypot(away[1]).max(0.1);
-                let shove = [away[0] / length * 0.6, 0.3, away[1] / length * 0.6];
-                player.entity().push(host, shove);
+            let low = health <= SPARED;
+            if !low {
+                let _ =
+                    player
+                        .entity()
+                        .hurt(host, "minecraft:mob_attack", BLOW, None, Some(entity));
+            }
+            let way = match (entity.position(&*host), level_of(&*host, &dimension)) {
+                (Some(from), Some(level)) => {
+                    let away = [at[0] - from[0], at[2] - from[2]];
+                    night::push_way(away, low, &mut |way| safe_push(&*host, level, at, way))
+                }
+                _ => None,
+            };
+            if let Some([dx, dz]) = way {
+                let (strength, up) = if low { (0.6, 0.3) } else { (0.4, 0.1) };
+                player
+                    .entity()
+                    .push(host, [dx * strength, up, dz * strength]);
             }
             if let Some(level) = level_of(&*host, &dimension) {
                 let near = players_near(&*host, level, at);
@@ -1089,6 +1097,31 @@ fn where_is(p: &Person) -> Option<[f64; 3]> {
 
 /// Where one can stand near `at`: on a solid block, with room above, not
 /// in water; the same height or a block up or down.
+/// Whether pushing a player at `at` along `way` keeps them on safe ground,
+/// looking three blocks that way, each from the feet down three blocks.
+fn safe_push(host: &dyn ServerHost, level: LevelRef, at: [f64; 3], way: [f64; 2]) -> bool {
+    let states = host.block_states();
+    let ground = |pos: [i32; 3]| {
+        let Some(name) = level.block(host, pos).and_then(|k| states.name(k).ok()) else {
+            return Ground::Danger;
+        };
+        if name.contains("lava") || name.ends_with("fire") {
+            return Ground::Danger;
+        }
+        match structure::cell_of(name) {
+            Cell::Air | Cell::Plant => Ground::Free,
+            Cell::Solid => Ground::Firm,
+            Cell::Water | Cell::Unknown => Ground::Danger,
+        }
+    };
+    let y = at[1].floor() as i32;
+    night::safe_way((1..=3).map(|k| {
+        let x = (at[0] + way[0] * f64::from(k)).floor() as i32;
+        let z = (at[2] + way[1] * f64::from(k)).floor() as i32;
+        [0, 1, 2, 3].map(|d| ground([x, y - d, z]))
+    }))
+}
+
 fn standable(host: &dyn ServerHost, at: [f64; 3]) -> Option<[f64; 3]> {
     let level = host.level("minecraft:overworld")?;
     let [x, y, z] = at.map(|c| c.floor() as i32);

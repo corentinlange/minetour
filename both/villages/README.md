@@ -53,8 +53,10 @@ With the instruments mod installed:
   houses and "Chut !" shows above the hotbar.
 - Go on, and the neighbours call the police. The officers on duty walk to the player, warn them
   in the chat, then, five seconds later, strike with the baton every second and a half as long as
-  the music goes on: hurt with a knockback while the player has more than three hearts, only
-  pushed below. Creative and spectator players are left alone.
+  the music goes on: hurt and pushed back while the player has more than three hearts, only
+  pushed below. Never toward water, lava, fire or a drop of more than two blocks (nor off a
+  pier): the push turns, up to a right angle, or there is none; below three hearts, no push at
+  all near danger. Creative and spectator players are left alone.
 - Eight seconds of quiet and the police walk back; forty and the lights go off and the village is
   asleep again.
 - The game rule `villages:night_police` (true by default) turns the police off, or
