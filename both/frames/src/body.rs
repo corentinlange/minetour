@@ -56,6 +56,9 @@ const OUTER: f32 = 0.25;
 const CAPE: [f32; 6] = [-5.0, 0.0, 2.0, 5.0, 16.0, 3.0];
 const CAPE_TILT: f32 = 0.1;
 
+/// How far a person's body trails their look, at most, in degrees.
+const BODY_TRAILS: f32 = 50.0;
+
 /// A box, or a turned one, by its eight corners.
 pub type Corners = [[f32; 3]; 8];
 
@@ -311,6 +314,17 @@ pub fn walking(parts: &mut [Part; 6], phase: f32, speed: f32) {
     parts[LEFT_LEG].turn[0] -= swing * 1.4 * speed;
 }
 
+/// A body's yaw a tick on (degrees), after a look turned to `look`, as the
+/// game turns a person's body: towards the look while they walk, and never
+/// more than 50 degrees from it.
+pub fn body_follows(body: f32, look: f32, walking: bool) -> f32 {
+    let mut off = (look - body + 180.0).rem_euclid(360.0) - 180.0;
+    if walking {
+        off *= 0.7;
+    }
+    look - off.clamp(-BODY_TRAILS, BODY_TRAILS)
+}
+
 fn turned(p: [f32; 3], turn: [f32; 3]) -> [f32; 3] {
     let [mut x, mut y, mut z] = p;
     let (s, c) = turn[0].sin_cos();
@@ -553,6 +567,26 @@ mod tests {
         let (low, _) = bounds(&solids[RIGHT_LEG + 1]);
         let (straight, _) = bounds(&drawn[RIGHT_LEG]);
         assert!(low[1] > straight[1] + 0.1, "{low:?} {straight:?}");
+    }
+
+    #[test]
+    fn the_body_follows_the_look() {
+        let near = |a: f32, b: f32| ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs() < 1e-3;
+        // Standing, a look within 50 degrees leaves the body; past it, the
+        // body comes along, 50 degrees behind.
+        assert!(near(body_follows(0.0, 30.0, false), 0.0));
+        assert!(near(body_follows(0.0, 90.0, false), 40.0));
+        assert!(near(body_follows(0.0, -170.0, false), -120.0));
+        assert!(
+            near(body_follows(170.0, -170.0, false), 170.0),
+            "across 180"
+        );
+        // Walking, it turns to the look.
+        let mut body = 0.0;
+        for _ in 0..40 {
+            body = body_follows(body, 90.0, true);
+        }
+        assert!(near(body, 90.0), "{body}");
     }
 
     #[test]

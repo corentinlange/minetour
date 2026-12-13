@@ -156,7 +156,8 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
 - `src/body.rs`: a person's boxes: as the animations mod drew them, when it is installed
   (`animations::drawn_parts`: bent elbows and knees, dances, oneself in the first person
   too); otherwise from the parts the game posed (`render_living_post`), or standing, swinging
-  arms and legs as they walk, when it didn't draw them (oneself in the first person); the skin's outer layer (`player_skin`); the instruments worn on the chest, by the
+  arms and legs as they walk, their body trailing their look as the game turns it (a client
+  isn't told a player's body yaw), when it didn't draw them (oneself in the first person); the skin's outer layer (`player_skin`); the instruments worn on the chest, by the
   elements of their item models, read from the game's resources (`resource`).
 - `src/card.rs`: the test cards of `/cadres test`.
 - `src/voice.rs`: the sound, through `voice_server` (`music::play_file`, `play_for`,

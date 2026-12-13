@@ -565,6 +565,79 @@ mod tests {
         assert!((width_at(&front, head) - width_at(&side, head)).abs() < 0.1);
     }
 
+    /// Someone's parts placed as the animations mod places them
+    /// (`animations::DrawnPart::to_world`), standing `z` blocks south of the
+    /// lens, facing `yaw`.
+    fn animated(z: f64, yaw: f32) -> Person {
+        let (sin, cos) = f64::from(180.0 - yaw).to_radians().sin_cos();
+        let s = 0.9375 / 16.0;
+        let at = [0.5, 64.0, 1.0 + z];
+        let pivots = [
+            [0.0; 3],
+            [0.0; 3],
+            [-5.0, 2.0, 0.0],
+            [5.0, 2.0, 0.0],
+            [-1.9, 12.0, 0.0],
+            [1.9, 12.0, 0.0],
+        ];
+        let boxes = [
+            ([-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]),
+            ([-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]),
+            ([-3.0, -2.0, -2.0], [4.0, 12.0, 4.0]),
+            ([-1.0, -2.0, -2.0], [4.0, 12.0, 4.0]),
+            ([-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]),
+            ([-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]),
+        ];
+        let placed = std::array::from_fn(|i| {
+            let p = pivots[i].map(f64::from);
+            body::Placed {
+                from: boxes[i].0,
+                size: boxes[i].1,
+                to_world: [
+                    [
+                        -cos * s,
+                        0.0,
+                        sin * s,
+                        at[0] - cos * s * p[0] + sin * s * p[2],
+                    ],
+                    [0.0, -s, 0.0, at[1] + 0.9375 * 1.501 - s * p[1]],
+                    [
+                        sin * s,
+                        0.0,
+                        cos * s,
+                        at[2] + sin * s * p[0] + cos * s * p[2],
+                    ],
+                ],
+                ..body::Placed::default()
+            }
+        });
+        Person {
+            placed: Some(placed),
+            ..someone(z, yaw)
+        }
+    }
+
+    #[test]
+    fn facing_or_turned_away_a_shadow_is_wide_side_on_narrow() {
+        // Across the shoulders, arms and body side by side are 16 texels;
+        // side on, an arm's depth, 4.
+        let shoulders = on_wall(1.31);
+        let full = 16.0 / 16.0 * 0.9375 * 2.5;
+        for person in [someone, animated] {
+            for yaw in [0.0, 180.0, -180.0, 360.0] {
+                let wide = width_at(&core(&south(), &person(4.0, yaw).solids()), shoulders);
+                assert!((wide - full).abs() < 0.15, "{wide} facing {yaw}");
+            }
+            for yaw in [90.0, -90.0, 270.0] {
+                let narrow = width_at(&core(&south(), &person(4.0, yaw).solids()), shoulders);
+                assert!(narrow < full / 2.5, "{narrow} facing {yaw}");
+            }
+            // Half turned, in between.
+            let half = width_at(&core(&south(), &person(4.0, 45.0).solids()), shoulders);
+            assert!(half > full / 2.5 && half < full + 0.3, "{half}");
+        }
+    }
+
     #[test]
     fn nearer_the_lens_a_shadow_is_larger() {
         let height = |s: &[[[f64; 3]; 4]]| {

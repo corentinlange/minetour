@@ -118,6 +118,8 @@ struct Walk {
     last: Option<[f64; 3]>,
     speed: f32,
     phase: f32,
+    /// Which way their body faces, in degrees, trailing their look.
+    body: Option<f32>,
     asked: Option<Instant>,
 }
 
@@ -270,26 +272,28 @@ impl Client {
             .is_some_and(|k| k.id(host) == "minecraft:player");
         let (width, height) = ((high[0] - low[0]).max(high[2] - low[2]), high[1] - low[1]);
         let upright = width <= 0.8 && height >= 2.4 * width;
-        let yaw = entity.body_yaw(host).unwrap_or(0.0);
         let mut outer = [true; 6];
         let placed = animated(host, id);
         let (parts, yaw, scale) = match (&placed, self.drawn.get(&id)) {
             (Some(_), drawn) => {
                 outer = drawn.map_or(outer, |d| d.outer);
-                (body::rest([0.0; 2], false), yaw, body::PLAYER_SCALE)
+                (body::rest([0.0; 2], false), 0.0, body::PLAYER_SCALE)
             }
             (None, Some(d)) => {
                 outer = d.outer;
                 (d.parts, d.yaw, d.scale)
             }
             (None, None) if player || upright => {
-                let pitch = entity.rotation(host).map_or(0.0, |r| r[1]);
-                let turn = (entity.head_yaw(host).unwrap_or(yaw) - yaw + 180.0).rem_euclid(360.0);
+                // A client knows no player's body yaw (`entity_body_yaw` is
+                // None for them): it follows their look, as the game turns it.
+                let [look, pitch] = entity.rotation(host).unwrap_or_default();
+                let walk = self.walks.entry(id).or_default();
+                walk.asked = Some(Instant::now());
+                let yaw = entity.body_yaw(host).or(walk.body).unwrap_or(look);
+                let turn = (entity.head_yaw(host).unwrap_or(look) - yaw + 180.0).rem_euclid(360.0);
                 let head = [pitch.to_radians(), (turn - 180.0).to_radians()];
                 let crouching = entity.is_crouching(host) == Some(true);
                 let mut parts = body::rest(head, crouching);
-                let walk = self.walks.entry(id).or_default();
-                walk.asked = Some(Instant::now());
                 body::walking(&mut parts, walk.phase, walk.speed);
                 (parts, yaw, body::PLAYER_SCALE)
             }
@@ -341,12 +345,13 @@ impl Client {
     }
 
     /// A tick: how far each person in a beam walked, as the game's
-    /// `WalkAnimationState` counts it.
+    /// `WalkAnimationState` counts it, and where their body turned.
     fn walk(&mut self, host: &dyn ClientHost) {
         self.walks
             .retain(|_, w| w.asked.is_some_and(|t| t.elapsed() < WALK_KEPT));
         for (id, walk) in &mut self.walks {
-            let at = host.entity(*id).and_then(|e| e.position(host));
+            let entity = host.entity(*id);
+            let at = entity.and_then(|e| e.position(host));
             let moved = match (walk.last, at) {
                 (Some(a), Some(b)) => ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt(),
                 _ => 0.0,
@@ -355,6 +360,10 @@ impl Client {
             let to = (moved as f32 * 4.0).min(1.0);
             walk.speed += (to - walk.speed) * 0.4;
             walk.phase += walk.speed;
+            if let Some([look, _]) = entity.and_then(|e| e.rotation(host)) {
+                let body = walk.body.unwrap_or(look);
+                walk.body = Some(body::body_follows(body, look, walk.speed > 0.1));
+            }
         }
     }
 
