@@ -1,0 +1,117 @@
+# Dice
+
+Dice to throw and pick up, with no rules of their own: roll them, read them. A cup holds up to
+five and throws them the way you look; they roll and bounce on the terrain like real ones. Installed
+on the server and on each player's game (`side = "both"`): the server holds all the logic (throwing,
+the physics, picking up, dyeing); each game only draws the dice, shows the throw charging and tells
+the server how long the click was held.
+
+## In the game
+
+- **Dé** and **Gobelet à dés**, in the creative tab *Dés*, or crafted:
+  - Dé (two of them): `BB / BI`, B bone meal, I ink sac.
+  - Gobelet: `L L / L L / _L_`, L leather (five).
+- **The cup** holds up to **5 dice**. Its tooltip says how many.
+  - **Left click, held**: charges the throw (the action bar fills up, one second for the hardest);
+    let go to throw all its dice at once, abreast, the way you look: the pitch of your view
+    makes them go up or down. The click doesn't hit or mine while the cup holds a die. Without
+    any, it does as usual.
+  - **Right click**: takes out the last die that went in, into your inventory (it drops at your
+    feet when the inventory is full).
+  - **Right click on a die on the ground**: picks it up into the cup (if there is room).
+  - **In the inventory**: drop a stack of dice on the cup, or the cup on a stack of dice, as with a
+    bundle; as many as fit go in.
+- **Range**: no die is thrown further than 6 blocks. The hardest throw, from standing, level, ends
+  about 5.7 blocks away (the dice roll on after landing; measured by a test over every pitch of the
+  view). A die can of course roll further down a slope.
+- **Dyes**, in a crafting grid (the table's or the inventory's), where the dye sits against the die
+  says what it colours: a dye on a **side** of the die (left or right of it) colours its **body**; a
+  dye **above or below** it colours its **pips**. Up to four dyes: both sides the same colour, and
+  above and below the same. A part no dye touches keeps its colour, so a painted die can be painted
+  again. A dye on a corner or further off, or two colours on the same part, means nothing: the die comes
+  out as it went in. Plain, a die is ivory with black pips.
+- The dice are never hurt or hit, and stay where they lie, in the world, until picked up.
+
+### What the terrain does to them
+
+- They fall, bounce on the floor (less each time) and spin, then slide and roll to a stop, and
+  settle on the face they lean to. Which one comes up depends on the throw: every face comes up.
+- **Walls**: they bounce off, losing some speed. A low edge (a carpet) is rolled over, a slab is a wall.
+- **Edges**: a die whose centre is past the edge of a block tips off it; half over is still held.
+- **Slopes**: stairs, steps going down one after another, run a die down them: it gathers speed with
+  the slope, tumbling from step to step, and only stops at the bottom or on a flat. Up, the risers
+  stop it.
+- Dice bounce off one another and can lie on one another.
+- A die whose floor is broken falls on; one lost to the void is gone.
+
+## How it works
+
+- A die is a general entity type of the mod (`dice:die`, declared in `register`: a quarter of a
+  block wide, saved with the world, tracked every tick), with no AI and no gravity of the game's. Each
+  tick, after its level's tick, the server works out where it goes (`src/physics.rs`) and sets its
+  position, which the game sends to the players who see it. Dice at rest cost nothing, and look
+  every half second whether their floor is still there.
+- `src/physics.rs`: a cube of a quarter block, swept along each axis against the blocks'
+  collision boxes (`LevelRef::collision_boxes`), four steps a tick; bounces, friction, rolling over low
+  edges, tipping off edges by the centre, pulled down staircases (the ground's heights are read 0.55 and
+  1.55 blocks ahead: two drops in a row are a slope), dice against dice. Everything there is
+  tested without the game, including the six-block range.
+- `src/orient.rs`: how a die is turned (a quaternion), spinning, the twenty-four ways to lie
+  still, which face is up (1 on top, 6 below, 2 and 5 front and back, 3 and 4 the sides; opposite
+  faces add up to 7). In the air the spin stays; on the ground the die turns with its speed; slowing
+  down it leans onto the face it was nearest.
+- `src/state.rs`: a die's colours and turn, in an attachment on its entity (saved, and sent to the
+  players who see it). The game moves the entity; the turn comes with the attachment, and the client
+  eases from the last turn to the new one between ticks.
+- `src/cup.rs`, `src/colors.rs`: what the cup and the dice items keep (`minecraft:custom_data`),
+  the sixteen dyes' colours.
+- `src/dye.rs`: what a crafting grid makes of a die and its dyes (the grid read into cells; tested).
+  The shapeless recipes `data/dice/recipe/dye_1..4.json` (a die and one to four of any dyes) make
+  the game prepare a result; `prepare_item_craft` replaces it with the die in its new colours.
+- `src/server.rs`: the throws, the dice's ticks, picking up, the crafting, the inventory.
+- `src/client.rs`, `src/render.rs`, `src/proto.rs`: the held click (`key_mapping_pre` on
+  `key.attack`, cancelled while the cup holds a die), its charge on the action bar, the one message
+  to the server (`dice:throw`, how many ticks it was held; the server caps it and checks the cup is in
+  the hand), and the drawing: a cube of 16 texels scaled to a quarter block, once for the body and
+  once, a hair larger, for the pips, each tinted by its own colour. The die's icon is tinted the same
+  way through `custom_model_data` colours.
+
+Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, under `src/`):
+
+| What | Where |
+|---|---|
+| The die's entity type: `Registrar::declare_general_entity` | `parts/entity_types.rs` |
+| Moving the dice after each level's tick: `level_tick_post`, `LevelRef::collision_boxes`, `has_collisions`, `EntityRef::teleport_to` | `hooks/level_tick_post.rs`, `host/levels.rs`, `host/entities.rs` |
+| Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
+| Picking up: `entity_interact_specific`, `entity_interact`; hits refused: `attack_entity` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `hooks/attack_entity.rs` |
+| The cup's right click: `right_click_item`, `right_click_block` | `hooks/right_click_item.rs`, `hooks/right_click_block.rs` |
+| The inventory: `item_stacked_on_other` (the cursor and the clicked slot) | `hooks/item_stacked_on_other.rs` |
+| Dyeing: `prepare_item_craft`, the grid read with `PlayerRef::container_menu`, `MenuRef::slot` | `hooks/prepare_item_craft.rs`, `host/players.rs` |
+| The held click: `key_mapping_pre`, `show_action_bar`, `send_payload_to_server`; `client_tick_post` | `hooks/key_mapping_pre.rs`, `host/client_view.rs`, `host/payloads.rs` |
+| What the server keeps: `AttachmentType` (`sync: true`), items' `minecraft:custom_data` and `minecraft:custom_model_data` | `horizon-mod-runtime/src/attachments.rs`, `item/item_stack.rs` |
+| Drawing: `register_entity_renderers`, `BlockEntityDrawContext::model_part`, `rotate_about`, `scale`; the cube from `CubeListBuilder::add_box_with` | `hooks/register_entity_renderers.rs`, `client/entity_renderers.rs`, `client/model_layers.rs` |
+
+## Files
+
+- `assets/dice/textures/`: drawn by `scripts/dessiner-des.py` (the die's net, its pips, the icons,
+  the cup), without libraries; run it again after changing a drawing.
+
+```sh
+scripts/sdk.sh both/dice
+cd both/dice && cargo test
+```
+
+## Limits
+
+- Not run in a real game yet: the physics, the maths, the data and the model are tested without it;
+  the hooks' behaviour in game (the click held, the inventory, the entity's smoothness) is not.
+- The die's body for the physics is a fixed cube, not the turning one: a die resting on a face
+  hangs a hair over or under what is drawn while it settles. The turn is drawn, not simulated as a
+  rigid body: which face comes up follows from the throw's spin, the bounces' kicks and the rolling.
+- The server sends a die's turn every tick while it moves (a few bytes); a hundred dice thrown at once
+  would be a lot, a handful is nothing.
+- Stairs are slopes because they are two steps going down; a single step down is a ledge, not a slope.
+- Dice picked up in the inventory by drag and drop, not by shift-click.
+- Dyeing relies on `prepare_item_craft` replacing the result of the placeholder recipes; if the game
+  doesn't call it for them, a die and a dye give a plain die.
+- The charge shows on the action bar, not in a bar of its own.

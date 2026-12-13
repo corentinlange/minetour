@@ -1,0 +1,279 @@
+//! Dice to throw and pick up. A cup holds up to five; hold the left click
+//! with it and let go to throw them the way you look (the longer you hold,
+//! the harder, never further than six blocks); a right click takes the
+//! last one out. They roll and bounce on the terrain, bounce off walls and
+//! run down stairs. A right click on a die with the cup picks it up, with
+//! a dye colours it: the sides its body, the top and bottom its pips.
+//!
+//! Installed on the server and on every client (`side = "both"`): the
+//! server holds all the logic (the throw, the physics, picking up, dyeing);
+//! each client only draws the dice and sends how long the click was held.
+mod client;
+mod colors;
+mod cup;
+mod dye;
+mod orient;
+mod physics;
+mod proto;
+mod render;
+mod server;
+mod state;
+
+use client::Client;
+use mod_api::{
+    AttackEntityEvent, ClientDisconnectingEvent, ClientHost, ClientTickPostEvent,
+    EntityInteractEvent, EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent,
+    Flow, GeneralEntityCategory, GeneralSavePolicy, Hand, Hooks, HostSide, IPayloadContext,
+    IPayloadHandler, InteractionResult, ItemKey, ItemStackedOnOtherEvent, ItemTooltipEvent,
+    KeyMappingPreEvent, LevelTickPostEvent, LoopContext, PayloadBytes, PayloadHandleError,
+    PayloadId, PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+};
+use server::Server;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
+
+static SERVER: LazyLock<Mutex<Server>> = LazyLock::new(Default::default);
+static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(Default::default);
+
+fn server() -> MutexGuard<'static, Server> {
+    SERVER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn client() -> MutexGuard<'static, Client> {
+    CLIENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The mod's items.
+pub(crate) struct Items {
+    pub die: ItemKey,
+    pub cup: ItemKey,
+}
+
+static ITEMS: OnceLock<Items> = OnceLock::new();
+
+pub(crate) fn items() -> Option<&'static Items> {
+    ITEMS.get()
+}
+
+#[derive(Default)]
+struct Dice;
+
+#[mod_api::horizon_mod]
+impl Hooks for Dice {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let _ = ITEMS.set(Items {
+            die: r.item_key("dice:die"),
+            cup: r.item_key("dice:cup"),
+        });
+        // A quarter of a block wide, tracked from afar and moved every tick.
+        if let Err(e) = r.declare_general_entity(
+            "die",
+            GeneralEntityCategory::Misc,
+            2.0 * physics::HALF,
+            2.0 * physics::HALF,
+            GeneralSavePolicy::Save,
+            true,
+            4,
+            1,
+            1,
+            &[],
+        ) {
+            log::error!("dice: the die's entity type is refused: {e:?}");
+        }
+        let mut events = r.payload_handlers();
+        let mut channels = events.registrar("1");
+        channels.play_to_server(PayloadId(proto::THROW.into()), Arc::new(ToServer));
+    }
+
+    // ---- Server ----
+
+    fn level_tick_post(&self, host: HostSide, event: &mut LevelTickPostEvent) {
+        if let HostSide::Server(host) = host {
+            server().level_ticked(host, event.level);
+        }
+    }
+
+    fn server_tick(&self, _: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            server().tick();
+        }
+    }
+
+    fn entity_join_level(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut EntityJoinLevelEvent<'_>,
+    ) -> Flow {
+        server::joined(&*host, event.entity, event.kind, event.dimension);
+        Flow::Continue
+    }
+
+    fn entity_leave_level(&self, _: &mut dyn ServerHost, event: &mut EntityLeaveLevelEvent<'_>) {
+        if event.kind == server::KIND {
+            server::left(event.entity);
+        }
+    }
+
+    /// A right click on a die, with the point clicked.
+    fn entity_interact_specific(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut EntityInteractSpecificEvent<'_>,
+    ) -> Flow {
+        if event.kind != server::KIND {
+            return Flow::Continue;
+        }
+        let Some(player) = host.players().acting_player() else {
+            return Flow::Cancel;
+        };
+        let Some(die) = host.entity(event.entity as u32) else {
+            return Flow::Cancel;
+        };
+        server().clicked(host, player, die);
+        Flow::Cancel
+    }
+
+    /// The same click without its point, where the game sends no other: on
+    /// the client it only swings the hand.
+    fn entity_interact(
+        &self,
+        host: HostSide,
+        event: &mut EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        if event.kind != server::KIND {
+            return None;
+        }
+        if let HostSide::Server(host) = host
+            && event.hand == Hand::Main
+            && let Some(player) = host.players().acting_player()
+            && let Some(die) = host.entity(event.entity as u32)
+        {
+            server().clicked(host, player, die);
+        }
+        Some(InteractionResult::Consume)
+    }
+
+    /// A die and dyes in a crafting grid: the dye beside the die colours its
+    /// body, the dye above or below it its pips.
+    fn prepare_item_craft(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut PrepareItemCraftEvent<'_>,
+    ) -> Option<mod_api::ItemStack> {
+        server::dye_craft(&*host, event.player)
+    }
+
+    /// Nobody hits a die.
+    fn attack_entity(&self, _: &mut dyn ServerHost, event: &mut AttackEntityEvent<'_>) -> Flow {
+        if event.kind == server::KIND {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// The cup used on a block does what it does in the air.
+    fn right_click_block(&self, host: HostSide, event: &mut RightClickBlockEvent<'_>) -> Flow {
+        let click = event.click;
+        let Some(stack) = click.stack else {
+            return Flow::Continue;
+        };
+        if items().is_none_or(|i| stack.item() != i.cup) {
+            return Flow::Continue;
+        }
+        if let HostSide::Server(host) = host
+            && let Some(player) = host.player(click.player)
+        {
+            server().take_out(host, player, click.hand);
+        }
+        *event.cancellation_result = InteractionResult::Success;
+        Flow::Cancel
+    }
+
+    /// A right click with the cup: its last die comes out.
+    fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow {
+        let click = event.click;
+        if items().is_none_or(|i| click.stack.item() != i.cup) {
+            return Flow::Continue;
+        }
+        if let HostSide::Server(host) = host
+            && let Some(player) = host.player(click.player)
+        {
+            server().take_out(host, player, click.hand);
+        }
+        *event.cancellation_result = InteractionResult::Success;
+        Flow::Cancel
+    }
+
+    /// In the inventory, a stack of dice dropped on the cup, or the cup on
+    /// a stack of dice, puts them in, as a bundle takes what is dropped on it.
+    fn item_stacked_on_other(
+        &self,
+        _: &dyn LoopContext,
+        event: &mut ItemStackedOnOtherEvent<'_, '_>,
+    ) -> Flow {
+        if server::stacked(event.event) {
+            event.event.cancellation_result = true;
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    // ---- Client ----
+
+    fn register_entity_renderers(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterEntityRenderersEvent<'_>,
+    ) {
+        event
+            .renderers
+            .register(server::KIND.to_owned(), Arc::new(render::DieRenderer));
+    }
+
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        client().tick(host);
+    }
+
+    fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {
+        client().disconnected();
+    }
+
+    /// The left click, with a cup in hand, charges a throw instead of hitting.
+    fn key_mapping_pre(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut KeyMappingPreEvent<'_>,
+    ) -> Flow {
+        if client().key(host, event.mapping, event.pressed) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        client::tooltip(event.stack, event.lines);
+    }
+}
+
+/// What a client sends: how long the left click was held.
+struct ToServer;
+
+impl IPayloadHandler for ToServer {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        cx: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let Ok(player) = cx.player() else {
+            return Ok(());
+        };
+        // A malformed message is ignored: failing would end the player's session.
+        if let Some(ticks) = proto::read_throw(&payload.0) {
+            server().throw_asked(player.uuid(), ticks);
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "BB",
+    "BI"
+  ],
+  "key": {
+    "B": "minecraft:bone_meal",
+    "I": "minecraft:ink_sac"
+  },
+  "result": {
+    "id": "dice:die",
+    "count": 2
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "dice:item/die",
+    "layer1": "dice:item/die_pips"
+  }
+}
