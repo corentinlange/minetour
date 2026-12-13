@@ -8,6 +8,7 @@
 //! link to load, a video to start or stop, a menu's settings to keep.
 
 use crate::cache::Cache;
+use crate::card;
 use crate::config::Config;
 use crate::decode::Player;
 use crate::display::{Display, Kind, Media, MediaKind, Settings, clock};
@@ -38,6 +39,8 @@ type Answer = (u128, proto::Found);
 const SEARCHES_AT_ONCE: usize = 4;
 /// How far a remote reaches its display.
 const REMOTE_REACH: f64 = 48.0;
+/// How far a display can be looked at for `/cadres test`.
+const TEST_REACH: f64 = 32.0;
 /// What a still picture's bytes in the server's memory may weigh.
 const PICTURES_BYTES: usize = 64 << 20;
 /// What the server sends of still pictures each tick, at most.
@@ -820,6 +823,10 @@ impl Server {
             return;
         };
         let mut settings = save.settings.tidy(display.kind);
+        // A test card only comes from its command, for an operator.
+        if settings.url.starts_with(card::SCHEME) && settings.url != display.settings.url {
+            settings.url = display.settings.url.clone();
+        }
         if settings.url != display.settings.url {
             let last = self.changed.get(&player.uuid());
             if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
@@ -920,6 +927,41 @@ impl Server {
             at: Instant::now(),
         };
         self.watching.insert(player.uuid(), watching);
+    }
+
+    /// `/cadres test <card>`: the display `player` looks at shows the test
+    /// card `name`. What to tell them.
+    pub fn test_card(&mut self, host: &dyn ServerHost, player: PlayerRef, name: &str) -> String {
+        if card::card(name).is_none() {
+            return format!("Mires : {}", card::CARDS.join(", "));
+        }
+        let Some(level) = player.level(host) else {
+            return "Aucun monde".into();
+        };
+        let entity = player.entity();
+        let (Some(eye), Some([yaw, pitch])) = (entity.eye_position(host), entity.rotation(host))
+        else {
+            return "Aucun regard".into();
+        };
+        let (yaw, pitch) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
+        let look = [
+            -yaw.sin() * pitch.cos(),
+            -pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        ];
+        let to = [0, 1, 2].map(|i| eye[i] + look[i] * TEST_REACH);
+        let hit = level.clip(host, eye, to, ClipBlock::Outline, ClipFluid::None);
+        let Some(pos) = hit.filter(|h| !h.miss).map(|h| h.block) else {
+            return "Regarde un cadre, une télé ou un projecteur".into();
+        };
+        let Some(display) = read(host, level, pos) else {
+            return "Regarde un cadre, une télé ou un projecteur".into();
+        };
+        let mut settings = display.settings.clone();
+        settings.url = format!("{}{name}", card::SCHEME);
+        let key = (level.dimension_id().to_owned(), pos);
+        self.jobs.push((key, Job::Save(settings)));
+        format!("{} : mire « {name} »", display.kind.label())
     }
 
     /// The remote in a player's hand, used: its display's remote panel.

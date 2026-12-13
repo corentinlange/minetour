@@ -2,7 +2,7 @@
 //! textures ([`crate::slots`]), asks the server for still pictures, tells
 //! it which videos it shows, and runs the menus ([`crate::editor`]).
 
-use crate::body::{self, Part, Person, Solid};
+use crate::body::{self, Corners, Held, Part, Person, Skin, Solid};
 use crate::display::{Display, Kind, MAX_DISTANCE, MediaKind, Settings};
 use crate::editor::{self, Editor};
 use crate::facing::{Dir, Facing};
@@ -15,9 +15,11 @@ use crate::slots::{self, Candidate, Class, SLOTS};
 use mod_api::{
     BlockEntityDrawContext, BlockEntityRenderBoundingBoxEvent, BlockEntitySubmitEvent, BlockState,
     ClientHost, CubeFace, DynamicTextureError, EntityRef, Hand, HumanoidPart, Identifier, LevelRef,
-    MobRender, PayloadBytes, PayloadId, PosedParts, Text, WorldDepth, WorldDrawContext, WorldQuad,
+    MobRender, PackType, PayloadBytes, PayloadId, PosedParts, Text, WorldDepth, WorldDrawContext,
+    WorldQuad,
 };
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Sky and block light both at 15, as `BlockEntityDrawContext::light` packs them.
@@ -40,6 +42,8 @@ const RECAST: Duration = Duration::from_millis(500);
 const DRAWN_KEPT: Duration = Duration::from_millis(250);
 /// The people a beam casts shadows of, at most.
 const PEOPLE: usize = 12;
+/// Someone not in a beam for this long is no longer followed walking.
+const WALK_KEPT: Duration = Duration::from_secs(1);
 
 /// Property `key` of a block state as the game writes it:
 /// `frames:tv[facing=east,mount=wall]` has `wall` for `mount`.
@@ -99,9 +103,22 @@ struct Cast {
 /// A person as the game last drew them.
 struct Drawn {
     parts: [Part; 6],
+    /// Which outer layers of their skin show.
+    outer: [bool; 6],
     yaw: f32,
     scale: f32,
     at: Instant,
+}
+
+/// How someone walks, followed tick by tick as the game follows it, for
+/// their shadow when the game doesn't draw them: this window's own player
+/// in the first person.
+#[derive(Default)]
+struct Walk {
+    last: Option<[f64; 3]>,
+    speed: f32,
+    phase: f32,
+    asked: Option<Instant>,
 }
 
 /// A display drawn lately: what it wants and how large it looks.
@@ -133,6 +150,11 @@ pub struct Client {
     casts: HashMap<[i32; 3], Cast>,
     /// The people drawn lately, while a beam is lit: their shadows' shape.
     drawn: HashMap<u32, Drawn>,
+    /// The people in a beam lately, walking.
+    walks: HashMap<u32, Walk>,
+    /// The boxes of the instruments' models worn on the chest, by model;
+    /// None for one not found.
+    models: HashMap<&'static str, Option<Arc<Vec<Corners>>>>,
 }
 
 impl Client {
@@ -156,7 +178,8 @@ impl Client {
         }
         let level = local_level(host);
         let mut quads = Vec::new();
-        for (beam, _) in self.beams.values() {
+        let beams: Vec<Beam> = self.beams.values().map(|(b, _)| b.clone()).collect();
+        for beam in &beams {
             for (side, colour) in beam.sides() {
                 quads.push(WorldQuad::new(side, colour, WorldDepth::Tested));
             }
@@ -165,14 +188,12 @@ impl Client {
             }
             let (min, max) = beam.bounds();
             let inside = level.and_then(|level| level.entities_in(host, min, max));
-            let solids: Vec<Solid> = inside
-                .unwrap_or_default()
-                .into_iter()
-                .take(PEOPLE)
-                .flat_map(|entity| self.solids(host, entity))
-                .collect();
-            for shadow in beam.shadow(&solids) {
-                quads.push(WorldQuad::new(shadow, light::SHADOW, WorldDepth::Tested));
+            let mut solids: Vec<Solid> = Vec::new();
+            for entity in inside.unwrap_or_default().into_iter().take(PEOPLE) {
+                solids.extend(self.solids(host, entity));
+            }
+            for (shadow, colour) in beam.shadow(&solids) {
+                quads.push(WorldQuad::new(shadow, colour, WorldDepth::Tested));
             }
         }
         if let Err(e) = draw.quads(&quads) {
@@ -197,13 +218,26 @@ impl Client {
             HumanoidPart::RightLeg,
             HumanoidPart::LeftLeg,
         ];
+        let layers = [
+            HumanoidPart::Hat,
+            HumanoidPart::Jacket,
+            HumanoidPart::RightSleeve,
+            HumanoidPart::LeftSleeve,
+            HumanoidPart::RightPants,
+            HumanoidPart::LeftPants,
+        ];
         let mut posed = [Part::default(); 6];
-        for (part, name) in posed.iter_mut().zip(order) {
-            let Some(p) = parts.get(name) else {
+        let mut outer = [false; 6];
+        for i in 0..6 {
+            let Some(p) = parts.get(order[i]) else {
                 return;
             };
+            // A part hidden for a mod to draw it (the animations mod) hides
+            // its layer with it: the layer counts as shown.
+            let layer = parts.get(layers[i]).map(|l| l.visible);
+            outer[i] = layer == Some(true) || (layer.is_some() && !p.visible);
             let p = p.pose;
-            *part = Part {
+            posed[i] = Part {
                 at: [p.x, p.y, p.z],
                 turn: [p.x_rot, p.y_rot, p.z_rot],
             };
@@ -211,6 +245,7 @@ impl Client {
         let scale = body::PLAYER_SCALE * if entity.baby { 0.5 } else { 1.0 };
         let drawn = Drawn {
             parts: posed,
+            outer,
             yaw: entity.body_yaw,
             scale,
             at: Instant::now(),
@@ -219,48 +254,106 @@ impl Client {
     }
 
     /// The boxes `entity` casts a shadow with: a person's parts and what
-    /// they hold, posed as the game last drew them, or standing still when
-    /// it didn't (the player in the first person); anything else, its box.
-    fn solids(&self, host: &dyn ClientHost, entity: EntityRef) -> Vec<Solid> {
+    /// they hold, posed as they were last drawn, or standing, walking, when
+    /// they weren't (this window's player in the first person); anything
+    /// else, its box.
+    fn solids(&mut self, host: &dyn ClientHost, entity: EntityRef) -> Vec<Solid> {
         let Some([low, high]) = entity.bounding_box(host) else {
             return Vec::new();
         };
         if low == high {
             return Vec::new();
         }
+        let id = entity.id();
         let player = entity
             .kind(host)
             .is_some_and(|k| k.id(host) == "minecraft:player");
         let (width, height) = ((high[0] - low[0]).max(high[2] - low[2]), high[1] - low[1]);
         let upright = width <= 0.8 && height >= 2.4 * width;
-        let (parts, yaw, scale) = match self.drawn.get(&entity.id()) {
-            Some(d) => (d.parts, d.yaw, d.scale),
-            None if player || upright => {
-                let yaw = entity.body_yaw(host).unwrap_or(0.0);
+        let yaw = entity.body_yaw(host).unwrap_or(0.0);
+        let mut outer = [true; 6];
+        let (parts, yaw, scale) = match (animated(host, id), self.drawn.get(&id)) {
+            (Some(parts), drawn) => {
+                outer = drawn.map_or(outer, |d| d.outer);
+                (parts, yaw, body::PLAYER_SCALE)
+            }
+            (None, Some(d)) => {
+                outer = d.outer;
+                (d.parts, d.yaw, d.scale)
+            }
+            (None, None) if player || upright => {
                 let pitch = entity.rotation(host).map_or(0.0, |r| r[1]);
                 let turn = (entity.head_yaw(host).unwrap_or(yaw) - yaw + 180.0).rem_euclid(360.0);
                 let head = [pitch.to_radians(), (turn - 180.0).to_radians()];
                 let crouching = entity.is_crouching(host) == Some(true);
-                (body::rest(head, crouching), yaw, body::PLAYER_SCALE)
+                let mut parts = body::rest(head, crouching);
+                let walk = self.walks.entry(id).or_default();
+                walk.asked = Some(Instant::now());
+                body::walking(&mut parts, walk.phase, walk.speed);
+                (parts, yaw, body::PLAYER_SCALE)
             }
-            None => return vec![box_corners(low, high)],
+            (None, None) => return vec![box_corners(low, high)],
         };
+        let skin = host.player_skin(entity);
         let living = host.living(entity);
-        let item = |hand| {
-            let stack = living.and_then(|l| l.hand_item(host, hand))?;
-            Some(body::held(&stack.item().id(host), hand == Hand::Main))
-        };
+        let mut held = Vec::new();
+        for hand in [Hand::Main, Hand::Off] {
+            let Some(stack) = living.and_then(|l| l.hand_item(host, hand)) else {
+                continue;
+            };
+            let item = stack.item().id(host);
+            let main = hand == Hand::Main;
+            let worn = body::worn_model(&item, main).and_then(|m| self.model(host, m));
+            held.push(worn.map_or_else(|| body::in_hand(&item, main), Held::Worn));
+        }
         let person = Person {
             feet: [(low[0] + high[0]) / 2.0, low[1], (low[2] + high[2]) / 2.0],
             yaw,
             scale,
             parts,
-            held: [Hand::Main, Hand::Off]
-                .into_iter()
-                .filter_map(item)
-                .collect(),
+            skin: Skin {
+                slim: skin.as_ref().is_some_and(|s| s.slim),
+                outer,
+                cape: skin.is_some_and(|s| s.cape.is_some()),
+            },
+            held,
         };
         person.solids()
+    }
+
+    /// The boxes of the model `model`, from the game's resources, read once.
+    fn model(&mut self, host: &dyn ClientHost, model: &'static str) -> Option<Arc<Vec<Corners>>> {
+        self.models
+            .entry(model)
+            .or_insert_with(|| {
+                let id = Identifier::parse(model).ok()?;
+                let bytes = host.resource(PackType::ClientResources, &id)?;
+                let boxes = body::model_boxes(std::str::from_utf8(&bytes).ok()?);
+                if boxes.is_empty() {
+                    log::warn!("frames: no boxes in {model}");
+                    return None;
+                }
+                Some(Arc::new(boxes))
+            })
+            .clone()
+    }
+
+    /// A tick: how far each person in a beam walked, as the game's
+    /// `WalkAnimationState` counts it.
+    fn walk(&mut self, host: &dyn ClientHost) {
+        self.walks
+            .retain(|_, w| w.asked.is_some_and(|t| t.elapsed() < WALK_KEPT));
+        for (id, walk) in &mut self.walks {
+            let at = host.entity(*id).and_then(|e| e.position(host));
+            let moved = match (walk.last, at) {
+                (Some(a), Some(b)) => ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt(),
+                _ => 0.0,
+            };
+            walk.last = at;
+            let to = (moved as f32 * 4.0).min(1.0);
+            walk.speed += (to - walk.speed) * 0.4;
+            walk.phase += walk.speed;
+        }
     }
 
     /// Where the picture of the projector at `pos` lies, found again when
@@ -348,6 +441,7 @@ impl Client {
         self.ticks += 1;
         self.casts
             .retain(|_, c| c.at.elapsed() < Duration::from_secs(10));
+        self.walk(host);
         self.run_editor(host);
         let Some(camera) = host.camera() else {
             return;
@@ -558,6 +652,14 @@ fn fitted(image: Image, class: Class) -> Image {
 }
 
 /// The level the player is in.
+/// The parts the animations mod drew `id` with at its last frame, this
+/// window's own player in the first person too; None without the mod, or
+/// for someone it didn't draw. The game's own pose is used then.
+fn animated(_host: &dyn ClientHost, _id: u32) -> Option<[Part; 6]> {
+    // To wire to animations 0.2.3's `drawn_parts` once it is out.
+    None
+}
+
 fn local_level(host: &dyn ClientHost) -> Option<LevelRef> {
     let dimension = host.local_player()?.dimension(host)?;
     host.level(&dimension.to_string())

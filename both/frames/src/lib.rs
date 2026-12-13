@@ -14,6 +14,7 @@
 mod address;
 mod body;
 mod cache;
+mod card;
 mod client;
 mod config;
 mod decode;
@@ -38,14 +39,15 @@ use mod_api::{
     BlockEntityEvent, BlockEntityPart, BlockEntityRenderBoundingBoxEvent, BlockEntitySubmitEvent,
     BlockEntityTickEvent, BlockEntityTicksEvent, BlockEntityUpdateTagEvent,
     BlockEntityViewDistanceEvent, BlockPart, BlockState, ClientDisconnectingEvent, ClientHost,
-    ClientTickPreEvent, Compound, Flow, Hooks, Host, HostSide, IPayloadContext, IPayloadHandler,
-    InteractionResult, ItemPart, LevelHost, LevelSide, LevelTickPostEvent, LevelTickPreEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent, Registrar,
-    RegistrationContext, RenderLevelStage, RenderLevelStageEvent, RenderLivingPostEvent,
-    RightClickBlockEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
-    ServerStoppingEvent, ServerTickEvent, ServerTickPhase, StateForPlacementEvent, UseItemEvent,
+    ClientTickPreEvent, Command, CommandArgumentValue, CommandSource, Compound, Flow, Hooks, Host,
+    HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemPart, LevelHost, LevelSide,
+    LevelTickPostEvent, LevelTickPreEvent, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedOutEvent, RegisterCommandsEvent, Registrar, RegistrationContext, RenderLevelStage,
+    RenderLevelStageEvent, RenderLivingPostEvent, RightClickBlockEvent, RunModCommandEvent,
+    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenRenderPostEvent,
+    ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase,
+    StateForPlacementEvent, Text, UseItemEvent,
 };
 use server::Server;
 use std::sync::atomic::Ordering;
@@ -126,6 +128,34 @@ impl Hooks for Frames {
         if let HostSide::Server(host) = host {
             server().level_ticked(host, event.level);
         }
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event.commands.push(Command::op("cadres test", 2));
+        event
+            .commands
+            .push(Command::op("cadres test <mire:word>", 2));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        if event.command.literals.first().map(String::as_str) != Some("cadres") {
+            return Flow::Continue;
+        }
+        let CommandSource::Player { player, .. } = event.source else {
+            return Flow::Cancel;
+        };
+        let player = *player;
+        let name = match event.command.argument("mire") {
+            Some(CommandArgumentValue::String(name)) => name.clone(),
+            _ => String::new(),
+        };
+        let answer = server().test_card(&*host, player, &name);
+        let _ = player.tell(host, Text::literal(&answer));
+        Flow::Cancel
     }
 
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {

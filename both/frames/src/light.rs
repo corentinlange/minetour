@@ -6,7 +6,8 @@
 //! parts, what they hold, [`crate::body`]) seen from the lens, its corners
 //! on the picture's plane round a convex outline. The outlines are filled
 //! together, row by row, so that where they overlap is no darker, and only
-//! where the picture shows on its wall.
+//! where the picture shows on its wall; a few rings round them, lighter
+//! outwards, soften the edge.
 
 use crate::body::Solid;
 use crate::projection::Rect;
@@ -21,6 +22,8 @@ pub const FADE: f64 = 8.0;
 const LIFT: f64 = 0.004;
 /// The rows a shadow is filled in, at most, over the picture's height.
 const ROWS: f64 = 96.0;
+/// The rings of a shadow's soft edge, each a row wide and lighter.
+const SOFT: usize = 2;
 
 /// A beam, in the world.
 #[derive(Clone, Debug, PartialEq)]
@@ -105,21 +108,47 @@ fn across(hull: &[[f64; 2]], y: f64) -> Option<(f64, f64)> {
     ends
 }
 
-/// The outlines `hulls` filled together on a picture `size` large: in rows,
-/// each row's runs joined. Rectangles in the picture's frame.
-pub fn fill(hulls: &[Vec<[f64; 2]>], size: [f64; 2]) -> Vec<Rect> {
+/// `hulls` grown by `by` all round, still convex.
+fn grown(hulls: &[Vec<[f64; 2]>], by: f64) -> Vec<Vec<[f64; 2]>> {
+    if by <= 0.0 {
+        return hulls.to_vec();
+    }
+    let d = by * std::f64::consts::FRAC_1_SQRT_2;
+    let around = [
+        [by, 0.0],
+        [-by, 0.0],
+        [0.0, by],
+        [0.0, -by],
+        [d, d],
+        [d, -d],
+        [-d, d],
+        [-d, -d],
+    ];
+    hulls
+        .iter()
+        .map(|hull| {
+            let points = hull
+                .iter()
+                .flat_map(|p| around.map(|a| [p[0] + a[0], p[1] + a[1]]))
+                .collect();
+            outline(points)
+        })
+        .collect()
+}
+
+/// A row's height on a picture `size` large.
+fn row_height(size: [f64; 2]) -> f64 {
+    (size[1] / ROWS).max(1.0 / 32.0)
+}
+
+/// The outlines `hulls` filled together on a picture `size` large: in rows
+/// counted from its bottom, each with its runs, joined, left to right.
+fn rows(hulls: &[Vec<[f64; 2]>], size: [f64; 2]) -> Vec<(i64, Vec<(f64, f64)>)> {
     let [w, h] = size.map(|n| n / 2.0);
-    let row = (size[1] / ROWS).max(1.0 / 32.0);
-    let low = hulls
-        .iter()
-        .flatten()
-        .map(|p| p[1])
-        .fold(f64::MAX, f64::min);
-    let high = hulls
-        .iter()
-        .flatten()
-        .map(|p| p[1])
-        .fold(f64::MIN, f64::max);
+    let row = row_height(size);
+    let ys = hulls.iter().flatten().map(|p| p[1]);
+    let low = ys.clone().fold(f64::MAX, f64::min);
+    let high = ys.fold(f64::MIN, f64::max);
     let mut out = Vec::new();
     if low > high {
         return out;
@@ -128,23 +157,81 @@ pub fn fill(hulls: &[Vec<[f64; 2]>], size: [f64; 2]) -> Vec<Rect> {
     let last = ((high.min(h) + h) / row).ceil() as i64;
     for k in first..last {
         let bottom = -h + k as f64 * row;
-        let top = (bottom + row).min(h);
-        let y = (bottom + top) / 2.0;
+        let y = (bottom + (bottom + row).min(h)) / 2.0;
         let mut runs: Vec<(f64, f64)> = hulls.iter().filter_map(|hull| across(hull, y)).collect();
         runs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut joined: Vec<(f64, f64)> = Vec::new();
         for (l, r) in runs {
+            let (l, r) = (l.max(-w), r.min(w));
+            if l >= r {
+                continue;
+            }
             match joined.last_mut() {
                 Some(last) if l <= last.1 => last.1 = last.1.max(r),
                 _ => joined.push((l, r)),
             }
         }
-        for (l, r) in joined {
-            let (l, r) = (l.max(-w), r.min(w));
-            if l < r {
-                out.push([l, bottom, r, top]);
-            }
+        if !joined.is_empty() {
+            out.push((k, joined));
         }
+    }
+    out
+}
+
+/// What of the runs `a` the runs `b` leave out; both left to right, apart.
+fn minus(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for &(mut l, r) in a {
+        for &(bl, br) in b {
+            if br <= l || bl >= r {
+                continue;
+            }
+            if bl > l {
+                out.push((l, bl));
+            }
+            l = l.max(br);
+        }
+        if l < r {
+            out.push((l, r));
+        }
+    }
+    out
+}
+
+/// Rows of runs as rectangles in the picture's frame.
+fn rects(rows: &[(i64, Vec<(f64, f64)>)], size: [f64; 2]) -> Vec<Rect> {
+    let h = size[1] / 2.0;
+    let row = row_height(size);
+    let mut out = Vec::new();
+    for (k, runs) in rows {
+        let bottom = -h + *k as f64 * row;
+        let top = (bottom + row).min(h);
+        out.extend(runs.iter().map(|&(l, r)| [l, bottom, r, top]));
+    }
+    out
+}
+
+/// The shadow of the outlines `hulls`, filled together so that where they
+/// overlap is no darker: its core, then each ring of its soft edge out
+/// from it, each a row wide; rectangles in the picture's frame.
+pub fn soft(hulls: &[Vec<[f64; 2]>], size: [f64; 2]) -> Vec<Vec<Rect>> {
+    let row = row_height(size);
+    let mut inner: Vec<(i64, Vec<(f64, f64)>)> = Vec::new();
+    let mut out = Vec::new();
+    for ring in 0..=SOFT {
+        let outer = rows(&grown(hulls, ring as f64 * row), size);
+        let band: Vec<(i64, Vec<(f64, f64)>)> = outer
+            .iter()
+            .map(|(k, runs)| {
+                let under = inner
+                    .iter()
+                    .find(|(i, _)| i == k)
+                    .map_or(&[][..], |(_, r)| r);
+                (*k, minus(runs, under))
+            })
+            .collect();
+        out.push(rects(&band, size));
+        inner = outer;
     }
     out
 }
@@ -244,9 +331,9 @@ impl Beam {
     }
 
     /// The shadow of `solids` on the picture, where it shows on its wall:
-    /// quads just in front of it. A box not wholly between the lens and
-    /// the picture casts none.
-    pub fn shadow(&self, solids: &[Solid]) -> Vec<[[f64; 3]; 4]> {
+    /// quads just in front of it, each with its colour, its edge softer.
+    /// A box not wholly between the lens and the picture casts none.
+    pub fn shadow(&self, solids: &[Solid]) -> Vec<([[f64; 3]; 4], u32)> {
         let Some(pieces) = &self.wall else {
             return Vec::new();
         };
@@ -257,23 +344,30 @@ impl Beam {
                 points.map(outline).filter(|h| h.len() >= 3)
             })
             .collect();
-        let rects = on_pieces(&fill(&hulls, self.size), pieces);
+        if hulls.is_empty() {
+            return Vec::new();
+        }
         let (normal, _) = self.ahead();
         let at = |x: f64, y: f64| {
             let p = add(add(self.centre, self.right, x), self.up, y);
             add(p, normal, -LIFT)
         };
-        rects
-            .iter()
-            .map(|r| {
-                [
+        let alpha = SHADOW >> 24;
+        let mut out = Vec::new();
+        for (ring, rects) in soft(&hulls, self.size).into_iter().enumerate() {
+            let left = (SOFT + 1 - ring) as u32;
+            let colour = (alpha * left / (SOFT as u32 + 1)) << 24 | SHADOW & 0xFF_FFFF;
+            for r in on_pieces(&rects, pieces) {
+                let quad = [
                     at(r[0], r[3]),
                     at(r[0], r[1]),
                     at(r[2], r[1]),
                     at(r[2], r[3]),
-                ]
-            })
-            .collect()
+                ];
+                out.push((quad, colour));
+            }
+        }
+        out
     }
 }
 
@@ -299,6 +393,15 @@ mod tests {
         std::array::from_fn(|i| [0, 1, 2].map(|k| if i & (1 << k) == 0 { min[k] } else { max[k] }))
     }
 
+    /// The darkest part of the shadow of `solids`, without its soft edge.
+    fn core(b: &Beam, solids: &[Solid]) -> Vec<[[f64; 3]; 4]> {
+        b.shadow(solids)
+            .into_iter()
+            .filter(|(_, c)| *c == SHADOW)
+            .map(|(q, _)| q)
+            .collect()
+    }
+
     fn area(quads: &[[[f64; 3]; 4]]) -> f64 {
         quads
             .iter()
@@ -308,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_box_half_way_casts_a_shadow_twice_its_size() {
-        let shadow = beam().shadow(&[cube([-0.25, -0.25, 3.9], [0.25, 0.25, 4.0])]);
+        let shadow = core(&beam(), &[cube([-0.25, -0.25, 3.9], [0.25, 0.25, 4.0])]);
         // Its near face, at 3.9, sets the edges.
         let side = 0.5 * 8.0 / 3.9;
         let got = area(&shadow);
@@ -321,22 +424,19 @@ mod tests {
     fn overlapping_boxes_are_no_darker() {
         let a = cube([-0.5, -0.5, 4.0], [0.25, 0.5, 4.1]);
         let b = cube([-0.25, -0.5, 4.0], [0.5, 0.5, 4.1]);
-        let both = beam().shadow(&[a, b]);
-        let one = beam().shadow(&[cube([-0.5, -0.5, 4.0], [0.5, 0.5, 4.1])]);
+        let both = core(&beam(), &[a, b]);
+        let one = core(&beam(), &[cube([-0.5, -0.5, 4.0], [0.5, 0.5, 4.1])]);
         assert!((area(&both) - area(&one)).abs() < 1e-6);
     }
 
     #[test]
     fn a_shadow_stays_on_the_picture_and_its_wall() {
         let b = beam();
-        let shadow = b.shadow(&[cube([1.0, -0.5, 5.0], [3.0, 0.5, 5.5])]);
+        let shadow = core(&b, &[cube([1.0, -0.5, 5.0], [3.0, 0.5, 5.5])]);
         assert!(!shadow.is_empty());
         assert!(shadow.iter().flatten().all(|p| p[0] <= 2.0 + 1e-9));
         // Wholly beside the beam: none.
-        assert!(
-            b.shadow(&[cube([5.0, 0.0, 4.0], [6.0, 1.0, 5.0])])
-                .is_empty()
-        );
+        assert!(core(&b, &[cube([5.0, 0.0, 4.0], [6.0, 1.0, 5.0])]).is_empty());
         // The wall only takes the picture's left half, seen from the lens
         // (+x): the shadow on the other half isn't drawn.
         let half = Beam {
@@ -344,75 +444,188 @@ mod tests {
             ..beam()
         };
         let middle = cube([-0.5, -0.5, 4.0], [0.5, 0.5, 4.1]);
-        let shadow = half.shadow(&[middle]);
-        assert!((area(&shadow) - area(&b.shadow(&[middle])) / 2.0).abs() < 1e-6);
+        let shadow = core(&half, &[middle]);
+        assert!((area(&shadow) - area(&core(&b, &[middle])) / 2.0).abs() < 1e-6);
         assert!(shadow.iter().flatten().all(|p| p[0] >= -1e-9));
         // No wall: no picture, no shadow.
         let lost = Beam { wall: None, ..b };
-        assert!(lost.shadow(&[middle]).is_empty());
+        assert!(core(&lost, &[middle]).is_empty());
     }
 
     #[test]
     fn only_a_box_between_lens_and_picture_casts_one() {
         let b = beam();
-        assert!(
-            b.shadow(&[cube([-0.3, -0.9, 9.0], [0.3, 0.9, 9.6])])
-                .is_empty()
-        );
-        assert!(
-            b.shadow(&[cube([-0.3, -0.9, -2.0], [0.3, 0.9, -1.0])])
-                .is_empty()
-        );
-        assert!(
-            b.shadow(&[cube([-0.3, -0.9, -0.5], [0.3, 0.9, 0.5])])
-                .is_empty()
-        );
+        assert!(core(&b, &[cube([-0.3, -0.9, 9.0], [0.3, 0.9, 9.6])]).is_empty());
+        assert!(core(&b, &[cube([-0.3, -0.9, -2.0], [0.3, 0.9, -1.0])]).is_empty());
+        assert!(core(&b, &[cube([-0.3, -0.9, -0.5], [0.3, 0.9, 0.5])]).is_empty());
     }
 
-    #[test]
-    fn a_person_s_shadow_has_their_shape() {
-        // A projector at a person's chest height, facing south to a wall 10
-        // blocks away; the person 4 blocks ahead of it, facing it.
-        let b = Beam {
+    /// A projector at a person's chest height, facing south to a wall 10
+    /// blocks away; its picture's right is west, as seen from the lens.
+    fn south() -> Beam {
+        Beam {
             lens: [0.5, 65.5, 1.0],
             centre: [0.5, 65.5, 11.0],
             right: [-1.0, 0.0, 0.0],
             up: [0.0, 1.0, 0.0],
             size: [8.0, 8.0],
             wall: Some(vec![[-4.0, -4.0, 4.0, 4.0]]),
-        };
-        let person = Person {
-            feet: [0.5, 64.0, 5.0],
-            yaw: 180.0,
+        }
+    }
+
+    /// Someone standing `z` blocks south of the lens, facing `yaw`.
+    fn someone(z: f64, yaw: f32) -> Person {
+        Person {
+            feet: [0.5, 64.0, 1.0 + z],
+            yaw,
             scale: body::PLAYER_SCALE,
             parts: body::rest([0.0, 0.0], false),
+            skin: body::Skin {
+                outer: [false; 6],
+                ..body::Skin::default()
+            },
             held: vec![],
-        };
-        let shadow = b.shadow(&person.solids());
-        let width_at = |s: &[[[f64; 3]; 4]], y: f64| -> f64 {
-            s.iter()
-                .filter(|q| q[1][1] <= y && y <= q[0][1])
-                .map(|q| (q[2][0] - q[1][0]).abs())
-                .sum()
-        };
+        }
+    }
+
+    /// How wide a shadow is across the line at height `y`.
+    fn width_at(s: &[[[f64; 3]; 4]], y: f64) -> f64 {
+        s.iter()
+            .filter(|q| q[1][1] <= y && y <= q[0][1])
+            .map(|q| (q[2][0] - q[1][0]).abs())
+            .sum()
+    }
+
+    /// Where on the wall the line at height `y` crosses a shadow: its
+    /// westmost and eastmost x.
+    fn ends_at(s: &[[[f64; 3]; 4]], y: f64) -> (f64, f64) {
+        s.iter()
+            .filter(|q| q[1][1] <= y && y <= q[0][1])
+            .flat_map(|q| [q[1][0], q[2][0]])
+            .fold((f64::MAX, f64::MIN), |(l, r), x| (l.min(x), r.max(x)))
+    }
+
+    /// The height on the wall of a point `height` above the feet of
+    /// someone 4 blocks from the lens: two and a half times as far.
+    fn on_wall(height: f64) -> f64 {
+        65.5 + (height - 1.5) * 2.5
+    }
+
+    #[test]
+    fn a_person_s_shadow_has_their_shape() {
+        let shadow = core(&south(), &someone(4.0, 180.0).solids());
         // Two and a half times as large on the wall: as wide as the arms
         // across the shoulders, as the head above, as the legs below.
-        let k = 2.5;
-        let at = |height: f64| 65.5 + (height - 1.5) * k;
         let wide = |w: f64, height: f64| {
-            let got = width_at(&shadow, at(height));
-            assert!((got - w * 0.9375 * k).abs() < 0.15, "{got} at {height}");
+            let got = width_at(&shadow, on_wall(height));
+            assert!((got - w * 0.9375 * 2.5).abs() < 0.15, "{got} at {height}");
         };
         wide(1.0, 1.31);
         wide(0.5, 1.66);
         wide(0.4875, 0.31);
-        // A sousaphone's bell shows over the head, wider than it.
-        let mut band = person.clone();
-        band.held = vec![body::held("instruments:sousaphone", true)];
-        let with = b.shadow(&band.solids());
+    }
+
+    #[test]
+    fn a_raised_left_arm_is_on_their_left_not_mirrored() {
+        // Their back to the projector, facing the wall (south): their left
+        // is east, +x, and so is their left arm's shadow, on the left of
+        // the picture as the lens and they both see it.
+        let mut person = someone(4.0, 0.0);
+        person.parts[body::LEFT_ARM].turn[0] = -std::f32::consts::PI;
+        let shadow = core(&south(), &person.solids());
+        // Beside the head, the arm only reaches out on one side.
+        let (west, east) = ends_at(&shadow, on_wall(1.72));
+        assert!(east - 0.5 > 0.5 - west + 0.3, "{west} {east}");
+        let b = south();
+        let seen = b.on_picture([east - 0.1, on_wall(1.72), 10.99]).unwrap();
+        assert!(seen[0] < 0.0, "on the picture's left: {seen:?}");
+        // Facing the projector, their left is west.
+        person.yaw = 180.0;
+        let shadow = core(&south(), &person.solids());
+        let (west, east) = ends_at(&shadow, on_wall(1.72));
+        assert!(0.5 - west > east - 0.5 + 0.3, "{west} {east}");
+    }
+
+    #[test]
+    fn a_person_in_profile_casts_a_profile() {
+        let front = core(&south(), &someone(4.0, 0.0).solids());
+        let side = core(&south(), &someone(4.0, 90.0).solids());
+        // Across the shoulders: arms and body side by side, 16 texels,
+        // against an arm's depth, 4 texels, from the side.
+        let shoulders = on_wall(1.31);
+        assert!((width_at(&front, shoulders) - 2.34).abs() < 0.15);
+        assert!(
+            width_at(&side, shoulders) < 0.9,
+            "{}",
+            width_at(&side, shoulders)
+        );
+        // The head is as wide either way.
+        let head = on_wall(1.66);
+        assert!((width_at(&front, head) - width_at(&side, head)).abs() < 0.1);
+    }
+
+    #[test]
+    fn nearer_the_lens_a_shadow_is_larger() {
+        let height = |s: &[[[f64; 3]; 4]]| {
+            let top = s.iter().map(|q| q[0][1]).fold(f64::MIN, f64::max);
+            let bottom = s.iter().map(|q| q[1][1]).fold(f64::MAX, f64::min);
+            top - bottom
+        };
+        let b = Beam {
+            size: [16.0, 16.0],
+            wall: Some(vec![[-8.0, -8.0, 8.0, 8.0]]),
+            ..south()
+        };
+        let far = core(&b, &someone(6.0, 0.0).solids());
+        let near = core(&b, &someone(3.0, 0.0).solids());
+        // Their height, 1.876 blocks, times 10/6 then 10/3, to the nearest
+        // face of each box: a little more.
+        let (h_far, h_near) = (height(&far), height(&near));
+        assert!(
+            h_far > 1.876 * 10.0 / 6.0 && h_far < 1.876 * 10.0 / 5.8,
+            "{h_far}"
+        );
+        assert!(
+            h_near > 1.876 * 10.0 / 3.0 && h_near < 1.876 * 10.0 / 2.8,
+            "{h_near}"
+        );
+    }
+
+    #[test]
+    fn an_instrument_worn_shows_over_the_head() {
+        let plain = core(&south(), &someone(4.0, 180.0).solids());
+        let mut band = someone(4.0, 180.0);
+        let bell = r#"{"elements": [{"from": [2, 18, 8], "to": [14, 30, 16]}]}"#;
+        band.held = vec![body::Held::Worn(std::sync::Arc::new(body::model_boxes(
+            bell,
+        )))];
+        let with = core(&south(), &band.solids());
         let top = |s: &[[[f64; 3]; 4]]| s.iter().map(|q| q[0][1]).fold(f64::MIN, f64::max);
-        assert!(top(&with) > top(&shadow) + 0.5 * k);
-        assert!(width_at(&with, at(2.3)) > 0.7 * k);
+        assert!(top(&with) > top(&plain) + 0.5 * 2.5);
+        assert!(width_at(&with, on_wall(2.2)) > 0.6 * 2.5);
+    }
+
+    #[test]
+    fn a_shadow_s_edge_is_soft() {
+        let b = beam();
+        let solids = [cube([-0.25, -0.25, 4.0], [0.25, 0.25, 4.1])];
+        let all = b.shadow(&solids);
+        let alphas: Vec<u32> = all.iter().map(|(_, c)| c >> 24).collect();
+        let darkest = SHADOW >> 24;
+        assert!(alphas.contains(&darkest));
+        assert!(alphas.iter().any(|a| *a < darkest && *a > darkest / 2));
+        assert!(alphas.iter().any(|a| *a < darkest / 2 && *a > 0));
+        // The rings go round the core, not over it.
+        let inner = core(&b, &solids);
+        let total: f64 = all
+            .iter()
+            .map(|(q, _)| (q[2][0] - q[1][0]).abs() * (q[0][1] - q[1][1]).abs())
+            .sum();
+        let side = 0.5 * 8.0 / 4.0;
+        let ring = 1.0 / 32.0;
+        assert!((area(&inner) - side * side).abs() < 0.1);
+        let expected = (side + 4.0 * ring).powi(2);
+        assert!((total - expected).abs() < 0.1, "{total} {expected}");
     }
 
     #[test]
@@ -445,5 +658,11 @@ mod tests {
         let (l, r) = across(&tri, 1.0).unwrap();
         assert!(l.abs() < 1e-9 && (r - 1.0).abs() < 1e-9);
         assert_eq!(across(&tri, 3.0), None);
+        let runs = [(0.0, 4.0), (5.0, 6.0)];
+        assert_eq!(
+            minus(&runs, &[(1.0, 2.0), (3.5, 5.5)]),
+            vec![(0.0, 1.0), (2.0, 3.5), (5.5, 6.0)]
+        );
+        assert_eq!(minus(&runs, &[]), runs.to_vec());
     }
 }

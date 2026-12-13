@@ -4,6 +4,7 @@
 
 use crate::address::Url;
 use crate::cache::{self, Cache};
+use crate::card;
 use crate::config::Config;
 use crate::decode::{self, Decoded, Input, Play, Player};
 use crate::display::{Media, MediaKind};
@@ -113,6 +114,22 @@ fn failed(id: u64, why: String) -> Loaded {
 
 /// Loads `request`'s link: never fails, a failure is said in the status.
 fn load(config: &Config, cache: &Cache, request: &Request) -> Loaded {
+    if let Some(name) = request.url.strip_prefix(card::SCHEME) {
+        let Some(image) = card::card(name) else {
+            return failed(request.id, "Pas de mire de ce nom".into());
+        };
+        let media = Media {
+            id: request.id,
+            kind: MediaKind::Picture,
+            size: [image.width as u16, image.height as u16],
+            ..Media::default()
+        };
+        let content = Content::Picture(Arc::new(picture::pack(&image)));
+        return Loaded {
+            media,
+            content: Some(content),
+        };
+    }
     let url = match Url::parse(&request.url) {
         Ok(url) => url,
         Err(refusal) => return failed(request.id, refusal.message().into()),

@@ -1,12 +1,17 @@
 //! A person's shape, for the shadow a projector casts of them: the boxes
-//! of their head, body, arms and legs, posed as the game drew them, and of
-//! what they hold. Each box ends up in the world by its eight corners.
+//! of their head, body, arms and legs, with their skin's outer layer and
+//! cape, posed as the game drew them, and what they hold, an instrument
+//! worn on the chest by its own model's boxes. Each box ends up in the
+//! world by its eight corners.
 //!
 //! The parts are the game's humanoid model's (`PartPose`): a pivot in
 //! texels of the model's frame (+x the person's left, +y down, -z ahead)
 //! and turns in radians about x, then y, then z. The model stands as
 //! `LivingEntityRenderer` stands it: turned with the body, flipped, a
 //! player's 15/16, its feet 1.501 blocks below its origin.
+
+use mod_api::serde_json::{self, Value};
+use std::sync::Arc;
 
 /// A part as the game posed it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,6 +27,8 @@ pub struct Part {
 pub const BODY: usize = 1;
 pub const RIGHT_ARM: usize = 2;
 pub const LEFT_ARM: usize = 3;
+pub const RIGHT_LEG: usize = 4;
+pub const LEFT_LEG: usize = 5;
 
 /// Each part's box about its pivot, in texels (a player's, wide arms):
 /// head, body, right arm, left arm, right leg, left leg.
@@ -34,64 +41,147 @@ const BOXES: [[f32; 6]; 6] = [
     [-2.0, 0.0, -2.0, 2.0, 12.0, 2.0],
 ];
 
-/// The sousaphone, worn round the body, its bell over the head facing
-/// ahead: boxes in the item's texels (+y up, +z ahead), roughly those of
-/// the instruments mod's model.
-const SOUSAPHONE: &[[f32; 6]] = &[
-    // The bell's mouth, round as three boxes make it, and its flare.
-    [1.75, 19.5, 9.9, 15.25, 26.5, 15.9],
-    [3.5, 17.5, 9.9, 13.5, 28.5, 15.9],
-    [5.0, 16.8, 9.9, 12.0, 29.2, 15.9],
-    [4.5, 19.0, 6.6, 12.5, 27.0, 9.9],
-    [6.4, 20.9, 1.6, 10.6, 25.1, 6.6],
-    // The tube up to it, and the loop round the body.
-    [12.0, 8.0, -1.5, 16.2, 21.0, 5.5],
-    [3.0, -3.4, 7.5, 13.0, 1.7, 15.9],
-    [1.9, -3.4, 0.3, 5.4, 3.0, 13.9],
-    [12.8, 4.0, -0.3, 15.6, 12.5, 11.9],
-    [4.5, 1.5, -3.9, 13.5, 9.8, 1.2],
-    // The valves and the mouthpipe.
-    [0.75, -6.8, 7.8, 5.6, -1.0, 17.4],
+/// A slim skin's arms, three texels wide.
+const SLIM_ARMS: [[f32; 6]; 2] = [
+    [-2.0, -2.0, -2.0, 1.0, 10.0, 2.0],
+    [-1.0, -2.0, -2.0, 2.0, 10.0, 2.0],
 ];
 
-/// The bass drum, on the belly, its heads to the sides.
-const BASS_DRUM: &[[f32; 6]] = &[
-    [4.2, -4.5, 12.5, 11.8, 7.5, 17.5],
-    [4.2, -3.0, 10.0, 11.8, 6.0, 20.0],
-    [4.2, -1.0, 8.5, 11.8, 4.0, 21.5],
-];
+/// How much larger than its part the skin's outer layer is, in texels on
+/// each side: the hat, then the jacket, the sleeves and the trousers.
+const HAT: f32 = 0.5;
+const OUTER: f32 = 0.25;
 
-/// The snare drum, at the hip.
-const SNARE_DRUM: &[[f32; 6]] = &[[6.1, -5.55, 8.4, 13.1, -1.55, 15.4]];
+/// The cape, about the body's pivot, hanging a little back.
+const CAPE: [f32; 6] = [-5.0, 0.0, 2.0, 5.0, 16.0, 3.0];
+const CAPE_TILT: f32 = 0.1;
+
+/// A box, or a turned one, by its eight corners.
+pub type Corners = [[f32; 3]; 8];
+
+/// The instruments worn on the chest whenever they are held in the main
+/// hand: their items, and the models drawn there.
+const WORN: [(&str, &str); 3] = [
+    (
+        "instruments:sousaphone",
+        "instruments:models/item/sousaphone_3d.json",
+    ),
+    (
+        "instruments:bass_drum",
+        "instruments:models/item/bass_drum_3d.json",
+    ),
+    (
+        "instruments:snare_drum",
+        "instruments:models/item/snare_drum_3d.json",
+    ),
+];
 
 /// What a person holds, as their shadow shows it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Held {
-    /// Worn on the chest: its boxes, in the item's texels.
-    Worn(&'static [[f32; 6]]),
+    /// Worn on the chest: its model's boxes, in the item's texels.
+    Worn(Arc<Vec<Corners>>),
     /// In a hand: a cube this many texels across.
     Hand { left: bool, size: f32 },
 }
 
-/// What the item `id` held in a hand looks like in a shadow. The
-/// instruments worn whenever they are held hang on the chest, as the
-/// instruments mod draws them; anything else is a cube in the hand.
-pub fn held(id: &str, main: bool) -> Held {
-    let worn = [
-        ("instruments:sousaphone", SOUSAPHONE),
-        ("instruments:bass_drum", BASS_DRUM),
-        ("instruments:snare_drum", SNARE_DRUM),
-    ];
-    if main && let Some((_, boxes)) = worn.iter().find(|(name, _)| id.starts_with(name)) {
-        return Held::Worn(boxes);
-    }
-    // An instrument in the hand is larger than most things.
+/// The model of the instrument worn on the chest when the item `id` is
+/// held in the main hand; None for anything else. Its qualities
+/// (`sousaphone_epic`) have the same shape.
+pub fn worn_model(id: &str, main: bool) -> Option<&'static str> {
+    let qualities = ["", "_uncommon", "_rare", "_epic", "_legendary"];
+    let (_, model) = WORN.iter().find(|(item, _)| {
+        id.strip_prefix(item)
+            .is_some_and(|rest| qualities.contains(&rest))
+    })?;
+    main.then_some(*model)
+}
+
+/// What the item `id` held in a hand looks like in a shadow, when it isn't
+/// worn: a cube in the hand, larger for an instrument.
+pub fn in_hand(id: &str, main: bool) -> Held {
     let size = if id.starts_with("instruments:") {
         10.0
     } else {
         6.0
     };
     Held::Hand { left: !main, size }
+}
+
+fn numbers<const N: usize>(v: &Value) -> Option<[f32; N]> {
+    let a = v.as_array().filter(|a| a.len() == N)?;
+    let mut out = [0.0; N];
+    for (o, n) in out.iter_mut().zip(a) {
+        *o = n.as_f64()? as f32;
+    }
+    Some(out)
+}
+
+fn about(axis: usize, degrees: f32) -> [[f32; 3]; 3] {
+    let (s, c) = degrees.to_radians().sin_cos();
+    match axis {
+        0 => [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]],
+        1 => [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]],
+        _ => [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+    }
+}
+
+fn times(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// An element's turn about its origin: about one axis by `angle`, or by
+/// `x`, then `y`, then `z`; `rescale` stretches it back across the turn,
+/// as the game does.
+fn element_turn(rotation: &Value) -> Option<([[f32; 3]; 3], [f32; 3])> {
+    let origin = numbers::<3>(&rotation["origin"])?;
+    let mut m = if let Some(axis) = rotation["axis"].as_str() {
+        let axis = ["x", "y", "z"].iter().position(|a| *a == axis)?;
+        about(axis, rotation["angle"].as_f64()? as f32)
+    } else {
+        let angle = |k: &str| rotation[k].as_f64().unwrap_or(0.0) as f32;
+        times(
+            about(2, angle("z")),
+            times(about(1, angle("y")), about(0, angle("x"))),
+        )
+    };
+    if rotation["rescale"].as_bool() == Some(true) {
+        for j in 0..3 {
+            let most = (0..3).map(|i| m[i][j].abs()).fold(0.0, f32::max);
+            if most > 1e-6 {
+                for row in &mut m {
+                    row[j] /= most;
+                }
+            }
+        }
+    }
+    Some((m, origin))
+}
+
+/// The boxes of an item model's `elements`, each by its corners in the
+/// model's texels, turned as the model turns them.
+pub fn model_boxes(json: &str) -> Vec<Corners> {
+    let Ok(model) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    let Some(elements) = model["elements"].as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in elements {
+        let (Some(from), Some(to)) = (numbers::<3>(&e["from"]), numbers::<3>(&e["to"])) else {
+            continue;
+        };
+        let mut c = corners(&[from[0], from[1], from[2], to[0], to[1], to[2]], 1.0);
+        if let Some((m, o)) = element_turn(&e["rotation"]) {
+            for p in &mut c {
+                let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+                *p = std::array::from_fn(|i| o[i] + (0..3).map(|k| m[i][k] * d[k]).sum::<f32>());
+            }
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A person to cast a shadow of.
@@ -104,7 +194,29 @@ pub struct Person {
     /// The model's scale: a player's 15/16.
     pub scale: f32,
     pub parts: [Part; 6],
+    /// What their skin shows: arms three texels wide, the outer layer of
+    /// each part (hat, jacket, sleeves, trousers), a cape.
+    pub skin: Skin,
     pub held: Vec<Held>,
+}
+
+/// What a person's skin adds to their shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Skin {
+    pub slim: bool,
+    pub outer: [bool; 6],
+    pub cape: bool,
+}
+
+impl Default for Skin {
+    /// Wide arms, the outer layer shown (the game's own choice), no cape.
+    fn default() -> Skin {
+        Skin {
+            slim: false,
+            outer: [true; 6],
+            cape: false,
+        }
+    }
 }
 
 /// A box in the world, by its eight corners.
@@ -148,6 +260,16 @@ pub fn rest(head: [f32; 2], crouching: bool) -> [Part; 6] {
     }
 }
 
+/// The arms and legs of a person walking, swung as the game's humanoid
+/// model swings them: `phase` how far they walked, `speed` 0 to 1.
+pub fn walking(parts: &mut [Part; 6], phase: f32, speed: f32) {
+    let swing = (phase * 0.6662).cos();
+    parts[RIGHT_ARM].turn[0] -= swing * speed;
+    parts[LEFT_ARM].turn[0] += swing * speed;
+    parts[RIGHT_LEG].turn[0] += swing * 1.4 * speed;
+    parts[LEFT_LEG].turn[0] -= swing * 1.4 * speed;
+}
+
 fn turned(p: [f32; 3], turn: [f32; 3]) -> [f32; 3] {
     let [mut x, mut y, mut z] = p;
     let (s, c) = turn[0].sin_cos();
@@ -189,27 +311,45 @@ impl Person {
         ]
     }
 
-    /// Their boxes in the world: each part, then what they hold.
+    /// Their boxes in the world: each part, larger by its outer layer,
+    /// their cape, then what they hold.
     pub fn solids(&self) -> Vec<Solid> {
         let mut out = Vec::new();
-        for (part, b) in self.parts.iter().zip(&BOXES) {
-            out.push(corners(b, 16.0).map(|p| self.world(on_part(part, p))));
+        for (i, part) in self.parts.iter().enumerate() {
+            let mut b = match i {
+                RIGHT_ARM | LEFT_ARM if self.skin.slim => SLIM_ARMS[i - RIGHT_ARM],
+                _ => BOXES[i],
+            };
+            if self.skin.outer[i] {
+                let grow = if i == 0 { HAT } else { OUTER };
+                for (k, v) in b.iter_mut().enumerate() {
+                    *v += if k < 3 { -grow } else { grow };
+                }
+            }
+            out.push(corners(&b, 16.0).map(|p| self.world(on_part(part, p))));
+        }
+        let body = &self.parts[BODY];
+        if self.skin.cape {
+            let cape = Part {
+                turn: [CAPE_TILT, 0.0, 0.0],
+                ..Part::default()
+            };
+            let on_body = |p| self.world(on_part(body, on_part(&cape, p)));
+            out.push(corners(&CAPE, 16.0).map(on_body));
         }
         for held in &self.held {
-            match *held {
+            match held {
                 Held::Worn(boxes) => {
-                    let body = &self.parts[BODY];
-                    for b in boxes {
-                        // On the chest, as the instruments mod hangs it: the
-                        // item turned half round about x, two texels ahead.
-                        let to_body = |q: [f32; 3]| {
-                            let l = [q[0] - 0.5, 0.5 - q[1], 0.5 - q[2] - 2.0 / 16.0];
-                            self.world(on_part(body, l))
-                        };
-                        out.push(corners(b, 16.0).map(to_body));
-                    }
+                    // On the chest, as the instruments mod hangs it: two
+                    // texels ahead of the body, the item turned half round
+                    // about x, its centre there.
+                    let to_body = |q: [f32; 3]| {
+                        let l = [q[0] / 16.0 - 0.5, 0.5 - q[1] / 16.0, 0.375 - q[2] / 16.0];
+                        self.world(on_part(body, l))
+                    };
+                    out.extend(boxes.iter().map(|c| c.map(to_body)));
                 }
-                Held::Hand { left, size } => {
+                &Held::Hand { left, size } => {
                     // Where `ItemInHandLayer` holds an item, past the hand.
                     let (arm, x) = if left {
                         (LEFT_ARM, 1.0)
@@ -239,6 +379,10 @@ mod tests {
             yaw,
             scale: PLAYER_SCALE,
             parts: rest([0.0, 0.0], false),
+            skin: Skin {
+                outer: [false; 6],
+                ..Skin::default()
+            },
             held,
         }
     }
@@ -266,16 +410,19 @@ mod tests {
         let (head_lo, head_hi) = bounds(&solids[HEAD]);
         assert!(near(head_hi[1], 64.0 + 2.001 * 0.9375), "{head_hi:?}");
         assert!(near(head_lo[1], 64.0 + 1.501 * 0.9375));
-        let (leg_lo, _) = bounds(&solids[4]);
+        let (leg_lo, _) = bounds(&solids[RIGHT_LEG]);
         assert!(near(leg_lo[1], 64.0 + 0.001 * 0.9375), "the feet");
-        // Facing south, their right arm is to the west.
+        // Facing south, their right arm is to the west, their left to the
+        // east.
         let (right, _) = bounds(&solids[RIGHT_ARM]);
         let (_, left) = bounds(&solids[LEFT_ARM]);
         assert!(right[0] < -0.4 && left[0] > 0.4);
-        // Facing east, it is to the south.
+        // Facing east, the right is to the south; facing north, to the east.
         let east = standing(-90.0, vec![]).solids();
         let (_, right) = bounds(&east[RIGHT_ARM]);
         assert!(right[2] > 0.4, "{right:?}");
+        let north = standing(180.0, vec![]).solids();
+        assert!(bounds(&north[RIGHT_ARM]).1[0] > 0.4);
     }
 
     #[test]
@@ -283,52 +430,121 @@ mod tests {
         let mut person = standing(0.0, vec![]);
         // Straight up, as the game turns it: -pi about x. Its hand is as
         // high as the top of the head.
-        person.parts[RIGHT_ARM].turn[0] = -std::f32::consts::PI;
-        let (_, hi) = bounds(&person.solids()[RIGHT_ARM]);
+        person.parts[LEFT_ARM].turn[0] = -std::f32::consts::PI;
+        let solids = person.solids();
+        let (lo, hi) = bounds(&solids[LEFT_ARM]);
         assert!(near(hi[1], 64.0 + 2.001 * 0.9375), "{hi:?}");
+        assert!(lo[0] > 0.2, "on their left, east");
+        assert!(bounds(&solids[RIGHT_ARM]).1[1] < 64.0 + 1.5);
     }
 
     #[test]
-    fn a_sousaphone_s_bell_is_over_the_head_facing_ahead() {
-        let held = held("instruments:sousaphone_epic", true);
-        assert_eq!(held, Held::Worn(SOUSAPHONE));
+    fn walking_swings_arms_and_legs_against_each_other() {
+        let mut parts = rest([0.0, 0.0], false);
+        walking(&mut parts, 0.0, 1.0);
+        assert!(parts[RIGHT_ARM].turn[0] < -0.9 && parts[LEFT_ARM].turn[0] > 0.9);
+        assert!(parts[RIGHT_LEG].turn[0] > 1.3 && parts[LEFT_LEG].turn[0] < -1.3);
+        let mut still = rest([0.0, 0.0], false);
+        walking(&mut still, 3.0, 0.0);
+        assert_eq!(still, rest([0.0, 0.0], false));
+    }
+
+    #[test]
+    fn the_skin_s_outer_layer_slim_arms_and_cape() {
+        let bare = standing(0.0, vec![]);
+        let width = |p: &Person, i: usize| {
+            let (lo, hi) = bounds(&p.solids()[i]);
+            hi[0] - lo[0]
+        };
+        assert!(near(width(&bare, HEAD), 0.5 * 0.9375));
+        let dressed = Person {
+            skin: Skin::default(),
+            ..bare.clone()
+        };
+        assert!(near(width(&dressed, HEAD), 9.0 / 16.0 * 0.9375));
+        assert!(near(width(&dressed, BODY), 8.5 / 16.0 * 0.9375));
+        let slim = Person {
+            skin: Skin {
+                slim: true,
+                outer: [false; 6],
+                cape: true,
+            },
+            ..bare.clone()
+        };
+        assert!(near(width(&slim, LEFT_ARM), 3.0 / 16.0 * 0.9375));
+        // The cape hangs behind, north of someone facing south.
+        let solids = slim.solids();
+        assert_eq!(solids.len(), 7);
+        let (lo, hi) = bounds(&solids[6]);
+        assert!(hi[2] < -0.1 && lo[1] < 64.0 + 0.8 && hi[1] > 64.0 + 1.3);
+    }
+
+    /// A model like an instrument's: a box, and one turned 45 degrees
+    /// about y, both above.
+    const MODEL: &str = r#"{"elements": [
+        {"from": [4, 20, 8], "to": [12, 28, 16], "faces": {}},
+        {"from": [6, 18, 6], "to": [10, 22, 10],
+         "rotation": {"origin": [8, 20, 8], "axis": "y", "angle": 45}},
+        {"from": [0, 0, 0], "to": [2, 2, 2],
+         "rotation": {"origin": [0, 0, 0], "x": 90, "y": 0, "z": 0}}
+    ]}"#;
+
+    #[test]
+    fn a_model_s_boxes_turned_as_it_turns_them() {
+        let boxes = model_boxes(MODEL);
+        assert_eq!(boxes.len(), 3);
+        assert_eq!(boxes[0][0], [4.0, 20.0, 8.0]);
+        assert_eq!(boxes[0][7], [12.0, 28.0, 16.0]);
+        // Turned 45 degrees: its corners as far as 2 * sqrt 2 from the axis.
+        let far = boxes[1]
+            .iter()
+            .map(|p| (p[0] - 8.0).abs().max((p[2] - 8.0).abs()))
+            .fold(0.0, f32::max);
+        assert!((far - 8f32.sqrt()).abs() < 1e-4, "{far}");
+        // 90 degrees about x takes +y to +z.
+        let p = boxes[2][2];
+        assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5 && (p[2] - 2.0).abs() < 1e-5);
+        assert!(model_boxes("{").is_empty());
+        assert!(model_boxes(r#"{"parent": "item/generated"}"#).is_empty());
+    }
+
+    #[test]
+    fn an_instrument_worn_on_the_chest_by_its_model() {
+        assert_eq!(
+            worn_model("instruments:sousaphone_epic", true),
+            Some("instruments:models/item/sousaphone_3d.json")
+        );
+        assert_eq!(worn_model("instruments:sousaphone", false), None);
+        assert_eq!(worn_model("instruments:snare_drum_stick", true), None);
+        assert_eq!(worn_model("minecraft:stick", true), None);
+        let held = Held::Worn(Arc::new(model_boxes(MODEL)));
         let solids = standing(0.0, vec![held]).solids();
+        assert_eq!(solids.len(), 9);
+        // Its top box over the head, ahead of it (south).
         let (_, head) = bounds(&solids[HEAD]);
         let (lo, hi) = bounds(&solids[6]);
-        assert!(
-            lo[1] > head[1] - 0.1 && hi[1] > head[1] + 0.5,
-            "{lo:?} {hi:?}"
-        );
-        // Wider than the head, and ahead of it (south).
-        assert!(hi[0] - lo[0] > 0.7);
-        assert!(lo[2] > 0.0);
+        assert!(hi[1] > head[1] + 0.2, "{lo:?} {hi:?}");
+        assert!(lo[2] > 0.0 && hi[2] > 0.5);
+        assert!(near(hi[0] - lo[0], 0.5 * 0.9375));
     }
 
     #[test]
     fn other_things_are_a_cube_in_the_hand() {
         assert_eq!(
-            held("minecraft:diamond_sword", true),
+            in_hand("minecraft:diamond_sword", true),
             Held::Hand {
                 left: false,
                 size: 6.0
             }
         );
         assert_eq!(
-            held("instruments:trumpet", false),
+            in_hand("instruments:trumpet", false),
             Held::Hand {
                 left: true,
                 size: 10.0
             }
         );
-        assert_eq!(
-            held("instruments:sousaphone", false),
-            Held::Hand {
-                left: true,
-                size: 10.0
-            },
-            "worn only from the main hand"
-        );
-        let person = standing(0.0, vec![held("minecraft:torch", true)]);
+        let person = standing(0.0, vec![in_hand("minecraft:torch", true)]);
         let solids = person.solids();
         let (lo, hi) = bounds(&solids[6]);
         let (arm, _) = bounds(&solids[RIGHT_ARM]);
