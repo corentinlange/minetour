@@ -1,0 +1,149 @@
+//! How a person drawn moves, followed tick by tick from where it is: its
+//! real speed, the walk's phase, how it turns and rises. Each value is kept
+//! for the last two ticks, and a frame takes it between them.
+use crate::pose::stride;
+use std::f32::consts::TAU;
+use std::time::Instant;
+
+pub struct Motion {
+    pub seen: Instant,
+    /// What the last frame drawn said: the body's yaw (degrees), on the
+    /// ground.
+    pub yaw: f32,
+    pub on_ground: bool,
+    /// Until when the game moves the arms itself (a swing).
+    pub busy: Option<Instant>,
+    at: Option<[f64; 3]>,
+    last_yaw: Option<f32>,
+    speed: [f32; 2],
+    accel: [f32; 2],
+    turn: [f32; 2],
+    step: [f32; 2],
+    rise: [f32; 2],
+    air: [f32; 2],
+}
+
+/// Its motion between two ticks, `partial` of the way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Now {
+    pub speed: f32,
+    pub accel: f32,
+    pub turn: f32,
+    pub step: f32,
+    pub rise: f32,
+    pub air: f32,
+}
+
+impl Motion {
+    pub fn new() -> Self {
+        Self {
+            seen: Instant::now(),
+            yaw: 0.0,
+            on_ground: true,
+            busy: None,
+            at: None,
+            last_yaw: None,
+            speed: [0.0; 2],
+            accel: [0.0; 2],
+            turn: [0.0; 2],
+            step: [0.0; 2],
+            rise: [0.0; 2],
+            air: [0.0; 2],
+        }
+    }
+
+    /// One tick, the entity now at `at`.
+    pub fn tick(&mut self, at: Option<[f64; 3]>) {
+        let (mut moved, mut dy) = (0.0, 0.0);
+        if let (Some(a), Some(b)) = (self.at, at) {
+            let flat = (b[0] - a[0]).hypot(b[2] - a[2]) as f32;
+            // Further is a teleport.
+            if flat < 2.0 {
+                moved = flat;
+                dy = (b[1] - a[1]) as f32;
+            }
+        }
+        self.at = at;
+        let turned = self
+            .last_yaw
+            .map_or(0.0, |y| -wrap(self.yaw - y).to_radians());
+        self.last_yaw = Some(self.yaw);
+
+        // Smoothed over a few ticks: a stop settles, a start leans.
+        let speed = ease(self.speed[1], moved, 0.4);
+        let accel = ease(self.accel[1], speed - self.speed[1], 0.3);
+        let step = self.step[1] + TAU * moved / stride(speed);
+        let ground = if self.on_ground { 0.0 } else { 1.0 };
+        push(&mut self.accel, accel);
+        push(&mut self.speed, speed);
+        let turn = ease(self.turn[1], turned, 0.3);
+        let rise = ease(self.rise[1], dy, 0.5);
+        let air = ease(self.air[1], ground, 0.35);
+        push(&mut self.turn, turn);
+        push(&mut self.step, step);
+        push(&mut self.rise, rise);
+        push(&mut self.air, air);
+        // Kept small for the float's sake, both ticks alike.
+        if self.step[0] > 64.0 * TAU {
+            self.step = self.step.map(|s| s - 64.0 * TAU);
+        }
+    }
+
+    pub fn now(&self, partial: f32) -> Now {
+        let at = |v: [f32; 2]| v[0] + (v[1] - v[0]) * partial;
+        Now {
+            speed: at(self.speed),
+            accel: at(self.accel),
+            turn: at(self.turn),
+            step: at(self.step),
+            rise: at(self.rise),
+            air: at(self.air),
+        }
+    }
+}
+
+fn push(v: &mut [f32; 2], to: f32) {
+    *v = [v[1], to];
+}
+
+fn ease(from: f32, to: f32, by: f32) -> f32 {
+    from + (to - from) * by
+}
+
+/// An angle in degrees, between -180 and 180.
+fn wrap(degrees: f32) -> f32 {
+    (degrees + 180.0).rem_euclid(360.0) - 180.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walking_takes_a_step_a_stride_and_stopping_settles() {
+        let mut m = Motion::new();
+        for i in 0..200 {
+            m.tick(Some([0.0, 64.0, i as f64 * 0.216]));
+        }
+        let now = m.now(1.0);
+        assert!((now.speed - 0.216).abs() < 1e-3, "{now:?}");
+        // One cycle every stride: phase per tick = TAU * 0.216 / stride.
+        let per_tick = m.step[1] - m.step[0];
+        assert!((per_tick - TAU * 0.216 / stride(0.216)).abs() < 1e-3);
+        m.tick(Some([0.0, 64.0, 199.0 * 0.216]));
+        let stopping = m.now(1.0);
+        assert!(stopping.speed > 0.1 && stopping.accel < 0.0, "{stopping:?}");
+    }
+
+    #[test]
+    fn a_teleport_is_no_step_and_turns_wrap() {
+        let mut m = Motion::new();
+        m.yaw = 179.0;
+        m.tick(Some([0.0; 3]));
+        m.yaw = -179.0;
+        m.tick(Some([100.0, 0.0, 0.0]));
+        assert_eq!(m.now(1.0).speed, 0.0);
+        // Two degrees to the right, not 358 to the left.
+        assert!(m.turn[1] < 0.0 && m.turn[1] > -0.03, "{:?}", m.turn);
+    }
+}
