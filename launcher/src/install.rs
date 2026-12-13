@@ -11,7 +11,6 @@ use serde::Deserialize;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const DIST: &str = "https://dl.playhorizon.dev/dist";
 /// roles-1.json, which the Horizon launcher builds in and starts from: its root (1 of 1) and the
@@ -142,13 +141,17 @@ fn folder(default: impl FnOnce() -> Option<PathBuf>) -> Result<PathBuf, String> 
 fn put(zip: &Path, temp: &Path) -> Result<PathBuf, String> {
     let into = folder(|| dirs::home_dir().map(|h| h.join("Applications")))?;
     let unzipped = temp.join("app");
-    run(Command::new("ditto").arg("-x").arg("-k").arg(zip).arg(&unzipped))?;
+    run(horizon::command("ditto")
+        .arg("-x")
+        .arg("-k")
+        .arg(zip)
+        .arg(&unzipped))?;
     let app = into.join("Horizon.app");
     fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
     // Moved in from beside it: the temporary folder may be on another volume.
     let staging = into.join(".Horizon.app.minetour");
     let _ = fs::remove_dir_all(&staging);
-    run(Command::new("ditto")
+    run(horizon::command("ditto")
         .arg(unzipped.join("Horizon.app"))
         .arg(&staging))?;
     let _ = fs::remove_dir_all(&app);
@@ -161,7 +164,11 @@ fn put(zip: &Path, temp: &Path) -> Result<PathBuf, String> {
 fn put(archive: &Path, temp: &Path) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
     let into = folder(|| dirs::home_dir().map(|h| h.join(".local/bin")))?;
-    run(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(temp))?;
+    run(horizon::command("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(temp))?;
     let program = into.join("horizon-launcher");
     let staging = into.join(".horizon-launcher.minetour");
     fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
@@ -169,7 +176,7 @@ fn put(archive: &Path, temp: &Path) -> Result<PathBuf, String> {
     fs::set_permissions(&staging, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     fs::rename(&staging, &program).map_err(|e| format!("{}: {e}", program.display()))?;
     // Not needed to play: Horizon in the menu, as its own install guide does.
-    let _ = Command::new(&program).arg("desktop-entry").output();
+    let _ = horizon::command(&program).arg("desktop-entry").output();
     Ok(program)
 }
 
@@ -177,13 +184,11 @@ fn put(archive: &Path, temp: &Path) -> Result<PathBuf, String> {
 /// %LOCALAPPDATA%\Programs\Horizon Launcher with a Start menu entry; it prints the program.
 #[cfg(windows)]
 fn put(setup: &Path, _temp: &Path) -> Result<PathBuf, String> {
-    use std::os::windows::process::CommandExt;
-    let mut command = Command::new(setup);
+    let mut command = horizon::command(setup);
     command.args(["setup", "--quiet"]);
     if let Ok(dir) = folder(|| None) {
         command.arg("--dir").arg(dir);
     }
-    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let output = command
         .output()
         .map_err(|e| format!("Installation impossible : {e}"))?;
@@ -205,7 +210,7 @@ fn put(_: &Path, _: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(unix)]
-fn run(command: &mut Command) -> Result<(), String> {
+fn run(command: &mut std::process::Command) -> Result<(), String> {
     let output = command.output().map_err(|e| format!("{command:?}: {e}"))?;
     if output.status.success() {
         Ok(())
@@ -329,7 +334,10 @@ mod tests {
     fn installs_for_real() {
         assert!(std::env::var_os("MINETOUR_HORIZON_INSTALL_DIR").is_some());
         let launcher = install(&mut |line| println!("{line}")).unwrap();
-        let version = Command::new(&launcher.program).arg("--version").output().unwrap();
+        let version = horizon::command(&launcher.program)
+            .arg("--version")
+            .output()
+            .unwrap();
         println!("{}", String::from_utf8_lossy(&version.stdout));
         assert!(version.status.success());
     }
