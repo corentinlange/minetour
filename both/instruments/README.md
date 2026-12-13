@@ -101,11 +101,11 @@ Two of the mod's own, at the enchanting table, from books or at the anvil, and n
 ## Wear
 
 Hitting with an instrument wears it (playing doesn't). Worn past half it is **Poqué**, past four
-fifths **Très poqué**: dented in its icon, a line in its tooltip, a worse sound (a quality's samples
-lower) and more wrong notes. It never breaks: at its last point it is **Hors d'usage**, can't be
-played and does nothing in a fight, until it is mended at an anvil with copper ingots (brass and
-sax) or leather (drums), or with a second instrument of the same kind; the quality and the name
-stay.
+fifths **Très poqué**: dented in its icon and its model, a line in its tooltip, a worse sound (a
+quality's samples lower) and more wrong notes. It never breaks: at its last point it is **Hors
+d'usage**, can't be played and does nothing in a fight, until it is mended at an anvil with copper
+ingots (brass and sax) or leather (drums), or with a second instrument of the same kind; the quality
+and the name stay.
 
 ## Fighting
 
@@ -216,8 +216,11 @@ pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bo
   plays them. `INSTRUMENTS_SCORES=dir cargo test -- --ignored write_scores` writes the tunes as
   such scores (and one tune at each quality in turn).
 - `assets/instruments/textures/item/`: 32×32 icons drawn by `scripts/dessiner-instruments.py`.
-- `data/` and the item models: written by `scripts/donnees-instruments.py` (the weapons' numbers
-  are at its top).
+- `data/` and the item definitions: written by `scripts/donnees-instruments.py` (the weapons'
+  numbers are at its top).
+- The 3D models in the hands and their poses while played (`src/poses/`, `src/looks.rs`): written by
+  `scripts/modeles-instruments.py`, one module per instrument in `scripts/modeles/`, drawn
+  without the game by `scripts/apercu-modeles.py`. See `MODELES.md`.
 
 ```sh
 scripts/sdk.sh both/instruments

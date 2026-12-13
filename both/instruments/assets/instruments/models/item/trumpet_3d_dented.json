@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/trumpet_3d",
+  "textures": {
+    "0": "instruments:item/trumpet_3d_dented",
+    "particle": "instruments:item/trumpet_3d_dented"
+  }
+}

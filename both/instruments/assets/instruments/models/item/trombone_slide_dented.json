@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/trombone_slide",
+  "textures": {
+    "0": "instruments:item/trombone_3d_dented",
+    "particle": "instruments:item/trombone_3d_dented"
+  }
+}

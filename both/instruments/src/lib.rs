@@ -23,8 +23,10 @@ mod crowd;
 #[cfg(test)]
 mod demo;
 mod instrument;
+mod looks;
 mod people;
 mod play;
+mod poses;
 mod proto;
 mod server;
 mod session;
@@ -35,17 +37,19 @@ pub use instrument::{Instrument, Rarity, Wear};
 
 use client::Client;
 use mod_api::{
-    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandArgumentValue,
-    CommandSource, CriticalHitEvent, DamageItemEvent, DataLoadContext, EntityInteractEvent,
-    EntityJoinLevelEvent, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks, HostSide,
+    ArmPoseTransformEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
+    CommandArgumentValue, CommandSource, CriticalHitEvent, DamageItemEvent, DataLoadContext,
+    EntityInteractEvent, EntityJoinLevelEvent, EntityRenderLayer, EquipmentRenderPart,
+    EquipmentRenderSlot, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks, HostSide,
     IPayloadContext, IPayloadHandler, InteractionResult, ItemPart, ItemStack, ItemTooltipEvent,
-    KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
-    LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent, MouseScrollingEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
-    PlayerRef, RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
-    ServerTickPhase,
+    KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelRandomHost, LevelTickPostEvent,
+    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent,
+    ModelBakingCompletedEvent, MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterCommandsEvent,
+    RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent, ScreenClosingEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
+    ServerStoppingEvent, ServerTickEvent, ServerTickPhase, StandaloneModelsEvent,
 };
 use server::{Blow, Server};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -125,6 +129,7 @@ impl Hooks for Instruments {
             }
         }
         server::set_items(items);
+        looks::register(r);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         for id in [proto::NOTE, proto::ASK, proto::CHOOSE] {
@@ -358,6 +363,7 @@ impl Hooks for Instruments {
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         picker_tick(host);
         client().tick(host);
+        looks::show_notes(host);
     }
 
     fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {
@@ -390,10 +396,70 @@ impl Hooks for Instruments {
 
     fn get_arm_pose(
         &self,
-        host: &dyn ClientHost,
+        _: &dyn ClientHost,
         event: &mut GetArmPoseEvent<'_>,
     ) -> Option<mod_api::ArmPose> {
-        client().arm_pose(event.entity_id, event.stack, host)
+        let playing = client().playing(event.entity_id);
+        looks::arm_pose(
+            event.entity_id,
+            event.hand,
+            event.stack,
+            event.humanoid,
+            playing,
+        )
+    }
+
+    fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
+        looks::arm_angles(event);
+    }
+
+    fn render_worn_equipment(&self, _: &dyn ClientHost, event: &mut RenderWornEquipmentEvent<'_>) {
+        let entity = event.entity;
+        let player = entity.kind == "minecraft:player";
+        let [main, off] = looks::seen(
+            entity.id,
+            entity.body_yaw,
+            entity.head_yaw,
+            entity.pitch,
+            player,
+        );
+        for (hide, slot) in [
+            (main, EquipmentRenderSlot::MainHand),
+            (off, EquipmentRenderSlot::OffHand),
+        ] {
+            if hide {
+                event.equipment.hide(slot, EquipmentRenderPart::Base);
+            }
+        }
+    }
+
+    fn render_hand(&self, _: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
+        if looks::hand(event.render, event.draw) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn register_entity_layers(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterEntityLayersEvent<'_>,
+    ) {
+        let layer: Arc<dyn EntityRenderLayer> = Arc::new(looks::Layer);
+        for model in [PlayerModel::Wide, PlayerModel::Slim] {
+            if let Err(e) = event.layers.add(LayerTarget::Player(model), layer.clone()) {
+                log::warn!("instruments: no layer on the players: {e:?}");
+            }
+        }
+    }
+
+    fn standalone_models(&self, _: &RegistrationContext, event: &mut StandaloneModelsEvent<'_>) {
+        looks::standalone_models(event.models);
+    }
+
+    fn model_baking_completed(&self, host: &mut dyn ClientHost, _: &mut ModelBakingCompletedEvent) {
+        looks::baked(&*host);
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {

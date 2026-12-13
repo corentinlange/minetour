@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/snare_drum_stick_right",
+  "textures": {
+    "0": "instruments:item/snare_drum_3d_very_dented",
+    "particle": "instruments:item/snare_drum_3d_very_dented"
+  }
+}

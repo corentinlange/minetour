@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/sousaphone_valve3",
+  "textures": {
+    "0": "instruments:item/sousaphone_3d_dented",
+    "particle": "instruments:item/sousaphone_3d_dented"
+  }
+}

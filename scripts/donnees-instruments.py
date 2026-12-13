@@ -6,6 +6,7 @@ audience's entity types and the names.
 The instruments are melee weapons: each one's damage, speed and quirks are
 in STATS below, the qualities' in RARITIES. None beats a netherite sword or
 axe, which the script checks.
+The instruments' 3D models are written by scripts/modeles-instruments.py.
 Usage: python3 scripts/donnees-instruments.py"""
 import json
 import pathlib
@@ -163,6 +164,31 @@ def model_ref(path):
     return {"type": "minecraft:model", "model": f"instruments:item/{path}"}
 
 
+def worn(path):
+    """Worn past half, then past four fifths, it looks dented."""
+    return {
+        "type": "minecraft:range_dispatch",
+        "property": "minecraft:damage",
+        "entries": [
+            {"threshold": 0.5, "model": model_ref(f"{path}_dented")},
+            {"threshold": 0.8, "model": model_ref(f"{path}_very_dented")},
+        ],
+        "fallback": model_ref(path),
+    }
+
+
+def item_model(instrument):
+    """The 32x32 icon in the inventory, on the ground and in frames (and in
+    the phone's shop); elsewhere the 3D model (scripts/modeles-instruments.py).
+    On players the mod draws it itself (src/looks.rs)."""
+    return {
+        "type": "minecraft:select",
+        "property": "minecraft:display_context",
+        "cases": [{"when": ["gui", "ground", "fixed", "on_shelf"], "model": worn(instrument)}],
+        "fallback": worn(f"{instrument}_3d"),
+    }
+
+
 def main():
     ids = []
     for instrument in STATS:
@@ -170,18 +196,7 @@ def main():
             item_id = instrument + suffix
             ids.append(f"instruments:{item_id}")
             write(DATA / "instruments/horizon/item" / f"{item_id}.json", item(instrument, level))
-            # Worn past half, then past four fifths, it looks dented.
-            write(ASSETS / "items" / f"{item_id}.json", {
-                "model": {
-                    "type": "minecraft:range_dispatch",
-                    "property": "minecraft:damage",
-                    "entries": [
-                        {"threshold": 0.5, "model": model_ref(f"{instrument}_dented")},
-                        {"threshold": 0.8, "model": model_ref(f"{instrument}_very_dented")},
-                    ],
-                    "fallback": model_ref(instrument),
-                }
-            })
+            write(ASSETS / "items" / f"{item_id}.json", {"model": item_model(instrument)})
             if level > 0:
                 below = instrument + RARITIES[level - 1][0]
                 write(DATA / "instruments/recipe" / f"{item_id}.json", {

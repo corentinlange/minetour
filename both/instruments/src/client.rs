@@ -8,8 +8,8 @@ use crate::server::{describe, material};
 use crate::session::{self, Session};
 use crate::tunes::TUNES;
 use mod_api::{
-    ArmPose, ClientHost, DrawContext, Hand, Identifier, ItemStack, LivingRef, PayloadBytes,
-    PayloadId, SoundPlay, SoundRef, SoundSource, Text,
+    ClientHost, DrawContext, Hand, Identifier, ItemStack, LivingRef, PayloadBytes, PayloadId,
+    SoundPlay, SoundRef, SoundSource, Text,
 };
 
 /// The mod id, for its keys and its screen.
@@ -129,6 +129,8 @@ impl Client {
         self.sounding.retain(|s| now - s.started < LONGEST);
         self.sessions.retain(|k| now - k.heard < FORGET);
         self.played.retain(|(_, at)| now - at < 40);
+        let me = host.local_player().map(|p| p.entity().id());
+        crate::looks::tick(now, me, me.is_some_and(|me| self.playing(me)));
     }
 
     fn play_sessions(&mut self, host: &dyn ClientHost) {
@@ -192,6 +194,7 @@ impl Client {
             let luck = play::seed(&[roll.luck, u64::from(roll.strokes)]);
             let voices = play::voices(roll.instrument, roll.quality, Sound::Hit(hit), luck);
             roll.strokes += 1;
+            crate::looks::note(roll.entity, roll.instrument, Sound::Hit(hit), now);
             if let Some(at) = position(host, roll.entity) {
                 for voice in &voices {
                     sound(host, voice, at);
@@ -218,6 +221,7 @@ impl Client {
         luck: u64,
     ) {
         mark(&mut self.played, entity, self.now);
+        crate::looks::note(entity, instrument, what, self.now);
         if what == Sound::Hit(crate::instrument::Hit::Roll) {
             self.rolls.push(Roll {
                 entity,
@@ -471,26 +475,17 @@ impl Client {
 
     // ---- How players and items look ----
 
-    /// A wind instrument goes to the mouth while its player plays.
-    pub fn arm_pose(
-        &self,
-        entity: u32,
-        stack: &ItemStack,
-        host: &dyn ClientHost,
-    ) -> Option<ArmPose> {
-        let _ = host;
-        let (instrument, _) = crate::server::identify(stack)?;
-        let playing = self
-            .played
+    /// Whether player `entity` plays: a note started lately, or a session.
+    pub fn playing(&self, entity: u32) -> bool {
+        self.played
             .iter()
-            .any(|(e, at)| *e == entity && self.now - at < 12)
+            .any(|(e, at)| *e == entity && self.now - at < 30)
             || self.sessions.iter().any(|k| {
                 k.session
                     .members
                     .iter()
                     .any(|m| m.entity == entity && m.joined <= self.now)
-            });
-        (playing && !instrument.is_drum()).then_some(ArmPose::TootHorn)
+            })
     }
 
     // ---- The first instrument ----

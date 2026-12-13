@@ -1,0 +1,53 @@
+{
+  "anchor": "body",
+  "notes_from": [
+    [9.48, -0.97, 11.82]
+  ],
+  "place": {
+    "translation": [0, 0, 0],
+    "rotation": [0, 0, 0],
+    "scale": [1, 1, 1]
+  },
+  "follow_head": false,
+  "worn_when_held": true,
+  "arms": {
+    "right": {
+      "rest": [-49, -16, 0],
+      "playing": [-16, 15, 0],
+      "beat_right": [20, 0, 0]
+    },
+    "left": {
+      "rest": [-56, -3, -5],
+      "playing": [-9, -13, 5],
+      "beat_left": [20, 0, 0]
+    }
+  },
+  "parts": {
+    "sling": {
+      "follows": "body"
+    },
+    "stick_right": {
+      "follows": "right_arm"
+    },
+    "stick_left": {
+      "follows": "left_arm"
+    }
+  },
+  "display": {
+    "third_person": {
+      "rotation": [90, 0, 0],
+      "translation": [0, 1, 7.5],
+      "scale": [0.8, 0.8, 0.8]
+    },
+    "first_person": {
+      "rotation": [12, 185, -6],
+      "translation": [-13, 8.5, -1],
+      "scale": [1, 1, 1]
+    },
+    "first_person_playing": {
+      "rotation": [12, 185, -6],
+      "translation": [-11.5, 10, 0],
+      "scale": [1, 1, 1]
+    }
+  }
+}

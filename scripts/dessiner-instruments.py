@@ -197,19 +197,25 @@ def trombone():
 
 
 def euphonium():
+    """Silver plated, as its model: brass on the bell's rim, the valves' caps
+    and the slides' bends."""
     c = Canvas()
     # The bow at the bottom, the bell's pipe on the right growing up into the bell.
-    c.tube([(11, 15), (11, 25), (13, 28), (17, 28.5), (20, 26)], 1.6, "brass", 2.2)
-    c.tube([(20, 26), (21, 18), (22, 12)], 2.2, "brass", 3.0)
+    c.tube([(11, 15), (11, 25), (13, 28), (17, 28.5), (20, 26)], 1.6, "silver", 2.2)
+    c.tube([(20, 26), (21, 18), (22, 12)], 2.2, "silver", 3.0)
     c.ellipse(23.5, 7.5, 6.5, 5.5, "brass", angle=math.radians(-20))
+    c.ellipse(23.7, 7.4, 5.6, 4.6, "silver", angle=math.radians(-20))
     c.ellipse(24.2, 6.0, 5.4, 2.5, "hole", angle=math.radians(-20), hollow=True)
-    # A tuning loop on the left, the valves, the leadpipe and mouthpiece.
-    c.tube([(11, 19), (6, 19), (5, 23), (11, 23)], 1.0, "brass")
+    # A tuning loop on the left, its bend brass, the valves with their caps,
+    # the leadpipe and mouthpiece.
+    c.tube([(11, 19), (6, 19), (5, 23), (11, 23)], 1.0, "silver")
+    c.tube([(6.2, 19.2), (5, 21), (6.2, 22.8)], 1.0, "brass")
     for x in (12.5, 15.2, 17.9):
         c.tube([(x, 13.5), (x, 22)], 1.2, "silver")
+        c.tube([(x, 21.6), (x, 22.6)], 1.3, "brass")
         c.tube([(x, 13), (x, 11)], 0.6, "silver")
-        c.ellipse(x, 10.6, 1.2, 1.0, "silver", base=3.0)
-    c.tube([(11, 15), (9, 11), (6, 6)], 0.9, "brass")
+        c.ellipse(x, 10.6, 1.2, 1.0, "brass", base=3.0)
+    c.tube([(11, 15), (9, 11), (6, 6)], 0.9, "silver")
     c.tube([(6, 6), (4, 3)], 0.9, "silver", 1.3)
     c.outline()
     return c

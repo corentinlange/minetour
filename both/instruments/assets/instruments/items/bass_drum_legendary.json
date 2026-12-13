@@ -1,26 +1,64 @@
 {
   "model": {
-    "type": "minecraft:range_dispatch",
-    "property": "minecraft:damage",
-    "entries": [
+    "type": "minecraft:select",
+    "property": "minecraft:display_context",
+    "cases": [
       {
-        "threshold": 0.5,
+        "when": [
+          "gui",
+          "ground",
+          "fixed",
+          "on_shelf"
+        ],
         "model": {
-          "type": "minecraft:model",
-          "model": "instruments:item/bass_drum_dented"
-        }
-      },
-      {
-        "threshold": 0.8,
-        "model": {
-          "type": "minecraft:model",
-          "model": "instruments:item/bass_drum_very_dented"
+          "type": "minecraft:range_dispatch",
+          "property": "minecraft:damage",
+          "entries": [
+            {
+              "threshold": 0.5,
+              "model": {
+                "type": "minecraft:model",
+                "model": "instruments:item/bass_drum_dented"
+              }
+            },
+            {
+              "threshold": 0.8,
+              "model": {
+                "type": "minecraft:model",
+                "model": "instruments:item/bass_drum_very_dented"
+              }
+            }
+          ],
+          "fallback": {
+            "type": "minecraft:model",
+            "model": "instruments:item/bass_drum"
+          }
         }
       }
     ],
     "fallback": {
-      "type": "minecraft:model",
-      "model": "instruments:item/bass_drum"
+      "type": "minecraft:range_dispatch",
+      "property": "minecraft:damage",
+      "entries": [
+        {
+          "threshold": 0.5,
+          "model": {
+            "type": "minecraft:model",
+            "model": "instruments:item/bass_drum_3d_dented"
+          }
+        },
+        {
+          "threshold": 0.8,
+          "model": {
+            "type": "minecraft:model",
+            "model": "instruments:item/bass_drum_3d_very_dented"
+          }
+        }
+      ],
+      "fallback": {
+        "type": "minecraft:model",
+        "model": "instruments:item/bass_drum_3d"
+      }
     }
   }
 }

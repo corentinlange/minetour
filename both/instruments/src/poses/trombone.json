@@ -1,0 +1,51 @@
+{
+  "anchor": "head",
+  "notes_from": [
+    [12.6, 8.4, 20]
+  ],
+  "place": {
+    "translation": [0, 0, 0],
+    "rotation": [12, 0, 0],
+    "scale": [1, 1, 1]
+  },
+  "follow_head": true,
+  "fingering": {
+    "harmonics": [34, 46, 53, 58, 62, 65, 70, 72, 74, 77]
+  },
+  "arms": {
+    "right": {
+      "rest": [-108.5, -33.5, 0],
+      "slide": [9, 9.5, 0],
+      "sway": [1.5, 0, 0]
+    },
+    "left": {
+      "rest": [-108.5, 22, 0],
+      "sway": [1.5, 0, 0]
+    }
+  },
+  "parts": {
+    "slide": {
+      "pivot": [8, 8, 8],
+      "slide": {
+        "translation": [0, 0, 3.5]
+      }
+    }
+  },
+  "display": {
+    "third_person": {
+      "rotation": [200, 0, 0],
+      "translation": [0, 0, 4],
+      "scale": [1, 1, 1]
+    },
+    "first_person": {
+      "rotation": [20, -140, 0],
+      "translation": [4, -2, 1],
+      "scale": [1, 1, 1]
+    },
+    "first_person_playing": {
+      "rotation": [-8, 180, 0],
+      "translation": [-9, 2, 6.7],
+      "scale": [1, 1, 1]
+    }
+  }
+}

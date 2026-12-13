@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/bass_drum_3d",
+  "textures": {
+    "0": "instruments:item/bass_drum_3d_dented",
+    "particle": "instruments:item/bass_drum_3d_dented"
+  }
+}

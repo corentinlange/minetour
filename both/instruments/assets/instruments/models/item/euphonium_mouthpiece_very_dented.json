@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/euphonium_mouthpiece",
+  "textures": {
+    "0": "instruments:item/euphonium_3d_very_dented",
+    "particle": "instruments:item/euphonium_3d_very_dented"
+  }
+}

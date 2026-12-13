@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/alto_sax_right_keys",
+  "textures": {
+    "0": "instruments:item/alto_sax_3d_very_dented",
+    "particle": "instruments:item/alto_sax_3d_very_dented"
+  }
+}
