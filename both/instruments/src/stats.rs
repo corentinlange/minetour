@@ -1,11 +1,13 @@
-//! What each player did with the instruments: how long they played each one
-//! and how many beers they drank. Kept by UUID with the last name seen, in
+//! What each player did with the instruments: how long they played each one,
+//! how many notes, the best teuf they played in, and how many beers they
+//! drank; and each tune's best teuf, with who played it. Kept by UUID with the last name seen, in
 //! `instruments/stats.json` in the server's folder, which other programs read
 //! too (its format doesn't change): written once a minute when it changed,
 //! and when the server stops.
 use crate::instrument::Instrument;
+use crate::proto::Mine;
 use mod_api::serde_json::{self, Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -26,6 +28,10 @@ pub struct PlayerStats {
     /// ones never played are left out.
     pub instruments: Vec<(&'static str, u64)>,
     pub beers: u64,
+    /// Notes played, all instruments together.
+    pub notes: u64,
+    /// The best teuf of a band they played in, 0 to 100.
+    pub best_teuf: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,13 +39,26 @@ struct Entry {
     name: String,
     /// Ticks played, by instrument (`Instrument::ALL`'s order).
     ticks: [u64; 7],
+    /// Notes played, by instrument.
+    notes: [u64; 7],
+    /// The best teuf played in, by instrument.
+    best: [u8; 7],
     beers: u64,
+}
+
+/// A tune's best teuf and the players who made it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Record {
+    name: String,
+    teuf: u8,
+    players: Vec<String>,
 }
 
 #[derive(Default)]
 pub struct Stats {
     file: PathBuf,
     players: HashMap<u128, Entry>,
+    tunes: BTreeMap<String, Record>,
     changed: bool,
     saved: Option<Instant>,
 }
@@ -48,22 +67,68 @@ impl Stats {
     /// Reads the stats kept in `dir`.
     pub fn load(dir: &Path) -> Stats {
         let file = dir.join("stats.json");
-        let players = match std::fs::read_to_string(&file) {
+        let (players, tunes) = match std::fs::read_to_string(&file) {
             Ok(text) => read(&text).unwrap_or_else(|| {
                 log::error!(
                     "instruments: {} can't be read; starting afresh",
                     file.display()
                 );
-                HashMap::new()
+                Default::default()
             }),
-            Err(_) => HashMap::new(),
+            Err(_) => Default::default(),
         };
         Stats {
             file,
             players,
+            tunes,
             changed: false,
             saved: Some(Instant::now()),
         }
+    }
+
+    /// One more note of `instrument` for player `uuid`.
+    pub fn noted(&mut self, uuid: u128, instrument: Instrument) {
+        let entry = self.players.entry(uuid).or_default();
+        entry.notes[usize::from(instrument.index())] += 1;
+        self.changed = true;
+    }
+
+    /// Player `uuid` plays `instrument` in a band at `teuf`.
+    pub fn teuf(&mut self, uuid: u128, instrument: Instrument, teuf: u8) {
+        let entry = self.players.entry(uuid).or_default();
+        let best = &mut entry.best[usize::from(instrument.index())];
+        if teuf > *best {
+            *best = teuf;
+            self.changed = true;
+        }
+    }
+
+    /// A band plays tune `id` at `teuf`: its record if none was better.
+    pub fn tune_teuf(&mut self, id: &str, name: &str, teuf: u8, players: Vec<String>) {
+        let record = self.tunes.entry(id.to_owned()).or_default();
+        if teuf > record.teuf || record.name != name {
+            if teuf > record.teuf {
+                record.teuf = teuf;
+                record.players = players;
+            }
+            record.name = name.to_owned();
+            self.changed = true;
+        }
+    }
+
+    /// `uuid`'s stats on each instrument, for their panel.
+    pub fn mine(&self, uuid: u128) -> [Mine; 7] {
+        let mut all = [Mine::default(); 7];
+        if let Some(entry) = self.players.get(&uuid) {
+            for (n, m) in all.iter_mut().enumerate() {
+                *m = Mine {
+                    seconds: (entry.ticks[n] / TICKS_PER_SECOND).min(u64::from(u32::MAX)) as u32,
+                    notes: entry.notes[n].min(u64::from(u32::MAX)) as u32,
+                    best_teuf: entry.best[n],
+                };
+            }
+        }
+        all
     }
 
     /// One more tick of `instrument` for player `uuid`.
@@ -105,7 +170,7 @@ impl Stats {
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let text = write(&self.players, now);
+        let text = write(&self.players, &self.tunes, now);
         match write_atomically(&self.file, &text) {
             Ok(()) => self.changed = false,
             Err(e) => log::error!("instruments: can't save {}: {e}", self.file.display()),
@@ -153,6 +218,8 @@ fn public(uuid: u128, entry: &Entry) -> PlayerStats {
         play_seconds: entry.ticks.iter().sum::<u64>() / TICKS_PER_SECOND,
         instruments,
         beers: entry.beers,
+        notes: entry.notes.iter().sum(),
+        best_teuf: entry.best.iter().copied().max().unwrap_or(0),
     }
 }
 
@@ -195,14 +262,14 @@ pub fn uuid_text(uuid: u128) -> String {
     )
 }
 
-fn parse_uuid(text: &str) -> Option<u128> {
+pub fn parse_uuid(text: &str) -> Option<u128> {
     let hex: String = text.chars().filter(|c| *c != '-').collect();
     (hex.len() == 32)
         .then(|| u128::from_str_radix(&hex, 16).ok())
         .flatten()
 }
 
-fn write(players: &HashMap<u128, Entry>, now: u64) -> String {
+fn write(players: &HashMap<u128, Entry>, tunes: &BTreeMap<String, Record>, now: u64) -> String {
     let mut uuids: Vec<&u128> = players.keys().collect();
     uuids.sort();
     let list: Vec<Value> = uuids
@@ -214,20 +281,41 @@ fn write(players: &HashMap<u128, Entry>, now: u64) -> String {
                 .iter()
                 .map(|(id, seconds)| (id.to_string(), json!(seconds)))
                 .collect();
+            let by_instrument = |values: [u64; 7]| -> serde_json::Map<String, Value> {
+                Instrument::ALL
+                    .iter()
+                    .zip(values)
+                    .filter(|(_, v)| *v > 0)
+                    .map(|(i, v)| (i.id().to_string(), json!(v)))
+                    .collect()
+            };
+            let entry = &players[uuid];
             json!({
                 "uuid": uuid_text(*uuid),
                 "name": stats.name,
                 "play_seconds": stats.play_seconds,
                 "instruments": instruments,
                 "beers": stats.beers,
+                "notes": by_instrument(entry.notes),
+                "best_teuf": stats.best_teuf,
+                "best_teuf_by_instrument": by_instrument(entry.best.map(u64::from)),
             })
         })
         .collect();
-    let all = json!({ "updated": now, "players": list });
+    let tunes: serde_json::Map<String, Value> = tunes
+        .iter()
+        .map(|(id, r)| {
+            let record = json!({ "name": r.name, "best_teuf": r.teuf, "players": r.players });
+            (id.clone(), record)
+        })
+        .collect();
+    let all = json!({ "updated": now, "players": list, "tunes": tunes });
     serde_json::to_string_pretty(&all).unwrap_or_default() + "\n"
 }
 
-fn read(text: &str) -> Option<HashMap<u128, Entry>> {
+type Read = (HashMap<u128, Entry>, BTreeMap<String, Record>);
+
+fn read(text: &str) -> Option<Read> {
     let all: Value = serde_json::from_str(text).ok()?;
     let mut players = HashMap::new();
     for p in all["players"].as_array()? {
@@ -242,15 +330,32 @@ fn read(text: &str) -> Option<HashMap<u128, Entry>> {
         for (n, instrument) in Instrument::ALL.iter().enumerate() {
             let seconds = p["instruments"][instrument.id()].as_u64().unwrap_or(0);
             entry.ticks[n] = seconds * TICKS_PER_SECOND;
+            entry.notes[n] = p["notes"][instrument.id()].as_u64().unwrap_or(0);
+            let best = p["best_teuf_by_instrument"][instrument.id()].as_u64();
+            entry.best[n] = best.unwrap_or(0).min(100) as u8;
         }
         players.insert(uuid, entry);
     }
-    Some(players)
+    let mut tunes = BTreeMap::new();
+    for (id, r) in all["tunes"].as_object().into_iter().flatten() {
+        let players = r["players"].as_array().into_iter().flatten();
+        tunes.insert(
+            id.clone(),
+            Record {
+                name: r["name"].as_str().unwrap_or_default().to_owned(),
+                teuf: r["best_teuf"].as_u64().unwrap_or(0).min(100) as u8,
+                players: players
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect(),
+            },
+        );
+    }
+    Some((players, tunes))
 }
 
 /// Writes `file` whole or not at all, readable by all: a reader never sees
 /// half of it.
-fn write_atomically(file: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_atomically(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -292,7 +397,13 @@ mod tests {
         }
         stats.drank(ALICE, Some("JackMacGaloche".into()));
         stats.drank(ALICE, None);
-        let text = write(&stats.players, 1_797_150_000);
+        for _ in 0..12 {
+            stats.noted(ALICE, Instrument::Trumpet);
+        }
+        stats.teuf(ALICE, Instrument::Trumpet, 64);
+        stats.teuf(ALICE, Instrument::Trumpet, 30);
+        stats.tune_teuf("marche", "La Marche", 64, vec!["JackMacGaloche".into()]);
+        let text = write(&stats.players, &stats.tunes, 1_797_150_000);
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["updated"], 1_797_150_000);
         let p = &v["players"][0];
@@ -301,8 +412,16 @@ mod tests {
         assert_eq!(p["play_seconds"], 1234);
         assert_eq!(p["instruments"], json!({"trumpet": 600, "trombone": 634}));
         assert_eq!(p["beers"], 2);
-        let back = read(&text).unwrap();
+        assert_eq!(p["notes"], json!({"trumpet": 12}));
+        assert_eq!(p["best_teuf"], 64);
+        assert_eq!(v["tunes"]["marche"]["best_teuf"], 64);
+        assert_eq!(v["tunes"]["marche"]["players"][0], "JackMacGaloche");
+        let (back, tunes) = read(&text).unwrap();
         assert_eq!(public(ALICE, &back[&ALICE]), stats.of(ALICE).unwrap());
+        assert_eq!(back[&ALICE].notes, stats.players[&ALICE].notes);
+        assert_eq!(back[&ALICE].best, stats.players[&ALICE].best);
+        assert_eq!(tunes, stats.tunes);
+        assert_eq!(stats.mine(ALICE)[0].notes, 12);
     }
 
     #[test]
@@ -330,6 +449,8 @@ mod tests {
             play_seconds: 3900,
             instruments: vec![("trumpet", 300), ("snare_drum", 3600)],
             beers: 1,
+            notes: 0,
+            best_teuf: 0,
         };
         assert_eq!(
             describe(&stats),

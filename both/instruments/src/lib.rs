@@ -24,18 +24,32 @@ mod crowd;
 mod demo;
 mod instrument;
 mod looks;
+mod panel;
 mod people;
 mod play;
 mod poses;
 mod proto;
+mod repertoire;
 mod server;
 mod session;
 mod spot;
 mod stats;
+mod teuf;
+mod tunefile;
 mod tunes;
 
 pub use instrument::{Instrument, Rarity, Wear};
 pub use stats::PlayerStats;
+
+/// A band playing, for other mods: its tune, its teuf (0 to 100) and its
+/// players' UUIDs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BandTeuf {
+    /// The tune's name.
+    pub tune: String,
+    pub teuf: u8,
+    pub players: Vec<u128>,
+}
 
 use client::Client;
 use mod_api::{
@@ -50,10 +64,10 @@ use mod_api::{
     LootTableLoadEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
     PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
     RegisterCommandsEvent, RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar,
-    RegistrationContext, RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent,
-    ScreenClosingEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
-    ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase,
-    StandaloneModelsEvent,
+    RegistrationContext, RenderGuiPostEvent, RenderHandEvent, RenderWornEquipmentEvent,
+    RightClickItemEvent, RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
+    ServerTickPhase, StandaloneModelsEvent,
 };
 use server::{Blow, Server};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -110,10 +124,27 @@ pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bo
     server::give_caps(host, player, count)
 }
 
-/// Every player's stats (time played, by instrument, beers drunk), the
-/// most played first; empty on a client.
+/// Every player's stats (time played, by instrument, notes, best teuf,
+/// beers drunk), the most played first; empty on a client.
 pub fn player_stats(_: &dyn ServerHost) -> Vec<PlayerStats> {
     server().stats.all()
+}
+
+/// The bands playing on the server, with their teuf.
+pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf> {
+    let players = host.players().server_players();
+    server().bands(|entity| {
+        players
+            .iter()
+            .find(|p| p.entity().id() == entity)
+            .map(|p| p.uuid())
+    })
+}
+
+/// On a client: the teuf (0 to 100) of the band it hears that plays
+/// closest to `at`, within 32 blocks; None when none plays there.
+pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u8> {
+    client().teuf_near(host, at)
 }
 
 #[derive(Default)]
@@ -126,7 +157,8 @@ impl Hooks for Instruments {
             (client::SHARP_KEY, "key.keyboard.left.alt"),
             (client::OCTAVE_DOWN_KEY, "key.keyboard.down"),
             (client::OCTAVE_UP_KEY, "key.keyboard.up"),
-            (client::TUNES_KEY, "key.keyboard.r"),
+            (client::TUNES_KEY, "key.keyboard.m"),
+            (client::PANEL_KEY, "key.keyboard.u"),
         ] {
             r.register_key_mapping(
                 KeyRegistration::new(id, key)
@@ -149,13 +181,23 @@ impl Hooks for Instruments {
         looks::register(r);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
-        for id in [proto::NOTE, proto::ASK, proto::CHOOSE] {
+        for id in [
+            proto::NOTE,
+            proto::ASK,
+            proto::CHOOSE,
+            proto::WRITE,
+            proto::SCALE,
+            proto::PANEL,
+        ] {
             channels.play_to_server(PayloadId(id.into()), Arc::new(ToServer(id)));
         }
         for id in [
             proto::HEARD,
             proto::SESSION,
             proto::STARTER,
+            proto::TUNE,
+            proto::KNOWN,
+            proto::MINE,
             audience::DANCE,
             audience::TOSS,
         ] {
@@ -185,9 +227,7 @@ impl Hooks for Instruments {
             log::error!("instruments: {e}; using the defaults");
             config::Config::default()
         });
-        let mut server = server();
-        server.start(&here.join("instruments"));
-        server.audience.config = config;
+        server().start(&here.join("instruments"), config);
     }
 
     fn server_stopping(&self, host: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
@@ -357,6 +397,10 @@ impl Hooks for Instruments {
         event
             .commands
             .push(Command::op("instruments stats <player:word>", 2));
+        event.commands.push(Command::op(
+            "instruments partition <player:player> <tune:word> <instrument:word>",
+            2,
+        ));
     }
 
     fn run_mod_command(
@@ -372,7 +416,19 @@ impl Hooks for Instruments {
             CommandSource::Player { player, .. } => Some(*player),
             _ => None,
         };
-        let answer = if words.get(1) == Some(&"stats") {
+        let answer = if words.get(1) == Some(&"partition") {
+            let word = |name| match event.command.argument(name) {
+                Some(CommandArgumentValue::String(s)) => s.clone(),
+                _ => String::new(),
+            };
+            match event.command.argument("player") {
+                Some(CommandArgumentValue::Player(p)) => {
+                    let p = *p;
+                    server().give_scores(host, p, &word("tune"), &word("instrument"))
+                }
+                _ => "Nomme le joueur.".to_owned(),
+            }
+        } else if words.get(1) == Some(&"stats") {
             stats_answer(&*host, me, event.command.argument("player"))
         } else if words.get(2) == Some(&"reset") {
             match event.command.argument("player") {
@@ -458,6 +514,28 @@ impl Hooks for Instruments {
         client::tooltip(host, event.stack, event.lines);
     }
 
+    /// The teuf, or the band close by to join.
+    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
+        panel::hud(&client(), host, &mut *event.draw, event.corners);
+    }
+
+    /// A score, used: its tune learned (on the server).
+    fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow {
+        let click = event.click;
+        let used = match host {
+            HostSide::Server(host) => {
+                let score = server::score_of(&*host, click.stack).is_some();
+                score && server().use_score(host, click.player, click.hand)
+            }
+            HostSide::Client(host) => server::score_of(&*host, click.stack).is_some(),
+        };
+        if !used {
+            return Flow::Continue;
+        }
+        *event.cancellation_result = InteractionResult::Success;
+        Flow::Cancel
+    }
+
     fn get_arm_pose(
         &self,
         _: &dyn ClientHost,
@@ -528,7 +606,7 @@ impl Hooks for Instruments {
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() == Some(client::ID) {
-            client().draw_picker(&mut *event.draw, host, event.screen.mouse);
+            client().draw(&mut *event.draw, host, event.screen.mouse);
         }
     }
 
@@ -549,7 +627,7 @@ impl Hooks for Instruments {
     fn screen_closing(&self, _: &dyn ClientHost, event: &mut ScreenClosingEvent<'_>) {
         // A pick closes the picker from inside `client()`: waiting on the lock
         // here would freeze the game, and that close isn't a "closed without a pick".
-        if event.screen.id == "mod" && CLIENT.try_lock().is_ok_and(|c| c.picking()) {
+        if event.screen.id == "mod" && CLIENT.try_lock().is_ok_and(|c| c.on_screen()) {
             CLOSED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -596,7 +674,7 @@ fn picker_tick(host: &mut dyn ClientHost) {
     let picks = std::mem::take(&mut *PICKS.lock().unwrap_or_else(|e| e.into_inner()));
     let mut client = client();
     for (size, mouse) in picks {
-        client.picker_click(host, size, mouse);
+        client.click(host, size, mouse);
     }
     if CLOSED.swap(false, std::sync::atomic::Ordering::Relaxed)
         && host.mod_screen() != Some(client::ID)
@@ -650,10 +728,28 @@ impl IPayloadHandler for ToServer {
                 }
             }
             proto::ASK => {
-                if let [tune, toggle] = bytes[..] {
-                    server().ask(host, player, usize::from(tune), toggle != 0);
+                if let [a, b, toggle] = bytes[..] {
+                    let tune = usize::from(u16::from_le_bytes([a, b]));
+                    server().ask(host, player, tune, toggle != 0);
                 }
             }
+            proto::WRITE => {
+                if let [a, b] = bytes[..] {
+                    let tune = usize::from(u16::from_le_bytes([a, b]));
+                    server().write_score(host, player, tune);
+                }
+            }
+            proto::SCALE => {
+                let scale = match bytes[..] {
+                    [tonic, mode] => instrument::Mode::from_index(mode)
+                        .and_then(|mode| instrument::Scale::new(tonic, mode)),
+                    _ => None,
+                };
+                if let Some(scale) = scale {
+                    server().set_scale(host, player, scale);
+                }
+            }
+            proto::PANEL => server().send_mine(host, player),
             _ => {
                 if let Some(instrument) = bytes.first().and_then(|i| Instrument::from_index(*i)) {
                     server().choose(host, player, instrument);
@@ -684,10 +780,23 @@ impl IPayloadHandler for ToClient {
                 }
             }
             proto::SESSION => {
-                if let Some(session) = proto::read_session(bytes) {
-                    client().session(host, session);
+                let mut client = client();
+                match proto::read_session(bytes, &client.tunes) {
+                    Some(session) => client.session(host, session),
+                    None => {
+                        if let Some(id) = proto::session_id(bytes) {
+                            client.forget(id);
+                        }
+                    }
                 }
             }
+            proto::TUNE => {
+                if let Some((n, tune)) = proto::read_tune(bytes) {
+                    client().tune(n, tune);
+                }
+            }
+            proto::KNOWN => client().known(bytes),
+            proto::MINE => client().mine(bytes),
             audience::DANCE => {
                 people::dancers(bytes);
             }

@@ -12,18 +12,37 @@ With an instrument in the main hand:
 
 | Key | Brass and sax | Drums |
 | --- | --- | --- |
-| 1 to 8 | the notes of a B♭ major scale | the drum's hits (below) |
+| 1 to 8 | the notes of the instrument's scale (B♭ major unless chosen) | the drum's hits (below) |
 | Left Alt, held | the same notes a semitone up (♯) | |
 | Down / Up arrow, held, + 1 to 8 | the scale an octave down / up (with Octave) | |
 | Shift (sneak), held, + 1 to 8 | the scale in the instrument's farthest octave (Octave III) | |
 | Right click | the last note again (hold it to hold the note) | the last hit again |
-| R + 1 to 5 | start a tune, or join the one played nearby | same |
-| R + right click | join the tune nearby, start the last one, or stop | same |
+| M | stop the tune played; else join the band nearby; else the tunes' menu | same |
+| U | the instrument's panel: scale, stats, tunes known | same |
 | Left click | hit with it | hit with it |
 
 A note lasts as long as its key is held. While an instrument is held, the number keys don't change
-the hotbar slot (the wheel still does). Left Alt, the arrows and R are under Controls,
-"Instruments"; the arrows aren't bound to anything else by default. Shift wins over the arrows.
+the hotbar slot (the wheel still does). Left Alt, the arrows, M and U are under Controls,
+"Instruments"; none is bound to anything else by default (J, I and R, the obvious ones, are the
+voice chat's mute, the vehicles' engine and the phone's selfie). Shift wins over the arrows.
+
+### The instrument's panel (U)
+
+The instrument held: its quality and wear (its damage out of its durability), what its
+enchantments do (the notes it reaches, its rate of wrong notes, its tone), and for the brass and
+the sax its **scale**: a tonic (12) and a mode (major, natural minor, harmonic minor, major and
+minor pentatonic, blues), clicked on the panel. The scale is shown twice: as it sounds (concert)
+and as its player reads it, for the instrument in hand: a B♭ trumpet in "B♭ major" concert reads
+"Do majeur", an E♭ alto sax "Sol majeur"; the trombone, euphonium and sousaphone are in C (bass
+clef). Each key's note follows, as it sounds and as written. The scale is kept on the item (its
+custom data): it goes with the instrument. B♭ major by default. Alt still plays a semitone up, and
+the octaves are the same (from the scale's tonic nearest the instrument's B♭, the arrows and Shift
+moving it within what Octave unlocks). The tunes don't follow it: they play what is written.
+
+For a drum, the hits on each key, and its accessories (none yet). Then the tunes known on that
+instrument and how far each one not known yet was read, the player's stats with it (time played,
+notes, best teuf: the server sends them when the panel opens), the band they play in (tune, bar,
+players, teuf) and the keys.
 
 Everyone around sees the notes come out of the bell or the drum's head, as above a note block,
 coloured by their pitch. `/instruments-notes` (a client command) writes each one to the game's log,
@@ -51,11 +70,18 @@ Each octave plays B flat major from its B flat up to the next one (B with Alt). 
 enchantment doesn't unlock plays in the nearest one it does, and the first time says which level
 it takes. The farthest octaves go past the instruments' real range (the trumpet's and the sax's
 top, the low brass's pedal notes): their samples are pitched further and sound thinner. The drums
-can't take it. The tunes play as written, enchanted or not.
+can't take it.
+
+The tunes follow the same rule: in a tune, a note in an octave the player's instrument doesn't
+unlock plays in the nearest one it does (each player by their own instrument; the server sends each
+one's Octave level with the band, so everyone hears the same). So a trumpet without Octave plays
+La Marche's tune an octave down, and a sousaphone without it its bass an octave up. Not the
+drums.
 
 ## Tunes
 
-Five tunes, each with a part for every instrument (`src/tunes.rs`, in a small text notation):
+Five tunes are built in, each with a part for every instrument (`src/tunes.rs`, in a small text
+notation):
 
 1. **Appel**: a fanfare call, three bars, once.
 2. **Charge**: the traditional bugle charge, two bars, once.
@@ -64,11 +90,52 @@ Five tunes, each with a part for every instrument (`src/tunes.rs`, in a small te
    looping.
 5. **Le Riff**: an original four-bar riff, looping.
 
-Starting a tune within 16 blocks of a player already in one joins theirs, whatever number was
-pressed: the newcomer starts on the next bar, at the same tempo and on the same beat, with their
-own instrument's part. Up to 16 players per tune. A player leaves when they put the instrument away,
-switch to another, stop (R + right click), or walk more than 32 blocks from everyone else in
-it; a looping tune ends when its last player leaves, a call when it is over.
+A server adds its own: files in `instruments/tunes/*.toml` in its folder, read when it starts and
+sent to the players as they join, compiled (`MORCEAUX.md` has their format, and
+`scripts/morceaux/au_clair_de_la_lune.toml` one of them). Any tempo, meter and their changes.
+
+M with an instrument in hand: when playing, stops; else, within 16 blocks of a band with a bar
+still to play, joins it; else opens the tunes' menu, where a click starts a tune. A newcomer starts
+on the band's next bar, at the same tempo and on the same beat, with their own instrument's part.
+Up to 16 players per tune. A player leaves when they put the instrument away, switch to another,
+stop (M), or walk more than 32 blocks from everyone else in it; a looping tune ends when its last
+player leaves, one that doesn't loop when it is over. Close to a band, the HUD says "M : jouer avec
+« La Marche »", "M : déchiffrer « La Marche »" or "Tu ne connais pas « La Marche »".
+
+### Knowing a tune
+
+A player plays only the tunes they know, instrument by instrument. Everyone knows the built-in five
+(`known_tunes` in the config); the others are learned:
+
+- from a **score** ("Partition : La Marche (trompette)"): right click, the tune is known for good on
+  that instrument and the score is gone (one already known stays, and says so). The score's seal
+  takes the tune's colour, its corner shows the instrument.
+- by **reading** it with a band: joining a band whose tune one doesn't know reads it ("déchiffrer"),
+  with many more wrong notes (30 % of the notes that would have been right go wrong). Each bar read
+  in full counts; three times through the tune (`reading_times`) and it is known. The menu and the
+  panel say how far one is ("déchiffré 1/3"). `learn_by_reading = false` in the config turns
+  reading off: then one can't join a band playing a tune one doesn't know.
+
+Scores are written: a blank score (paper and an ink sac) in the inventory, the instrument in hand,
+"Écrire" beside a tune known in the menu; the instrument isn't used up. `/instruments partition
+<player> <tune|tout> <instrument|tout>` (operators) gives some. The server checks every time: who
+knows what is in `instruments/repertoire.json` in its folder, by UUID (written at once when
+someone learns, the reading's progress once a minute).
+
+### The teuf
+
+While a band plays, the server works out its **teuf**, 0 to 100, once a second, and sends it with the
+band: its players see a little bar with it ("calme", "ambiance", "ça chauffe", "TEUF !"). It heads
+for
+
+```text
+100 × (1 − e^(−n / 2.5)) × max(0, 1 − w / 0.5) × (0.7 + 0.075 × t)
+```
+
+with `n` the players playing, `w` their mean chance of a wrong note (reading raises it a lot) and `t`
+their instruments' mean tone tier (0 Normal to 4 Legendary), and moves 15 % of the way there each
+second. Four players with the best instruments get 80, six with Normal ones about 48. The best teuf
+of each player and each tune goes to `stats.json`.
 
 ### How the band keeps time
 
@@ -77,7 +144,11 @@ sends that to the players within 64 blocks when it changes (and every 2 s). Each
 every part from the score against its own copy of the game time, which the game keeps in step with
 the server's. So everyone hears all the parts together, without a message per note.
 
-- Notes fall on game ticks (1/20 s): at the tunes' tempos a step is 2 or 3 ticks.
+- Notes fall on game ticks (1/20 s). The server compiles each tune once: every note's start is
+  its exact time along the tempo map, rounded to the nearest tick, and its length the rounded end
+  less the rounded start (at least a tick); a looping tune's round is its rounded length. Nothing
+  drifts, and the clients get those ticks, never the notation. The built-in tunes (150 and 100 to
+  the quarter) fall on their steps exactly, as before.
 - A listener hears a tune a little after the server starts it (their latency): everyone hears it in
   time with itself, not at the same wall-clock instant.
 - When the game corrects a client's clock forward, the notes it skipped are not played twice; a
@@ -153,6 +224,9 @@ C C C       C . .      C C C       C . C           . C .       L L L           P
 in village houses' chests. Drunk like honey, it gives a few seconds of nausea and of regeneration,
 and leaves its **Capsule de bière** (bottle cap, stacks to 64).
 
+**Partition vierge** (blank score): a paper and an ink sac. A tune known is written on it from the
+tunes' menu (see Knowing a tune).
+
 ## The audience
 
 Play for a while and people come to listen (`src/audience.rs`, formulas in `src/crowd.rs`, every
@@ -215,15 +289,19 @@ by UUID, in `instruments/starters.txt` in its folder. `/instruments starter rese
 
 The server counts, for each player, the time they play (while they started a note in the last 30
 ticks, or are in a session: not while they only hold the instrument), in all and by instrument,
-and the beers they drink. It keeps them by UUID, with the last name it saw, in
+the notes they play, the best teuf of a band they played in, and the beers they drink; and each
+tune's best teuf, with its players. It keeps them by UUID, with the last name it saw, in
 `instruments/stats.json` in its folder, written whole (a temporary file renamed, readable by all)
 at most once a minute when they changed, and when the server stops: a crash loses a minute at
-most. Other programs read that file; its format stays as it is:
+most. Other programs read that file; its fields stay as they are, new ones only added:
 
 ```json
 {"updated": 1797150000,
  "players": [{"uuid": "59ec5a3b-…", "name": "JackMacGaloche", "play_seconds": 1234,
-              "instruments": {"trumpet": 600, "trombone": 634}, "beers": 12}]}
+              "instruments": {"trumpet": 600, "trombone": 634}, "beers": 12,
+              "notes": {"trumpet": 3400}, "best_teuf": 64,
+              "best_teuf_by_instrument": {"trumpet": 64}}],
+ "tunes": {"marche": {"name": "La Marche", "best_teuf": 64, "players": ["JackMacGaloche"]}}}
 ```
 
 `updated` is when it was written (Unix seconds); an instrument never played is left out.
@@ -240,8 +318,12 @@ pub fn count_caps(host: &dyn ServerHost, player: PlayerRef) -> u32;
 pub fn take_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool; // all or none
 pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool;
 // Every player's stats, the most played first (uuid, name, play_seconds,
-// instruments: [(id, seconds)], beers).
+// instruments: [(id, seconds)], beers, notes, best_teuf).
 pub fn player_stats(host: &dyn ServerHost) -> Vec<PlayerStats>;
+// The bands playing: tune name, teuf (0 to 100), players' UUIDs.
+pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf>;
+// On a client: the teuf of the band it hears closest to `at` (32 blocks at most).
+pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u8>;
 ```
 
 ## Files

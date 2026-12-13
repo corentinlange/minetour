@@ -3,7 +3,9 @@
 both/instruments/assets/instruments/textures/item/*.png.
 
 Each instrument comes new, dented ("poqué") and very dented ("très poqué"),
-and there are the bottle cap and the beer. Written by hand, without libraries: every
+and there are the bottle cap, the beer, and the scores: the sheet (blank,
+and written), its wax seal in greys (the game tints it in the tune's
+colour) and a small picture of each instrument to put on it. Written by hand, without libraries: every
 pixel is a material and a shade from 0 (the outline) to 4 (the shine), lit
 from the top left. Run it again after changing a drawing.
 
@@ -40,6 +42,9 @@ PALETTES = {
     "white": [(80, 84, 90), (168, 172, 178), (212, 216, 220), (236, 238, 240), (252, 252, 252)],
     "glass": [(30, 18, 6), (74, 42, 12), (112, 66, 18), (150, 96, 34), (214, 170, 110)],
     "cap_red": [(70, 10, 12), (150, 26, 30), (196, 44, 44), (226, 76, 70), (248, 140, 128)],
+    "paper": [(92, 72, 44), (196, 172, 128), (226, 208, 168), (240, 228, 196), (252, 246, 226)],
+    "ink": [(24, 20, 18), (48, 40, 34), (70, 60, 50), (96, 84, 70), (120, 108, 92)],
+    "seal": [(60, 60, 60), (150, 150, 150), (196, 196, 196), (226, 226, 226), (250, 250, 250)],
 }
 METALS = {"brass", "silver", "red", "blue"}
 LIGHT = (-0.7071, -0.7071)
@@ -455,6 +460,65 @@ def beer():
     return c
 
 
+# ---- The scores ----
+
+
+def score_sheet(written):
+    """A sheet of music paper, its corner curled: five-line staves, and
+    notes on them when written."""
+    c = Canvas()
+    for y in range(3, 29):
+        for x in range(5, 27):
+            # The bottom right corner curls up.
+            if x + y > 50:
+                continue
+            c.put(x, y, "paper", 3 if (x + y) % 9 else 2)
+    for x, y in ((25, 25), (24, 26), (25, 26), (26, 24)):
+        c.put(x, y, "paper", 1)
+    for top in (6, 15):
+        for line in range(5):
+            for x in range(7, 25):
+                if x + top + 2 * line <= 48:
+                    c.put(x, top + 2 * line, "ink", 4)
+    if written:
+        # A clef's stroke, then a few notes and their stems.
+        for y in range(5, 15):
+            c.put(8, y, "ink", 0)
+        for y in range(14, 24):
+            c.put(8, y, "ink", 0)
+        for x, y in ((11, 9), (14, 7), (17, 10), (20, 8), (12, 18), (15, 20), (18, 17)):
+            c.put(x, y, "ink", 0)
+            c.put(x + 1, y, "ink", 0)
+            for stem in range(1, 5):
+                c.put(x + 1, y - stem, "ink", 1)
+    c.outline()
+    return c
+
+
+def score_seal():
+    """A round wax seal, in greys: the game tints it."""
+    c = Canvas()
+    c.ellipse(9.5, 24.5, 5.2, 5.2, "seal", base=2.4)
+    for x, y in ((8, 23), (9, 23), (10, 24), (9, 25), (11, 26)):
+        c.put(x, y, "seal", 1)
+    c.outline()
+    return c
+
+
+def score_mark(rows):
+    """An instrument's texture at half size, in the score's bottom right."""
+    mark = [[(0, 0, 0, 0)] * SIZE for _ in range(SIZE)]
+    for y in range(16):
+        for x in range(16):
+            block = [rows[2 * y + j][2 * x + i] for j in (0, 1) for i in (0, 1)]
+            solid = [p for p in block if p[3]]
+            if len(solid) < 2:
+                continue
+            colour = tuple(sum(p[k] for p in solid) // len(solid) for k in range(3))
+            mark[y + 15][x + 15] = colour + (255,)
+    return mark
+
+
 # ---- Files ----
 
 
@@ -505,12 +569,32 @@ def main():
     (OUT / "bottle_cap.png").write_bytes(png(cap))
     bottle = beer().rgba()
     (OUT / "beer.png").write_bytes(png(bottle))
+    blank = score_sheet(False).rgba()
+    written = score_sheet(True).rgba()
+    seal = score_seal().rgba()
+    (OUT / "blank_score.png").write_bytes(png(blank))
+    (OUT / "score.png").write_bytes(png(written))
+    (OUT / "score_seal.png").write_bytes(png(seal))
+    marks = []
+    for name, draw in INSTRUMENTS.items():
+        mark = score_mark(draw().rgba())
+        (OUT / f"score_mark_{name}.png").write_bytes(png(mark))
+        marks.append(mark)
     if "--apercu" in sys.argv:
         out = Path(sys.argv[sys.argv.index("--apercu") + 1])
         out.mkdir(parents=True, exist_ok=True)
-        blank = [[(0, 0, 0, 0)] * SIZE for _ in range(SIZE)]
-        sheet += [cap, bottle, blank]
+        empty = [[(0, 0, 0, 0)] * SIZE for _ in range(SIZE)]
+        sheet += [cap, bottle, empty]
         (out / "instruments-planche.png").write_bytes(png(enlarged(sheet, 3, 8)))
+        # The scores, their seal tinted red, each instrument on one.
+        red = (176, 48, 42)
+        scores = [blank]
+        for mark in marks:
+            layers = [written, [[(px[0] * red[0] // 255, px[1] * red[1] // 255, px[2] * red[2] // 255, px[3])
+                                 for px in row] for row in seal], mark]
+            scores.append([[next((l[y][x] for l in reversed(layers) if l[y][x][3]), (0, 0, 0, 0))
+                            for x in range(SIZE)] for y in range(SIZE)])
+        (out / "partitions.png").write_bytes(png(enlarged(scores, 4, 8)))
         (out / "capsule.png").write_bytes(png(enlarged([cap], 1, 16, 8)))
         (out / "biere.png").write_bytes(png(enlarged([bottle], 1, 16, 8)))
 

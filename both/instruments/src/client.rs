@@ -1,12 +1,14 @@
 //! The client half: the keys that play, every note heard (ours, the
 //! players' around, and the sessions' parts), the item's name and wear in
-//! its tooltip, and the picker of a new player's first instrument.
+//! its tooltip, the tunes the server plays and the ones the player knows,
+//! and the picker of a new player's first instrument. The screens and the
+//! HUD are drawn in `panel`.
 use crate::instrument::{Instrument, Quality, Sound, Wear};
 use crate::play::{self, Voice};
-use crate::proto::{self, Note};
-use crate::server::{describe, enchantment_level, material};
+use crate::proto::{self, Mine, Note};
+use crate::server::{describe, enchantment_level, material, scale_of, score_name, score_of};
 use crate::session::{self, Session};
-use crate::tunes::TUNES;
+use crate::tunes::{Tune, Tunes};
 use mod_api::{
     ClientHost, DrawContext, Hand, Identifier, ItemStack, LivingRef, PayloadBytes, PayloadId,
     SoundPlay, SoundRef, SoundSource, Text,
@@ -19,8 +21,10 @@ pub const SHARP_KEY: &str = "sharp";
 /// The keys held to play an octave down or up.
 pub const OCTAVE_DOWN_KEY: &str = "octave_down";
 pub const OCTAVE_UP_KEY: &str = "octave_up";
-/// The key held with a number to start a tune, or with the use key to join one.
-pub const TUNES_KEY: &str = "tunes";
+/// The key that starts, joins or stops a tune (the tunes' menu).
+pub const TUNES_KEY: &str = "tune_menu";
+/// The key that opens the instrument's panel.
+pub const PANEL_KEY: &str = "panel";
 /// The Octave enchantment, which unlocks the octaves around the tonic's.
 pub const OCTAVE: &str = "instruments:octave";
 /// Instruments carry this far: 16 blocks a unit of volume.
@@ -56,16 +60,29 @@ struct Roll {
 }
 
 /// A session as the server last told it.
-struct Known {
-    session: Session,
+pub(crate) struct Known {
+    pub(crate) session: Session,
     /// The last tick its notes were played up to.
     played: i64,
     heard: i64,
 }
 
+/// The mod's screen, when open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Screen {
+    #[default]
+    None,
+    /// The first instrument's picker.
+    Picker,
+    /// The tunes' menu.
+    Tunes,
+    /// The instrument's panel.
+    Panel,
+}
+
 #[derive(Default)]
 pub struct Client {
-    now: i64,
+    pub(crate) now: i64,
     /// Keys held down that play a note: the mapping and the note's number.
     held: Vec<(String, u32, Sound)>,
     seq: u32,
@@ -73,19 +90,27 @@ pub struct Client {
     locked_said: bool,
     /// The last note played, which the use key plays again.
     last: Option<Sound>,
-    /// The tune the use key starts when sneaking.
-    tune: usize,
     holding: Option<Instrument>,
     sounding: Vec<Sounding>,
     rolls: Vec<Roll>,
     fades: Vec<(i64, SoundRef)>,
-    sessions: Vec<Known>,
+    pub(crate) sessions: Vec<Known>,
     /// The tick each player last played a note, for their arm.
     played: Vec<(u32, i64)>,
-    /// The first instrument's picker is open.
-    picking: bool,
+    pub(crate) screen: Screen,
     /// The row under the mouse in the picker.
     hovered: Option<usize>,
+    /// The tunes the server plays: the built-in ones, then its own.
+    pub(crate) tunes: Tunes,
+    /// For each tune, a byte per instrument: `proto::KNOWN_BYTE` when the
+    /// player knows it, else the times they read it through.
+    pub(crate) known: Vec<[u8; 7]>,
+    pub(crate) reading_times: u8,
+    pub(crate) reading: bool,
+    /// The player's stats, for the panel, once the server sent them.
+    pub(crate) mine: Option<[Mine; 7]>,
+    /// The teuf the bar shows, following the band's.
+    pub(crate) teuf: f64,
 }
 
 impl Client {
@@ -113,16 +138,33 @@ impl Client {
                 } else {
                     "1 à 8 : notes, ↑ ↓ Maj : octaves, Alt : dièse"
                 };
-                action_bar(
-                    host,
-                    &format!(
-                        "{} — {help}, clic droit : rejouer, R + 1 à {} : airs",
-                        instrument.name(),
-                        TUNES.len()
-                    ),
+                let line = format!(
+                    "{} — {help}, clic droit : rejouer, {} : morceaux, {} : l'instrument",
+                    instrument.name(),
+                    key_name(&*host, TUNES_KEY),
+                    key_name(&*host, PANEL_KEY),
                 );
+                action_bar(host, &line);
             }
         }
+        while host.consume_click(ID, TUNES_KEY) {
+            if holding.is_some() {
+                self.tunes_key(host);
+            }
+        }
+        while host.consume_click(ID, PANEL_KEY) {
+            if holding.is_some() && host.mod_screen_open(ID) {
+                self.screen = Screen::Panel;
+                send(host, proto::PANEL, Vec::new());
+            }
+        }
+        let me = host.local_player().map(|p| p.entity().id());
+        let teuf = self
+            .sessions
+            .iter()
+            .find(|k| me.is_some_and(|me| k.session.has(me)))
+            .map_or(0.0, |k| k.session.teuf);
+        self.teuf += (teuf - self.teuf) * 0.1;
         self.play_sessions(&*host);
         self.play_rolls(&*host);
         let fades = std::mem::take(&mut self.fades);
@@ -136,7 +178,6 @@ impl Client {
         self.sounding.retain(|s| now - s.started < LONGEST);
         self.sessions.retain(|k| now - k.heard < FORGET);
         self.played.retain(|(_, at)| now - at < 40);
-        let me = host.local_player().map(|p| p.entity().id());
         crate::looks::tick(now, me, me.is_some_and(|me| self.playing(me)));
     }
 
@@ -147,7 +188,6 @@ impl Client {
             let after = known.played.max(now - 2);
             known.played = now;
             let session = &known.session;
-            let step_ticks = i64::from(session.tune().ticks_per_step);
             for member in &session.members {
                 for due in session::due(session, member, after, now) {
                     let luck = play::seed(&[
@@ -156,15 +196,24 @@ impl Client {
                         u64::from(due.round),
                         due.index as u64,
                     ]);
-                    let ticks = i64::from(due.note.length) * step_ticks;
+                    // Out of the octaves their instrument unlocks, a note
+                    // plays in the nearest one it does.
+                    let sound = match due.note.sound {
+                        Sound::Note(key) => Sound::Note(
+                            member
+                                .instrument
+                                .in_unlocked_octave(key, member.quality.octave),
+                        ),
+                        other => other,
+                    };
                     starts.push((
                         member.entity,
                         session.id,
                         member.instrument,
                         member.quality,
-                        due.note.sound,
+                        sound,
                         luck,
-                        ticks,
+                        i64::from(due.note.length),
                     ));
                 }
             }
@@ -309,23 +358,15 @@ impl Client {
             // The key's repeat while held.
             return true;
         }
-        if host.is_down(ID, TUNES_KEY) {
-            let tune = match number {
-                Some(n) if n <= TUNES.len() => Some(n - 1),
-                Some(_) => return false,
-                None => None,
-            };
-            self.ask_tune(host, tune);
-            return true;
-        }
+        let scale = held_stack(&*host).map(|s| scale_of(&s)).unwrap_or_default();
         let what = match number {
-            None => self.last.or_else(|| first_sound(instrument)),
+            None => self.last.or_else(|| first_sound(instrument, scale)),
             Some(n) if instrument.is_drum() => instrument.hits().get(n - 1).map(|h| Sound::Hit(*h)),
             Some(n) if n <= 8 => {
                 let sharp = host.is_down(ID, SHARP_KEY);
                 let octave = self.octave(host, instrument);
                 instrument
-                    .scale_note(n as u8 - 1, octave, sharp)
+                    .scale_note(scale, n as u8 - 1, octave, sharp)
                     .map(Sound::Note)
             }
             Some(_) => None,
@@ -382,14 +423,99 @@ impl Client {
         octave
     }
 
-    /// The tunes key and the use key, or a number: start, join or stop a tune.
-    fn ask_tune(&mut self, host: &mut dyn ClientHost, tune: Option<usize>) {
-        let toggle = tune.is_none();
-        if let Some(tune) = tune {
-            self.tune = tune;
+    /// The tunes' key: stops the tune being played, joins the band close
+    /// by, or opens the tunes' menu.
+    fn tunes_key(&mut self, host: &mut dyn ClientHost) {
+        if let Some(tune) = self.my_session(&*host).map(|s| s.tune) {
+            self.ask(host, tune, true);
+        } else if let Some(tune) = self.near_session(&*host).map(|s| s.tune) {
+            self.ask(host, tune, false);
+        } else if host.mod_screen_open(ID) {
+            self.screen = Screen::Tunes;
         }
-        let bytes = vec![self.tune as u8, u8::from(toggle)];
+    }
+
+    /// Asks the server to play tune number `tune`, or to stop with `toggle`.
+    pub(crate) fn ask(&mut self, host: &mut dyn ClientHost, tune: usize, toggle: bool) {
+        let mut bytes = (tune as u16).to_le_bytes().to_vec();
+        bytes.push(u8::from(toggle));
         send(host, proto::ASK, bytes);
+    }
+
+    /// The session the local player plays in.
+    pub(crate) fn my_session(&self, host: &dyn ClientHost) -> Option<&Session> {
+        let me = host.local_player()?.entity().id();
+        self.sessions.iter().map(|k| &k.session).find(|s| s.has(me))
+    }
+
+    /// A band close enough to join, still with a bar to play.
+    pub(crate) fn near_session(&self, host: &dyn ClientHost) -> Option<&Session> {
+        let me = host.local_player()?.entity();
+        let at = me.position(host)?;
+        self.sessions.iter().map(|k| &k.session).find(|s| {
+            !s.has(me.id())
+                && s.join_tick(self.now).is_some()
+                && s.members.iter().any(|m| {
+                    host.entity(m.entity)
+                        .and_then(|e| e.position(host))
+                        .is_some_and(|p| session::distance(p, at) <= session::JOIN_DISTANCE)
+                })
+        })
+    }
+
+    /// The teuf of the band playing closest to `at`, within 32 blocks.
+    pub fn teuf_near(&self, host: &dyn ClientHost, at: [f64; 3]) -> Option<u8> {
+        self.sessions
+            .iter()
+            .filter_map(|k| {
+                let closest = k
+                    .session
+                    .members
+                    .iter()
+                    .filter_map(|m| host.entity(m.entity)?.position(host))
+                    .map(|p| session::distance(p, at))
+                    .fold(f64::INFINITY, f64::min);
+                (closest <= 32.0).then_some((closest, k.session.teuf))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, teuf)| teuf.round().clamp(0.0, 100.0) as u8)
+    }
+
+    /// Whether the player knows tune number `tune` on `instrument`.
+    pub(crate) fn knows(&self, tune: usize, instrument: Instrument) -> bool {
+        self.known
+            .get(tune)
+            .is_some_and(|k| k[usize::from(instrument.index())] == proto::KNOWN_BYTE)
+    }
+
+    /// Times read through, for a tune not known yet.
+    pub(crate) fn read_through(&self, tune: usize, instrument: Instrument) -> u8 {
+        self.known
+            .get(tune)
+            .map_or(0, |k| k[usize::from(instrument.index())])
+    }
+
+    pub fn tune(&mut self, n: usize, tune: Tune) {
+        self.tunes.set(n, tune);
+    }
+
+    pub fn known(&mut self, bytes: &[u8]) {
+        if let Some((times, reading, known)) = proto::read_known(bytes) {
+            self.reading_times = times;
+            self.reading = reading;
+            self.known = known;
+        }
+    }
+
+    pub fn mine(&mut self, bytes: &[u8]) {
+        if let Some(mine) = proto::read_mine(bytes) {
+            self.mine = Some(mine);
+        }
+    }
+
+    /// A session whose tune isn't known here: it's over for us.
+    pub fn forget(&mut self, id: u32) {
+        self.sessions.retain(|k| k.session.id != id);
     }
 
     fn note_on(&mut self, host: &mut dyn ClientHost, what: Sound) -> u32 {
@@ -502,22 +628,45 @@ impl Client {
 
     pub fn offer_starter(&mut self, host: &mut dyn ClientHost) {
         if host.mod_screen_open(ID) {
-            self.picking = true;
+            self.screen = Screen::Picker;
         }
     }
 
     pub fn screen_closed(&mut self, host: &mut dyn ClientHost) {
-        if self.picking {
-            self.picking = false;
+        if self.screen == Screen::Picker {
             action_bar(
                 host,
                 "Tu choisiras ton instrument plus tard : /instruments starter",
             );
         }
+        self.screen = Screen::None;
     }
 
-    pub fn picking(&self) -> bool {
-        self.picking
+    /// One of the mod's screens is open.
+    pub fn on_screen(&self) -> bool {
+        self.screen != Screen::None
+    }
+
+    /// Draws the mod's screen.
+    pub fn draw(&mut self, draw: &mut dyn DrawContext, host: &dyn ClientHost, mouse: [f32; 2]) {
+        match self.screen {
+            Screen::Picker => self.draw_picker(draw, host, mouse),
+            Screen::Tunes => crate::panel::draw_tunes(self, draw, host, mouse),
+            Screen::Panel => crate::panel::draw_panel(self, draw, host, mouse),
+            Screen::None => {}
+        }
+    }
+
+    /// A click on the mod's screen.
+    pub fn click(&mut self, host: &mut dyn ClientHost, size: [f32; 2], mouse: [f32; 2]) {
+        match self.screen {
+            Screen::Picker => {
+                self.picker_click(host, size, mouse);
+            }
+            Screen::Tunes => crate::panel::tunes_click(self, host, size, mouse),
+            Screen::Panel => crate::panel::panel_click(host, size, mouse),
+            Screen::None => {}
+        }
     }
 
     pub fn draw_picker(
@@ -586,13 +735,19 @@ impl Client {
         };
         let instrument = Instrument::ALL[n];
         send(host, proto::CHOOSE, vec![instrument.index()]);
-        self.picking = false;
+        self.screen = Screen::None;
         host.mod_screen_close(ID);
         true
     }
 
     pub fn disconnected(&mut self) {
         *self = Client::default();
+    }
+
+    /// Closes the mod's screen.
+    pub(crate) fn close(&mut self, host: &mut dyn ClientHost) {
+        self.screen = Screen::None;
+        host.mod_screen_close(ID);
     }
 }
 
@@ -611,16 +766,27 @@ fn inside([x, y, w, h]: [f32; 4], [mx, my]: [f32; 2]) -> bool {
 }
 
 /// The use key's note before any number key: the tonic, or a drum's first hit.
-fn first_sound(instrument: Instrument) -> Option<Sound> {
+fn first_sound(instrument: Instrument, scale: crate::instrument::Scale) -> Option<Sound> {
     if instrument.is_drum() {
         instrument.hits().first().map(|h| Sound::Hit(*h))
     } else {
-        instrument.scale_note(0, 0, false).map(Sound::Note)
+        instrument.scale_note(scale, 0, 0, false).map(Sound::Note)
     }
 }
 
-/// `C4`, `Si♭2`: a key's name, the French way.
-fn note_name(key: u8) -> String {
+/// "M": the key a mapping of the mod is on, as the keyboard says it.
+pub(crate) fn key_name(host: &dyn ClientHost, id: &str) -> String {
+    let key = host.mod_key(ID, id).map(|(k, _)| k).unwrap_or_default();
+    let name = key.rsplit('.').next().unwrap_or_default();
+    match name {
+        "" | "unknown" => "?".to_owned(),
+        n if n.chars().count() == 1 => n.to_uppercase(),
+        n => n.to_owned(),
+    }
+}
+
+/// `do4`, `si♭2`: a key's name, the French way.
+pub(crate) fn note_name(key: u8) -> String {
     const NAMES: [&str; 12] = [
         "do", "do♯", "ré", "mi♭", "mi", "fa", "fa♯", "sol", "la♭", "la", "si♭", "si",
     ];
@@ -632,11 +798,11 @@ fn note_name(key: u8) -> String {
 }
 
 /// What the local player holds, if it is an instrument.
-fn held(host: &dyn ClientHost) -> Option<(Instrument, Quality, Wear)> {
+pub(crate) fn held(host: &dyn ClientHost) -> Option<(Instrument, Quality, Wear)> {
     describe(&held_stack(host)?)
 }
 
-fn held_stack(host: &dyn ClientHost) -> Option<ItemStack> {
+pub(crate) fn held_stack(host: &dyn ClientHost) -> Option<ItemStack> {
     let player = host.local_player()?;
     LivingRef::new(player.entity()).hand_item(host, Hand::Main)
 }
@@ -662,18 +828,21 @@ fn mark(played: &mut Vec<(u32, i64)>, entity: u32, now: i64) {
     played.push((entity, now));
 }
 
-fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) {
+pub(crate) fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) {
     let _ = host.send_payload_to_server(&PayloadId(id.into()), PayloadBytes(bytes));
 }
 
-fn action_bar(host: &mut dyn ClientHost, line: &str) {
+pub(crate) fn action_bar(host: &mut dyn ClientHost, line: &str) {
     let _ = host.show_action_bar(Text::literal(line));
 }
 
 /// The item's name in its quality's colour (also once renamed or
 /// enchanted, which vanilla would recolour), and its wear under it.
 pub fn tooltip(host: &dyn ClientHost, stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
-    let _ = host;
+    if let Some((instrument, id)) = score_of(host, stack) {
+        score_tooltip(host, instrument, &id, lines);
+        return;
+    }
     let Some((_, rarity)) = crate::server::identify(stack) else {
         return;
     };
@@ -693,19 +862,58 @@ pub fn tooltip(host: &dyn ClientHost, stack: &ItemStack, lines: &mut Vec<(Text, 
     }
     if let Some((instrument, _)) = crate::server::identify(stack).filter(|(i, _)| !i.is_drum()) {
         let level = enchantment_level(stack, OCTAVE).min(3);
-        let low = instrument.octave_within(-2, level);
-        let high = instrument.octave_within(2, level);
-        let tonic = |o: i8| instrument.scale_note(0, o, false).unwrap_or(0);
+        let (low, high) = playable(instrument, level);
         let mut line = Text::literal(format!(
             "{} octave{} : de {} à {}",
             level + 1,
             if level > 0 { "s" } else { "" },
-            note_name(tonic(low)),
-            note_name(tonic(high) + 12)
+            note_name(low),
+            note_name(high)
+        ));
+        line.style.color = Some("gray".to_owned());
+        lines.push((line, u32::MAX));
+        let scale = scale_of(stack);
+        let mut line = Text::literal(format!(
+            "Gamme : {} ({})",
+            scale.name(instrument.transposition()),
+            instrument.in_key()
         ));
         line.style.color = Some("gray".to_owned());
         lines.push((line, u32::MAX));
     }
+}
+
+/// The lowest and highest notes the keys reach with Octave at `level`.
+pub(crate) fn playable(instrument: Instrument, level: u8) -> (u8, u8) {
+    let low = instrument.octave_within(-2, level);
+    let high = instrument.octave_within(2, level);
+    let tonic = i32::from(instrument.tonic());
+    let key = |o: i8| (tonic + 12 * i32::from(o)).clamp(0, 127) as u8;
+    (key(low), key(high) + 12)
+}
+
+/// A score's name, and whether the player knows its tune already.
+fn score_tooltip(
+    host: &dyn ClientHost,
+    instrument: Instrument,
+    id: &str,
+    lines: &mut Vec<(Text, u32)>,
+) {
+    let _ = host;
+    let client = crate::client();
+    let found = client.tunes.find(id);
+    let name = found.map_or(id.to_owned(), |(_, t)| t.name.clone());
+    if let Some((text, _)) = lines.first_mut() {
+        *text = Text::literal(score_name(&name, instrument));
+    }
+    let (said, color) = match found {
+        None => ("Ce morceau n'est pas joué sur ce serveur.", "red"),
+        Some((n, _)) if client.knows(n, instrument) => ("Tu connais déjà ce morceau.", "gray"),
+        Some(_) => ("Clic droit : apprendre ce morceau.", "yellow"),
+    };
+    let mut line = Text::literal(said);
+    line.style.color = Some(color.to_owned());
+    lines.insert(1.min(lines.len()), (line, u32::MAX));
 }
 
 /// The name shown over the hotbar, in its quality's colour.

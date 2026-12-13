@@ -1,0 +1,52 @@
+# "Au clair de la lune", a French folk song (public domain), arranged for
+# the band. An example of a server's own tune: see both/instruments/MORCEAUX.md.
+format = 1
+id = "au_clair_de_la_lune"
+name = "Au clair de la lune"
+looping = true
+tempo = [[1, 100]]
+meter = [[1, 16]]
+
+[parts]
+trumpet = """
+| @mf Bb4:4 Bb4 Bb4 C5 | D5:8 C5 | Bb4:4 D5 C5 C5 | Bb4:16 |
+| Bb4:4 Bb4 Bb4 C5 | D5:8 C5 | Bb4:4 D5 C5 C5 | Bb4:16 |
+| @f C5:4 C5 C5 C5 | G4:8 G4 | C5:4 Bb4 A4 G4 | F4:16 |
+| @mf Bb4:4 Bb4 Bb4 C5 | D5:8 C5 | Bb4:4 D5 C5 C5 | Bb4:12 -:4 |
+"""
+alto_sax = """
+| G4:4 G4 G4 A4 | Bb4:8 A4 | G4:4 Bb4 A4 A4 | F4:16 |
+| G4:4 G4 G4 A4 | Bb4:8 A4 | G4:4 Bb4 A4 A4 | F4:16 |
+| A4:4 A4 A4 A4 | Eb4:8 Eb4 | A4:4 G4 F4 Eb4 | D4:16 |
+| G4:4 G4 G4 A4 | Bb4:8 A4 | G4:4 Bb4 A4 A4 | F4:12 -:4 |
+"""
+trombone = """
+| D3:8 F3 | D3:8 F3 | D3:8 Eb3 | D3:16 |
+| D3:8 F3 | D3:8 F3 | D3:8 Eb3 | D3:16 |
+| A3:8 C4 | G3:8 Bb3 | A3:8 Eb3 | D3:16 |
+| D3:8 F3 | D3:8 F3 | D3:8 Eb3 | D3:12 -:4 |
+"""
+euphonium = """
+| -:4 F3:2 -:2 -:4 D3:2 -:2 | -:4 F3:2 -:2 -:4 A3:2 -:2 | -:4 F3:2 -:2 -:4 A3:2 -:2 | -:4 F3:2 -:2 -:4 D3:2 -:2 |
+| -:4 F3:2 -:2 -:4 D3:2 -:2 | -:4 F3:2 -:2 -:4 A3:2 -:2 | -:4 F3:2 -:2 -:4 A3:2 -:2 | -:4 F3:2 -:2 -:4 D3:2 -:2 |
+| -:4 C3:2 -:2 -:4 F3:2 -:2 | -:4 Bb2:2 -:2 -:4 Eb3:2 -:2 | -:4 C3:2 -:2 -:4 F3:2 -:2 | -:4 A2:2 -:2 -:4 C3:2 -:2 |
+| -:4 F3:2 -:2 -:4 D3:2 -:2 | -:4 F3:2 -:2 -:4 A3:2 -:2 | -:4 F3:2 -:2 -:4 A3:2 -:2 | -:4 F3:2 -:2 -:8 |
+"""
+sousaphone = """
+| Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 |
+| Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 |
+| F1:4 -:4 C2:4 -:4 | Eb2:4 -:4 Bb1:4 -:4 | F1:4 -:4 C2:4 -:4 | F1:4 -:4 C2:4 -:4 |
+| Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 F1:4 -:4 | Bb1:4 -:4 -:8 |
+"""
+snare_drum = """
+| A:4 S:2 S S:4 S:2 S | A:4 S:2 S S:4 S:2 S | A:4 S:2 S S:4 S:2 S | A:4 S:2 S z:4 A:4 |
+| A:4 S:2 S S:4 S:2 S | A:4 S:2 S S:4 S:2 S | A:4 S:2 S S:4 S:2 S | A:4 S:2 S z:4 A:4 |
+| A:4 g:2 g S:4 g:2 g | A:4 g:2 g S:4 g:2 g | A:4 g:2 g S:4 g:2 g | z:12 A:4 |
+| A:4 S:2 S S:4 S:2 S | A:4 S:2 S S:4 S:2 S | A:4 S:2 S S:4 S:2 S | A:4 -:12 |
+"""
+bass_drum = """
+| X:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 -:4 B:4 -:4 |
+| B:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 -:4 B:4 -:4 |
+| X:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 B:4 B:4 -:4 |
+| B:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | B:4 -:4 b:4 -:4 | X:4 -:12 |
+"""

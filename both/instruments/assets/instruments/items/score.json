@@ -1,0 +1,150 @@
+{
+  "model": {
+    "type": "minecraft:select",
+    "property": "minecraft:custom_model_data",
+    "index": 0,
+    "cases": [
+      {
+        "when": "trumpet",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_trumpet",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "trombone",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_trombone",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "euphonium",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_euphonium",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "sousaphone",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_sousaphone",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "alto_sax",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_alto_sax",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "snare_drum",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_snare_drum",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "bass_drum",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_bass_drum",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "instruments:item/score",
+      "tints": [
+        {
+          "type": "minecraft:constant",
+          "value": -1
+        },
+        {
+          "type": "minecraft:custom_model_data",
+          "index": 0,
+          "default": 11546666
+        }
+      ]
+    }
+  }
+}

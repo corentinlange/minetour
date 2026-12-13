@@ -7,7 +7,7 @@
 use crate::instrument::{Hit, Instrument, Quality, Rarity, Sound, Wear};
 use crate::play::{self, Voice};
 use crate::session::{self, Member, Session};
-use crate::tunes::TUNES;
+use crate::tunes::Tunes;
 use std::fmt::Write;
 
 /// Where each instrument sits, left to right.
@@ -34,16 +34,19 @@ fn band(session_id: u32, tune: usize, rarity: Rarity, at: i64, bars: u32, out: &
             instrument: *i,
             quality,
             joined: at,
+            reading: false,
         })
         .collect();
+    let music = Tunes::default().get(tune).unwrap().clone();
+    let upto = at + i64::from(music.bars[bars as usize]) - 1;
     let session = Session {
         id: session_id,
         tune,
+        music,
         start: at,
         members,
+        teuf: 0.0,
     };
-    let step = i64::from(session.tune().ticks_per_step);
-    let upto = at + i64::from(bars * session.tune().bar_ticks()) - 1;
     for member in &session.members {
         for due in session::due(&session, member, at - 1, upto) {
             let luck = play::seed(&[
@@ -52,7 +55,7 @@ fn band(session_id: u32, tune: usize, rarity: Rarity, at: i64, bars: u32, out: &
                 u64::from(due.round),
                 due.index as u64,
             ]);
-            let ticks = i64::from(due.note.length) * step;
+            let ticks = i64::from(due.note.length);
             let (i, q) = (member.instrument, member.quality);
             if due.note.sound == Sound::Hit(Hit::Roll) {
                 for n in 0..ticks as u32 {
@@ -99,19 +102,20 @@ fn write_scores() {
         std::path::PathBuf::from(std::env::var("INSTRUMENTS_SCORES").unwrap_or("scores".into()));
     std::fs::create_dir_all(&dir).unwrap();
     // Every tune, by a band of rare instruments.
-    for (n, tune) in TUNES.iter().enumerate() {
+    let tunes = Tunes::default();
+    for (n, tune) in tunes.iter().enumerate() {
         let mut notes = String::from("[");
-        band(n as u32, n, Rarity::Rare, 20, tune.bars, &mut notes);
+        band(n as u32, n, Rarity::Rare, 20, tune.bar_count(), &mut notes);
         let notes = notes.trim_start_matches('[').to_owned();
         std::fs::write(
             dir.join(format!("air-{}.json", n + 1)),
-            score(tune.name, notes),
+            score(&tune.name, notes),
         )
         .unwrap();
     }
     // The same four bars at each quality, Normal to Legendary, a bar apart.
     let saints = 3;
-    let bar = i64::from(TUNES[saints].bar_ticks());
+    let bar = i64::from(tunes.get(saints).unwrap().bars[1]);
     let mut notes = String::from("[");
     for (n, rarity) in Rarity::ALL.into_iter().enumerate() {
         band(

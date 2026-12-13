@@ -691,6 +691,7 @@ pub fn note(entity: u32, instrument: Instrument, sound: Sound, now: i64) {
     let colour = match sound {
         Sound::Note(key) => f64::from((i32::from(key) - 54).rem_euclid(24)) / 24.0,
         Sound::Hit(hit) => f64::from(hit.index() * 5 % 24) / 24.0,
+        Sound::Extra(n) => f64::from((u32::from(n) * 7 + 3) % 24) / 24.0,
     };
     let note = Note {
         entity,

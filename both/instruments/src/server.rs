@@ -1,14 +1,18 @@
 //! The server half: free play heard by the players around, the band's
-//! sessions, the bonks, and each new player's first instrument.
+//! sessions and their teuf, the tunes and who knows them, the scores, the
+//! bonks, and each new player's first instrument.
 use crate::audience::Audience;
-use crate::instrument::{Instrument, Quality, Rarity, Sound, Wear};
+use crate::config::Config;
+use crate::instrument::{Instrument, Mode, Quality, Rarity, Scale, Sound, Wear};
 use crate::play;
 use crate::proto::{self, Note};
+use crate::repertoire::{Progress, Repertoire};
 use crate::session::{self, Band, Outcome, Place, Player};
 use crate::stats::Stats;
+use crate::tunes::{Tune, Tunes};
 use mod_api::{
-    EntityRef, Hand, Host, Identifier, ItemKey, ItemStack, LevelRef, LivingRef, PayloadBytes,
-    PayloadId, PlayerRef, ServerHost, SoundSource, Tag, Text,
+    Compound, EntityRef, Hand, Host, Identifier, ItemKey, ItemStack, LevelRef, LivingRef,
+    PayloadBytes, PayloadId, PlayerRef, ServerHost, SoundSource, Tag, Text,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,6 +54,15 @@ const BLAST_ODDS: u64 = 4;
 pub const BEER: &str = "instruments:beer";
 /// The bottle cap, the players' money.
 pub const BOTTLE_CAP: &str = "instruments:bottle_cap";
+/// A tune's score for an instrument: which, in its custom model data's
+/// strings (`["trumpet", "marche"]`), as its item model draws it.
+pub const SCORE: &str = "instruments:score";
+/// A blank score, to write one on.
+pub const BLANK_SCORE: &str = "instruments:blank_score";
+/// The instrument's scale, in its custom data.
+const SCALE_DATA: &str = "instruments_scale";
+/// The most a server's own tune takes on the wire.
+const MAX_TUNE_BYTES: usize = 900_000;
 
 /// A blow given with an instrument, heard in the damage hook.
 pub struct Blow {
@@ -74,11 +87,15 @@ pub struct Server {
     pub stats: Stats,
     /// The last note each player entity started, and on what.
     last_note: HashMap<u32, (i64, Instrument)>,
+    pub tunes: Tunes,
+    pub repertoire: Repertoire,
+    /// Players who just came, to send the tunes and what they know.
+    welcome: Vec<u128>,
     now: i64,
 }
 
 impl Server {
-    pub fn start(&mut self, dir: &Path) {
+    pub fn start(&mut self, dir: &Path, config: Config) {
         self.dir = dir.to_path_buf();
         self.starters = std::fs::read_to_string(self.starters_file())
             .unwrap_or_default()
@@ -86,6 +103,11 @@ impl Server {
             .filter_map(|l| u128::from_str_radix(l.trim(), 16).ok())
             .collect();
         self.stats = Stats::load(dir);
+        self.repertoire = Repertoire::load(dir);
+        self.repertoire.everyone = config.known_tunes.clone();
+        self.repertoire.reading_times = config.reading_times;
+        self.tunes = load_tunes(&dir.join("tunes"));
+        self.audience.config = config;
     }
 
     fn starters_file(&self) -> PathBuf {
@@ -104,6 +126,7 @@ impl Server {
 
     pub fn stop(&mut self, host: &mut dyn ServerHost) {
         self.stats.save();
+        self.repertoire.save();
         self.band = Band::default();
         self.audience.stop(host);
     }
@@ -148,6 +171,7 @@ impl Server {
         }
         if on {
             self.last_note.insert(entity, (self.now, instrument));
+            self.stats.noted(player.uuid(), instrument);
             let luck = play::seed(&[u64::from(entity), u64::from(seq), u64::from(sound.code())]);
             let wrong = play::goes_wrong(quality, luck);
             self.audience.played(player, self.now, quality.wrong, wrong);
@@ -176,6 +200,9 @@ impl Server {
         let Some((instrument, quality, wear)) = holding(&*host, player) else {
             return;
         };
+        let Some(music) = self.tunes.get(tune).cloned() else {
+            return;
+        };
         if wear == Wear::Broken {
             action_bar(
                 host,
@@ -195,30 +222,47 @@ impl Server {
             level: level.to_string(),
             at,
         };
-        let line = match self.band.ask(&asking, tune, toggle, self.now) {
+        let near = self
+            .band
+            .near(&asking.level, at, self.now)
+            .map_or(music.name.clone(), |s| s.tune().name.clone());
+        let uuid = player.uuid();
+        let repertoire = &self.repertoire;
+        let knows = |t: &Tune| repertoire.knows(uuid, &t.id, instrument);
+        let reading = self.audience.config.learn_by_reading;
+        let on = instrument.on_it();
+        let line = match self.band.ask(
+            &asking,
+            (tune, music.clone()),
+            toggle,
+            self.now,
+            knows,
+            reading,
+        ) {
             Outcome::Started(id) => {
                 self.send_session(host, id);
-                format!("Tu joues « {} ».", self.tune_name(id))
+                format!("Tu joues « {} ».", music.name)
             }
             Outcome::Joined(id) => {
                 self.send_session(host, id);
-                format!("Tu rejoins la fanfare : « {} ».", self.tune_name(id))
+                format!("Tu rejoins la fanfare : « {near} ».")
+            }
+            Outcome::Reading(id) => {
+                self.send_session(host, id);
+                format!("Tu déchiffres « {near} » : gare aux fausses notes !")
             }
             Outcome::Left(id) => {
                 self.send_session(host, id);
                 "Tu arrêtes de jouer.".to_owned()
             }
             Outcome::Full => "La fanfare est complète.".to_owned(),
+            Outcome::Unknown => format!(
+                "Tu ne connais pas « {} » {on} : apprends-le sur sa partition, ou en le déchiffrant avec une fanfare.",
+                music.name
+            ),
+            Outcome::CantRead => format!("Tu ne connais pas « {near} » {on}."),
         };
         action_bar(host, player, &line);
-    }
-
-    fn tune_name(&self, id: u32) -> &'static str {
-        self.band
-            .sessions
-            .iter()
-            .find(|s| s.id == id)
-            .map_or("", |s| s.tune().name)
     }
 
     /// Sends session `id` as it is (or its end) to the players around it.
@@ -254,7 +298,7 @@ impl Server {
         let players = host.players().server_players();
         let by_entity: HashMap<u32, PlayerRef> =
             players.iter().map(|p| (p.entity().id(), *p)).collect();
-        let (changed, ended) = {
+        let ticked = {
             let host = &*host;
             self.band.tick(now, |entity| {
                 let player = by_entity.get(&entity)?;
@@ -267,10 +311,18 @@ impl Server {
                 })
             })
         };
+        let mut changed = ticked.changed;
+        for (entity, tune) in ticked.read {
+            if let Some(player) = by_entity.get(&entity)
+                && self.read_bar(host, *player, tune)
+                && let Some(id) = self.band.learned(entity)
+            {
+                changed.push(id);
+            }
+        }
         // The sessions' notes count for the audience as the clients play them.
         for session in &self.band.sessions {
-            let tune = session.tune();
-            let beat = 4 * i64::from(tune.ticks_per_step);
+            let beat = i64::from(session.tune().beat);
             for member in &session.members {
                 let Some(player) = by_entity.get(&member.entity) else {
                     continue;
@@ -286,6 +338,7 @@ impl Server {
                     let wrong = play::goes_wrong(member.quality, luck);
                     self.audience
                         .played(*player, now, member.quality.wrong, wrong);
+                    self.stats.noted(player.uuid(), member.instrument);
                 }
                 // A rest is still playing.
                 self.audience.played_rest(*player, now);
@@ -293,6 +346,9 @@ impl Server {
         }
         if now % 20 == 0 {
             self.audience.regroup(&*host, now);
+            self.band.warm_up(now);
+            self.keep_teufs(&*host, &by_entity);
+            self.repertoire.save_if_due();
         }
         self.count_playing(&*host, &by_entity, now);
         let resend = now % RESEND == 0;
@@ -301,8 +357,14 @@ impl Server {
         } else {
             changed
         };
-        for id in ids.into_iter().chain(ended) {
+        for id in ids.into_iter().chain(ticked.ended) {
             self.send_session(host, id);
+        }
+        for uuid in std::mem::take(&mut self.welcome) {
+            match players.iter().find(|p| p.uuid() == uuid) {
+                Some(player) => self.welcome(host, *player),
+                None => self.welcome.push(uuid),
+            }
         }
         for blow in std::mem::take(&mut self.blows) {
             bonk(host, &blow, now);
@@ -365,9 +427,272 @@ impl Server {
         self.stats.drank(player.uuid(), player.name(host));
     }
 
+    /// The bands playing: tune, teuf, players (`uuid` of a player entity).
+    pub fn bands(&self, uuid: impl Fn(u32) -> Option<u128>) -> Vec<crate::BandTeuf> {
+        self.band
+            .sessions
+            .iter()
+            .map(|s| crate::BandTeuf {
+                tune: s.tune().name.clone(),
+                teuf: s.teuf.round().clamp(0.0, 100.0) as u8,
+                players: s.members.iter().filter_map(|m| uuid(m.entity)).collect(),
+            })
+            .collect()
+    }
+
+    /// Once a second: the bands' teufs in the stats.
+    fn keep_teufs(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
+        for session in &self.band.sessions {
+            let teuf = session.teuf.round() as u8;
+            let mut names = Vec::new();
+            for member in session.members.iter().filter(|m| m.joined <= self.now) {
+                if let Some(player) = by_entity.get(&member.entity) {
+                    self.stats.teuf(player.uuid(), member.instrument, teuf);
+                    names.extend(player.name(host));
+                }
+            }
+            let tune = session.tune();
+            if !names.is_empty() {
+                self.stats.tune_teuf(&tune.id, &tune.name, teuf, names);
+            }
+        }
+    }
+
+    // ---- Tunes and scores ----
+
+    /// A player who just came: the server's own tunes, and what they know.
+    fn welcome(&mut self, host: &mut dyn ServerHost, player: PlayerRef) {
+        let first = self.tunes.len() - self.tunes.extra().len();
+        for (n, tune) in self.tunes.extra().iter().enumerate() {
+            send(
+                host,
+                &[player],
+                proto::TUNE,
+                proto::write_tune(first + n, tune),
+            );
+        }
+        self.send_known(host, player);
+    }
+
+    fn send_known(&self, host: &mut dyn ServerHost, player: PlayerRef) {
+        let r = &self.repertoire;
+        let known: Vec<[u8; 7]> = self
+            .tunes
+            .iter()
+            .map(|tune| {
+                Instrument::ALL.map(|i| match r.progress(player.uuid(), tune, i) {
+                    Progress::Known => proto::KNOWN_BYTE,
+                    Progress::Reading(done, _) => done.min(254) as u8,
+                })
+            })
+            .collect();
+        let reading = self.audience.config.learn_by_reading;
+        let bytes = proto::write_known(r.reading_times, reading, &known);
+        send(host, &[player], proto::KNOWN, bytes);
+    }
+
+    /// `player` read a bar of tune number `tune` in full: true when they
+    /// know it now.
+    fn read_bar(&mut self, host: &mut dyn ServerHost, player: PlayerRef, tune: usize) -> bool {
+        let Some(member) = self
+            .band
+            .session_of(player.entity().id())
+            .and_then(|s| s.members.iter().find(|m| m.entity == player.entity().id()))
+        else {
+            return false;
+        };
+        let instrument = member.instrument;
+        let Some(music) = self.tunes.get(tune).cloned() else {
+            return false;
+        };
+        let learned = self.repertoire.read_bar(player.uuid(), &music, instrument);
+        self.send_known(host, player);
+        if learned {
+            let line = format!(
+                "Tu connais maintenant « {} » {} !",
+                music.name,
+                instrument.on_it()
+            );
+            tell(host, player, &line);
+        }
+        learned
+    }
+
+    /// A score used from `hand`: its tune learned, the score gone. False
+    /// when it isn't a score.
+    pub fn use_score(&mut self, host: &mut dyn ServerHost, uuid: u128, hand: Hand) -> bool {
+        let Some(player) = host
+            .players()
+            .server_players()
+            .into_iter()
+            .find(|p| p.uuid() == uuid)
+        else {
+            return false;
+        };
+        let Some(stack) = LivingRef::new(player.entity()).hand_item(&*host, hand) else {
+            return false;
+        };
+        let Some((instrument, id)) = score_of(&*host, &stack) else {
+            return false;
+        };
+        let Some((_, tune)) = self.tunes.find(&id) else {
+            tell(host, player, "Ce morceau n'est pas joué sur ce serveur.");
+            return true;
+        };
+        let name = tune.name.clone();
+        let on = instrument.on_it();
+        if !self.repertoire.learn(uuid, &id, instrument) {
+            action_bar(host, player, &format!("Tu connais déjà « {name} » {on}."));
+            return true;
+        }
+        let slot = match hand {
+            Hand::Main => player.selected_slot(&*host).map(|s| s as u32),
+            Hand::Off => Some(OFFHAND_SLOT),
+        };
+        if let Some(slot) = slot {
+            let _ = player.set_inventory_slot(host, slot, stack.shrink(1));
+        }
+        tell(host, player, &format!("Tu as appris « {name} » {on} !"));
+        self.send_known(host, player);
+        let at = player.entity().position(&*host);
+        if let (Some(at), Some(level)) = (at, player.level(&*host)) {
+            let _ = level.play_sound(
+                host,
+                "minecraft:item.book.page_turn",
+                at,
+                SoundSource::Players,
+                1.0,
+                1.0,
+            );
+        }
+        true
+    }
+
+    /// Writes the score of tune number `tune` for the instrument held, on a
+    /// blank score from the inventory.
+    pub fn write_score(&mut self, host: &mut dyn ServerHost, player: PlayerRef, tune: usize) {
+        let Some((instrument, _, _)) = holding(&*host, player) else {
+            return;
+        };
+        let Some(music) = self.tunes.get(tune).cloned() else {
+            return;
+        };
+        let on = instrument.on_it();
+        if !self.repertoire.knows(player.uuid(), &music.id, instrument) {
+            let line = format!("Tu ne connais pas « {} » {on}.", music.name);
+            action_bar(host, player, &line);
+            return;
+        }
+        let blank = Identifier::parse(BLANK_SCORE)
+            .ok()
+            .and_then(|id| host.item_key(&id));
+        let found = player
+            .inventory_slots(&*host)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|(slot, s)| (*slot < 36 || *slot == OFFHAND_SLOT) && Some(s.item()) == blank);
+        let Some((slot, stack)) = found else {
+            action_bar(
+                host,
+                player,
+                "Il te faut une partition vierge (papier et poche d'encre).",
+            );
+            return;
+        };
+        let Some(score) = score_stack(&*host, &music, instrument) else {
+            return;
+        };
+        if player
+            .set_inventory_slot(host, slot, stack.shrink(1))
+            .is_err()
+        {
+            return;
+        }
+        if player.give_stack(host, score).is_ok() {
+            let line = format!("Tu as écrit la partition de « {} » {on}.", music.name);
+            tell(host, player, &line);
+        }
+    }
+
+    /// The scale of the instrument held, changed.
+    pub fn set_scale(&mut self, host: &mut dyn ServerHost, player: PlayerRef, scale: Scale) {
+        let Some(slot) = player.selected_slot(&*host) else {
+            return;
+        };
+        let Some(stack) = LivingRef::new(player.entity()).hand_item(&*host, Hand::Main) else {
+            return;
+        };
+        let Some((instrument, _)) = identify(&stack).filter(|(i, _)| !i.is_drum()) else {
+            return;
+        };
+        let Some(stack) = with_scale(stack, scale) else {
+            return;
+        };
+        if player
+            .set_inventory_slot(host, slot as u32, Some(stack))
+            .is_ok()
+        {
+            let line = format!(
+                "Gamme : {} — {} ({})",
+                scale.name(0),
+                scale.name(instrument.transposition()),
+                instrument.in_key()
+            );
+            action_bar(host, player, &line);
+        }
+    }
+
+    /// `player`'s stats, for their panel.
+    pub fn send_mine(&self, host: &mut dyn ServerHost, player: PlayerRef) {
+        let mine = self.stats.mine(player.uuid());
+        send(host, &[player], proto::MINE, proto::write_mine(&mine));
+        self.send_known(host, player);
+    }
+
+    /// `/instruments partition`: scores of `tune` (an id, or `tout`) for
+    /// `instrument` (an id, or `tout`), given to `player`.
+    pub fn give_scores(
+        &self,
+        host: &mut dyn ServerHost,
+        player: PlayerRef,
+        tune: &str,
+        instrument: &str,
+    ) -> String {
+        let tunes: Vec<&std::sync::Arc<Tune>> = if tune == "tout" {
+            self.tunes.iter().collect()
+        } else {
+            self.tunes.find(tune).map(|(_, t)| t).into_iter().collect()
+        };
+        let instruments: Vec<Instrument> = if instrument == "tout" {
+            Instrument::ALL.to_vec()
+        } else {
+            Instrument::from_id(instrument).into_iter().collect()
+        };
+        if tunes.is_empty() {
+            let ids: Vec<&str> = self.tunes.iter().map(|t| t.id.as_str()).collect();
+            return format!("Morceaux : {}, ou tout.", ids.join(", "));
+        }
+        if instruments.is_empty() {
+            let ids: Vec<&str> = Instrument::ALL.iter().map(|i| i.id()).collect();
+            return format!("Instruments : {}, ou tout.", ids.join(", "));
+        }
+        let mut given = 0;
+        for tune in &tunes {
+            for instrument in &instruments {
+                if let Some(stack) = score_stack(&*host, tune, *instrument)
+                    && player.give_stack(host, stack).is_ok()
+                {
+                    given += 1;
+                }
+            }
+        }
+        format!("{given} partition(s) données.")
+    }
+
     // ---- The first instrument ----
 
     pub fn joined(&mut self, uuid: u128) {
+        self.welcome.push(uuid);
         if !self.starters.contains(&uuid) {
             self.to_ask.push((uuid, self.now + STARTER_DELAY));
         }
@@ -376,6 +701,7 @@ impl Server {
     /// A player left the game: their session hears of it at the next tick.
     pub fn left(&mut self, uuid: u128) {
         self.to_ask.retain(|(u, _)| *u != uuid);
+        self.welcome.retain(|u| *u != uuid);
     }
 
     /// Opens the picker on `player`'s screen, unless they already chose.
@@ -468,7 +794,147 @@ pub fn describe(stack: &ItemStack) -> Option<(Instrument, Quality, Wear)> {
     let wear = Wear::of(stack.damage(), rarity.durability());
     let shine = enchantment_level(stack, "instruments:lustre");
     let accuracy = enchantment_level(stack, "instruments:justesse");
-    Some((instrument, Quality::of(rarity, shine, accuracy, wear), wear))
+    let mut quality = Quality::of(rarity, shine, accuracy, wear);
+    if !instrument.is_drum() {
+        quality.octave = enchantment_level(stack, "instruments:octave").min(3);
+    }
+    quality.accessories = accessories(stack);
+    Some((instrument, quality, wear))
+}
+
+/// The accessories mounted on a drum, a bit for each of `ACCESSORY_HITS`:
+/// none yet.
+pub fn accessories(_stack: &ItemStack) -> u16 {
+    0
+}
+
+/// The server's own tunes from `dir`, after the built-in ones; the files
+/// that are wrong left out, said in the log.
+fn load_tunes(dir: &Path) -> Tunes {
+    let mut tunes = Tunes::default();
+    for (file, loaded) in crate::tunefile::load_dir(dir) {
+        let added = loaded.and_then(|tune| {
+            let size = proto::write_tune(tunes.len(), &tune).len();
+            if size > MAX_TUNE_BYTES {
+                return Err(format!("{size} bytes compiled, at most {MAX_TUNE_BYTES}"));
+            }
+            let summary = format!("{} ({}), {} bars", tune.id, tune.name, tune.bar_count());
+            tunes.add(tune).map(|_| summary)
+        });
+        match added {
+            Ok(summary) => log::info!("instruments: tune {summary} from tunes/{file}"),
+            Err(e) => log::error!("instruments: tunes/{file} left out: {e}"),
+        }
+    }
+    tunes
+}
+
+/// The offhand's slot in a player's inventory.
+const OFFHAND_SLOT: u32 = 40;
+
+/// The instrument and tune id of a score.
+pub fn score_of(host: &dyn Host, stack: &ItemStack) -> Option<(Instrument, String)> {
+    let score = Identifier::parse(SCORE)
+        .ok()
+        .and_then(|id| host.item_key(&id))?;
+    if stack.item() != score {
+        return None;
+    }
+    let strings = stack.custom_model_data_strings();
+    let instrument = Instrument::from_id(strings.first()?)?;
+    Some((instrument, strings.get(1)?.clone()))
+}
+
+/// A score of `tune` for `instrument`: its name, and what its picture
+/// shows (the instrument, the tune's colour).
+pub fn score_stack(host: &dyn Host, tune: &Tune, instrument: Instrument) -> Option<ItemStack> {
+    let key = Identifier::parse(SCORE)
+        .ok()
+        .and_then(|id| host.item_key(&id))?;
+    let mut stack = ItemStack::new(key, 1)?;
+    let mut data = Compound::new();
+    let strings = vec![
+        Tag::String(instrument.id().into()),
+        Tag::String(tune.id.as_str().into()),
+    ];
+    data.insert("strings".into(), Tag::List(strings));
+    data.insert(
+        "colors".into(),
+        Tag::List(vec![Tag::Int(score_colour(&tune.id))]),
+    );
+    let name = Text::literal(score_name(&tune.name, instrument));
+    let mut patch = Compound::new();
+    patch.insert("minecraft:custom_model_data".into(), Tag::Compound(data));
+    patch.insert("minecraft:item_name".into(), host.text_to_nbt(&name).ok()?);
+    stack.apply_components(&patch).ok()?;
+    Some(stack)
+}
+
+/// "Partition : La Marche (trompette)".
+pub fn score_name(tune: &str, instrument: Instrument) -> String {
+    format!("Partition : {tune} ({})", instrument.name().to_lowercase())
+}
+
+/// A tune's colour on its scores' seal, from its id: the same everywhere.
+pub fn score_colour(id: &str) -> i32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in id.bytes() {
+        h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    }
+    // A hue, fairly bright and saturated.
+    let hue = f64::from(h % 360) / 60.0;
+    let x = 1.0 - (hue % 2.0 - 1.0).abs();
+    let (r, g, b) = match hue as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    let channel = |v: f64| (40.0 + v * 180.0).round() as i32;
+    (channel(r) << 16) | (channel(g) << 8) | channel(b)
+}
+
+/// The scale `stack` plays: B flat major unless one was chosen.
+pub fn scale_of(stack: &ItemStack) -> Scale {
+    let data = stack.components().and_then(|c| {
+        c.as_nbt()
+            .iter()
+            .find(|(k, _)| k.to_string_lossy() == "minecraft:custom_data")
+            .map(|(_, v)| v)
+    });
+    let Some(Tag::Compound(data)) = data else {
+        return Scale::default();
+    };
+    match data.iter().find(|(k, _)| k.to_string_lossy() == SCALE_DATA) {
+        Some((_, Tag::Int(code))) => {
+            let code = (*code).clamp(0, 255) as u8;
+            Mode::from_index(code % 8)
+                .and_then(|mode| Scale::new(code / 8, mode))
+                .unwrap_or_default()
+        }
+        _ => Scale::default(),
+    }
+}
+
+/// `stack` with `scale` kept in its custom data, the rest of it kept.
+fn with_scale(mut stack: ItemStack, scale: Scale) -> Option<ItemStack> {
+    let mut data = match stack.components().and_then(|c| {
+        c.as_nbt()
+            .iter()
+            .find(|(k, _)| k.to_string_lossy() == "minecraft:custom_data")
+            .map(|(_, v)| v.clone())
+    }) {
+        Some(Tag::Compound(data)) => data,
+        _ => Compound::new(),
+    };
+    let code = i32::from(scale.tonic) * 8 + i32::from(scale.mode.index());
+    data.insert(SCALE_DATA.into(), Tag::Int(code));
+    let mut patch = Compound::new();
+    patch.insert("minecraft:custom_data".into(), Tag::Compound(data));
+    stack.apply_components(&patch).ok()?;
+    Some(stack)
 }
 
 /// The level of enchantment `id` on `stack`, 0 without it.
@@ -634,4 +1100,21 @@ fn action_bar(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
 
 pub fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
     let _ = player.tell(host, Text::literal(line));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tunes_seal_colour_is_the_same_everywhere() {
+        // As the platform's chest writes them too.
+        assert_eq!(score_colour("marche"), 0xdcb528);
+        assert_eq!(score_colour("riff"), 0x28dcd0);
+        assert_eq!(score_colour("au_clair_de_la_lune"), 0x28c4dc);
+        assert_eq!(
+            score_name("La Marche", Instrument::Trumpet),
+            "Partition : La Marche (trompette)"
+        );
+    }
 }

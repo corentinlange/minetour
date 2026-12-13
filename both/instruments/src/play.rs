@@ -84,6 +84,9 @@ pub fn voices(instrument: Instrument, quality: Quality, sound: Sound, seed: u64)
                 held: true,
             }]
         }
+        // An accessory's hit, played only on a drum that has it
+        // (`quality.accessories`): no sounds for them yet.
+        Sound::Extra(_) => Vec::new(),
         Sound::Hit(hit) => {
             if !instrument.plays(sound) && !matches!(hit, Hit::Stroke | Hit::Ghost) {
                 return Vec::new();
@@ -238,6 +241,8 @@ mod tests {
                     tier,
                     detune: 0.0,
                     wrong: 0.5,
+                    octave: 0,
+                    accessories: 0,
                 };
                 let (low, high) = instrument.range();
                 let sounds: Vec<Sound> = if instrument.is_drum() {

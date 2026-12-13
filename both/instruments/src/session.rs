@@ -10,7 +10,9 @@
 //! all the parts a client hears start on the same client tick, however
 //! late the packets come.
 use crate::instrument::{Instrument, Quality};
-use crate::tunes::{self, TUNES, Tune};
+use crate::teuf;
+use crate::tunes::{self, Tune};
+use std::sync::Arc;
 
 /// Ticks between asking to play and the first note: time for the news to
 /// reach the players around.
@@ -28,52 +30,90 @@ pub const MAX_MEMBERS: usize = 16;
 pub struct Member {
     pub entity: u32,
     pub instrument: Instrument,
+    /// How their part sounds: their instrument's quality, with the wrong
+    /// notes of reading when they do.
     pub quality: Quality,
     /// The tick they start playing on: the first step of a bar.
     pub joined: i64,
+    /// They don't know the tune yet and read it.
+    pub reading: bool,
 }
 
 /// A tune being played.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
     pub id: u32,
+    /// The tune's number, the same on the server and its clients.
     pub tune: usize,
+    pub music: Arc<Tune>,
     /// The game tick of the tune's first step.
     pub start: i64,
     pub members: Vec<Member>,
+    /// How hot the band is, 0 to 100 (`teuf`).
+    pub teuf: f64,
 }
 
 impl Session {
-    pub fn tune(&self) -> &'static Tune {
-        &TUNES[self.tune.min(TUNES.len() - 1)]
+    pub fn tune(&self) -> &Tune {
+        &self.music
+    }
+
+    fn length(&self) -> i64 {
+        i64::from(self.music.ticks()).max(1)
     }
 
     /// The tick it stops on, for a tune that doesn't loop.
     pub fn end(&self) -> Option<i64> {
-        let tune = self.tune();
-        (!tune.looping).then(|| self.start + i64::from(tune.ticks()))
+        (!self.music.looping).then(|| self.start + self.length())
     }
 
     /// The first bar's first tick at or after `tick`.
     pub fn next_bar(&self, tick: i64) -> i64 {
-        let bar = i64::from(self.tune().bar_ticks());
+        let length = self.length();
         let since = (tick - self.start).max(0);
-        self.start + (since + bar - 1) / bar * bar
+        let (round, offset) = if self.music.looping {
+            (since / length, since % length)
+        } else {
+            (0, since.min(length))
+        };
+        let bars = &self.music.bars;
+        let bar = bars.partition_point(|t| i64::from(*t) < offset);
+        let at = bars.get(bar).map_or(length, |t| i64::from(*t));
+        self.start + round * length + at
     }
 
     /// When a player asking at `now` would start playing, if there is still
     /// a bar to play.
     pub fn join_tick(&self, now: i64) -> Option<i64> {
         let joined = self.next_bar(now + LEAD);
-        let bar = i64::from(self.tune().bar_ticks());
         match self.end() {
-            Some(end) if joined + bar > end => None,
+            Some(end) if joined >= end => None,
             _ => Some(joined),
         }
     }
 
     pub fn has(&self, entity: u32) -> bool {
         self.members.iter().any(|m| m.entity == entity)
+    }
+
+    /// The bar that ends at `now`, for a player who joined at `joined`:
+    /// true when they played all of it.
+    fn bar_ends(&self, now: i64, joined: i64) -> bool {
+        let since = now - self.start;
+        if since <= 0 {
+            return false;
+        }
+        let length = self.length();
+        let offset = match since % length {
+            0 if self.music.looping => length,
+            o if self.music.looping => o,
+            _ => since,
+        };
+        let bars = &self.music.bars;
+        match bars[1..].binary_search(&(offset.min(i64::from(u32::MAX)) as u32)) {
+            Ok(n) => now - offset + i64::from(bars[n]) >= joined,
+            Err(_) => false,
+        }
     }
 }
 
@@ -91,29 +131,28 @@ pub struct Due {
 /// The notes of `member`'s part in `session` that start after tick `after`
 /// and up to `upto`, in order.
 pub fn due(session: &Session, member: &Member, after: i64, upto: i64) -> Vec<Due> {
-    let tune = session.tune();
-    let part = tunes::part(session.tune, member.instrument);
-    let step_ticks = i64::from(tune.ticks_per_step);
-    let steps = i64::from(tune.steps());
-    let mut out = Vec::new();
+    let part = session.tune().part(member.instrument);
+    let length = session.length();
     let from = (after + 1).max(member.joined).max(session.start);
     let upto = session.end().map_or(upto, |end| upto.min(end - 1));
-    for tick in from..=upto {
-        let since = tick - session.start;
-        if since % step_ticks != 0 {
-            continue;
-        }
-        let step = since / step_ticks;
-        let round = (step / steps) as u32;
-        let step = (step % steps) as u32;
-        let first = part.partition_point(|n| n.at < step);
-        for (index, note) in part.iter().enumerate().skip(first) {
-            if note.at != step {
+    let mut out = Vec::new();
+    if from > upto || part.is_empty() {
+        return out;
+    }
+    let first = (from - session.start) / length;
+    let last = (upto - session.start) / length;
+    for round in first..=last {
+        let base = session.start + round * length;
+        let low = from - base;
+        let high = (upto - base).min(length - 1);
+        let skip = part.partition_point(|n| i64::from(n.at) < low);
+        for (index, note) in part.iter().enumerate().skip(skip) {
+            if i64::from(note.at) > high {
                 break;
             }
             out.push(Due {
-                tick,
-                round,
+                tick: base + i64::from(note.at),
+                round: round as u32,
                 index,
                 note: *note,
             });
@@ -146,9 +185,26 @@ pub struct Place {
 pub enum Outcome {
     Started(u32),
     Joined(u32),
+    /// Joined, reading a tune they don't know.
+    Reading(u32),
     Left(u32),
     /// The session nearby is full.
     Full,
+    /// They don't know the tune they asked to start.
+    Unknown,
+    /// They don't know the tune nearby, and reading isn't allowed.
+    CantRead,
+}
+
+/// What changed in a tick.
+#[derive(Debug, Default, PartialEq)]
+pub struct Ticked {
+    /// The sessions that changed (players, qualities).
+    pub changed: Vec<u32>,
+    /// The sessions that ended, now gone.
+    pub ended: Vec<u32>,
+    /// A bar read in full, by player entity, of tune number `.1`.
+    pub read: Vec<(u32, usize)>,
 }
 
 /// Every session of the server.
@@ -166,6 +222,10 @@ impl Band {
         self.sessions.iter().find(|s| s.has(entity))
     }
 
+    pub fn session_mut(&mut self, id: u32) -> Option<&mut Session> {
+        self.sessions.iter_mut().find(|s| s.id == id)
+    }
+
     fn place(&self, entity: u32) -> Option<&Place> {
         self.places
             .iter()
@@ -173,60 +233,111 @@ impl Band {
             .map(|(_, p)| p)
     }
 
-    /// `player` asks to play tune `tune`: with `toggle`, a player already
-    /// playing stops instead. Someone playing within `JOIN_DISTANCE` is
-    /// joined, whatever the tune asked; else a new session starts.
-    pub fn ask(&mut self, player: &Player, tune: usize, toggle: bool, now: i64) -> Outcome {
+    /// The session someone at `at` would join at `now`, if any.
+    pub fn near(&self, level: &str, at: [f64; 3], now: i64) -> Option<&Session> {
+        self.sessions.iter().find(|s| {
+            s.join_tick(now).is_some()
+                && s.members.iter().any(|m| {
+                    self.place(m.entity)
+                        .is_some_and(|p| p.level == level && distance(p.at, at) <= JOIN_DISTANCE)
+                })
+        })
+    }
+
+    /// `player` asks to play tune number `tune`: with `toggle`, a player
+    /// already playing stops instead. Someone playing within
+    /// `JOIN_DISTANCE` is joined, whatever the tune asked: reading it when
+    /// `knows` says they don't know it, if `reading` allows; else a new
+    /// session starts, of a tune they know.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ask(
+        &mut self,
+        player: &Player,
+        tune: (usize, Arc<Tune>),
+        toggle: bool,
+        now: i64,
+        knows: impl Fn(&Tune) -> bool,
+        reading: bool,
+    ) -> Outcome {
         if let Some(id) = self.session_of(player.entity).map(|s| s.id) {
             self.leave(player.entity);
             if toggle {
                 return Outcome::Left(id);
             }
         }
-        let near = self.sessions.iter_mut().find(|s| {
-            s.join_tick(now).is_some()
-                && s.members.iter().any(|m| {
-                    let place = self
-                        .places
-                        .iter()
-                        .find(|(e, _)| *e == m.entity)
-                        .map(|(_, p)| p);
-                    place.is_some_and(|p| {
-                        p.level == player.level && distance(p.at, player.at) <= JOIN_DISTANCE
-                    })
-                })
-        });
-        if let Some(session) = near {
+        if let Some(id) = self.near(&player.level, player.at, now).map(|s| s.id) {
+            let Some(session) = self.session_mut(id) else {
+                return Outcome::Full;
+            };
             if session.members.len() >= MAX_MEMBERS {
                 return Outcome::Full;
+            }
+            let reads = !knows(session.tune());
+            if reads && !reading {
+                return Outcome::CantRead;
             }
             let joined = session.join_tick(now).unwrap_or(now + LEAD);
             session.members.push(Member {
                 entity: player.entity,
                 instrument: player.instrument,
-                quality: player.quality,
+                quality: played(player.quality, reads),
                 joined,
+                reading: reads,
             });
-            let id = session.id;
             self.set_place(player);
-            return Outcome::Joined(id);
+            return if reads {
+                Outcome::Reading(id)
+            } else {
+                Outcome::Joined(id)
+            };
+        }
+        if !knows(&tune.1) {
+            return Outcome::Unknown;
         }
         self.next_id = self.next_id.wrapping_add(1);
         let id = self.next_id;
         let start = now + LEAD;
         self.sessions.push(Session {
             id,
-            tune: tune.min(TUNES.len() - 1),
+            tune: tune.0,
+            music: tune.1,
             start,
             members: vec![Member {
                 entity: player.entity,
                 instrument: player.instrument,
                 quality: player.quality,
                 joined: start,
+                reading: false,
             }],
+            teuf: 0.0,
         });
         self.set_place(player);
         Outcome::Started(id)
+    }
+
+    /// `entity`, who read their session's tune, now knows it.
+    pub fn learned(&mut self, entity: u32) -> Option<u32> {
+        for session in &mut self.sessions {
+            if let Some(member) = session.members.iter_mut().find(|m| m.entity == entity) {
+                member.reading = false;
+                return Some(session.id);
+            }
+        }
+        None
+    }
+
+    /// Once a second: each session's teuf, a little closer to what its
+    /// players make of it.
+    pub fn warm_up(&mut self, now: i64) {
+        for session in &mut self.sessions {
+            let playing: Vec<Quality> = session
+                .members
+                .iter()
+                .filter(|m| m.joined <= now)
+                .map(|m| m.quality)
+                .collect();
+            session.teuf = teuf::eased(session.teuf, teuf::target(&playing));
+        }
     }
 
     fn set_place(&mut self, player: &Player) {
@@ -253,16 +364,15 @@ impl Band {
     /// Once a tick: where everyone playing is now (`place` answers None for
     /// a player who left the game or died). Players who put their
     /// instrument away, changed level or wandered away leave; a new
-    /// quality is taken. Answers the sessions that changed and those that
-    /// ended (removed).
-    pub fn tick(&mut self, now: i64, place: impl Fn(u32) -> Option<Place>) -> (Vec<u32>, Vec<u32>) {
+    /// quality is taken. The bars read in full are counted.
+    pub fn tick(&mut self, now: i64, place: impl Fn(u32) -> Option<Place>) -> Ticked {
         self.places = self
             .sessions
             .iter()
             .flat_map(|s| s.members.iter().map(|m| m.entity))
             .filter_map(|e| place(e).map(|p| (e, p)))
             .collect();
-        let mut changed = Vec::new();
+        let mut out = Ticked::default();
         for session in &mut self.sessions {
             let mut gone = Vec::new();
             for member in &mut session.members {
@@ -277,9 +387,10 @@ impl Band {
                 };
                 match here.holding {
                     Some((instrument, quality)) if instrument == member.instrument => {
+                        let quality = played(quality, member.reading);
                         if quality != member.quality {
                             member.quality = quality;
-                            changed.push(session.id);
+                            out.changed.push(session.id);
                         }
                     }
                     _ => gone.push(member.entity),
@@ -312,10 +423,15 @@ impl Band {
             }
             if !gone.is_empty() {
                 session.members.retain(|m| !gone.contains(&m.entity));
-                changed.push(session.id);
+                out.changed.push(session.id);
+            }
+            for member in session.members.iter().filter(|m| m.reading) {
+                if session.bar_ends(now, member.joined) {
+                    out.read.push((member.entity, session.tune));
+                }
             }
         }
-        let mut ended = Vec::new();
+        let ended = &mut out.ended;
         self.sessions.retain(|s| {
             let over = s.members.is_empty() || s.end().is_some_and(|end| now >= end);
             if over {
@@ -323,15 +439,20 @@ impl Band {
             }
             !over
         });
-        changed.retain(|id| !ended.contains(id));
-        changed.dedup();
-        (changed, ended)
+        out.changed.retain(|id| !out.ended.contains(id));
+        out.changed.dedup();
+        out
     }
 
     /// Where a member of a session stands, as last seen.
     pub fn where_is(&self, entity: u32) -> Option<(&str, [f64; 3])> {
         self.place(entity).map(|p| (p.level.as_str(), p.at))
     }
+}
+
+/// How a member's part sounds: worse while they read it.
+fn played(quality: Quality, reading: bool) -> Quality {
+    if reading { quality.reading() } else { quality }
 }
 
 pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -342,6 +463,7 @@ pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 mod tests {
     use super::*;
     use crate::instrument::Instrument::*;
+    use crate::tunes::Tunes;
 
     fn player(entity: u32, instrument: Instrument, x: f64) -> Player {
         Player {
@@ -365,90 +487,137 @@ mod tests {
 
     const MARCH: usize = 2;
 
+    fn tune(n: usize) -> (usize, Arc<Tune>) {
+        (n, Tunes::default().get(n).unwrap().clone())
+    }
+
+    /// Asks as someone who knows every tune.
+    fn ask(band: &mut Band, p: &Player, n: usize, now: i64) -> Outcome {
+        band.ask(p, tune(n), true, now, |_| true, true)
+    }
+
     #[test]
     fn a_player_close_by_joins_on_the_next_bar_whatever_tune_they_asked() {
         let mut band = Band::default();
         let alice = player(1, Trumpet, 0.0);
         let bob = player(2, Sousaphone, 10.0);
-        assert_eq!(band.ask(&alice, MARCH, true, 100), Outcome::Started(1));
+        assert_eq!(ask(&mut band, &alice, MARCH, 100), Outcome::Started(1));
         let session = band.session_of(1).unwrap().clone();
         assert_eq!(session.start, 100 + LEAD);
         // Bob asks for another tune 50 ticks later: he joins the march.
-        assert_eq!(band.ask(&bob, 0, true, 150), Outcome::Joined(1));
+        assert_eq!(ask(&mut band, &bob, 0, 150), Outcome::Joined(1));
         let session = band.session_of(2).unwrap();
         assert_eq!(session.tune, MARCH);
         let bob_joined = session.members[1].joined;
-        let bar = i64::from(session.tune().bar_ticks());
+        let bar = i64::from(session.tune().bars[1]);
         assert_eq!((bob_joined - session.start) % bar, 0);
         assert!(bob_joined >= 150 + LEAD && bob_joined < 150 + LEAD + bar);
         // Far away, Carol starts her own.
         let carol = player(3, AltoSax, 100.0);
-        assert_eq!(band.ask(&carol, 0, true, 150), Outcome::Started(2));
+        assert_eq!(ask(&mut band, &carol, 0, 150), Outcome::Started(2));
         // Asking again stops.
-        assert_eq!(band.ask(&alice, MARCH, true, 200), Outcome::Left(1));
+        assert_eq!(ask(&mut band, &alice, MARCH, 200), Outcome::Left(1));
         assert!(band.session_of(1).is_none() && band.session_of(2).is_some());
+    }
+
+    #[test]
+    fn a_tune_not_known_is_read_or_refused() {
+        let mut band = Band::default();
+        let alice = player(1, Trumpet, 0.0);
+        let bob = player(2, Trombone, 4.0);
+        let knows_none = |_: &Tune| false;
+        assert_eq!(
+            band.ask(&alice, tune(MARCH), true, 0, knows_none, true),
+            Outcome::Unknown
+        );
+        ask(&mut band, &alice, MARCH, 0);
+        assert_eq!(
+            band.ask(&bob, tune(0), true, 10, knows_none, false),
+            Outcome::CantRead
+        );
+        assert_eq!(
+            band.ask(&bob, tune(0), true, 10, knows_none, true),
+            Outcome::Reading(1)
+        );
+        let session = band.session_of(2).unwrap().clone();
+        let reader = &session.members[1];
+        assert!(reader.reading);
+        assert!(reader.quality.wrong > Quality::best().wrong + 0.2);
+        // Each bar played in full counts; the first one is only partly heard.
+        let players = [alice, bob];
+        let bar = i64::from(session.tune().bars[1]);
+        let mut read = 0;
+        for now in 1..(session.start + 3 * bar + 1) {
+            read += band
+                .tick(now, place_of(&players))
+                .read
+                .iter()
+                .filter(|(e, t)| *e == 2 && *t == MARCH)
+                .count();
+        }
+        let whole_bars = (session.start + 3 * bar - reader.joined) / bar;
+        assert_eq!(read as i64, whole_bars);
+        // Learned: the wrong notes go back to the instrument's.
+        assert_eq!(band.learned(2), Some(1));
+        band.tick(session.start + 3 * bar + 1, place_of(&players));
+        let member = &band.session_of(2).unwrap().members[1];
+        assert!(!member.reading && member.quality == Quality::best());
     }
 
     #[test]
     fn everyone_plays_their_own_part_on_the_same_ticks() {
         let mut band = Band::default();
         let players = [player(1, Trumpet, 0.0), player(2, SnareDrum, 3.0)];
-        band.ask(&players[0], MARCH, true, 0);
-        band.ask(&players[1], MARCH, true, 40);
+        ask(&mut band, &players[0], MARCH, 0);
+        ask(&mut band, &players[1], MARCH, 40);
         let session = band.session_of(1).unwrap().clone();
-        let tune = session.tune();
+        let length = i64::from(session.tune().ticks());
         let (trumpet, snare) = (&session.members[0], &session.members[1]);
-        let all_trumpet = due(
-            &session,
-            trumpet,
-            -1,
-            session.start + i64::from(tune.ticks()) - 1,
-        );
-        assert_eq!(all_trumpet.len(), tunes::part(MARCH, Trumpet).len());
+        let all_trumpet = due(&session, trumpet, -1, session.start + length - 1);
+        assert_eq!(all_trumpet.len(), session.tune().part(Trumpet).len());
         assert_eq!(all_trumpet[0].tick, session.start);
         // The snare starts on a bar, on its part's first note of that bar.
         let first = due(&session, snare, -1, snare.joined + 10)[0];
         assert_eq!(first.tick, snare.joined);
-        let bar_step = ((snare.joined - session.start) / i64::from(tune.ticks_per_step)) as u32;
-        assert_eq!(first.note.at, bar_step);
+        assert!(session.tune().bars.contains(&first.note.at));
         // Asked tick by tick or all at once, the same notes.
         let mut by_tick = Vec::new();
         for t in 0..400 {
             by_tick.extend(due(&session, snare, t - 1, t));
         }
         assert_eq!(by_tick, due(&session, snare, -1, 399));
-        // Every note falls on a step of the tune.
-        for d in &by_tick {
-            assert_eq!((d.tick - session.start) % i64::from(tune.ticks_per_step), 0);
-        }
         // Looping: the second time round starts one tune later.
         let late = due(
             &session,
             trumpet,
-            session.start + i64::from(tune.ticks()) - 1,
-            session.start + i64::from(tune.ticks()),
+            session.start + length - 1,
+            session.start + length,
         );
         assert_eq!(late[0].round, 1);
         assert_eq!(late[0].index, 0);
+        assert_eq!(
+            session.next_bar(session.start + length - 3),
+            session.start + length
+        );
     }
 
     #[test]
     fn a_call_ends_and_no_one_joins_its_last_bar() {
         let mut band = Band::default();
         let a = player(1, Trumpet, 0.0);
-        band.ask(&a, 1, true, 0);
+        ask(&mut band, &a, 1, 0);
         let session = band.session_of(1).unwrap().clone();
         let end = session.end().unwrap();
         assert!(due(&session, &session.members[0], end - 1, end + 100).is_empty());
         let b = player(2, Trombone, 2.0);
         // Too late to join: B starts a call of their own.
         assert!(matches!(
-            band.ask(&b, 1, true, end - 10),
+            ask(&mut band, &b, 1, end - 10),
             Outcome::Started(_)
         ));
         let players = [a, b];
-        let (_, ended) = band.tick(end, place_of(&players));
-        assert!(ended.contains(&session.id));
+        let ticked = band.tick(end, place_of(&players));
+        assert!(ticked.ended.contains(&session.id));
     }
 
     #[test]
@@ -459,22 +628,36 @@ mod tests {
             player(2, Euphonium, 5.0),
             player(3, BassDrum, 8.0),
         ];
-        band.ask(&players[0], MARCH, true, 0);
-        band.ask(&players[1], MARCH, true, 1);
-        band.ask(&players[2], MARCH, true, 2);
+        ask(&mut band, &players[0], MARCH, 0);
+        ask(&mut band, &players[1], MARCH, 1);
+        ask(&mut band, &players[2], MARCH, 2);
         assert_eq!(band.session_of(1).unwrap().members.len(), 3);
         // The euphonium takes out a trumpet instead: they stop.
         players[1].instrument = Trumpet;
-        let (changed, ended) = band.tick(10, place_of(&players));
-        assert_eq!((changed, ended), (vec![1], vec![]));
+        let ticked = band.tick(10, place_of(&players));
+        assert_eq!((ticked.changed, ticked.ended), (vec![1], vec![]));
         assert!(band.session_of(2).is_none());
         // The drummer walks 100 blocks away.
         players[2].at[0] = 100.0;
         band.tick(11, place_of(&players));
         assert_eq!(band.session_of(1).unwrap().members.len(), 1);
         // Alone, the trumpet keeps playing; gone, the session ends.
-        let (_, ended) = band.tick(12, |_| None);
-        assert_eq!(ended, vec![1]);
+        let ticked = band.tick(12, |_| None);
+        assert_eq!(ticked.ended, vec![1]);
         assert!(band.sessions.is_empty());
+    }
+
+    #[test]
+    fn the_teuf_warms_up_with_the_players() {
+        let mut band = Band::default();
+        let players: Vec<Player> = (0..4).map(|n| player(n, Trumpet, f64::from(n))).collect();
+        for p in &players {
+            ask(&mut band, p, MARCH, 0);
+        }
+        for second in 1..40 {
+            band.warm_up(second * 20);
+        }
+        let teuf = band.session_of(0).unwrap().teuf;
+        assert!((75.0..=80.0).contains(&teuf), "{teuf}");
     }
 }

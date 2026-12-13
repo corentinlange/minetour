@@ -1,6 +1,7 @@
 """Writes the instruments mod's data and item models (both/instruments):
-its 35 instrument items (7 instruments, 5 qualities), the bottle cap and
-the beer, their recipes, tags, enchantments and creative tab, the
+its 35 instrument items (7 instruments, 5 qualities), the bottle cap, the
+beer and the scores (blank, and written: one item whose custom model data
+says the instrument and the tune), their recipes, tags, enchantments and creative tab, the
 audience's entity types and the names.
 
 The instruments are melee weapons: each one's damage, speed and quirks are
@@ -46,6 +47,9 @@ BEER_EFFECTS = [("minecraft:nausea", 160, 0), ("minecraft:regeneration", 100, 0)
 BEER_FOOD = dict(nutrition=2, saturation=0.4)
 BEER_RECIPE = ["minecraft:wheat"] * 3 + ["minecraft:sugar", "minecraft:water_bucket"] + ["minecraft:glass_bottle"] * 3
 
+# A score's seal when its tune gives no colour: wax red.
+SEAL = 0xB0302A
+
 # The best vanilla weapons: (damage, blows a second).
 NETHERITE_SWORD = (8.0, 1.6)
 NETHERITE_AXE = (10.0, 1.0)
@@ -90,7 +94,10 @@ LANG = {
     "key.instruments.sharp": ("Jouer un demi-ton plus haut (dièse)", "Play a semitone up (sharp)"),
     "key.instruments.octave_down": ("Jouer une octave plus bas", "Play an octave down"),
     "key.instruments.octave_up": ("Jouer une octave plus haut", "Play an octave up"),
-    "key.instruments.tunes": ("Airs (avec 1 à 5 ou clic droit)", "Tunes (with 1 to 5 or right click)"),
+    "key.instruments.tune_menu": ("Morceaux : jouer, rejoindre, arrêter", "Tunes: play, join, stop"),
+    "key.instruments.panel": ("Panneau de l'instrument (gamme, stats)", "Instrument's panel (scale, stats)"),
+    "item.instruments.score": ("Partition", "Score"),
+    "item.instruments.blank_score": ("Partition vierge", "Blank Score"),
     "key.category.instruments": ("Instruments", "Instruments"),
     "itemGroup.instruments.instruments": ("Fanfare", "Brass Band"),
     "subtitles.instruments.bonk": ("Bonk d'instrument", "Instrument bonks"),
@@ -257,11 +264,63 @@ def main():
         "result": {"id": "instruments:beer", "count": 3},
     })
 
+    # The scores: a blank one (paper and ink), and the written one, which
+    # the mod makes (its tune and instrument in its custom model data). Its
+    # picture: the sheet, the seal in the tune's colour, the instrument.
+    write(DATA / "instruments/horizon/item/blank_score.json", {
+        "template": "minecraft:paper",
+        "max_stack_size": 64,
+    })
+    write(ASSETS / "items/blank_score.json", {"model": model_ref("blank_score")})
+    write(ASSETS / "models/item/blank_score.json", model("blank_score", "minecraft:item/generated"))
+    write(DATA / "instruments/recipe/blank_score.json", {
+        "type": "minecraft:crafting_shapeless",
+        "category": "misc",
+        "ingredients": ["minecraft:paper", "minecraft:ink_sac"],
+        "result": {"id": "instruments:blank_score"},
+    })
+    write(DATA / "instruments/horizon/item/score.json", {
+        "template": "minecraft:paper",
+        "max_stack_size": 16,
+        "rarity": "uncommon",
+    })
+
+    def score_model(path):
+        return {
+            "type": "minecraft:model",
+            "model": f"instruments:item/{path}",
+            "tints": [
+                {"type": "minecraft:constant", "value": -1},
+                {"type": "minecraft:custom_model_data", "index": 0, "default": SEAL},
+            ],
+        }
+
+    write(ASSETS / "items/score.json", {"model": {
+        "type": "minecraft:select",
+        "property": "minecraft:custom_model_data",
+        "index": 0,
+        "cases": [{"when": i, "model": score_model(f"score_{i}")} for i in NAMES],
+        "fallback": score_model("score"),
+    }})
+    write(ASSETS / "models/item/score.json", {
+        "parent": "minecraft:item/generated",
+        "textures": {"layer0": "instruments:item/score", "layer1": "instruments:item/score_seal"},
+    })
+    for instrument in NAMES:
+        write(ASSETS / "models/item" / f"score_{instrument}.json", {
+            "parent": "minecraft:item/generated",
+            "textures": {
+                "layer0": "instruments:item/score",
+                "layer1": "instruments:item/score_seal",
+                "layer2": f"instruments:item/score_mark_{instrument}",
+            },
+        })
+
     write(DATA / "instruments/tags/item/instruments.json", {"values": ids})
     write(DATA / "instruments/horizon/creative_tab/instruments.json", {
         "title": "itemGroup.instruments.instruments",
         "icon": "instruments:trumpet",
-        "items": ids + ["instruments:bottle_cap", "instruments:beer"],
+        "items": ids + ["instruments:bottle_cap", "instruments:beer", "instruments:blank_score"],
     })
 
     # The audience: people, drawn by the mod, of the wandering trader's class.

@@ -2,7 +2,7 @@
 //! samples, item ids and what a played note sounds like.
 
 /// An instrument of the band.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Instrument {
     Trumpet,
     Trombone,
@@ -43,6 +43,24 @@ pub enum Hit {
 }
 
 impl Hit {
+    /// In French, for the instrument's panel.
+    pub fn name(self) -> &'static str {
+        match self {
+            Hit::Forte => "coup fort",
+            Hit::Piano => "coup doux",
+            Hit::Muted => "coup étouffé",
+            Hit::Cymbal => "cymbale",
+            Hit::Crash => "coup et cymbale",
+            Hit::Stroke => "coup",
+            Hit::Accent => "accent",
+            Hit::Ghost => "note fantôme",
+            Hit::Rimshot => "rimshot",
+            Hit::Click => "sur le cercle",
+            Hit::Flam => "fla",
+            Hit::Roll => "roulement",
+        }
+    }
+
     pub const ALL: [Hit; 12] = [
         Hit::Forte,
         Hit::Piano,
@@ -89,7 +107,24 @@ impl Hit {
 pub enum Sound {
     Note(u8),
     Hit(Hit),
+    /// A hit on an accessory mounted on a drum: its number in
+    /// `ACCESSORY_HITS`.
+    Extra(u8),
 }
+
+/// The hits of the accessories a drum can carry, as a tune writes them
+/// (`+cloche:2`). A player whose drum lacks the accessory doesn't play it.
+pub const ACCESSORY_HITS: [&str; 9] = [
+    "cloche",
+    "crash",
+    "ride",
+    "charleston",
+    "charleston_ouvert",
+    "splash",
+    "woodblock",
+    "tambourin",
+    "agogo",
+];
 
 impl Sound {
     /// One byte on the wire: a MIDI key below 128, a hit from 128.
@@ -97,14 +132,18 @@ impl Sound {
         match self {
             Sound::Note(key) => key.min(127),
             Sound::Hit(hit) => 128 + hit.index(),
+            Sound::Extra(n) => 192 + n.min(63),
         }
     }
 
     pub fn from_code(code: u8) -> Option<Sound> {
         if code < 128 {
             Some(Sound::Note(code))
-        } else {
+        } else if code < 192 {
             Hit::from_index(code - 128).map(Sound::Hit)
+        } else {
+            let n = code - 192;
+            (usize::from(n) < ACCESSORY_HITS.len()).then_some(Sound::Extra(n))
         }
     }
 }
@@ -155,6 +194,18 @@ impl Instrument {
             Instrument::Euphonium => "Euphonium",
             Instrument::Sousaphone => "Soubassophone",
             Instrument::AltoSax => "Saxophone alto",
+        }
+    }
+
+    /// "à la trompette", "au trombone": playing it.
+    pub fn on_it(self) -> String {
+        let name = self.name().to_lowercase();
+        if self == Instrument::Euphonium {
+            format!("à l'{name}")
+        } else if self.feminine() {
+            format!("à la {name}")
+        } else {
+            format!("au {name}")
         }
     }
 
@@ -269,6 +320,29 @@ impl Instrument {
             .unwrap_or(0)
     }
 
+    /// Where a tune's note `key` plays with the Octave enchantment at
+    /// `level`: in an octave it unlocks, the nearest one. The octaves are
+    /// counted from the tonic, the octave's top note (the 8 key) with them.
+    pub fn in_unlocked_octave(self, key: u8, level: u8) -> u8 {
+        if self.is_drum() {
+            return key;
+        }
+        let open: Vec<i8> = (-2..=2)
+            .filter(|o| self.octave_level(*o).is_some_and(|needs| needs <= level))
+            .collect();
+        let tonic = i32::from(self.tonic());
+        let low = tonic + 12 * i32::from(open.iter().min().copied().unwrap_or(0));
+        let high = tonic + 12 * (i32::from(open.iter().max().copied().unwrap_or(0)) + 1);
+        let mut key = i32::from(key);
+        while key > high {
+            key -= 12;
+        }
+        while key < low {
+            key += 12;
+        }
+        key.clamp(0, 127) as u8
+    }
+
     /// The hits keys 1 to 7 play on a drum; the use key plays the first.
     pub fn hits(self) -> &'static [Hit] {
         match self {
@@ -294,19 +368,22 @@ impl Instrument {
                 !self.is_drum() && (low..=high).contains(&key)
             }
             Sound::Hit(hit) => self.hits().contains(&hit),
+            Sound::Extra(n) => self.is_drum() && usize::from(n) < ACCESSORY_HITS.len(),
         }
     }
 
-    /// The note the key `degree` (0 to 7, the keys 1 to 8) plays, `octave`
-    /// octaves above the tonic, a semitone up when `sharp`: folded into the
-    /// instrument's range by whole octaves.
-    pub fn scale_note(self, degree: u8, octave: i8, sharp: bool) -> Option<u8> {
-        const MAJOR: [i32; 8] = [0, 2, 4, 5, 7, 9, 11, 12];
+    /// The note the key `degree` (0 to 7, the keys 1 to 8) plays in
+    /// `scale`, `octave` octaves from its tonic, a semitone up when
+    /// `sharp`: folded into the instrument's range by whole octaves. The
+    /// scale's tonic is the one closest to the instrument's own.
+    pub fn scale_note(self, scale: Scale, degree: u8, octave: i8, sharp: bool) -> Option<u8> {
         if self.is_drum() {
             return None;
         }
-        let step = MAJOR.get(usize::from(degree))?;
-        let mut key = i32::from(self.tonic()) + 12 * i32::from(octave) + step + i32::from(sharp);
+        let step = *scale.mode.steps().get(usize::from(degree))?;
+        let tonic = i32::from(self.tonic());
+        let base = tonic + (i32::from(scale.tonic) - tonic + 5).rem_euclid(12) - 5;
+        let mut key = base + 12 * i32::from(octave) + step + i32::from(sharp);
         let (low, high) = self.range();
         while key > i32::from(high) {
             key -= 12;
@@ -316,7 +393,125 @@ impl Instrument {
         }
         u8::try_from(key).ok()
     }
+
+    /// Semitones from the sound to what its players read: a B flat
+    /// trumpet reads a tone higher, an E flat alto sax a major sixth.
+    pub fn transposition(self) -> u8 {
+        match self {
+            Instrument::Trumpet => 2,
+            Instrument::AltoSax => 9,
+            _ => 0,
+        }
+    }
+
+    /// "trompette en si♭": the instrument and the key it is written in.
+    pub fn in_key(self) -> String {
+        let key = match self.transposition() {
+            2 => "si♭",
+            9 => "mi♭",
+            _ => "ut",
+        };
+        let name = match self {
+            Instrument::AltoSax => "sax alto",
+            other => other.name(),
+        };
+        format!("{} en {key}", name.to_lowercase())
+    }
 }
+
+/// The scales the keys 1 to 8 can play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Major,
+    Minor,
+    HarmonicMinor,
+    MajorPentatonic,
+    MinorPentatonic,
+    Blues,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 6] = [
+        Mode::Major,
+        Mode::Minor,
+        Mode::HarmonicMinor,
+        Mode::MajorPentatonic,
+        Mode::MinorPentatonic,
+        Mode::Blues,
+    ];
+
+    /// The keys' semitones from the tonic.
+    pub fn steps(self) -> [i32; 8] {
+        match self {
+            Mode::Major => [0, 2, 4, 5, 7, 9, 11, 12],
+            Mode::Minor => [0, 2, 3, 5, 7, 8, 10, 12],
+            Mode::HarmonicMinor => [0, 2, 3, 5, 7, 8, 11, 12],
+            Mode::MajorPentatonic => [0, 2, 4, 7, 9, 12, 14, 16],
+            Mode::MinorPentatonic => [0, 3, 5, 7, 10, 12, 15, 17],
+            Mode::Blues => [0, 3, 5, 6, 7, 10, 12, 15],
+        }
+    }
+
+    /// In French, after the tonic: "Si♭ majeur".
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Major => "majeur",
+            Mode::Minor => "mineur",
+            Mode::HarmonicMinor => "mineur harmonique",
+            Mode::MajorPentatonic => "pentatonique majeure",
+            Mode::MinorPentatonic => "pentatonique mineure",
+            Mode::Blues => "blues",
+        }
+    }
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_index(n: u8) -> Option<Mode> {
+        Mode::ALL.get(usize::from(n)).copied()
+    }
+}
+
+/// The scale an instrument's keys play: kept on the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale {
+    /// The tonic as it sounds, 0 (C) to 11 (B).
+    pub tonic: u8,
+    pub mode: Mode,
+}
+
+impl Default for Scale {
+    /// B flat major, the band's.
+    fn default() -> Self {
+        Scale {
+            tonic: 10,
+            mode: Mode::Major,
+        }
+    }
+}
+
+/// The notes' names, the French way.
+pub const NOTE_NAMES: [&str; 12] = [
+    "Do", "Ré♭", "Ré", "Mi♭", "Mi", "Fa", "Fa♯", "Sol", "La♭", "La", "Si♭", "Si",
+];
+
+impl Scale {
+    pub fn new(tonic: u8, mode: Mode) -> Option<Scale> {
+        (tonic < 12).then_some(Scale { tonic, mode })
+    }
+
+    /// "Si♭ majeur" as it sounds, or as a player of an instrument that
+    /// reads `transposition` semitones higher sees it.
+    pub fn name(self, transposition: u8) -> String {
+        let tonic = (self.tonic + transposition) % 12;
+        format!("{} {}", NOTE_NAMES[usize::from(tonic)], self.mode.name())
+    }
+}
+
+/// How much more often a note goes wrong for someone reading a tune: this
+/// share of the notes that would have been right.
+pub const READING_WRONG: f64 = 0.3;
 
 /// An item's quality: the colour of its name, how good it sounds and how
 /// often it misses a note.
@@ -463,6 +658,10 @@ pub struct Quality {
     pub detune: f64,
     /// Chance that a note goes wrong, 0 to 1.
     pub wrong: f64,
+    /// The level of the Octave enchantment, 0 to 3.
+    pub octave: u8,
+    /// The accessories on a drum, a bit for each of `ACCESSORY_HITS`.
+    pub accessories: u16,
 }
 
 impl Quality {
@@ -493,6 +692,17 @@ impl Quality {
             tier,
             detune,
             wrong: wrong.clamp(0.0, 1.0),
+            octave: 0,
+            accessories: 0,
+        }
+    }
+
+    /// The same instrument, played by someone reading a tune they don't
+    /// know yet: many more wrong notes.
+    pub fn reading(self) -> Quality {
+        Quality {
+            wrong: self.wrong + (1.0 - self.wrong) * READING_WRONG,
+            ..self
         }
     }
 
@@ -502,19 +712,26 @@ impl Quality {
         Quality::of(Rarity::Legendary, 0, 0, Wear::Fine)
     }
 
-    /// Four bytes on the wire: tier, cents, wrong notes per ten thousand.
+    /// Seven bytes on the wire: tier, cents, wrong notes per ten thousand,
+    /// Octave, accessories.
     pub fn write(self, out: &mut Vec<u8>) {
         out.push(self.tier);
         out.push(self.detune.round().clamp(0.0, 255.0) as u8);
         out.extend_from_slice(&((self.wrong * 10_000.0).round() as u16).to_le_bytes());
+        out.push(self.octave);
+        out.extend_from_slice(&self.accessories.to_le_bytes());
     }
 
+    pub const BYTES: usize = 7;
+
     pub fn read(bytes: &[u8]) -> Option<Quality> {
-        let [tier, detune, a, b] = *bytes.first_chunk::<4>()?;
+        let [tier, detune, a, b, octave, c, d] = *bytes.first_chunk::<7>()?;
         Some(Quality {
             tier: tier.min(4),
             detune: f64::from(detune),
             wrong: (f64::from(u16::from_le_bytes([a, b])) / 10_000.0).min(1.0),
+            octave: octave.min(3),
+            accessories: u16::from_le_bytes([c, d]),
         })
     }
 }
@@ -545,6 +762,38 @@ mod tests {
     }
 
     #[test]
+    fn a_tune_plays_in_the_nearest_unlocked_octave() {
+        use Instrument::*;
+        // The trumpet's tonic is B flat 3 (58): without Octave, 58 to 70.
+        assert_eq!(Trumpet.in_unlocked_octave(74, 0), 62);
+        assert_eq!(Trumpet.in_unlocked_octave(70, 0), 70);
+        assert_eq!(Trumpet.in_unlocked_octave(74, 1), 74);
+        assert_eq!(Trumpet.in_unlocked_octave(94, 1), 82);
+        assert_eq!(Trumpet.in_unlocked_octave(94, 3), 94);
+        assert_eq!(Trumpet.in_unlocked_octave(50, 1), 62);
+        assert_eq!(Trumpet.in_unlocked_octave(50, 2), 50);
+        // The sousaphone's first octave is down: B flat 1 needs Octave I.
+        assert_eq!(Sousaphone.in_unlocked_octave(34, 0), 46);
+        assert_eq!(Sousaphone.in_unlocked_octave(34, 1), 34);
+        assert_eq!(Sousaphone.in_unlocked_octave(22, 2), 34);
+        assert_eq!(Sousaphone.in_unlocked_octave(22, 3), 22);
+        for instrument in Instrument::ALL.into_iter().filter(|i| !i.is_drum()) {
+            let (low, high) = instrument.range();
+            for level in 0..=3 {
+                for key in low..=high {
+                    let played = instrument.in_unlocked_octave(key, level);
+                    assert!(
+                        instrument.plays(Sound::Note(played)),
+                        "{instrument:?} {key}"
+                    );
+                    assert_eq!((i32::from(played) - i32::from(key)) % 12, 0);
+                }
+            }
+        }
+        assert_eq!(SnareDrum.in_unlocked_octave(5, 0), 5);
+    }
+
+    #[test]
     fn the_octaves_and_their_enchantment() {
         use Instrument::*;
         let levels = |i: Instrument| [-2, -1, 1, 2].map(|o| i.octave_level(o));
@@ -567,7 +816,7 @@ mod tests {
     fn the_scale_keys_stay_in_range() {
         for instrument in Instrument::ALL {
             if instrument.is_drum() {
-                assert_eq!(instrument.scale_note(0, 0, false), None);
+                assert_eq!(instrument.scale_note(Scale::default(), 0, 0, false), None);
                 continue;
             }
             let (low, high) = instrument.range();
@@ -578,7 +827,9 @@ mod tests {
                 }
                 for degree in 0..8 {
                     for sharp in [false, true] {
-                        let key = instrument.scale_note(degree, octave, sharp).unwrap();
+                        let key = instrument
+                            .scale_note(Scale::default(), degree, octave, sharp)
+                            .unwrap();
                         let unfolded = i32::from(instrument.tonic())
                             + 12 * i32::from(octave)
                             + [0, 2, 4, 5, 7, 9, 11, 12][usize::from(degree)]
@@ -591,9 +842,50 @@ mod tests {
         }
         // The trumpet's keys play B flat major from B flat 3.
         let trumpet: Vec<u8> = (0..8)
-            .map(|d| Instrument::Trumpet.scale_note(d, 0, false).unwrap())
+            .map(|d| {
+                Instrument::Trumpet
+                    .scale_note(Scale::default(), d, 0, false)
+                    .unwrap()
+            })
             .collect();
         assert_eq!(trumpet, [58, 60, 62, 63, 65, 67, 69, 70]);
+    }
+
+    #[test]
+    fn other_scales_and_their_written_names() {
+        let e_minor = Scale::new(4, Mode::Minor).unwrap();
+        let keys: Vec<u8> = (0..8)
+            .map(|d| {
+                Instrument::Trumpet
+                    .scale_note(e_minor, d, 0, false)
+                    .unwrap()
+            })
+            .collect();
+        // E4 is closer to the trumpet's B flat 3 than E3.
+        assert_eq!(keys, [64, 66, 67, 69, 71, 72, 74, 76]);
+        let blues = Scale::new(10, Mode::Blues).unwrap();
+        for instrument in Instrument::ALL.into_iter().filter(|i| !i.is_drum()) {
+            for octave in [-2, 0, 2] {
+                for degree in 0..8 {
+                    let key = instrument.scale_note(blues, degree, octave, true).unwrap();
+                    assert!(instrument.plays(Sound::Note(key)), "{instrument:?} {key}");
+                }
+            }
+        }
+        let b_flat = Scale::default();
+        assert_eq!(b_flat.name(0), "Si♭ majeur");
+        assert_eq!(
+            b_flat.name(Instrument::Trumpet.transposition()),
+            "Do majeur"
+        );
+        assert_eq!(
+            b_flat.name(Instrument::AltoSax.transposition()),
+            "Sol majeur"
+        );
+        assert_eq!(Instrument::Trumpet.in_key(), "trompette en si♭");
+        assert_eq!(Instrument::AltoSax.in_key(), "sax alto en mi♭");
+        assert_eq!(Instrument::Sousaphone.in_key(), "soubassophone en ut");
+        assert!(Scale::new(12, Mode::Major).is_none());
     }
 
     #[test]

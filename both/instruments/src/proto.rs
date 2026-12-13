@@ -1,12 +1,20 @@
 //! The messages between the clients and the server, little-endian.
 use crate::instrument::{Instrument, Quality, Sound};
 use crate::session::{Member, Session};
+use crate::tunes::{self, Dynamic, Tune, Tunes};
 
 /// Client to server: a note of free play starts or stops.
 /// `seq: u32, sound: u8, on: u8`.
 pub const NOTE: &str = "instruments:note";
-/// Client to server: play a tune (`tune: u8, toggle: u8`).
+/// Client to server: play a tune (`tune: u16, toggle: u8`).
 pub const ASK: &str = "instruments:ask";
+/// Client to server: write the score of a tune known on the instrument
+/// held, on a blank score (`tune: u16`).
+pub const WRITE: &str = "instruments:write";
+/// Client to server: the scale of the instrument held (`tonic: u8, mode: u8`).
+pub const SCALE: &str = "instruments:scale";
+/// Client to server: the instrument's panel opened; the stats are wanted.
+pub const PANEL: &str = "instruments:panel";
 /// Client to server: the instrument a new player picked (`instrument: u8`).
 pub const CHOOSE: &str = "instruments:choose";
 /// Server to client: someone's note of free play, to hear where they are.
@@ -15,6 +23,13 @@ pub const HEARD: &str = "instruments:heard";
 pub const SESSION: &str = "instruments:session";
 /// Server to client: pick your first instrument.
 pub const STARTER: &str = "instruments:starter";
+/// Server to client: one of the server's own tunes, compiled
+/// (`number: u16`, then the tune).
+pub const TUNE: &str = "instruments:tune";
+/// Server to client: the tunes the player knows on each instrument.
+pub const KNOWN: &str = "instruments:known";
+/// Server to client: the player's stats, for the panel.
+pub const MINE: &str = "instruments:mine";
 
 /// A note of free play.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,13 +69,13 @@ pub fn write_heard(note: &Note) -> Vec<u8> {
 }
 
 pub fn read_heard(bytes: &[u8]) -> Option<Note> {
-    if bytes.len() != 15 {
+    if bytes.len() != 11 + Quality::BYTES {
         return None;
     }
     let entity = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
     let instrument = Instrument::from_index(bytes[4])?;
-    let quality = Quality::read(&bytes[5..9])?;
-    let (seq, sound, on) = read_note(&bytes[9..])?;
+    let quality = Quality::read(&bytes[5..])?;
+    let (seq, sound, on) = read_note(&bytes[5 + Quality::BYTES..])?;
     Some(Note {
         entity,
         instrument,
@@ -73,56 +88,263 @@ pub fn read_heard(bytes: &[u8]) -> Option<Note> {
 
 pub fn write_session(session: &Session) -> Vec<u8> {
     let mut out = session.id.to_le_bytes().to_vec();
-    out.push(session.tune as u8);
+    out.extend_from_slice(&(session.tune as u16).to_le_bytes());
     out.extend_from_slice(&session.start.to_le_bytes());
+    out.push(session.teuf.round().clamp(0.0, 100.0) as u8);
     out.push(session.members.len().min(255) as u8);
     for member in session.members.iter().take(255) {
         out.extend_from_slice(&member.entity.to_le_bytes());
         out.push(member.instrument.index());
         member.quality.write(&mut out);
         out.extend_from_slice(&member.joined.to_le_bytes());
+        out.push(u8::from(member.reading));
     }
     out
 }
 
 /// A session that ended: no players.
 pub fn write_ended(id: u32) -> Vec<u8> {
-    write_session(&Session {
-        id,
-        tune: 0,
-        start: 0,
-        members: Vec::new(),
-    })
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend_from_slice(&[0; 12]);
+    out
 }
 
-pub fn read_session(bytes: &[u8]) -> Option<Session> {
+const MEMBER: usize = 14 + Quality::BYTES;
+
+/// A session, its tune found in `tunes`; one that ended has no players.
+pub fn read_session(bytes: &[u8], tunes: &Tunes) -> Option<Session> {
     let id = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?);
-    let tune = usize::from(*bytes.get(4)?);
-    let start = i64::from_le_bytes(bytes.get(5..13)?.try_into().ok()?);
-    let count = usize::from(*bytes.get(13)?);
-    let rest = bytes.get(14..)?;
-    if rest.len() != count * 17 || tune >= crate::tunes::TUNES.len() {
+    let tune = usize::from(u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?));
+    let start = i64::from_le_bytes(bytes.get(6..14)?.try_into().ok()?);
+    let teuf = f64::from(*bytes.get(14)?);
+    let count = usize::from(*bytes.get(15)?);
+    let rest = bytes.get(16..)?;
+    if rest.len() != count * MEMBER {
         return None;
     }
     let members = rest
-        .as_chunks::<17>()
+        .as_chunks::<MEMBER>()
         .0
         .iter()
         .map(|m| {
             Some(Member {
                 entity: u32::from_le_bytes(m[0..4].try_into().ok()?),
                 instrument: Instrument::from_index(m[4])?,
-                quality: Quality::read(&m[5..9])?,
-                joined: i64::from_le_bytes(m[9..17].try_into().ok()?),
+                quality: Quality::read(&m[5..])?,
+                joined: i64::from_le_bytes(
+                    m[5 + Quality::BYTES..13 + Quality::BYTES].try_into().ok()?,
+                ),
+                reading: m[13 + Quality::BYTES] != 0,
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let music = match tunes.get(tune) {
+        Some(music) => music.clone(),
+        None if members.is_empty() => tunes.get(0)?.clone(),
+        None => return None,
+    };
     Some(Session {
         id,
         tune,
+        music,
         start,
         members,
+        teuf,
     })
+}
+
+/// Just the id of a session message, for one whose tune isn't known.
+pub fn session_id(bytes: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?))
+}
+
+// ---- The server's tunes ----
+
+fn varint(out: &mut Vec<u8>, mut n: u32) {
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn text(out: &mut Vec<u8>, s: &str) {
+    let bytes = &s.as_bytes()[..s.len().min(255)];
+    out.push(bytes.len() as u8);
+    out.extend_from_slice(bytes);
+}
+
+/// Tune number `n`, compiled: the clients never read the notation.
+pub fn write_tune(n: usize, tune: &Tune) -> Vec<u8> {
+    let mut out = (n as u16).to_le_bytes().to_vec();
+    text(&mut out, &tune.id);
+    text(&mut out, &tune.name);
+    out.push(u8::from(tune.looping));
+    varint(&mut out, tune.beat);
+    varint(&mut out, tune.bars.len() as u32);
+    let mut last = 0;
+    for bar in &tune.bars {
+        varint(&mut out, bar - last);
+        last = *bar;
+    }
+    for part in &tune.parts {
+        varint(&mut out, part.len() as u32);
+        let mut last = 0;
+        for note in part {
+            varint(&mut out, note.at - last);
+            varint(&mut out, note.length);
+            out.push(note.sound.code());
+            out.push(note.dynamic.index());
+            last = note.at;
+        }
+    }
+    out
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let b = *self.bytes.get(self.at)?;
+        self.at += 1;
+        Some(b)
+    }
+
+    fn varint(&mut self) -> Option<u32> {
+        let mut n = 0u32;
+        for shift in (0..35).step_by(7) {
+            let b = self.byte()?;
+            n |= u32::from(b & 0x7f).checked_shl(shift)?;
+            if b & 0x80 == 0 {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    fn text(&mut self) -> Option<String> {
+        let length = usize::from(self.byte()?);
+        let s = self.bytes.get(self.at..self.at + length)?;
+        self.at += length;
+        String::from_utf8(s.to_vec()).ok()
+    }
+}
+
+pub fn read_tune(bytes: &[u8]) -> Option<(usize, Tune)> {
+    let n = usize::from(u16::from_le_bytes(bytes.get(0..2)?.try_into().ok()?));
+    let mut r = Reader { bytes, at: 2 };
+    let id = r.text()?;
+    let name = r.text()?;
+    let looping = r.byte()? != 0;
+    let beat = r.varint()?.max(1);
+    let count = r.varint()? as usize;
+    if count < 2 || count > tunes::MAX_BARS as usize + 1 {
+        return None;
+    }
+    let mut bars = Vec::with_capacity(count);
+    let mut at = 0u32;
+    for _ in 0..count {
+        at = at.checked_add(r.varint()?)?;
+        bars.push(at);
+    }
+    let mut parts: [Vec<tunes::Note>; 7] = Default::default();
+    for (part, instrument) in parts.iter_mut().zip(Instrument::ALL) {
+        let count = r.varint()? as usize;
+        if count > tunes::MAX_NOTES {
+            return None;
+        }
+        let mut at = 0u32;
+        for _ in 0..count {
+            at = at.checked_add(r.varint()?)?;
+            let length = r.varint()?.max(1);
+            let sound = Sound::from_code(r.byte()?).filter(|s| instrument.plays(*s))?;
+            let dynamic = Dynamic::from_index(r.byte()?)?;
+            part.push(tunes::Note {
+                at,
+                length,
+                sound,
+                dynamic,
+            });
+        }
+    }
+    (r.at == bytes.len()).then_some((
+        n,
+        Tune {
+            id,
+            name,
+            looping,
+            bars,
+            beat,
+            parts,
+        },
+    ))
+}
+
+// ---- What the player knows ----
+
+/// A byte for a tune on an instrument: known, or the times read through.
+pub const KNOWN_BYTE: u8 = 255;
+
+/// `[reading_times, reading allowed]`, then for each tune its seven bytes,
+/// `Instrument::ALL`'s order.
+pub fn write_known(reading_times: u32, reading: bool, tunes: &[[u8; 7]]) -> Vec<u8> {
+    let mut out = vec![reading_times.min(254) as u8, u8::from(reading)];
+    for t in tunes {
+        out.extend_from_slice(t);
+    }
+    out
+}
+
+pub fn read_known(bytes: &[u8]) -> Option<(u8, bool, Vec<[u8; 7]>)> {
+    let [times, reading, rest @ ..] = bytes else {
+        return None;
+    };
+    let (chunks, left) = rest.as_chunks::<7>();
+    left.is_empty()
+        .then(|| (*times, *reading != 0, chunks.to_vec()))
+}
+
+// ---- The panel's stats ----
+
+/// One instrument's stats for its player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mine {
+    pub seconds: u32,
+    pub notes: u32,
+    pub best_teuf: u8,
+}
+
+pub fn write_mine(all: &[Mine; 7]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for m in all {
+        out.extend_from_slice(&m.seconds.to_le_bytes());
+        out.extend_from_slice(&m.notes.to_le_bytes());
+        out.push(m.best_teuf);
+    }
+    out
+}
+
+pub fn read_mine(bytes: &[u8]) -> Option<[Mine; 7]> {
+    let chunks = bytes.as_chunks::<9>();
+    if chunks.0.len() != 7 || !chunks.1.is_empty() {
+        return None;
+    }
+    let mut all = [Mine::default(); 7];
+    for (m, c) in all.iter_mut().zip(chunks.0) {
+        *m = Mine {
+            seconds: u32::from_le_bytes(c[0..4].try_into().ok()?),
+            notes: u32::from_le_bytes(c[4..8].try_into().ok()?),
+            best_teuf: c[8].min(100),
+        };
+    }
+    Some(all)
 }
 
 #[cfg(test)]
@@ -149,19 +371,55 @@ mod tests {
             read_note(&write_note(7, Sound::Note(60), false)),
             Some((7, Sound::Note(60), false))
         );
+        let tunes = Tunes::default();
+        let mut quality = Quality::best();
+        quality.octave = 2;
         let session = Session {
             id: 5,
             tune: 3,
+            music: tunes.get(3).unwrap().clone(),
             start: -20,
             members: vec![Member {
                 entity: 8,
                 instrument: Instrument::Sousaphone,
-                quality: Quality::best(),
+                quality,
                 joined: 44,
+                reading: true,
             }],
+            teuf: 42.0,
         };
-        assert_eq!(read_session(&write_session(&session)), Some(session));
-        assert_eq!(read_session(&write_ended(9)).unwrap().members.len(), 0);
-        assert_eq!(read_session(&[1, 2, 3]), None);
+        assert_eq!(
+            read_session(&write_session(&session), &tunes),
+            Some(session)
+        );
+        assert_eq!(
+            read_session(&write_ended(9), &tunes).unwrap().members.len(),
+            0
+        );
+        assert_eq!(read_session(&[1, 2, 3], &tunes), None);
+        let mine = [Mine {
+            seconds: 70,
+            notes: 400,
+            best_teuf: 81,
+        }; 7];
+        assert_eq!(read_mine(&write_mine(&mine)), Some(mine));
+        let known = write_known(3, true, &[[255, 0, 1, 2, 0, 0, 0]]);
+        assert_eq!(
+            read_known(&known),
+            Some((3, true, vec![[255, 0, 1, 2, 0, 0, 0]]))
+        );
+    }
+
+    #[test]
+    fn a_compiled_tune_crosses_whole() {
+        let text = include_str!("../../../scripts/morceaux/au_clair_de_la_lune.toml");
+        let tune = crate::tunefile::read(text).unwrap();
+        let bytes = write_tune(7, &tune);
+        assert_eq!(read_tune(&bytes), Some((7, tune)));
+        assert!(read_tune(&bytes[..bytes.len() - 1]).is_none());
+        // The built-in tunes are small on the wire.
+        for tune in Tunes::default().iter() {
+            assert!(write_tune(0, tune).len() < 2000, "{}", tune.name);
+        }
     }
 }
