@@ -1,0 +1,8 @@
+{
+  "title": "itemGroup.dice.dice",
+  "icon": "dice:die",
+  "items": [
+    "dice:die",
+    "dice:cup"
+  ]
+}

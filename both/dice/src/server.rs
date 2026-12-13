@@ -1,0 +1,625 @@
+//! The server: it throws the dice a cup holds, moves each die on the ground
+//! a tick at a time (`physics`), lets a cup pick a die up, a dye colour it,
+//! and keeps their colours and how they lie in the entity's attachment.
+//!
+//! A die is an entity of its own type (`dice:die`, a general entity: no AI,
+//! no health, no gravity of the game's): the server sets its position each
+//! tick, and the game sends that to the players who see it.
+use crate::colors::{self, Paint};
+use crate::cup;
+use crate::dye::{self, Slot};
+use crate::orient;
+use crate::orient::Quat;
+use crate::physics::{self, Aabb, Boxes, Die, HALF, Rng};
+use crate::state::{DieState, STATE};
+use mod_api::{
+    Compound, EntityRef, Hand, Holder, Host, ItemStack, LevelRef, LivingRef, PlayerRef, ServerHost,
+    SoundSource, Tag, Text,
+};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard};
+
+/// The die's entity type.
+pub const KIND: &str = "dice:die";
+/// Ticks a player waits between two throws.
+const THROW_GAP: u64 = 8;
+/// Ticks between two looks at whether a die at rest still has its floor.
+const WAKE_CHECK: u64 = 10;
+/// Below this height a die is lost to the void.
+const VOID: f64 = -80.0;
+/// A hit at least this hard is heard (blocks a second).
+const HEARD: f64 = 1.2;
+
+/// One of our entities in a loaded level.
+#[derive(Clone)]
+struct Tracked {
+    level: LevelRef,
+}
+
+/// Our entities in the loaded levels, as `entity_join_level` and
+/// `entity_leave_level` tell them. Only ever locked for a moment, never
+/// across a call to the game: summoning or removing one calls them back.
+static TRACKED: Mutex<BTreeMap<u32, Tracked>> = Mutex::new(BTreeMap::new());
+
+fn tracked() -> MutexGuard<'static, BTreeMap<u32, Tracked>> {
+    TRACKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn joined(host: &dyn ServerHost, id: u32, kind: &str, dimension: &str) {
+    if kind != KIND {
+        return;
+    }
+    if let Some(level) = host.level(dimension) {
+        tracked().insert(id, Tracked { level });
+    }
+}
+
+pub fn left(id: u32) {
+    tracked().remove(&id);
+}
+
+/// What the server keeps of a die between ticks.
+struct Runtime {
+    body: Die,
+    paint: Paint,
+    asleep: bool,
+    /// The packed turn last sent, to send only what changed.
+    sent: [i16; 4],
+}
+
+/// The world's boxes as the physics asks for them; remembers a read of
+/// a part that isn't loaded.
+struct LevelBoxes<'a> {
+    host: &'a dyn Host,
+    level: LevelRef,
+    unloaded: Cell<bool>,
+}
+
+impl Boxes for LevelBoxes<'_> {
+    fn boxes(&self, region: Aabb) -> Vec<Aabb> {
+        match self.level.collision_boxes(self.host, region) {
+            Some(boxes) => boxes,
+            None => {
+                self.unloaded.set(true);
+                Vec::new()
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Server {
+    now: u64,
+    dice: HashMap<u32, Runtime>,
+    /// Throws asked for: who, and how long they held the click.
+    throws: Vec<(u128, u32)>,
+    last_throw: HashMap<u128, u64>,
+    rng: Option<Rng>,
+}
+
+impl Server {
+    pub fn tick(&mut self) {
+        self.now += 1;
+    }
+
+    /// A player let go of the left click, having held it `ticks`.
+    pub fn throw_asked(&mut self, player: u128, ticks: u32) {
+        if self.throws.len() < 256 {
+            self.throws.push((player, ticks));
+        }
+    }
+
+    fn rng(&mut self) -> &mut Rng {
+        let seed = self.now.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        self.rng.get_or_insert(Rng(seed))
+    }
+
+    /// After `level` ticked: throws asked for there go out, its dice move.
+    pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let asked = std::mem::take(&mut self.throws);
+        for (uuid, ticks) in asked {
+            match host.player(uuid) {
+                Some(player) if player.entity().level(&*host) == Some(level) => {
+                    self.throw(host, player, level, ticks);
+                }
+                Some(_) => self.throws.push((uuid, ticks)),
+                None => {}
+            }
+        }
+
+        let ours: Vec<(u32, Tracked)> = tracked()
+            .iter()
+            .filter(|(_, t)| t.level == level)
+            .map(|(id, t)| (*id, t.clone()))
+            .collect();
+        self.dice.retain(|id, _| tracked().contains_key(id));
+        if ours.is_empty() {
+            return;
+        }
+        for (id, _) in &ours {
+            if !self.dice.contains_key(id)
+                && let Some(rt) = load(host, *id)
+            {
+                self.dice.insert(*id, rt);
+            }
+        }
+        let mut group: Vec<(u32, Runtime)> = ours
+            .iter()
+            .filter_map(|(id, _)| self.dice.remove(id).map(|rt| (*id, rt)))
+            .collect();
+        let mut hits: Vec<([f64; 3], f64)> = Vec::new();
+        let mut lost: Vec<u32> = Vec::new();
+        {
+            let world = LevelBoxes {
+                host: &*host,
+                level,
+                unloaded: Cell::new(false),
+            };
+            let now = self.now;
+            let mut rng = self.rng().clone();
+            for (_, rt) in group.iter_mut() {
+                if rt.asleep {
+                    if now.is_multiple_of(WAKE_CHECK) && !physics::stable(&world, rt.body.pos) {
+                        rt.asleep = false;
+                        rt.body.still = 0;
+                        rt.body.age = 0;
+                        rt.body.on_ground = true;
+                    }
+                    continue;
+                }
+                let before = rt.body.clone();
+                world.unloaded.set(false);
+                let report = physics::step(&mut rt.body, &world, &mut rng);
+                if world.unloaded.get() {
+                    // Its surroundings aren't loaded: it waits.
+                    rt.body = before;
+                    continue;
+                }
+                if report.impact > HEARD {
+                    hits.push((rt.body.pos, report.impact));
+                }
+                if report.rested {
+                    rt.asleep = true;
+                }
+            }
+            // Dice meeting: the ones awake push the others.
+            for i in 0..group.len() {
+                for j in i + 1..group.len() {
+                    let (a, b) = group.split_at_mut(j);
+                    let (a, b) = (&mut a[i].1, &mut b[0].1);
+                    if a.asleep && b.asleep {
+                        continue;
+                    }
+                    let near = (a.body.pos[0] - b.body.pos[0]).abs() < 0.4
+                        && (a.body.pos[1] - b.body.pos[1]).abs() < 0.4
+                        && (a.body.pos[2] - b.body.pos[2]).abs() < 0.4;
+                    if near && physics::collide(&mut a.body, &mut b.body) {
+                        a.asleep = false;
+                        b.asleep = false;
+                        a.body.still = 0;
+                        b.body.still = 0;
+                    }
+                }
+            }
+            self.rng = Some(rng);
+        }
+        for (id, rt) in &group {
+            if rt.body.pos[1] < VOID {
+                lost.push(*id);
+            }
+        }
+        for (id, mut rt) in group {
+            if lost.contains(&id) {
+                if let Some(entity) = host.entity(id) {
+                    entity.discard(host);
+                }
+                continue;
+            }
+            publish(host, id, &mut rt);
+            self.dice.insert(id, rt);
+        }
+        for (at, impact) in hits.into_iter().take(6) {
+            let volume = (impact / 6.0).clamp(0.15, 0.9) as f32;
+            let pitch = 1.3 + (impact as f32 * 0.07).fract();
+            let _ = level.play_sound(
+                host,
+                "minecraft:block.bone_block.hit",
+                at,
+                SoundSource::Neutral,
+                volume,
+                pitch,
+            );
+        }
+    }
+
+    /// The cup in `player`'s hand throws its dice the way they look.
+    fn throw(&mut self, host: &mut dyn ServerHost, player: PlayerRef, level: LevelRef, ticks: u32) {
+        let uuid = player.uuid();
+        if self
+            .last_throw
+            .get(&uuid)
+            .is_some_and(|at| self.now.saturating_sub(*at) < THROW_GAP)
+        {
+            return;
+        }
+        let Some((hand, stack)) = cup_in_hands(host, player) else {
+            return;
+        };
+        let inside = cup::dice(custom_data(&stack).as_ref());
+        if inside.is_empty() {
+            return;
+        }
+        let entity = player.entity();
+        let (Some(eye), Some([yaw, pitch])) =
+            (entity.eye_position(&*host), entity.rotation(&*host))
+        else {
+            return;
+        };
+        let Some(dimension) = dimension_of(host, level) else {
+            return;
+        };
+        self.last_throw.insert(uuid, self.now);
+        let dir = physics::look(f64::from(yaw), f64::from(pitch));
+        let speed = physics::throw_speed(ticks);
+        let right = [
+            f64::from(yaw).to_radians().cos(),
+            0.0,
+            f64::from(yaw).to_radians().sin(),
+        ];
+        let count = inside.len();
+        let mut thrown = 0;
+        for (i, paint) in inside.iter().enumerate() {
+            let side = (i as f64 - (count as f64 - 1.0) / 2.0) * 0.2;
+            // Abreast, out of the hand: the first look is from the eye itself when blocked.
+            let mut start = [
+                eye[0] + dir[0] * 0.3 + right[0] * side,
+                eye[1] + dir[1] * 0.3 - 0.1,
+                eye[2] + dir[2] * 0.3 + right[2] * side,
+            ];
+            let region = [
+                start[0] - HALF,
+                start[1] - HALF,
+                start[2] - HALF,
+                start[0] + HALF,
+                start[1] + HALF,
+                start[2] + HALF,
+            ];
+            if level.has_collisions(&*host, region).unwrap_or(false) {
+                start = eye;
+            }
+            // Never faster than the hardest throw: the range stays under six blocks.
+            let k = 0.9 + 0.1 * self.rng().unit();
+            let lateral = [
+                self.rng().signed() * 0.1,
+                self.rng().signed() * 0.05,
+                self.rng().signed() * 0.1,
+            ];
+            let vel = [
+                dir[0] * speed * k + lateral[0],
+                dir[1] * speed * k + lateral[1],
+                dir[2] * speed * k + lateral[2],
+            ];
+            let body = Die::thrown(start, vel, self.rng());
+            let bottom = [start[0], start[1] - HALF, start[2]];
+            let nbt = Compound::from([
+                ("NoGravity".into(), Tag::Byte(1)),
+                ("Silent".into(), Tag::Byte(1)),
+                ("Invulnerable".into(), Tag::Byte(1)),
+            ]);
+            let Some(id) = host.summon(&dimension, KIND, bottom, nbt) else {
+                continue;
+            };
+            let state = DieState {
+                paint: *paint,
+                rot: body.rot,
+            };
+            let _ = STATE.set(host, Holder::Entity(id), state);
+            self.dice.insert(
+                id,
+                Runtime {
+                    body,
+                    paint: *paint,
+                    asleep: false,
+                    sent: state.rot.pack(),
+                },
+            );
+            thrown += 1;
+        }
+        if thrown == 0 {
+            return;
+        }
+        let rest: Vec<Paint> = inside.into_iter().skip(thrown).collect();
+        set_cup(host, player, hand, stack, &rest);
+        let _ = level.play_sound(
+            host,
+            "minecraft:entity.egg.throw",
+            eye,
+            SoundSource::Neutral,
+            0.5,
+            1.5 - ticks as f32 * 0.01,
+        );
+    }
+
+    /// A right click on a die: a cup picks it up.
+    pub fn clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, die: EntityRef) {
+        let Some(at) = die.position(&*host) else {
+            return;
+        };
+        let Some((hand, stack)) = cup_in_hands(host, player) else {
+            return;
+        };
+        let mut inside = cup::dice(custom_data(&stack).as_ref());
+        let paint = STATE
+            .get_existing(host, Holder::Entity(die.id()))
+            .ok()
+            .flatten()
+            .map_or_else(Paint::default, |s| s.paint);
+        if !cup::add(&mut inside, paint) {
+            bar(host, player, "Le gobelet est plein : 5 dés au plus.");
+            return;
+        }
+        die.discard(host);
+        self.dice.remove(&die.id());
+        tracked().remove(&die.id());
+        set_cup(host, player, hand, stack, &inside);
+        if let Some(level) = die.level(&*host) {
+            let _ = level.play_sound(
+                host,
+                "minecraft:item.armor.equip_leather",
+                at,
+                SoundSource::Neutral,
+                0.5,
+                1.4,
+            );
+        }
+    }
+
+    /// A right click with the cup in the air: its last die comes out, into the inventory.
+    pub fn take_out(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
+        let Some(stack) = LivingRef::new(player.entity()).hand_item(&*host, hand) else {
+            return;
+        };
+        let mut inside = cup::dice(custom_data(&stack).as_ref());
+        let Some(paint) = cup::take_last(&mut inside) else {
+            bar(host, player, "Le gobelet est vide.");
+            return;
+        };
+        set_cup(host, player, hand, stack, &inside);
+        if let Some(die) = die_stack(paint, 1)
+            && let Err(e) = player.give_stack(host, die.clone())
+        {
+            log::debug!("dice: the inventory is full ({e:?}): the die drops");
+            if let (Some(level), Some(at)) = (
+                player.entity().level(&*host),
+                player.entity().position(&*host),
+            ) {
+                let _ = level.spawn_item(host, at[0], at[1] + 0.5, at[2], die, 10);
+            }
+        }
+    }
+}
+
+/// A die that was already there (loaded with its chunk): at rest as it was saved.
+fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
+    let entity = host.entity(id)?;
+    let at = entity.position(&*host)?;
+    let state = STATE
+        .get_existing(host, Holder::Entity(id))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| DieState::new(Paint::default()));
+    let mut body = Die::at([at[0], at[1] + HALF, at[2]]);
+    body.rot = orient::settled(state.rot);
+    body.on_ground = true;
+    Some(Runtime {
+        body,
+        paint: state.paint,
+        asleep: true,
+        sent: state.rot.pack(),
+    })
+}
+
+/// Moves the entity to where the die is, and tells the players how it turned.
+fn publish(host: &mut dyn ServerHost, id: u32, rt: &mut Runtime) {
+    let Some(entity) = host.entity(id) else {
+        return;
+    };
+    let bottom = [rt.body.pos[0], rt.body.pos[1] - HALF, rt.body.pos[2]];
+    let moved = entity.position(&*host).is_none_or(|p| {
+        (p[0] - bottom[0]).abs() > 1e-5
+            || (p[1] - bottom[1]).abs() > 1e-5
+            || (p[2] - bottom[2]).abs() > 1e-5
+    });
+    if moved {
+        entity.teleport_to(host, bottom, None);
+    }
+    let packed = rt.body.rot.pack();
+    if packed != rt.sent {
+        rt.sent = packed;
+        let _ = STATE.set(
+            host,
+            Holder::Entity(id),
+            DieState {
+                paint: rt.paint,
+                rot: Quat::unpack(packed),
+            },
+        );
+    }
+}
+
+fn dimension_of(host: &dyn ServerHost, level: LevelRef) -> Option<String> {
+    level.dimension().id(host)
+}
+
+pub fn custom_data(stack: &ItemStack) -> Option<Compound> {
+    let patch = stack.components()?.as_nbt();
+    match patch.get(&"minecraft:custom_data".into()) {
+        Some(Tag::Compound(data)) => Some(data.clone()),
+        _ => None,
+    }
+}
+
+/// The stack with `patch` of components applied.
+fn with(mut stack: ItemStack, patch: Compound) -> Option<ItemStack> {
+    stack.apply_components(&patch).ok()?;
+    Some(stack)
+}
+
+/// A die item: its colours kept, and shown on its icon.
+pub fn die_stack(paint: Paint, count: u32) -> Option<ItemStack> {
+    let stack = ItemStack::new(items()?.die, count)?;
+    let colors = Tag::List(vec![
+        Tag::Int(colors::body_rgb(paint.back) as i32),
+        Tag::Int(colors::pips_rgb(paint.pips) as i32),
+    ]);
+    let patch = Compound::from([
+        (
+            "minecraft:custom_data".into(),
+            Tag::Compound(cup::die_data(paint)),
+        ),
+        (
+            "minecraft:custom_model_data".into(),
+            Tag::Compound(Compound::from([("colors".into(), colors)])),
+        ),
+    ]);
+    with(stack, patch)
+}
+
+/// `stack`, a cup, holding `dice`.
+pub fn cup_with(stack: ItemStack, dice: &[Paint]) -> Option<ItemStack> {
+    let patch = Compound::from([(
+        "minecraft:custom_data".into(),
+        Tag::Compound(cup::cup_data(dice)),
+    )]);
+    with(stack, patch)
+}
+
+fn items() -> Option<&'static crate::Items> {
+    crate::items()
+}
+
+fn set_cup(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    hand: Hand,
+    stack: ItemStack,
+    dice: &[Paint],
+) {
+    if let Some(new) = cup_with(stack, dice) {
+        let _ = LivingRef::new(player.entity()).set_hand_item(host, hand, Some(new));
+    }
+}
+
+/// The hand that holds a cup, main first, and its stack.
+fn cup_in_hands(host: &dyn ServerHost, player: PlayerRef) -> Option<(Hand, ItemStack)> {
+    let cup = items()?.cup;
+    [Hand::Main, Hand::Off].into_iter().find_map(|hand| {
+        let stack = LivingRef::new(player.entity()).hand_item(host, hand)?;
+        (stack.item() == cup).then_some((hand, stack))
+    })
+}
+
+fn bar(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
+    let _ = player.action_bar(host, Text::literal(line));
+}
+
+/// A stack of dice dropped on a cup, or a cup on a stack of dice, in the
+/// inventory: the dice go into the cup, as many as fit. True when something moved.
+pub fn stacked(click: &mut mod_api::StackedOnOther<'_>) -> bool {
+    let Some(items) = items() else {
+        return false;
+    };
+    let Some(carried) = click.carried.get().cloned() else {
+        return false;
+    };
+    let Some(slot) = click.clicked.item() else {
+        return false;
+    };
+    // The cup is one of the two, the dice the other.
+    let (cup_stack, dice_stack, cup_on_cursor) =
+        if carried.item() == items.cup && slot.item() == items.die {
+            (carried, slot, true)
+        } else if carried.item() == items.die && slot.item() == items.cup {
+            (slot, carried, false)
+        } else {
+            return false;
+        };
+    let mut inside = cup::dice(custom_data(&cup_stack).as_ref());
+    let paint = cup::die_paint(custom_data(&dice_stack).as_ref());
+    let mut moved = 0;
+    while moved < dice_stack.count() && cup::add(&mut inside, paint) {
+        moved += 1;
+    }
+    if moved == 0 {
+        return false;
+    }
+    let Some(new_cup) = cup_with(cup_stack, &inside) else {
+        return false;
+    };
+    let mut rest = dice_stack;
+    let left = rest.count() - moved;
+    let rest = if left == 0 {
+        None
+    } else {
+        rest.set_count(left).ok().map(|()| rest)
+    };
+    if cup_on_cursor {
+        // The cup in the cursor took the dice from the slot.
+        click.carried.set(Some(new_cup));
+        replace_clicked(click, rest);
+    } else {
+        // The dice from the cursor went into the cup in the slot.
+        click.carried.set(rest);
+        replace_clicked(click, Some(new_cup));
+    }
+    true
+}
+
+/// What is in the clicked slot, swapped for `stack`.
+fn replace_clicked(click: &mut mod_api::StackedOnOther<'_>, stack: Option<ItemStack>) {
+    if let Some(old) = click.clicked.item() {
+        let _ = click.clicked.safe_take(old.count(), old.count());
+    }
+    if let Some(stack) = stack {
+        let count = stack.count();
+        let _ = click.clicked.safe_insert(Some(stack), count);
+    }
+}
+
+/// The die a crafting grid makes when it holds a die and dyes set against it
+/// (`dye::plan`): the slots of the crafting table (3 by 3) or of the
+/// inventory (2 by 2). When the grid holds a die and dyes that mean nothing, the die
+/// comes out as it went in. None when the grid isn't a die with dyes.
+pub fn dye_craft(host: &dyn ServerHost, player: u128) -> Option<ItemStack> {
+    let items = items()?;
+    let menu = host.player(player)?.container_menu(host)?;
+    let table = menu.kind(host).flatten().as_deref() == Some("minecraft:crafting");
+    let (slots, width) = if table { (1..=9, 3) } else { (1..=4, 2) };
+    let mut cells = Vec::new();
+    let mut any_dye = false;
+    let mut die = None;
+    for slot in slots {
+        let cell = match menu.slot(host, slot).flatten() {
+            None => Slot::Empty,
+            Some(stack) if stack.item() == items.die => {
+                let paint = cup::die_paint(custom_data(&stack).as_ref());
+                die.get_or_insert(paint);
+                Slot::Die(paint)
+            }
+            Some(stack) => match colors::dye_of(&stack.item().id(host)) {
+                Some(dye) => {
+                    any_dye = true;
+                    Slot::Dye(dye)
+                }
+                None => Slot::Other,
+            },
+        };
+        cells.push(cell);
+    }
+    if !any_dye {
+        return None;
+    }
+    let paint = dye::plan(&cells, width).or(die)?;
+    die_stack(paint, 1)
+}
