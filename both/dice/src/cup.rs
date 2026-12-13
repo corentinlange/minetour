@@ -13,11 +13,20 @@ pub fn die_data(paint: Paint) -> Compound {
     ])
 }
 
-fn byte(data: &Compound, key: &str) -> Option<u8> {
-    match data.get(&key.into()) {
-        Some(Tag::Byte(n)) => u8::try_from(*n).ok(),
+/// A small whole number in any of the forms it may come back in: the game
+/// hands an item's data through JSON to its icon, and a byte returns an int.
+fn small(tag: &Tag) -> Option<u8> {
+    match tag {
+        Tag::Byte(n) => u8::try_from(*n).ok(),
+        Tag::Short(n) => u8::try_from(*n).ok(),
+        Tag::Int(n) => u8::try_from(*n).ok(),
+        Tag::Long(n) => u8::try_from(*n).ok(),
         _ => None,
     }
+}
+
+fn byte(data: &Compound, key: &str) -> Option<u8> {
+    data.get(&key.into()).and_then(small)
 }
 
 /// The colours a die item keeps; plain when it keeps none.
@@ -33,8 +42,11 @@ pub fn die_paint(data: Option<&Compound>) -> Paint {
 
 /// A cup's dice, in the order they went in.
 pub fn dice(data: Option<&Compound>) -> Vec<Paint> {
-    let Some(Tag::ByteArray(bytes)) = data.and_then(|d| d.get(&"dice".into())) else {
-        return Vec::new();
+    let bytes: Vec<u8> = match data.and_then(|d| d.get(&"dice".into())) {
+        Some(Tag::ByteArray(bytes)) => bytes.clone(),
+        Some(Tag::IntArray(ints)) => ints.iter().filter_map(|n| u8::try_from(*n).ok()).collect(),
+        Some(Tag::List(tags)) => tags.iter().filter_map(small).collect(),
+        _ => return Vec::new(),
     };
     bytes
         .as_chunks::<2>()
@@ -110,5 +122,19 @@ mod tests {
         assert!(dice(None).is_empty());
         let wrong = Compound::from([("dice".into(), Tag::Byte(3))]);
         assert!(dice(Some(&wrong)).is_empty());
+    }
+
+    #[test]
+    fn colours_come_back_from_any_whole_number_form() {
+        let as_ints = Compound::from([("back".into(), Tag::Int(14)), ("pips".into(), Tag::Int(4))]);
+        assert_eq!(die_paint(Some(&as_ints)), Paint { back: 14, pips: 4 });
+        let cup = Compound::from([(
+            "dice".into(),
+            Tag::List(vec![Tag::Int(1), Tag::Int(2), Tag::Int(3), Tag::Int(4)]),
+        )]);
+        assert_eq!(
+            dice(Some(&cup)),
+            vec![Paint { back: 1, pips: 2 }, Paint { back: 3, pips: 4 }]
+        );
     }
 }

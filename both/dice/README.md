@@ -48,10 +48,11 @@ the server how long the click was held.
 
 - A die is a thrown entity type of the mod (`dice:die`, `data/dice/horizon/entity_type/die.json`
   on the `minecraft:snowball` template, so that the game draws it with the mod's renderer; its item
-  `dice:rolling_die` is never given), with no gravity of the game's, no speed of its own and its
-  impacts cancelled (`projectile_impact`). Each
-  tick, after its level's tick, the server works out where it goes (`src/physics.rs`) and sets its
-  position, which the game sends to the players who see it. Dice at rest cost nothing, and look
+  `dice:rolling_die` is never given), with no gravity of the game's and its impacts cancelled
+  (`projectile_impact`). Each tick, after its level's tick, the server works out where the die goes
+  (`src/physics.rs`) and gives the entity the speed that takes it there at the game's next tick: the
+  game moves it and draws it eased, and sends it to the players who see it (a teleport would be
+  drawn as a jump each tick; it is kept for a die far from its entity). Dice at rest cost nothing, and look
   every half second whether their floor is still there.
 - `src/physics.rs`: a cube of a quarter block, swept along each axis against the blocks'
   collision boxes (`LevelRef::collision_boxes`), four steps a tick; bounces, friction, rolling over low
@@ -75,8 +76,7 @@ the server how long the click was held.
   and dig cancelled while the cup holds a die), its charge drawn on the cup's model and in the view, the one message
   to the server (`dice:throw`, how many ticks it was held; the server caps it and checks the cup is in
   the hand), and the drawing: a cube of 16 texels scaled to a quarter block, once for the body and
-  once, a hair larger, for the pips, each tinted by its own colour, eased between the positions of the
-  last two ticks (the game draws a moved entity where it was put, without easing). The die's icon is
+  once, a hair larger, for the pips, each tinted by its own colour. The die's icon is
   tinted through the mod's tint source `dice:paint`.
 
 Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, under `src/`):
@@ -84,7 +84,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | What | Where |
 |---|---|
 | The die's entity type: `data/dice/horizon/entity_type/die.json`; impacts: `hears_projectile_impacts`, `projectile_impact` | `docs/modding/src/how-to/content-mods.md`, `hooks/hears_projectile_impacts.rs` |
-| Moving the dice after each level's tick: `level_tick_post`, `LevelRef::collision_boxes`, `has_collisions`, `EntityRef::teleport_to` | `hooks/level_tick_post.rs`, `host/levels.rs`, `host/entities.rs` |
+| Moving the dice after each level's tick: `level_tick_post`, `LevelRef::collision_boxes`, `has_collisions`, `EntityRef::set_velocity`, `teleport_to` | `hooks/level_tick_post.rs`, `host/levels.rs`, `host/entities.rs` |
 | Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
 | Picking up: the die aimed at on a right click with the cup (`right_click_item`, `right_click_block`), also `entity_interact_specific`, `entity_interact`; hits refused: `attack_entity` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `hooks/attack_entity.rs` |
 | The cup's right click: `right_click_item`, `right_click_block` | `hooks/right_click_item.rs`, `hooks/right_click_block.rs` |

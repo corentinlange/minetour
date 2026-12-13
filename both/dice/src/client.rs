@@ -17,8 +17,6 @@ use std::sync::{Mutex, MutexGuard};
 
 /// How far around the player dice are followed, in blocks.
 const NEAR: f64 = 48.0;
-/// A move longer than this in a tick, in blocks, is drawn as a jump.
-const JUMP: f64 = 2.0;
 
 /// How a die is drawn: its colours, and its turn at the last two ticks.
 #[derive(Clone, Copy, Debug)]
@@ -26,10 +24,6 @@ pub struct Look {
     pub paint: Paint,
     before: Quat,
     after: Quat,
-    /// Where it was at the last two ticks: the game places it where the
-    /// server last put it, without easing from the tick before.
-    was: [f64; 3],
-    is: [f64; 3],
 }
 
 impl Look {
@@ -37,18 +31,6 @@ impl Look {
     pub fn rot(&self, partial: f32) -> Quat {
         self.before
             .slerp(self.after, f64::from(partial.clamp(0.0, 1.0)))
-    }
-
-    /// How far from where the game draws it the die is, `partial` of the
-    /// way between the last two ticks: it glides instead of jumping a tick at a time.
-    pub fn lag(&self, partial: f32) -> [f32; 3] {
-        let back = 1.0 - f64::from(partial.clamp(0.0, 1.0));
-        let d = [0, 1, 2].map(|i| self.was[i] - self.is[i]);
-        // A jump (a die put back, a teleport) is not eased.
-        if d.iter().map(|v| v * v).sum::<f64>() > JUMP * JUMP {
-            return [0.0; 3];
-        }
-        d.map(|v| (v * back) as f32)
     }
 }
 
@@ -161,23 +143,16 @@ fn follow(host: &mut dyn ClientHost) {
             continue;
         };
         let rot = Quat::unpack(state.rot.pack());
-        let Some(at) = e.position(&*host) else {
-            continue;
-        };
         let look = match before.remove(&e.id()) {
             Some(old) => Look {
                 paint: state.paint,
                 before: old.after,
                 after: rot,
-                was: old.is,
-                is: at,
             },
             None => Look {
                 paint: state.paint,
                 before: rot,
                 after: rot,
-                was: at,
-                is: at,
             },
         };
         found.insert(e.id(), look);

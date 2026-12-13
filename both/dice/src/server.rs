@@ -28,6 +28,10 @@ const THROW_GAP: u64 = 8;
 const WAKE_CHECK: u64 = 10;
 /// Below this height a die is lost to the void.
 const VOID: f64 = -80.0;
+/// What a thrown item keeps of its speed each tick before it moves (in air).
+const DRAG: f64 = 0.99;
+/// Further than this from its entity, in blocks, a die is put there at once.
+const GLIDE_MAX: f64 = 1.5;
 /// A hit at least this hard is heard (blocks a second).
 const HEARD: f64 = 1.2;
 
@@ -66,6 +70,8 @@ struct Runtime {
     asleep: bool,
     /// The packed turn last sent, to send only what changed.
     sent: [i16; 4],
+    /// Whether its entity was last given a speed to glide by.
+    gliding: bool,
 }
 
 /// The world's boxes as the physics asks for them; remembers a read of
@@ -322,6 +328,7 @@ impl Server {
                     paint: *paint,
                     asleep: false,
                     sent: state.rot.pack(),
+                    gliding: false,
                 },
             );
             thrown += 1;
@@ -462,6 +469,7 @@ fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
         paint: state.paint,
         asleep: true,
         sent: state.rot.pack(),
+        gliding: false,
     })
 }
 
@@ -471,13 +479,28 @@ fn publish(host: &mut dyn ServerHost, id: u32, rt: &mut Runtime) {
         return;
     };
     let bottom = [rt.body.pos[0], rt.body.pos[1] - HALF, rt.body.pos[2]];
-    let moved = entity.position(&*host).is_none_or(|p| {
-        (p[0] - bottom[0]).abs() > 1e-5
-            || (p[1] - bottom[1]).abs() > 1e-5
-            || (p[2] - bottom[2]).abs() > 1e-5
-    });
-    if moved {
+    // The entity glides to where the die is by a speed of its own, which the
+    // game moves it by at its next tick and draws eased; a teleport would be
+    // drawn as a jump each tick. It is a thrown item: it slows by `DRAG`
+    // before it moves, and its hits are cancelled, so it goes the whole way.
+    let at = entity.position(&*host);
+    let d = at.map(|p| [bottom[0] - p[0], bottom[1] - p[1], bottom[2] - p[2]]);
+    let far = d.is_none_or(|d| d.iter().map(|v| v * v).sum::<f64>() > GLIDE_MAX * GLIDE_MAX);
+    let still = d.is_some_and(|d| d.iter().all(|v| v.abs() < 1e-6));
+    if far {
         entity.teleport_to(host, bottom, None);
+        let _ = entity.set_velocity(host, [0.0; 3]);
+        rt.gliding = false;
+    } else if let Some(d) = d
+        && (!still || rt.gliding)
+    {
+        let speed = if still { [0.0; 3] } else { d.map(|v| v / DRAG) };
+        if entity.set_velocity(host, speed) {
+            rt.gliding = !still;
+        } else {
+            entity.teleport_to(host, bottom, None);
+            rt.gliding = false;
+        }
     }
     let packed = rt.body.rot.pack();
     if packed != rt.sent {
