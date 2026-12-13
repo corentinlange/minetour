@@ -1,0 +1,8 @@
+{
+  "type": "villages:bourg",
+  "style": "snowy",
+  "biomes": "#minecraft:has_structure/village_snowy",
+  "step": "surface_structures",
+  "terrain_adaptation": "beard_thin",
+  "spawn_overrides": {}
+}

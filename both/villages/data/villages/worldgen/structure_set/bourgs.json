@@ -1,0 +1,16 @@
+{
+  "structures": [
+    { "structure": "villages:bourg_plains", "weight": 1 },
+    { "structure": "villages:bourg_desert", "weight": 1 },
+    { "structure": "villages:bourg_savanna", "weight": 1 },
+    { "structure": "villages:bourg_taiga", "weight": 1 },
+    { "structure": "villages:bourg_snowy", "weight": 1 }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 48,
+    "separation": 16,
+    "salt": 418230977,
+    "exclusion_zone": { "other_set": "minecraft:villages", "chunk_count": 10 }
+  }
+}

@@ -1,0 +1,21 @@
+id = "villages"
+name = "Villages"
+version = "0.1.0"
+description = "Bigger villages, with a square, a bar, shops and a police station, whose people live by the clock: work, chat, go home, sleep. They dance to the music; at night the police comes for the noisy."
+authors = ["Corentin Lange"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[dependencies]
+# People walk and dance the animations mod's way when it is installed.
+animations = { version = "^0.2.5", optional = true }
+# Players playing the instruments mod's instruments draw people, who dance and
+# count in the teuf; at night, the noise wakes the village.
+instruments = { version = "^0.1.14", optional = true }
+
+[native]
+game = "26.3"
+horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

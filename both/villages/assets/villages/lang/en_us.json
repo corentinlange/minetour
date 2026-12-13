@@ -1,0 +1,7 @@
+{
+  "entity.villages.resident": "Villager",
+  "entity.villages.officer": "Officer",
+  "gamerule.category.villages:villages": "Villages",
+  "gamerule.villages:night_police": "Police come at night for noise",
+  "gamerule.villages:night_police.description": "Playing an instrument at night near houses wakes the residents, then brings the village's officers."
+}

@@ -1,0 +1,8 @@
+{
+  "type": "villages:bourg",
+  "style": "taiga",
+  "biomes": "#minecraft:has_structure/village_taiga",
+  "step": "surface_structures",
+  "terrain_adaptation": "beard_thin",
+  "spawn_overrides": {}
+}

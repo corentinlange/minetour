@@ -1,0 +1,7 @@
+{
+  "entity.villages.resident": "Habitant",
+  "entity.villages.officer": "Gendarme",
+  "gamerule.category.villages:villages": "Villages",
+  "gamerule.villages:night_police": "La police vient la nuit pour le bruit",
+  "gamerule.villages:night_police.description": "Jouer d'un instrument la nuit près des maisons réveille les habitants, puis fait venir les gendarmes du village."
+}

@@ -1,0 +1,92 @@
+# Villages
+
+Bigger villages than the game's own, whose people live by the clock: they work, chat on the
+square, have a drink at the bar, go home in the evening and sleep in their beds at night. They
+stop and dance when someone plays music; at night, the noise wakes them, and the police come.
+Installed on the server and on each player's game (`side = "both"`): residents and officers are
+entity types of this mod, drawn by the client as people.
+
+## The villages
+
+- A structure of this mod, `villages:bourg`, in the biomes where the game puts its villages
+  (plains, desert, savanna, taiga, snowy plains), one style each. Four regions of 48 × 48 chunks
+  in five get one (`structure_set/bourgs.json`, `structure::CHANCE`), never within 10
+  chunks of a game village. Sizes 1, 2 and 3 come four, four and three times in eleven
+  (`structure::SIZES`).
+- A square in the middle (a fountain, benches, lanterns, a tree), four streets out of it and cross
+  streets, as long as the land lasts: no street goes out over a lake. Then, along the streets,
+  closest to the square first: the bar, the police station (sizes 2 and 3), shops, houses (9, 15
+  or 22) and fields. Steep or wet ground is left empty; a village with fewer than 8 buildings
+  isn't built.
+- Every resident has a bed. A house sleeps two, a big house four; the station has two beds for
+  its officers.
+- Everything is built with the game's blocks, in the style's woods and stones. No block of this
+  mod is placed.
+
+## The people
+
+- Each has a name, a look (skin, hair, clothes, from `scripts/dessiner-villageois.py`), a home,
+  maybe a job (barman, shopkeeper, farmer, officer), and their own hours, a little off the others'
+  and different each day.
+- Up around 6 to 7:30. At work from morning to evening (the bar until late). Free time on the
+  square (sitting on the benches, chatting in small groups, watching), at the bar or at home, the
+  lunch break included. Home again in
+  the evening, the light on; in bed from 21:30 to past midnight. So the streets fill in the
+  morning, are busiest in the afternoon and are empty at night.
+- One officer keeps watch at night. A village without a station still has one officer.
+- They open the doors they go through and close them behind them.
+- They walk the animations mod's way when it is installed.
+
+## Music
+
+With the instruments mod installed:
+
+- Someone plays: those within 16 blocks (up to 46 with a hot teuf) stop for a second and a half,
+  turn to the player, come closer and stand in a ring at a polite distance, rows behind rows, then
+  dance on the beat. Calm with a free player, arms up with a hot teuf.
+- They count as dancers for the instruments mod's teuf.
+- Four seconds after the music stops, everyone goes back to their day.
+
+## At night
+
+- Playing within 20 to 40 blocks (by the teuf) of a sleeper wakes them: lights go on in the
+  houses and "Chut !" shows above the hotbar.
+- Go on, and the neighbours call the police. The officers on duty walk to the player, warn them
+  in the chat, then, five seconds later, strike with the baton every second and a half as long as
+  the music goes on: hurt with a knockback while the player has more than three hearts, only
+  pushed below. Creative and spectator players are left alone.
+- Eight seconds of quiet and the police walk back; forty and the lights go off and the village is
+  asleep again.
+- The game rule `villages:night_police` (true by default) turns the police off, or
+  `/village police on|off`.
+
+## Commands
+
+For operators:
+
+- `/village ici [taille]`: builds a village of size 1 to 3 (2 by default) here.
+- `/village poser <x y z> [taille]`: the same, there.
+- `/village heure <heure>`: sets the time of day, 0 to 23.
+- `/village debug`: what the nearest village is doing, the time each tick takes; above each
+  person, what they do.
+- `/village musique <secondes> [teuf]`: plays a test music where the operator stands (0 stops).
+- `/village police on|off`.
+
+## Performance
+
+- Nothing is computed for a village with no player within its radius plus 48 blocks. Only the
+  people near a player are in the world: within 48 blocks (20 for sleepers), at most 32 per village
+  and 64 in all. The others are only a schedule.
+- People within 24 blocks of a player move every 10 ticks, the others every 40. The schedule, the
+  music and the night are decided once a second.
+- In a test game with a village of 20 people: 0.05 to 0.07 ms a tick on average, a few ms at the
+  worst tick (when the village is found, or many people come out at once).
+- People are never saved with the world: after a restart they come back from the village's
+  marker, as they were.
+
+## Messages
+
+Two messages, both from the server to the players near the people they are about:
+`villages:people` (what each person shown does: standing, sitting, chatting, dancing, asleep and in
+which bed) and `villages:swing` (an officer swings the baton). The client sends nothing: every
+decision is the server's.

@@ -1,0 +1,8 @@
+{
+  "type": "villages:bourg",
+  "style": "savanna",
+  "biomes": "#minecraft:has_structure/village_savanna",
+  "step": "surface_structures",
+  "terrain_adaptation": "beard_thin",
+  "spawn_overrides": {}
+}

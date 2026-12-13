@@ -1,0 +1,8 @@
+{
+  "type": "villages:bourg",
+  "style": "desert",
+  "biomes": "#minecraft:has_structure/village_desert",
+  "step": "surface_structures",
+  "terrain_adaptation": "beard_thin",
+  "spawn_overrides": {}
+}
