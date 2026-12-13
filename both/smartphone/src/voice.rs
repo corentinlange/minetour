@@ -201,13 +201,22 @@ fn run(player: u128, job: Job) -> Done {
 /// Finds the video, then starts its sound and its picture together. A
 /// link: its sound and its picture are looked for at once. Words: the
 /// sound finds the video (`ytsearch1`), then its picture is looked for.
-/// The sound waits, paused, for the picture's first frame.
+/// Either comes from the voice server's cache when it has the video. The
+/// sound waits, paused, for the picture's first frame, and starts
+/// [`crate::video::TUBE_DELAY`] after it.
 fn play_video(player: u128, query: &str) -> Result<Done, String> {
     let since = Instant::now();
     log::info!("smartphone: video for {player:032x}: {query}");
+    let tube_of = |url: &str| match with::cached_video(url) {
+        Some(path) => {
+            log::info!("smartphone: video for {player:032x} from the cache");
+            Tube::open_file(FFMPEG, &path)
+        }
+        None => Tube::open(YT_DLP, FFMPEG, url),
+    };
     let (track, tube) = if query.starts_with("http") {
         std::thread::scope(|s| {
-            let tube = s.spawn(|| Tube::open(YT_DLP, FFMPEG, query));
+            let tube = s.spawn(|| tube_of(query));
             let track = with::play_at(player, query).inspect(|_| with::pause(player, true));
             let tube = tube
                 .join()
@@ -222,7 +231,7 @@ fn play_video(player: u128, query: &str) -> Result<Done, String> {
             track.title,
             since.elapsed().as_secs_f32()
         );
-        let tube = Tube::open(YT_DLP, FFMPEG, &track.url);
+        let tube = tube_of(&track.url);
         (Ok(track), tube)
     };
     let (track, tube) = match (track, tube) {
@@ -234,8 +243,7 @@ fn play_video(player: u128, query: &str) -> Result<Done, String> {
             return Err(format!("Vidéo impossible : {error}"));
         }
     };
-    with::pause(player, false);
-    tube.start();
+    tube.start(move || with::pause(player, false));
     log::info!(
         "smartphone: video for {player:032x} starts after {:.1} s: « {} »",
         since.elapsed().as_secs_f32(),
@@ -273,6 +281,12 @@ mod with {
 
     pub fn play_at(player: u128, url: &str) -> Result<Track, String> {
         music::play_at(player, url, 0.0).map(track)
+    }
+
+    /// The picture of the YouTube video at `url`, if the cache has it.
+    pub fn cached_video(url: &str) -> Option<std::path::PathBuf> {
+        let id = voice_server::cache::video_id(url)?;
+        voice_server::cache::cached(&id)?.video
     }
 
     pub fn stop(player: u128) {
@@ -360,6 +374,10 @@ mod with {
 
     pub fn play_at(_: u128, _: &str) -> Result<Track, String> {
         Err(ABSENT.into())
+    }
+
+    pub fn cached_video(_: &str) -> Option<std::path::PathBuf> {
+        None
     }
 
     pub fn stop(_: u128) {}

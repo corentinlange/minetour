@@ -11,10 +11,12 @@
 //!
 //! [`search`] and [`play`] wait for `yt-dlp` (a second or more): call them
 //! off the server's tick. The other functions return at once.
+use crate::cache;
 use crate::sound::{self, Pace};
 use opus_rs::{Application, OpusEncoder};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -25,8 +27,13 @@ pub use crate::sound::Source;
 
 /// 20 ms at 48 kHz, the frame Simple Voice Chat plays.
 pub const FRAME: usize = 960;
-/// The longest a track plays, in seconds.
+/// The longest a track plays, in seconds, unless the caller says otherwise
+/// ([`play_for`], [`play_file`]).
 pub const MAX_SECONDS: u32 = 15 * 60;
+/// The longest a caller may ask for: a film.
+pub const LONGEST_SECONDS: u32 = 4 * 60 * 60;
+/// The range a caller may give a sound ([`set_distance`]), in blocks.
+pub const MAX_DISTANCE: f32 = 64.0;
 const RESULTS: usize = 8;
 /// How long `yt-dlp` may take to say what it found.
 const FIND_TIME: Duration = Duration::from_secs(30);
@@ -59,14 +66,76 @@ pub fn play(player: u128, query_or_url: &str) -> Result<Track, String> {
 
 /// As [`play`], from `start_seconds` into the track (to follow a video).
 pub fn play_at(player: u128, query_or_url: &str, start_seconds: f64) -> Result<Track, String> {
-    const STOPPED: &str = "le serveur de voix est arrêté";
-    let tools = MUSIC.lock().unwrap().tools.clone().ok_or(STOPPED)?;
-    let target = match Query::of(query_or_url)? {
-        Query::Link(url) => url,
-        Query::Search(words) => format!("ytsearch1:{words}"),
-    };
-    let (track, mut stream) = Stream::open(&tools, &target, start_seconds)?;
+    play_for(player, query_or_url, start_seconds, MAX_SECONDS)
+}
 
+const STOPPED: &str = "le serveur de voix est arrêté";
+
+/// As [`play_at`], stopping after `max_seconds` (at most
+/// [`LONGEST_SECONDS`]) rather than [`MAX_SECONDS`]: a film on a screen.
+pub fn play_for(
+    player: u128,
+    query_or_url: &str,
+    start_seconds: f64,
+    max_seconds: u32,
+) -> Result<Track, String> {
+    let tools = MUSIC.lock().unwrap().tools.clone().ok_or(STOPPED)?;
+    let (target, words) = match Query::of(query_or_url)? {
+        Query::Link(url) => (url, None),
+        Query::Search(words) => match cache::searched(&words) {
+            Some(id) => (cache::watch_url(&id), Some(words)),
+            None => (format!("ytsearch1:{words}"), Some(words)),
+        },
+    };
+    // Played before: from the disk, at once.
+    if let Some(id) = cache::video_id(&target)
+        && let Some(cached) = cache::cached(&id)
+    {
+        let stream = Stream::file(&tools, &cached.audio, start_seconds, max_seconds)?;
+        let track = Track {
+            title: cached.title,
+            url: cache::watch_url(&id),
+            seconds: cached.seconds,
+        };
+        log::info!("music: {id} from the cache");
+        return start(player, track, stream, tools);
+    }
+    let (track, stream) = Stream::open(&tools, &target, start_seconds, max_seconds)?;
+    // Kept for the next time, while it plays.
+    if let Some(id) = cache::video_id(&track.url) {
+        if let Some(words) = words {
+            cache::found(&words, &id);
+        }
+        cache::fetch(&id, &track.title, track.seconds);
+    }
+    start(player, track, stream, tools)
+}
+
+/// Plays the sound of a file on the server's disk (a video another mod
+/// downloaded), from `start_seconds` in, for `max_seconds` at most, as
+/// [`play`] does a link. Nothing but the file is read: `ffmpeg` may open
+/// no other file and no address.
+pub fn play_file(
+    player: u128,
+    path: &Path,
+    start_seconds: f64,
+    max_seconds: u32,
+) -> Result<Track, String> {
+    let tools = MUSIC.lock().unwrap().tools.clone().ok_or(STOPPED)?;
+    let stream = Stream::file(&tools, path, start_seconds, max_seconds)?;
+    let track = Track {
+        title: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        url: path.display().to_string(),
+        seconds: 0,
+    };
+    start(player, track, stream, tools)
+}
+
+/// `stream` plays for `player`, in place of what they were playing.
+fn start(player: u128, track: Track, mut stream: Stream, tools: Tools) -> Result<Track, String> {
     let mut music = MUSIC.lock().unwrap();
     if music.tools.is_none() {
         return Err(STOPPED.into());
@@ -129,6 +198,22 @@ pub fn set_volume(player: u128, volume: f32) {
     let settings = MUSIC.lock().unwrap().settings(player);
     let volume = volume.clamp(0.0, 1.0);
     settings.volume.store(volume.to_bits(), Ordering::Relaxed);
+}
+
+/// How far `player`'s music is heard, in blocks (at most [`MAX_DISTANCE`]),
+/// for this track and the next: a television's own range. 0 or less gives
+/// back the server's `phone_distance`.
+pub fn set_distance(player: u128, blocks: f32) {
+    if blocks.is_nan() {
+        return;
+    }
+    let blocks = if blocks <= 0.0 {
+        0.0
+    } else {
+        blocks.clamp(1.0, MAX_DISTANCE)
+    };
+    let settings = MUSIC.lock().unwrap().settings(player);
+    settings.distance.store(blocks.to_bits(), Ordering::Relaxed);
 }
 
 /// Where `player`'s music plays from, for this track and the next: the
@@ -233,6 +318,8 @@ struct Settings {
     /// An f32's bits.
     volume: AtomicU32,
     source: Mutex<Source>,
+    /// An f32's bits: blocks, 0 for the server's `phone_distance`.
+    distance: AtomicU32,
 }
 
 impl Settings {
@@ -240,11 +327,18 @@ impl Settings {
         Self {
             volume: AtomicU32::new(1.0f32.to_bits()),
             source: Mutex::new(Source::Player(player)),
+            distance: AtomicU32::new(0.0f32.to_bits()),
         }
     }
 
     fn volume(&self) -> f32 {
         f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+
+    /// The range set for the sound, if any.
+    fn distance(&self) -> Option<f64> {
+        let blocks = f32::from_bits(self.distance.load(Ordering::Relaxed));
+        (blocks > 0.0).then_some(f64::from(blocks))
     }
 }
 
@@ -358,8 +452,8 @@ fn download_args(target: &str) -> Vec<String> {
 }
 
 /// `ffmpeg`'s arguments to decode the stream from `start` seconds in, to
-/// 48 kHz mono 16 bit PCM, at most `MAX_SECONDS` of it.
-fn decode_args(start: f64) -> Vec<String> {
+/// 48 kHz mono 16 bit PCM, at most `max_seconds` of it.
+fn decode_args(start: f64, max_seconds: u32) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-i", "pipe:0"]
         .map(String::from)
         .to_vec();
@@ -367,22 +461,72 @@ fn decode_args(start: f64) -> Vec<String> {
         // After the input: decoded up to there and dropped, as a pipe can't seek.
         args.extend(["-ss".into(), format!("{start:.3}")]);
     }
-    args.extend(["-t".into(), MAX_SECONDS.to_string()]);
+    args.extend(pcm_output(max_seconds));
+    args
+}
+
+/// `ffmpeg`'s arguments to decode the sound of the file at `path` from
+/// `start` seconds in: before the input, a file seeks at once. Only that
+/// file is read (`-protocol_whitelist file`), so a playlist in it can't
+/// send `ffmpeg` elsewhere.
+fn file_args(path: &Path, start: f64, max_seconds: u32) -> Vec<String> {
+    let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+        .map(String::from)
+        .to_vec();
+    args.extend(["-protocol_whitelist".into(), "file".into()]);
+    if start > 0.0 && start.is_finite() {
+        args.extend(["-ss".into(), format!("{start:.3}")]);
+    }
+    args.extend(["-i".into(), path.display().to_string(), "-vn".into()]);
+    args.extend(pcm_output(max_seconds));
+    args
+}
+
+/// 48 kHz mono 16 bit PCM on stdout, `max_seconds` at most.
+fn pcm_output(max_seconds: u32) -> Vec<String> {
+    let seconds = max_seconds.clamp(1, LONGEST_SECONDS);
+    let mut args = vec!["-t".to_owned(), seconds.to_string()];
     let output = ["-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"];
     args.extend(output.map(String::from));
     args
 }
 
-/// `yt-dlp` streaming into `ffmpeg`; both end when this is dropped.
+/// `yt-dlp` streaming into `ffmpeg`, or `ffmpeg` reading a file; they end
+/// when this is dropped.
 struct Stream {
-    download: Child,
+    download: Option<Child>,
     decode: Child,
     pcm: BufReader<ChildStdout>,
 }
 
 impl Stream {
+    /// `ffmpeg` decoding the file at `path`.
+    fn file(tools: &Tools, path: &Path, start: f64, max_seconds: u32) -> Result<Stream, String> {
+        if !path.is_file() {
+            return Err("le fichier n'existe pas".into());
+        }
+        let mut decode = Command::new(&tools.ffmpeg)
+            .args(file_args(path, start, max_seconds))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| missing(&tools.ffmpeg, e))?;
+        let pcm = BufReader::new(decode.stdout.take().expect("piped"));
+        Ok(Stream {
+            download: None,
+            decode,
+            pcm,
+        })
+    }
+
     /// Starts both programs and waits for the track `yt-dlp` found.
-    fn open(tools: &Tools, target: &str, start: f64) -> Result<(Track, Stream), String> {
+    fn open(
+        tools: &Tools,
+        target: &str,
+        start: f64,
+        max_seconds: u32,
+    ) -> Result<(Track, Stream), String> {
         let mut download = Command::new(&tools.yt_dlp)
             .args(download_args(target))
             .stdin(Stdio::null())
@@ -393,7 +537,7 @@ impl Stream {
         let audio = download.stdout.take().expect("piped");
         let said = download.stderr.take().expect("piped");
         let decode = Command::new(&tools.ffmpeg)
-            .args(decode_args(start))
+            .args(decode_args(start, max_seconds))
             .stdin(audio)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -407,7 +551,7 @@ impl Stream {
         };
         let pcm = BufReader::new(decode.stdout.take().expect("piped"));
         let stream = Stream {
-            download,
+            download: Some(download),
             decode,
             pcm,
         };
@@ -419,7 +563,9 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         end(&mut self.decode);
-        end(&mut self.download);
+        if let Some(download) = &mut self.download {
+            end(download);
+        }
     }
 }
 
@@ -528,13 +674,14 @@ pub fn encode(samples: &[i16; FRAME]) -> Option<Vec<u8>> {
 /// A frame of `player`'s music from where it plays now, or its end.
 fn send(player: u128, settings: &Settings, pcm: Option<&[i16; FRAME]>) {
     let source = settings.source.lock().unwrap().clone();
+    let range = settings.distance();
     match pcm {
         Some(pcm) => {
             if let Some(data) = encode(pcm) {
-                sound::send(&source, channel_of(player), &data);
+                sound::send_within(&source, channel_of(player), &data, range);
             }
         }
-        None => sound::end(&source, channel_of(player)),
+        None => sound::end_within(&source, channel_of(player), range),
     }
 }
 
@@ -605,11 +752,11 @@ not a track line
 
     #[test]
     fn ffmpeg_starts_where_asked() {
-        let args = decode_args(0.0);
+        let args = decode_args(0.0, MAX_SECONDS);
         assert!(!args.contains(&"-ss".into()));
-        assert_eq!(decode_args(-3.0), args);
-        assert_eq!(decode_args(f64::NAN), args);
-        let args = decode_args(83.25);
+        assert_eq!(decode_args(-3.0, MAX_SECONDS), args);
+        assert_eq!(decode_args(f64::NAN, MAX_SECONDS), args);
+        let args = decode_args(83.25, MAX_SECONDS);
         let ss = args.iter().position(|a| a == "-ss").unwrap();
         assert_eq!(args[ss + 1], "83.250");
         let input = args.iter().position(|a| a == "pipe:0").unwrap();
@@ -620,7 +767,8 @@ not a track line
     #[test]
     fn the_track_comes_before_its_audio_and_the_audio_streams() {
         let started = Instant::now();
-        let (track, mut stream) = Stream::open(&fixtures(), "ytsearch1:slow", 0.0).unwrap();
+        let (track, mut stream) =
+            Stream::open(&fixtures(), "ytsearch1:slow", 0.0, MAX_SECONDS).unwrap();
         assert!(
             started.elapsed() < Duration::from_millis(1500),
             "the fake yt-dlp waits 2 s before its audio"
@@ -644,7 +792,7 @@ not a track line
 
     #[test]
     fn nothing_found_is_an_error() {
-        let error = Stream::open(&fixtures(), "ytsearch1:nothing", 0.0).err();
+        let error = Stream::open(&fixtures(), "ytsearch1:nothing", 0.0, MAX_SECONDS).err();
         assert_eq!(error.as_deref(), Some("YouTube n'a rien renvoyé"));
     }
 
@@ -738,13 +886,79 @@ not a track line
         };
         let said = "/nowhere/yt-dlp n'est pas installé sur le serveur";
         assert_eq!(tracks(&tools, "ytsearch8:x").unwrap_err(), said);
-        assert_eq!(Stream::open(&tools, "u", 0.0).err().as_deref(), Some(said));
+        assert_eq!(
+            Stream::open(&tools, "u", 0.0, 60).err().as_deref(),
+            Some(said)
+        );
         let tools = Tools {
             ffmpeg: "/nowhere/ffmpeg".into(),
             ..fixtures()
         };
         let said = "/nowhere/ffmpeg n'est pas installé sur le serveur";
-        assert_eq!(Stream::open(&tools, "u", 0.0).err().as_deref(), Some(said));
+        assert_eq!(
+            Stream::open(&tools, "u", 0.0, 60).err().as_deref(),
+            Some(said)
+        );
+    }
+
+    #[test]
+    fn a_file_is_read_alone_and_seeks_before_its_input() {
+        let path = Path::new("/srv/cache/abc.mp4");
+        let args = file_args(path, 61.5, 3600);
+        let at = |a: &str| args.iter().position(|x| x == a).unwrap();
+        assert_eq!(args[at("-protocol_whitelist") + 1], "file");
+        assert_eq!(args[at("-i") + 1], "/srv/cache/abc.mp4");
+        assert_eq!(args[at("-ss") + 1], "61.500");
+        assert!(at("-ss") < at("-i"), "a file seeks at once");
+        assert!(args.contains(&"-vn".into()));
+        assert_eq!(args[at("-t") + 1], "3600");
+        assert!(!file_args(path, 0.0, 60).contains(&"-ss".into()));
+        // Never longer than a film, never nothing.
+        let t = |max| {
+            let args = file_args(path, 0.0, max);
+            args[args.iter().position(|x| x == "-t").unwrap() + 1].clone()
+        };
+        assert_eq!(t(0), "1");
+        assert_eq!(t(u32::MAX), LONGEST_SECONDS.to_string());
+    }
+
+    #[test]
+    fn a_file_plays_through_the_fake_ffmpeg() {
+        // The fake ffmpeg passes its stdin on: here nothing, so the track
+        // ends at once, but the file must exist first.
+        let tools = fixtures();
+        let missing = Path::new("/nowhere/video.mp4");
+        assert!(Stream::file(&tools, missing, 0.0, 60).is_err());
+        let here = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/ffmpeg"));
+        let mut stream = Stream::file(&tools, here, 0.0, 60).unwrap();
+        let mut frames = 0;
+        play_frames(
+            &mut stream.pcm,
+            &Run::default(),
+            &Settings::new(1),
+            1.0,
+            |pcm| {
+                frames += usize::from(pcm.is_some());
+            },
+        );
+        assert_eq!(frames, 0);
+    }
+
+    #[test]
+    fn a_sound_keeps_the_range_it_was_given() {
+        const SCREEN: u128 = 0x7e1e;
+        let settings = || MUSIC.lock().unwrap().settings(SCREEN);
+        assert_eq!(settings().distance(), None, "phone_distance by default");
+        set_distance(SCREEN, 24.0);
+        assert_eq!(settings().distance(), Some(24.0));
+        set_distance(SCREEN, 500.0);
+        assert_eq!(settings().distance(), Some(f64::from(MAX_DISTANCE)));
+        set_distance(SCREEN, 0.2);
+        assert_eq!(settings().distance(), Some(1.0));
+        set_distance(SCREEN, f32::NAN);
+        assert_eq!(settings().distance(), Some(1.0), "NaN changes nothing");
+        set_distance(SCREEN, 0.0);
+        assert_eq!(settings().distance(), None);
     }
 
     #[test]

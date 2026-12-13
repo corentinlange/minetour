@@ -110,7 +110,11 @@ A phone for every player, GTA style. Installed on the server and on each player'
   server; the players' voices keep their 48 blocks). A video plays on the phone (« Écran »), 10
   frames a second, full screen with a click. For a link, the server looks for its sound and its
   picture at once; for words, the sound's search finds the video (one result), then its picture.
-  The sound waits, paused, for the first frame, so both start together. A search or a video that
+  The sound waits, paused, for the first frame. The first time a video plays, the voice server
+  also keeps it on its disk (its media cache, 2 GB and 30 days by default, videos up to 20
+  minutes): the next times, for anyone, picture and sound come from there and start at once.
+  The game shows each frame 0.7 s after the server sent it, evenly, however the network brings
+  them, and the server starts the sound 0.7 s after the picture, so they stay together. A search or a video that
   gets no answer in 75 seconds says « Le serveur ne répond pas : réessaie. », and a video that
   plays with no picture after 15 seconds says « L'image ne vient pas ». Each step is in the
   server's log (`smartphone: video for ...`, `video stream found in 1.4 s`, `first video frame
@@ -254,7 +258,8 @@ each; the server passes each on to whoever is on the call, the latest only when 
 slow. A video message is its frames and the voice the voice server kept
 (`smartphone/clips/<id>.clip`); the voice server keeps no silence between phrases, so a long pause
 in it plays shorter than the picture. YouTube videos are read by the server (`src/tube.rs`), 256 x
-144, 15 minutes at most.
+144, 15 minutes at most, decoded up to 5 s ahead should YouTube slow down; their frames are
+numbered, all sent in order, and the game plays them from a 0.7 s buffer (`src/jitter.rs`).
 
 ## Files
 
@@ -266,7 +271,7 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
   `src/instruments.rs`: what it asks the instruments mod. `src/voice.rs`: the voice of calls, music and video messages.
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
   messages. `src/memo.rs`: voice messages. `src/frame.rs`: printed photos on the walls.
-  `src/tube.rs`: YouTube's picture.
+  `src/tube.rs`: YouTube's picture; `src/jitter.rs`: its frames played evenly.
 - `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the wide angle, a
   pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
   frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.

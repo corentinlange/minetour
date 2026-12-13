@@ -9,6 +9,7 @@ use crate::clock::GameTime;
 use crate::field::Field;
 use crate::frame::{self, Walls};
 use crate::image::{self, PHOTO, SHOWN, Shape, THUMB};
+use crate::jitter::Jitter;
 use crate::lens;
 use crate::png::{self, Image};
 use crate::pose::{self, Arm, Hold};
@@ -234,6 +235,8 @@ pub struct Client {
     frame_at: Option<Instant>,
     /// Frames come in, decoded, for their textures.
     incoming: HashMap<u128, Image>,
+    /// The YouTube video's frames, until their time.
+    tube: Jitter<Image>,
     /// The videos with a texture: their size and last frame.
     videos: HashMap<u128, ([f32; 2], Instant)>,
     /// When the music's state came, to count how far it played.
@@ -663,6 +666,16 @@ impl Client {
             return;
         }
         let first = !self.videos.contains_key(&key) && !self.incoming.contains_key(&key);
+        if kind == proto::OF_TUBE {
+            match video::decode(frame) {
+                Some(image) => self.tube.push(from as u32, image, Instant::now()),
+                None if seldom("bad tube frame") => {
+                    log::warn!("smartphone: a YouTube frame doesn't decode");
+                }
+                None => {}
+            }
+            return;
+        }
         match video::decode(frame) {
             Some(image) => {
                 if first && seldom(&format!("frame {key:x}")) {
@@ -1597,6 +1610,14 @@ impl Client {
                 self.asks.push_back(Ask::Poster(clip));
             }
         }
+        let now = Instant::now();
+        let playing = self.music.video && self.music.playing.is_some();
+        self.tube.pause(self.music.paused, now);
+        if !playing {
+            self.tube.clear();
+        } else if let Some(picture) = self.tube.due(now) {
+            self.incoming.insert(ui::PLAYER, picture);
+        }
         for (key, picture) in std::mem::take(&mut self.incoming) {
             let size = [picture.width as f32, picture.height as f32];
             let name = ui::video_texture(key);
@@ -1611,7 +1632,6 @@ impl Client {
             }
         }
         let filming = self.recording.is_some() || self.lens != Lens::Off;
-        let playing = self.music.video && self.music.playing.is_some();
         let gone: Vec<u128> = self
             .videos
             .iter()

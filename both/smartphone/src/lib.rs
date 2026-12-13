@@ -18,6 +18,7 @@ mod field;
 mod frame;
 mod image;
 mod instruments;
+mod jitter;
 mod json;
 pub mod lens;
 mod locate;

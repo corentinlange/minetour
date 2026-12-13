@@ -97,7 +97,38 @@ closed it, and the track ends.
 The server needs **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **ffmpeg**: yt-dlp finds the
 track and streams its audio, ffmpeg decodes it to 48 kHz mono, and the mod encodes it to Opus 20 ms
 at a time. Without them, `search` and `play` return an error saying which is missing. yt-dlp runs
-with `--no-cache-dir` and nothing is written to disk.
+with `--no-cache-dir`; what it downloads goes to the media cache below.
+
+## Media cache
+
+The first time a YouTube video plays, the server also downloads it once, in the background: its
+smallest decent video stream (240 lines at most, no sound) and its sound. They go to
+`media-cache/`, beside `server.properties`, as `<id>.video`, `<id>.audio` and `<id>.txt` (length
+and title), `<id>` being the video's id. The next times, for anyone, `play` reads the sound from
+there: it starts at once and seeks. Words searched for again find the same video, without
+searching (until the server restarts).
+
+Files are written as `<name>.part` and renamed once whole: a file of those names is always
+complete, and the `.part` left by a stopped server go at the next start. The cache keeps at most
+`media_cache_mb`, forgets what wasn't played for `media_cache_days`, the least lately played
+first, and skips videos longer than `media_cache_longest` seconds, and live ones.
+
+Other mods use it for the picture:
+
+```rust
+use voice_server::cache;
+let id = cache::video_id(url)?;          // youtu.be/…, watch?v=…, /shorts/…, /embed/…, /live/…
+match cache::cached(&id) {               // Some only when whole; counts as played
+    Some(files) => {}                    // files.video (Option: some have none), files.audio,
+                                         // files.title, files.seconds
+    None => cache::fetch(&id, &title, seconds), // on a thread of its own; nothing if too long
+}
+cache::watch_url(&id);                   // https://www.youtube.com/watch?v=<id>
+```
+
+`music::play` already calls `fetch` for what it plays: a mod showing the picture of a video whose
+sound plays through `music` only asks `cached`, and plays the video from YouTube when it is not
+there yet. Read the files with `ffmpeg -protocol_whitelist file`.
 
 ## Voice messages
 
@@ -132,6 +163,9 @@ voice_host = ""           # empty: the address players joined the game with
 yt_dlp = "yt-dlp"         # the programs music needs, by name on the PATH or full path
 ffmpeg = "ffmpeg"
 music_volume = 0.5        # 0.0 to 1.0
+media_cache_mb = 2048     # the YouTube cache's size at most
+media_cache_days = 30     # forgotten after that long unplayed
+media_cache_longest = 1200 # seconds: longer videos only stream
 ```
 
 Restart the server after a change.

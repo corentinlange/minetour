@@ -307,6 +307,7 @@ impl Hub {
     /// A frame played at `source`, on `channel` (a phone's music or video
     /// message): heard by everyone within `phone_distance` of that place,
     /// full beside it and fading to nothing there, sooner than a voice.
+    #[cfg(test)]
     pub fn location(
         &mut self,
         source: &Source,
@@ -314,10 +315,23 @@ impl Hub {
         data: &[u8],
         sequence: i64,
     ) -> Vec<Datagram> {
+        self.location_within(source, channel, data, sequence, None)
+    }
+
+    /// As [`Hub::location`], heard within `range` blocks instead of
+    /// `phone_distance` when one is given (a television's own range).
+    pub fn location_within(
+        &mut self,
+        source: &Source,
+        channel: u128,
+        data: &[u8],
+        sequence: i64,
+        range: Option<f64>,
+    ) -> Vec<Datagram> {
         let Some(at) = self.place_of(source) else {
             return Vec::new();
         };
-        let range = self.config.phone_distance;
+        let range = range.unwrap_or(self.config.phone_distance);
         let sound = Out::LocationSound {
             source: channel,
             at: at.pos,
@@ -430,5 +444,29 @@ mod tests {
         // A voice from there still carries 48 blocks.
         hub.config.phone_distance = 48.0;
         assert_eq!(hub.location(&phone, 99, &[0; 10], 1).len(), 4);
+    }
+
+    #[test]
+    fn a_sound_may_carry_its_own_range() {
+        let mut hub = hub_with(&[3.0, 9.5, 12.0, 40.0]);
+        let screen = Source::At {
+            dimension: "minecraft:overworld".into(),
+            pos: [0.0, 64.0, 0.0],
+        };
+        assert_eq!(
+            hub.location_within(&screen, 99, &[0; 10], 0, Some(20.0))
+                .len(),
+            3
+        );
+        assert_eq!(
+            hub.location_within(&screen, 99, &[0; 10], 1, Some(5.0))
+                .len(),
+            1
+        );
+        assert_eq!(
+            hub.location_within(&screen, 99, &[0; 10], 2, None).len(),
+            2,
+            "none: phone_distance"
+        );
     }
 }

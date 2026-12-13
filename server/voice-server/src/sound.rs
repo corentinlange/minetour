@@ -49,6 +49,12 @@ pub fn attached() -> bool {
 /// One Opus frame from `source` on `channel`. An empty frame tells the
 /// clients the sound stopped.
 pub fn send(source: &Source, channel: u128, data: &[u8]) {
+    send_within(source, channel, data, None);
+}
+
+/// As [`send`], heard within `range` blocks when one is given, else within
+/// `phone_distance`.
+pub fn send_within(source: &Source, channel: u128, data: &[u8], range: Option<f64>) {
     let Some(out) = OUTPUT.lock().unwrap().clone() else {
         return;
     };
@@ -57,7 +63,7 @@ pub fn send(source: &Source, channel: u128, data: &[u8]) {
         .hub
         .lock()
         .unwrap()
-        .location(source, channel, data, sequence);
+        .location_within(source, channel, data, sequence, range);
     for (to, bytes) in datagrams {
         let _ = out.socket.send_to(&bytes, to);
     }
@@ -67,6 +73,11 @@ pub fn send(source: &Source, channel: u128, data: &[u8]) {
 /// clean rather than as the end of this one.
 pub fn end(source: &Source, channel: u128) {
     send(source, channel, &[]);
+}
+
+/// As [`end`], for a sound heard within `range`.
+pub fn end_within(source: &Source, channel: u128, range: Option<f64>) {
+    send_within(source, channel, &[], range);
 }
 
 fn next_sequence(channel: u128) -> i64 {

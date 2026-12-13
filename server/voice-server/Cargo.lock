@@ -225,7 +225,7 @@ version = "0.1.0"
 
 [[package]]
 name = "voice_server"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aes-gcm",
  "log",

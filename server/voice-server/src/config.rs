@@ -31,6 +31,14 @@ web_url = \"\"
 yt_dlp = \"yt-dlp\"
 ffmpeg = \"ffmpeg\"
 music_volume = 0.5
+
+# YouTube videos played are kept in media-cache/ (their small video and
+# their sound), to play again at once: at most this many MB, forgotten after
+# this many days unplayed; a video longer than media_cache_longest seconds
+# only streams.
+media_cache_mb = 2048
+media_cache_days = 30
+media_cache_longest = 1200
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +53,7 @@ pub struct Config {
     pub keep_alive_ms: i32,
     pub mtu: i32,
     pub music: Tools,
+    pub cache: crate::cache::Limits,
 }
 
 impl Default for Config {
@@ -60,6 +69,7 @@ impl Default for Config {
             keep_alive_ms: 1000,
             mtu: 1024,
             music: Tools::default(),
+            cache: crate::cache::Limits::default(),
         }
     }
 }
@@ -111,6 +121,20 @@ impl Config {
                         .ok()
                         .filter(|v: &f32| (0.0..=1.0).contains(v))
                         .ok_or_else(|| bad("music_volume: 0.0 to 1.0"))?
+                }
+                "media_cache_mb" => {
+                    let mb: u64 = value.parse().map_err(|_| bad("media_cache_mb: a number"))?;
+                    config.cache.bytes = mb << 20;
+                }
+                "media_cache_days" => {
+                    config.cache.days = value
+                        .parse()
+                        .map_err(|_| bad("media_cache_days: a number"))?
+                }
+                "media_cache_longest" => {
+                    config.cache.longest = value
+                        .parse()
+                        .map_err(|_| bad("media_cache_longest: seconds"))?
                 }
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
@@ -172,6 +196,12 @@ mod tests {
         let c = Config::parse("phone_distance = 6").unwrap();
         assert_eq!((c.phone_distance, c.distance), (6.0, 48.0));
         assert!(Config::parse("phone_distance = 0").is_err());
+        let c = Config::parse("media_cache_mb = 500\nmedia_cache_days = 7").unwrap();
+        assert_eq!(
+            (c.cache.bytes, c.cache.days, c.cache.longest),
+            (500 << 20, 7, 1200)
+        );
+        assert!(Config::parse("media_cache_mb = -1").is_err());
         assert!(Config::parse("port = 0").is_err());
         let c = Config::parse("yt_dlp = \"/usr/local/bin/yt-dlp\"\nmusic_volume = 0.8").unwrap();
         assert_eq!(c.music.yt_dlp, "/usr/local/bin/yt-dlp");

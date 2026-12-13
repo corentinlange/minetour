@@ -6,6 +6,7 @@
 //! Other mods (the smartphone) use [`calls`], [`music`], [`record`] and
 //! [`clip`]; music and clips play from a [`Source`].
 mod buf;
+pub mod cache;
 pub mod calls;
 pub mod clip;
 #[cfg(test)]
@@ -86,6 +87,11 @@ impl Hooks for VoiceServer {
         };
         let port = config.port;
         let music = config.music.clone();
+        cache::attach(
+            dir.join("media-cache"),
+            config.cache.clone(),
+            config.music.yt_dlp.clone(),
+        );
         if !config.web_url.is_empty() {
             match web::Server::start(self.web.clone(), &dir, config.web_port, config.distance) {
                 Ok(server) => {

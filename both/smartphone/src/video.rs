@@ -12,6 +12,10 @@ pub const CAMERA_FPS: u32 = 8;
 /// The frames of a video from YouTube.
 pub const TUBE: (u32, u32) = (256, 144);
 pub const TUBE_FPS: u32 = 10;
+/// How late players show a YouTube video's frames after they come, to
+/// play them evenly however the network brings them; its sound starts that
+/// much after its picture.
+pub const TUBE_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 /// The largest frame the server sends.
 pub const MAX_SENT: usize = 200_000;
 /// The largest side of a frame.

@@ -44,6 +44,8 @@ const SOURCES_EVERY: u32 = 5;
 const GLANCES_EVERY: u32 = 10;
 /// A phone's screen is seen this far, in blocks, by one who looks at it.
 const GLANCE_DISTANCE: f64 = 16.0;
+/// A YouTube video's frames waiting for a player, at most: 3 s.
+const TUBE_WAITING: usize = 30;
 /// The least time between two frames of a player's camera.
 const FRAME_PAUSE: Duration = Duration::from_millis(60);
 /// The least time between two haggles of a player.
@@ -227,6 +229,9 @@ pub struct Server {
     /// The frames waiting for each player, the latest of each sender:
     /// `(to, from)`, `from` 0 for the player's own video.
     frames: HashMap<(u128, u128), Vec<u8>>,
+    /// The YouTube frames waiting for each player, all of them, in order:
+    /// players show them evenly.
+    tube_frames: HashMap<u128, VecDeque<Vec<u8>>>,
     pub bon_plan: Option<BonPlan>,
     /// When each player last haggled.
     last_haggle: HashMap<u128, Instant>,
@@ -420,6 +425,7 @@ impl Server {
         }
         self.frames
             .retain(|(to, from), _| *to != uuid && *from != uuid);
+        self.tube_frames.remove(&uuid);
         self.presence(host, uuid, false);
     }
 
@@ -1021,6 +1027,7 @@ impl Server {
         }
         self.clocks.remove(&uuid);
         self.frames.remove(&(uuid, 0));
+        self.tube_frames.remove(&uuid);
         let music = self.music_of(uuid);
         music.playing = None;
         music.video = false;
@@ -1104,8 +1111,14 @@ impl Server {
         for (&uuid, screen) in &mut self.screens {
             match screen {
                 Screen::Tube(tube) => {
-                    if let Some(frame) = tube.latest() {
-                        self.frames.insert((uuid, 0), frame);
+                    let waiting = self.tube_frames.entry(uuid).or_default();
+                    for (number, frame) in tube.ready() {
+                        let number = u128::from(number);
+                        waiting.push_back(proto::write_video(proto::OF_TUBE, number, &frame));
+                    }
+                    // A connection that can't keep up loses the oldest.
+                    while waiting.len() > TUBE_WAITING {
+                        waiting.pop_front();
                     }
                 }
                 Screen::Clip {
@@ -1732,6 +1745,7 @@ impl Server {
                     voice::stop_clip(host, uuid);
                 }
                 self.frames.remove(&(uuid, 0));
+                self.tube_frames.remove(&uuid);
                 self.clocks.insert(uuid, Clock::new());
                 self.sources.remove(&uuid);
                 let volume = self.music_of(uuid).volume;
@@ -1887,6 +1901,24 @@ impl Server {
         for key in sent {
             self.frames.remove(&key);
         }
+        for (&to, waiting) in &mut self.tube_frames {
+            let Some(player) = host.player(to) else {
+                waiting.clear();
+                continue;
+            };
+            while let Some(frame) = waiting.pop_front() {
+                let payload = PayloadBytes(frame);
+                match player.send_payload(host, &PayloadId(proto::VIDEO.into()), payload.clone()) {
+                    Ok(_) => {}
+                    Err(PayloadSendError::Backpressure) => {
+                        waiting.push_front(payload.0);
+                        break;
+                    }
+                    Err(e) => log::warn!("smartphone: sending a frame: {e:?}"),
+                }
+            }
+        }
+        self.tube_frames.retain(|_, waiting| !waiting.is_empty());
     }
 }
 

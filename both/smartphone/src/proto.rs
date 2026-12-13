@@ -63,6 +63,9 @@ pub const FOR_RECORDING: u8 = 1;
 /// Whose a frame to show is.
 pub const OF_CALL: u8 = 0;
 pub const OF_PLAYER: u8 = 1;
+/// A frame of the YouTube video the player plays: `from` is its number,
+/// from 0, as it is shown [`crate::video::TUBE_DELAY`] after it comes.
+pub const OF_TUBE: u8 = 2;
 
 /// A frame of the phone's camera, for a call or a recording.
 pub fn write_frame(purpose: u8, frame: &[u8]) -> Vec<u8> {
