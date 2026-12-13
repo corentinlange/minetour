@@ -41,6 +41,32 @@ microphone.
 3. Accept the native-code notice, then **Jouer**. On macOS, allow the microphone when asked, for
    voice chat.
 
+**Microsoft account**: the first **Jouer** signs you in, once, with the Horizon launcher's code: the
+app shows the code in big letters (already copied, paste it), opens Microsoft's page and goes on
+by itself once you have signed in there. If the code expires or the sign-in fails, it says why in
+French, with **Nouveau code**. Top right, the window shows the account the game plays as
+("Connecté : name") and its head, as the Horizon launcher does, or "Pas connecté". It reads only names, UUIDs
+and skin links from the Horizon launcher's `accounts.json` (the tokens are in the system keychain,
+never read). The head is the face of the skin from `textures.minecraft.net` (or the one Mojang's
+session server lists), kept in the app's folder (`heads/`) so it shows offline; without one, the
+player's default skin from the game files Horizon prepared. With several accounts, **Changer de
+compte** picks the one that plays (`horizon-launcher account select`).
+
+**Multiplayer list**: before the game starts, the server is added to the instance's Multiplayer
+list ("Minetour", or "Minetour (test)" for the test version) if it isn't there, so a player who
+lost the connection joins again from the game. The Horizon launcher writes it (`multiplayer add`,
+at the end of the list); an entry of that name with an older address is replaced, the other
+servers are left alone, and a `servers.dat` that doesn't read is not touched.
+
+**Shader pack**: the first time an instance is played, the app installs
+[Softlight](https://playhorizon.dev/mods/softlight) (a light Horizon shader pack by liqttt,
+adapted from TheCMK's Mellow, MIT or Apache-2.0) from Horizon's registry, which the Horizon
+launcher checks against the registry's SHA-256 (`mods install softlight --source horizon`), and
+turns it on unless another shader pack already runs. After that it is only updated (`mods
+update`): a player who turns it off, picks another pack or removes it keeps that choice. The
+instances that got it once are listed in `shader.json` in the app's folder. On a weak GPU, set
+its **Bloom** to 0 (Options > Video Settings > Shaders > Shader Packs > Softlight).
+
 **Macs**: when Horizon publishes no macOS build of the Horizon version the mods are made for, the
 app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on disk), from this
 repository's `horizon-macos-<commit>` release, and installs it in the Horizon launcher as a local

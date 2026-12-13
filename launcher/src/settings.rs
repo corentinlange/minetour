@@ -91,6 +91,30 @@ pub fn config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("minetour-launcher"))
 }
 
+/// The instances that were given the shader pack once (`shader.json`).
+#[derive(Default, Serialize, Deserialize)]
+struct ShaderGiven {
+    #[serde(default)]
+    instances: Vec<String>,
+}
+
+fn shader_given() -> ShaderGiven {
+    config_dir()
+        .and_then(|dir| fs::read_to_string(dir.join("shader.json")).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn shader_given_to(instance: &str) -> bool {
+    shader_given().instances.iter().any(|i| i == instance)
+}
+
+pub fn remember_shader_given(instance: &str) -> Result<(), String> {
+    let mut given = shader_given();
+    given.instances.push(instance.to_string());
+    write_json("shader.json", &given)
+}
+
 fn write_json(name: &str, value: &impl Serialize) -> Result<(), String> {
     let dir = config_dir().ok_or("Dossier de configuration introuvable.")?;
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
