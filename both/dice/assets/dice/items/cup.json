@@ -1,6 +1,26 @@
 {
   "model": {
-    "type": "minecraft:model",
-    "model": "dice:item/cup"
+    "type": "minecraft:range_dispatch",
+    "property": "dice:charge",
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "dice:item/cup"
+    },
+    "entries": [
+      {
+        "threshold": 0.05,
+        "model": {
+          "type": "minecraft:model",
+          "model": "dice:item/cup_pull_1"
+        }
+      },
+      {
+        "threshold": 0.6,
+        "model": {
+          "type": "minecraft:model",
+          "model": "dice:item/cup_pull_2"
+        }
+      }
+    ]
   }
 }

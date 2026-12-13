@@ -4,14 +4,12 @@
     "model": "dice:item/die",
     "tints": [
       {
-        "type": "minecraft:custom_model_data",
-        "index": 0,
-        "default": 15920608
+        "type": "dice:paint",
+        "part": "body"
       },
       {
-        "type": "minecraft:custom_model_data",
-        "index": 1,
-        "default": 1776415
+        "type": "dice:paint",
+        "part": "pips"
       }
     ]
   }

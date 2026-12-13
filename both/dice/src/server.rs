@@ -5,7 +5,7 @@
 //! A die is an entity of its own type (`dice:die`, a general entity: no AI,
 //! no health, no gravity of the game's): the server sets its position each
 //! tick, and the game sends that to the players who see it.
-use crate::colors::{self, Paint};
+use crate::colors::Paint;
 use crate::cup;
 use crate::dye::{self, Slot};
 use crate::orient;
@@ -28,6 +28,9 @@ const THROW_GAP: u64 = 8;
 const WAKE_CHECK: u64 = 10;
 /// Below this height a die is lost to the void.
 const VOID: f64 = -80.0;
+/// Further than this from its entity, in blocks, a die at rest has its entity
+/// brought to it (a teleport the screen draws as a jump, so only then).
+const LEASH: f64 = 16.0;
 /// A hit at least this hard is heard (blocks a second).
 const HEARD: f64 = 1.2;
 
@@ -64,8 +67,15 @@ struct Runtime {
     body: Die,
     paint: Paint,
     asleep: bool,
-    /// The packed turn last sent, to send only what changed.
-    sent: [i16; 4],
+    /// The packed turn and the place last sent, to send only what changed.
+    sent: ([i16; 4], [f64; 3]),
+}
+
+impl Runtime {
+    /// The middle of its bottom.
+    fn bottom(&self) -> [f64; 3] {
+        [self.body.pos[0], self.body.pos[1] - HALF, self.body.pos[2]]
+    }
 }
 
 /// The world's boxes as the physics asks for them; remembers a read of
@@ -85,6 +95,31 @@ impl Boxes for LevelBoxes<'_> {
                 Vec::new()
             }
         }
+    }
+
+    fn fluid(&self, cell: [i32; 3]) -> Option<physics::Fluid> {
+        let items = items()?;
+        let state = self.level.fluid_state(self.host, cell)?;
+        if state.is_empty() {
+            return None;
+        }
+        let medium = if items.water.contains(&state.fluid) {
+            physics::Medium::Water
+        } else if items.lava.contains(&state.fluid) {
+            physics::Medium::Lava
+        } else {
+            return None;
+        };
+        let height = f64::from(self.level.fluid_height(self.host, cell)?);
+        let flow = self
+            .level
+            .fluid_flow(self.host, cell)
+            .map_or([0.0; 3], |f| [f.x, f.y, f.z]);
+        Some(physics::Fluid {
+            medium,
+            height,
+            flow,
+        })
     }
 }
 
@@ -149,6 +184,7 @@ impl Server {
             .filter_map(|(id, _)| self.dice.remove(id).map(|rt| (*id, rt)))
             .collect();
         let mut hits: Vec<([f64; 3], f64)> = Vec::new();
+        let mut splashes: Vec<([f64; 3], f64)> = Vec::new();
         let mut lost: Vec<u32> = Vec::new();
         {
             let world = LevelBoxes {
@@ -176,8 +212,11 @@ impl Server {
                     rt.body = before;
                     continue;
                 }
-                if report.impact > HEARD {
+                if report.impact > HEARD && !rt.body.wet {
                     hits.push((rt.body.pos, report.impact));
+                }
+                if let Some(speed) = report.splash {
+                    splashes.push((rt.body.pos, speed));
                 }
                 if report.rested {
                     rt.asleep = true;
@@ -229,6 +268,18 @@ impl Server {
                 SoundSource::Neutral,
                 volume,
                 pitch,
+            );
+        }
+        // A small thing falling in: a light, high splash.
+        for (at, speed) in splashes.into_iter().take(6) {
+            let volume = (speed / 12.0).clamp(0.05, 0.35) as f32;
+            let _ = level.play_sound(
+                host,
+                "minecraft:entity.generic.splash",
+                at,
+                SoundSource::Neutral,
+                volume,
+                1.8,
             );
         }
     }
@@ -313,6 +364,7 @@ impl Server {
             let state = DieState {
                 paint: *paint,
                 rot: body.rot,
+                at: Some(bottom),
             };
             let _ = STATE.set(host, Holder::Entity(id), state);
             self.dice.insert(
@@ -321,7 +373,7 @@ impl Server {
                     body,
                     paint: *paint,
                     asleep: false,
-                    sent: state.rot.pack(),
+                    sent: (state.rot.pack(), bottom),
                 },
             );
             thrown += 1;
@@ -343,7 +395,12 @@ impl Server {
 
     /// A right click on a die: a cup picks it up.
     pub fn clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, die: EntityRef) {
-        let Some(at) = die.position(&*host) else {
+        let Some(at) = self
+            .dice
+            .get(&die.id())
+            .map(Runtime::bottom)
+            .or_else(|| die.position(&*host))
+        else {
             return;
         };
         let Some((hand, stack)) = cup_in_hands(host, player) else {
@@ -375,8 +432,21 @@ impl Server {
         }
     }
 
-    /// A right click with the cup in the air: its last die comes out, into the inventory.
-    pub fn take_out(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
+    /// A right click with the cup: the die aimed at goes in, else the last one comes out.
+    pub fn right_clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
+        let dice: Vec<(u32, [f64; 3])> = self
+            .dice
+            .iter()
+            .map(|(id, rt)| (*id, rt.bottom()))
+            .collect();
+        match aimed_die(&*host, player, &dice) {
+            Some(die) => self.clicked(host, player, die),
+            None => self.take_out(host, player, hand),
+        }
+    }
+
+    /// The cup's last die comes out, into the inventory.
+    fn take_out(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
         let Some(stack) = LivingRef::new(player.entity()).hand_item(&*host, hand) else {
             return;
         };
@@ -400,6 +470,40 @@ impl Server {
     }
 }
 
+/// How far a player reaches for a die, in blocks.
+const REACH: f64 = 4.5;
+
+/// The die `player` looks at within reach, the nearest, among `dice` (their
+/// ids and where they are).
+fn aimed_die(
+    host: &dyn ServerHost,
+    player: PlayerRef,
+    dice: &[(u32, [f64; 3])],
+) -> Option<EntityRef> {
+    let me = player.entity();
+    let eye = me.eye_position(host)?;
+    let [yaw, pitch] = me.rotation(host)?;
+    let level = me.level(host)?;
+    let dir = physics::look(f64::from(yaw), f64::from(pitch));
+    let mut best: Option<(f64, u32)> = None;
+    for &(id, at) in dice {
+        if tracked().get(&id).is_none_or(|t| t.level != level) {
+            continue;
+        }
+        // Its box, from its bottom centre, a little wider to be easy to point at.
+        let grow = HALF + 0.05;
+        let min = [at[0] - grow, at[1] - 0.05, at[2] - grow];
+        let max = [at[0] + grow, at[1] + 2.0 * HALF + 0.05, at[2] + grow];
+        if let Some(t) = physics::ray_box(eye, dir, min, max)
+            && t <= REACH
+            && best.is_none_or(|(b, _)| t < b)
+        {
+            best = Some((t, id));
+        }
+    }
+    host.entity(best?.1)
+}
+
 /// A die that was already there (loaded with its chunk): at rest as it was saved.
 fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
     let entity = host.entity(id)?;
@@ -409,6 +513,7 @@ fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
         .ok()
         .flatten()
         .unwrap_or_else(|| DieState::new(Paint::default()));
+    let at = state.at.unwrap_or(at);
     let mut body = Die::at([at[0], at[1] + HALF, at[2]]);
     body.rot = orient::settled(state.rot);
     body.on_ground = true;
@@ -416,33 +521,33 @@ fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
         body,
         paint: state.paint,
         asleep: true,
-        sent: state.rot.pack(),
+        sent: (state.rot.pack(), at),
     })
 }
 
-/// Moves the entity to where the die is, and tells the players how it turned.
+/// Tells the players where the die is and how it turned. Its entity stays
+/// put (see `state.rs`), unless the die rests far from it.
 fn publish(host: &mut dyn ServerHost, id: u32, rt: &mut Runtime) {
     let Some(entity) = host.entity(id) else {
         return;
     };
-    let bottom = [rt.body.pos[0], rt.body.pos[1] - HALF, rt.body.pos[2]];
-    let moved = entity.position(&*host).is_none_or(|p| {
-        (p[0] - bottom[0]).abs() > 1e-5
-            || (p[1] - bottom[1]).abs() > 1e-5
-            || (p[2] - bottom[2]).abs() > 1e-5
-    });
-    if moved {
+    let bottom = rt.bottom();
+    if rt.asleep
+        && let Some(p) = entity.position(&*host)
+        && (0..3).map(|i| (p[i] - bottom[i]).powi(2)).sum::<f64>() > LEASH * LEASH
+    {
         entity.teleport_to(host, bottom, None);
     }
     let packed = rt.body.rot.pack();
-    if packed != rt.sent {
-        rt.sent = packed;
+    if (packed, bottom) != rt.sent {
+        rt.sent = (packed, bottom);
         let _ = STATE.set(
             host,
             Holder::Entity(id),
             DieState {
                 paint: rt.paint,
                 rot: Quat::unpack(packed),
+                at: Some(bottom),
             },
         );
     }
@@ -466,23 +571,13 @@ fn with(mut stack: ItemStack, patch: Compound) -> Option<ItemStack> {
     Some(stack)
 }
 
-/// A die item: its colours kept, and shown on its icon.
+/// A die item: its colours kept (the icon reads them, see `lib.rs`).
 pub fn die_stack(paint: Paint, count: u32) -> Option<ItemStack> {
     let stack = ItemStack::new(items()?.die, count)?;
-    let colors = Tag::List(vec![
-        Tag::Int(colors::body_rgb(paint.back) as i32),
-        Tag::Int(colors::pips_rgb(paint.pips) as i32),
-    ]);
-    let patch = Compound::from([
-        (
-            "minecraft:custom_data".into(),
-            Tag::Compound(cup::die_data(paint)),
-        ),
-        (
-            "minecraft:custom_model_data".into(),
-            Tag::Compound(Compound::from([("colors".into(), colors)])),
-        ),
-    ]);
+    let patch = Compound::from([(
+        "minecraft:custom_data".into(),
+        Tag::Compound(cup::die_data(paint)),
+    )]);
     with(stack, patch)
 }
 
@@ -587,39 +682,50 @@ fn replace_clicked(click: &mut mod_api::StackedOnOther<'_>, stack: Option<ItemSt
     }
 }
 
-/// The die a crafting grid makes when it holds a die and dyes set against it
-/// (`dye::plan`): the slots of the crafting table (3 by 3) or of the
-/// inventory (2 by 2). When the grid holds a die and dyes that mean nothing, the die
-/// comes out as it went in. None when the grid isn't a die with dyes.
-pub fn dye_craft(host: &dyn ServerHost, player: u128) -> Option<ItemStack> {
+/// The dyeing of a die in a crafting grid, a crafting recipe of the mod's
+/// (`dice:dye`): matches a die with dyes laid out as `dye::plan` reads them.
+pub struct DyeRecipe;
+
+impl mod_api::CraftingRecipeKind for DyeRecipe {
+    type Value = bool;
+
+    fn codec(&self) -> Option<mod_api::CraftingRecipeCodec<bool>> {
+        Some(mod_api::CraftingRecipeCodec::wire())
+    }
+
+    fn decode(&self, _: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    fn write(&self, _: &bool) -> Result<String, String> {
+        Ok("{}".to_owned())
+    }
+
+    fn matches(&self, _: &bool, grid: mod_api::CraftingGrid) -> bool {
+        grid_paint(&grid).is_some()
+    }
+
+    fn assemble(&self, _: &bool, grid: mod_api::CraftingGrid) -> Option<ItemStack> {
+        die_stack(grid_paint(&grid)?, 1)
+    }
+}
+
+/// The die's new colours, if `grid` is a dyeing.
+fn grid_paint(grid: &mod_api::CraftingGrid) -> Option<Paint> {
     let items = items()?;
-    let menu = host.player(player)?.container_menu(host)?;
-    let table = menu.kind(host).flatten().as_deref() == Some("minecraft:crafting");
-    let (slots, width) = if table { (1..=9, 3) } else { (1..=4, 2) };
-    let mut cells = Vec::new();
-    let mut any_dye = false;
-    let mut die = None;
-    for slot in slots {
-        let cell = match menu.slot(host, slot).flatten() {
+    let cells: Vec<Slot> = grid
+        .cells
+        .iter()
+        .map(|cell| match cell {
             None => Slot::Empty,
             Some(stack) if stack.item() == items.die => {
-                let paint = cup::die_paint(custom_data(&stack).as_ref());
-                die.get_or_insert(paint);
-                Slot::Die(paint)
+                Slot::Die(cup::die_paint(custom_data(stack).as_ref()))
             }
-            Some(stack) => match colors::dye_of(&stack.item().id(host)) {
-                Some(dye) => {
-                    any_dye = true;
-                    Slot::Dye(dye)
-                }
+            Some(stack) => match items.dyes.iter().position(|d| *d == stack.item()) {
+                Some(dye) => Slot::Dye(dye as u8),
                 None => Slot::Other,
             },
-        };
-        cells.push(cell);
-    }
-    if !any_dye {
-        return None;
-    }
-    let paint = dye::plan(&cells, width).or(die)?;
-    die_stack(paint, 1)
+        })
+        .collect();
+    dye::plan(&cells, grid.width as usize)
 }

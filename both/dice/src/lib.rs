@@ -22,12 +22,15 @@ mod state;
 use client::Client;
 use mod_api::{
     AttackEntityEvent, ClientDisconnectingEvent, ClientHost, ClientTickPostEvent,
-    EntityInteractEvent, EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent,
-    Flow, GeneralEntityCategory, GeneralSavePolicy, Hand, Hooks, HostSide, IPayloadContext,
-    IPayloadHandler, InteractionResult, ItemKey, ItemStackedOnOtherEvent, ItemTooltipEvent,
-    KeyMappingPreEvent, LevelTickPostEvent, LoopContext, PayloadBytes, PayloadHandleError,
-    PayloadId, PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+    ComputeFovModifierEvent, EntityInteractEvent, EntityInteractSpecificEvent,
+    EntityJoinLevelEvent, EntityLeaveLevelEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
+    HostSide, IPayloadContext, IPayloadHandler, InteractionKey,
+    InteractionKeyMappingTriggeredEvent, InteractionResult, ItemKey, ItemModelRangePropertyEvent,
+    ItemStackedOnOtherEvent, ItemTintSourceEvent, ItemTooltipEvent, LevelTickPostEvent,
+    LoopContext, PayloadBytes, PayloadHandleError, PayloadId, ProjectileImpactEvent,
+    RegisterEntityRenderersEvent, RegisterItemTintSourcesEvent,
+    RegisterRangeSelectItemModelPropertyEvent, Registrar, RegistrationContext,
+    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -47,6 +50,11 @@ fn client() -> MutexGuard<'static, Client> {
 pub(crate) struct Items {
     pub die: ItemKey,
     pub cup: ItemKey,
+    /// The sixteen dyes, in `colors::DYES`' order.
+    pub dyes: [ItemKey; 16],
+    /// Still and flowing water, then lava: what the dice feel.
+    pub water: [mod_api::FluidKey; 2],
+    pub lava: [mod_api::FluidKey; 2],
 }
 
 static ITEMS: OnceLock<Items> = OnceLock::new();
@@ -64,28 +72,39 @@ impl Hooks for Dice {
         let _ = ITEMS.set(Items {
             die: r.item_key("dice:die"),
             cup: r.item_key("dice:cup"),
+            dyes: colors::DYES.map(|(id, _)| r.item_key(id)),
+            water: ["minecraft:water", "minecraft:flowing_water"].map(|id| r.fluid_key(id)),
+            lava: ["minecraft:lava", "minecraft:flowing_lava"].map(|id| r.fluid_key(id)),
         });
-        // A quarter of a block wide, tracked from afar and moved every tick.
-        if let Err(e) = r.declare_general_entity(
-            "die",
-            GeneralEntityCategory::Misc,
-            2.0 * physics::HALF,
-            2.0 * physics::HALF,
-            GeneralSavePolicy::Save,
-            true,
-            4,
-            1,
-            1,
-            &[],
-        ) {
-            log::error!("dice: the die's entity type is refused: {e:?}");
-        }
+        // A die and dyes in a crafting grid (`data/dice/recipe/dye.json`).
+        r.register_crafting_recipe_serializer("dice:dye", server::DyeRecipe);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         channels.play_to_server(PayloadId(proto::THROW.into()), Arc::new(ToServer));
     }
 
     // ---- Server ----
+
+    /// The dice are thrown items moved by this mod: they never hit anything themselves.
+    fn hears_projectile_impacts(
+        &self,
+        _: &dyn mod_api::Host,
+        event: &mut HearsProjectileImpactsEvent,
+    ) {
+        event.hears = true;
+    }
+
+    fn projectile_impact(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut ProjectileImpactEvent<'_>,
+    ) -> Flow {
+        if event.kind == server::KIND {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
 
     fn level_tick_post(&self, host: HostSide, event: &mut LevelTickPostEvent) {
         if let HostSide::Server(host) = host {
@@ -153,16 +172,6 @@ impl Hooks for Dice {
         Some(InteractionResult::Consume)
     }
 
-    /// A die and dyes in a crafting grid: the dye beside the die colours its
-    /// body, the dye above or below it its pips.
-    fn prepare_item_craft(
-        &self,
-        host: &mut dyn ServerHost,
-        event: &mut PrepareItemCraftEvent<'_>,
-    ) -> Option<mod_api::ItemStack> {
-        server::dye_craft(&*host, event.player)
-    }
-
     /// Nobody hits a die.
     fn attack_entity(&self, _: &mut dyn ServerHost, event: &mut AttackEntityEvent<'_>) -> Flow {
         if event.kind == server::KIND {
@@ -184,7 +193,7 @@ impl Hooks for Dice {
         if let HostSide::Server(host) = host
             && let Some(player) = host.player(click.player)
         {
-            server().take_out(host, player, click.hand);
+            server().right_clicked(host, player, click.hand);
         }
         *event.cancellation_result = InteractionResult::Success;
         Flow::Cancel
@@ -199,7 +208,7 @@ impl Hooks for Dice {
         if let HostSide::Server(host) = host
             && let Some(player) = host.player(click.player)
         {
-            server().take_out(host, player, click.hand);
+            server().right_clicked(host, player, click.hand);
         }
         *event.cancellation_result = InteractionResult::Success;
         Flow::Cancel
@@ -240,17 +249,66 @@ impl Hooks for Dice {
         client().disconnected();
     }
 
-    /// The left click, with a cup in hand, charges a throw instead of hitting.
-    fn key_mapping_pre(
+    /// The left click, with dice in the cup, throws instead of hitting or digging.
+    /// The key stays held for the game, so the client can see how long.
+    fn interaction_key_mapping_triggered(
         &self,
         host: &mut dyn ClientHost,
-        event: &mut KeyMappingPreEvent<'_>,
+        event: &mut InteractionKeyMappingTriggeredEvent,
     ) -> Flow {
-        if client().key(host, event.mapping, event.pressed) {
+        if event.key == InteractionKey::Attack && client().attack(&*host) {
+            event.swing_hand = false;
             Flow::Cancel
         } else {
             Flow::Continue
         }
+    }
+
+    fn register_item_tint_sources(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterItemTintSourcesEvent<'_>,
+    ) {
+        event.sources.push("dice:paint".into());
+    }
+
+    /// The die's icon: its body (tint 0) and its pips (tint 1).
+    fn item_tint_source(&self, _: &dyn ClientHost, event: &mut ItemTintSourceEvent<'_>) {
+        if event.source != "dice:paint" {
+            return;
+        }
+        let paint = cup::die_paint(server::custom_data(event.stack).as_ref());
+        let pips = matches!(event.config.get("part"), Some(Tag::String(p)) if *p == "pips".into());
+        let rgb = if pips {
+            colors::pips_rgb(paint.pips)
+        } else {
+            colors::body_rgb(paint.back)
+        };
+        event.color = 0xFF00_0000 | rgb;
+    }
+
+    fn register_range_select_item_model_property(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterRangeSelectItemModelPropertyEvent<'_>,
+    ) {
+        event.properties.push("dice:charge".into());
+    }
+
+    /// How far the throw is charged, for the cup drawn back like a bow.
+    fn item_model_range_property(
+        &self,
+        _: &dyn ClientHost,
+        event: &mut ItemModelRangePropertyEvent<'_>,
+    ) {
+        if event.property == "dice:charge" {
+            event.value = client::charge();
+        }
+    }
+
+    /// The view narrows a little as the throw charges, as with a bow.
+    fn compute_fov_modifier(&self, _: &dyn ClientHost, event: &mut ComputeFovModifierEvent<'_>) {
+        event.modifier *= 1.0 - 0.12 * client::charge();
     }
 
     fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {

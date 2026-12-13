@@ -1,5 +1,8 @@
-//! What a die on the ground keeps: its colours and how it is turned, on its
-//! entity, saved with it and sent to the players who see it.
+//! What a die keeps: its colours, how it is turned and where it is, on its
+//! entity, saved with it and sent to the players who see it every tick it
+//! moves. The entity itself stays where the die was thrown from: the game
+//! sends a thrown item's position to the screen only every 10 to 20 ticks,
+//! and in between the screen's copy flies on alone and stops at the floor.
 use crate::colors::Paint;
 use crate::orient::{self, Quat};
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Tag};
@@ -8,6 +11,8 @@ use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Tag};
 pub struct DieState {
     pub paint: Paint,
     pub rot: Quat,
+    /// Where the die is, the middle of its bottom; None: where its entity is.
+    pub at: Option<[f64; 3]>,
 }
 
 impl DieState {
@@ -15,23 +20,30 @@ impl DieState {
         DieState {
             paint,
             rot: orient::IDENTITY,
+            at: None,
         }
     }
 
     pub fn to_nbt(self) -> Compound {
-        Compound::from([
+        let mut nbt = Compound::from([
             ("back".into(), Tag::Byte(self.paint.back as i8)),
             ("pips".into(), Tag::Byte(self.paint.pips as i8)),
             (
                 "rot".into(),
                 Tag::IntArray(self.rot.pack().iter().map(|c| i32::from(*c)).collect()),
             ),
-        ])
+        ]);
+        if let Some(at) = self.at {
+            let at = at.map(|c| Tag::Double(c.to_bits())).to_vec();
+            nbt.insert("at".into(), Tag::List(at));
+        }
+        nbt
     }
 
     pub fn from_nbt(data: &Compound) -> Option<DieState> {
         let byte = |key: &str| match data.get(&key.into()) {
             Some(Tag::Byte(n)) => u8::try_from(*n).ok(),
+            Some(Tag::Int(n)) => u8::try_from(*n).ok(),
             _ => None,
         };
         let paint = Paint::checked(byte("back")?, byte("pips")?);
@@ -40,7 +52,21 @@ impl DieState {
         };
         let rot: Vec<i16> = rot.iter().map(|c| *c as i16).collect();
         let rot = Quat::unpack(<[i16; 4]>::try_from(rot).ok()?);
-        Some(DieState { paint, rot })
+        let at = match data.get(&"at".into()) {
+            Some(Tag::List(at)) => {
+                let at: Vec<f64> = at
+                    .iter()
+                    .filter_map(|c| match c {
+                        Tag::Double(bits) => Some(f64::from_bits(*bits)),
+                        _ => None,
+                    })
+                    .filter(|c| c.is_finite())
+                    .collect();
+                <[f64; 3]>::try_from(at).ok()
+            }
+            _ => None,
+        };
+        Some(DieState { paint, rot, at })
     }
 }
 
@@ -66,9 +92,11 @@ mod tests {
         let s = DieState {
             paint: Paint { back: 14, pips: 4 },
             rot: orient::rests()[7],
+            at: Some([12.5, 64.0, -3.25]),
         };
         let back = DieState::from_nbt(&s.to_nbt()).unwrap();
         assert_eq!(back.paint, s.paint);
+        assert_eq!(back.at, s.at);
         assert_eq!(back.rot.top(), s.rot.top());
         assert!(back.rot.dot(s.rot).abs() > 1.0 - 1e-6);
     }

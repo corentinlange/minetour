@@ -1,0 +1,16 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "dice:item/die",
+    "tints": [
+      {
+        "type": "dice:paint",
+        "part": "body"
+      },
+      {
+        "type": "dice:paint",
+        "part": "pips"
+      }
+    ]
+  }
+}
