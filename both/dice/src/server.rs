@@ -28,6 +28,8 @@ const THROW_GAP: u64 = 8;
 const WAKE_CHECK: u64 = 10;
 /// Below this height a die is lost to the void.
 const VOID: f64 = -80.0;
+/// Vanilla's level event for lava putting something out: a hiss and smoke.
+const LAVA_FIZZ: i32 = 1501;
 /// Further than this from its entity, in blocks, a die at rest has its entity
 /// brought to it (a teleport the screen draws as a jump, so only then).
 const LEASH: f64 = 16.0;
@@ -186,6 +188,7 @@ impl Server {
         let mut hits: Vec<([f64; 3], f64)> = Vec::new();
         let mut splashes: Vec<([f64; 3], f64)> = Vec::new();
         let mut lost: Vec<u32> = Vec::new();
+        let mut burnt: Vec<[f64; 3]> = Vec::new();
         {
             let world = LevelBoxes {
                 host: &*host,
@@ -218,6 +221,9 @@ impl Server {
                 if let Some(speed) = report.splash {
                     splashes.push((rt.body.pos, speed));
                 }
+                if report.burnt {
+                    burnt.push(rt.body.pos);
+                }
                 if report.rested {
                     rt.asleep = true;
                 }
@@ -244,7 +250,7 @@ impl Server {
             self.rng = Some(rng);
         }
         for (id, rt) in &group {
-            if rt.body.pos[1] < VOID {
+            if rt.body.pos[1] < VOID || burnt.contains(&rt.body.pos) {
                 lost.push(*id);
             }
         }
@@ -269,6 +275,11 @@ impl Server {
                 volume,
                 pitch,
             );
+        }
+        // Into lava: it fizzes and smokes, and is gone.
+        for at in burnt.into_iter().take(6) {
+            let cell = at.map(|c| c.floor() as i32);
+            let _ = level.level_event(host, LAVA_FIZZ, cell, 0);
         }
         // A small thing falling in: a light, high splash.
         for (at, speed) in splashes.into_iter().take(6) {

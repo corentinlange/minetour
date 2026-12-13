@@ -63,8 +63,8 @@ the server how long the click was held.
   1.55 blocks ahead: two drops in a row are a slope), dice against dice. In water
   (`LevelRef::fluid_state`, `fluid_height`, `fluid_flow`) a die, a little denser than water, is held
   up as much as it is under, braked (harder the faster it goes in: a splash, then a slow sinking),
-  its spin and bounces damped, and carried by the current (a die never rests in one); on lava it
-  floats. Everything there is tested without the game, including the six-block range.
+  its spin and bounces damped, and carried by the current (a die never rests in one). Into lava
+  it burns: the server takes it away with vanilla's hiss and smoke (level event 1501). Everything there is tested without the game, including the six-block range.
 - `src/orient.rs`: how a die is turned (a quaternion), spinning, the twenty-four ways to lie
   still, which face is up (1 on top, 6 below, 2 and 5 front and back, 3 and 4 the sides; opposite
   faces add up to 7). In the air the spin stays; on the ground the die turns with its speed; slowing
