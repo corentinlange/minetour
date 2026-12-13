@@ -13,7 +13,18 @@ const CALM: u32 = 30;
 /// From this teuf on, a lively one.
 const LIVELY: u32 = 100;
 const CALM_DANCE: &str = "animations:balancement";
-const LIVELY_DANCES: [&str; 3] = ["animations:sauts", "animations:disco", "animations:chasses"];
+// Needs animations 0.2.5, which has the last six.
+const LIVELY_DANCES: [&str; 9] = [
+    "animations:sauts",
+    "animations:disco",
+    "animations:chasses",
+    "animations:twerk",
+    "animations:gabber",
+    "animations:shuffle",
+    "animations:six_seven",
+    "animations:floss",
+    "animations:moulinets",
+];
 
 pub fn animate() {
     animations::set_dance_source(dance);
