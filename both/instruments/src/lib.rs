@@ -150,6 +150,30 @@ pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf> {
     })
 }
 
+/// A player playing, for other mods: where, their band's teuf (0 playing
+/// alone or freely) and the beat they keep.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Playing {
+    pub player: u128,
+    pub dimension: String,
+    pub at: [f64; 3],
+    pub teuf: u32,
+    /// The beat in ticks and a game tick on it (120 a minute in free play).
+    pub beat: (i64, i64),
+}
+
+/// The players who played a note in the last two seconds or play a tune.
+pub fn playing(host: &dyn ServerHost) -> Vec<Playing> {
+    server().playing(host)
+}
+
+/// Other mods' people dancing now, where they stand: they count as dancers
+/// in the teuf of the bands around them. `source` names the mod; each call
+/// replaces its list, which counts for 3 seconds.
+pub fn set_dancers(source: &str, dancers: Vec<[f64; 3]>) {
+    server::set_dancers(source, dancers);
+}
+
 /// On a client: the teuf (from 0, no top) of the band it hears that plays
 /// closest to `at`, within 32 blocks; None when none plays there.
 pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32> {

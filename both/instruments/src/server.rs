@@ -19,7 +19,8 @@ use mod_api::{
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The instruments' items, as the game numbers them, found at registration.
 static ITEMS: OnceLock<Vec<(ItemKey, Instrument, Rarity)>> = OnceLock::new();
@@ -73,6 +74,34 @@ pub struct Blow {
     pub instrument: Instrument,
     /// The instrument is out of order: no damage, a sad sound.
     pub broken: bool,
+}
+
+/// Other mods' dancers (`crate::set_dancers`), by mod: when told, and where.
+static OTHER_DANCERS: Mutex<Vec<OtherDancers>> = Mutex::new(Vec::new());
+
+/// A mod's dancers: its name, when it told, where they stand.
+type OtherDancers = (String, Instant, Vec<[f64; 3]>);
+/// Other mods' dancers count this long after they were told.
+const OTHER_DANCERS_FOR: Duration = Duration::from_secs(3);
+/// A player who played this recently (ticks) is playing, for other mods.
+const PLAYING_LATELY: i64 = 40;
+/// The beat of free play, for other mods: 120 a minute.
+const FREE_BEAT: i64 = 10;
+
+pub fn set_dancers(source: &str, dancers: Vec<[f64; 3]>) {
+    let mut all = OTHER_DANCERS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(s, _, _)| s != source);
+    all.push((source.to_owned(), Instant::now(), dancers));
+}
+
+/// How many of other mods' dancers stand where `near` says.
+fn other_dancers(near: impl Fn([f64; 3]) -> bool) -> usize {
+    let all = OTHER_DANCERS.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter()
+        .filter(|(_, at, _)| at.elapsed() < OTHER_DANCERS_FOR)
+        .flat_map(|(_, _, d)| d.iter())
+        .filter(|at| near(**at))
+        .count()
 }
 
 #[derive(Default)]
@@ -472,6 +501,29 @@ impl Server {
             .collect()
     }
 
+    /// The players playing lately, with their band's teuf and beat.
+    pub fn playing(&self, host: &dyn ServerHost) -> Vec<crate::Playing> {
+        let teufs: HashMap<u32, u32> = self
+            .band
+            .sessions
+            .iter()
+            .flat_map(|s| s.members.iter().map(|m| (m.entity, teuf::whole(s.teuf))))
+            .collect();
+        self.audience
+            .recent(self.now - PLAYING_LATELY)
+            .into_iter()
+            .filter_map(|r| {
+                Some(crate::Playing {
+                    player: r.player.uuid(),
+                    dimension: r.player.dimension(host)?.to_string(),
+                    at: r.player.entity().position(host).unwrap_or(r.at),
+                    teuf: teufs.get(&r.player.entity().id()).copied().unwrap_or(0),
+                    beat: r.beat.unwrap_or((FREE_BEAT, 0)),
+                })
+            })
+            .collect()
+    }
+
     /// Once a second: the bands' teufs in the stats, and the records they
     /// beat, to tell.
     fn keep_teufs(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
@@ -562,7 +614,7 @@ impl Server {
             } else {
                 0
             };
-            players + audience.dancing(host, near)
+            players + audience.dancing(host, near) + other_dancers(near)
         };
         self.band.warm_up(now, musician, dancers);
     }
@@ -1266,6 +1318,17 @@ pub fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_mods_dancers_count_near_and_replace_their_list() {
+        let near = |at: [f64; 3]| at[0].abs() < 16.0;
+        set_dancers("test-a", vec![[1.0, 0.0, 0.0], [40.0, 0.0, 0.0]]);
+        set_dancers("test-b", vec![[2.0, 0.0, 0.0]]);
+        assert_eq!(other_dancers(near), 2);
+        set_dancers("test-a", Vec::new());
+        assert_eq!(other_dancers(near), 1);
+        set_dancers("test-b", Vec::new());
+    }
 
     #[test]
     fn a_tunes_seal_colour_is_the_same_everywhere() {

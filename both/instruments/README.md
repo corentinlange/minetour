@@ -195,7 +195,8 @@ word ("calme", "ambiance", "ça chauffe", "TEUF !", "TEUF DE OUF !"). It heads f
   notes, which the accuracy then feels.
 - `musicians`: the band's size, no limit.
 - `dancers`: the players dancing by the band (standing still, hands free, within 16 blocks, once
-  the teuf reaches 20) and the audience's dancers.
+  the teuf reaches 20), the audience's dancers and other mods' people dancing within 16 blocks
+  (the villages' people, through `set_dancers`).
 - `t`: the instruments' mean tone tier, 0 Normal to 4 Legendary.
 
 It moves 15 % of the way there each second. One perfect sober musician with a Rare instrument makes
@@ -423,6 +424,12 @@ pub fn player_stats(host: &dyn ServerHost) -> Vec<PlayerStats>;
 pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf>;
 // On a client: the teuf of the band it hears closest to `at` (32 blocks at most).
 pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32>;
+// The players who played in the last 2 s or play a tune: uuid, dimension, where,
+// their band's teuf (0 alone or in free play), the beat (ticks, a tick on it).
+pub fn playing(host: &dyn ServerHost) -> Vec<Playing>;
+// Another mod's people dancing now: they count as dancers in the teufs around them
+// for 3 s; each call replaces the list of that `source`.
+pub fn set_dancers(source: &str, dancers: Vec<[f64; 3]>);
 // A snare or bass drum's five slots, in order: Mounted(Accessory), Free or Locked
 // (needs Panoplie); empty for anything else.
 pub fn accessories(stack: &ItemStack) -> Vec<Slot>;

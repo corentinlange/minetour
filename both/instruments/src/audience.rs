@@ -78,6 +78,14 @@ const DANGER: [&str; 12] = [
     "minecraft:pointed_dripstone",
 ];
 
+/// A player who played lately: where they were at the last second, the
+/// beat of the tune they play.
+pub struct Recent {
+    pub player: PlayerRef,
+    pub at: [f64; 3],
+    pub beat: Option<(i64, i64)>,
+}
+
 /// A player who plays, as the audience hears them.
 struct Musician {
     player: PlayerRef,
@@ -184,6 +192,19 @@ impl Audience {
         if let Some(m) = self.musicians.get_mut(&player.uuid()) {
             m.beat = Some((beat, start));
         }
+    }
+
+    /// The players who played since `since` (a game tick).
+    pub fn recent(&self, since: i64) -> Vec<Recent> {
+        self.musicians
+            .values()
+            .filter(|m| m.last >= since)
+            .map(|m| Recent {
+                player: m.player,
+                at: m.at,
+                beat: m.beat,
+            })
+            .collect()
     }
 
     fn roll(&mut self) -> f64 {
