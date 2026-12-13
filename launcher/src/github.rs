@@ -1,9 +1,11 @@
 //! What lives in the repository and may change: the manifest (servers, notice), the commit of the
-//! test version and the Horizon commit the mods pin. Read again at every "Jouer": nothing is kept
-//! between clicks.
+//! test version and the Horizon commit the mods pin. Read again at every "Jouer"; only the pins of
+//! a release or a commit are kept, as they never change.
 
+use crate::settings;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::time::Duration;
 
 pub const REPO: &str = "corentinlange/minetour";
@@ -124,7 +126,36 @@ pub fn ref_commit(json: &str) -> Result<String, String> {
 }
 
 /// The Horizon commits the mods of `git_ref` pin (`[native] horizon` of each horizon-mod.toml).
+/// A release tag or a commit always pins the same: its answer is kept in pins.json and asked once.
 pub fn pinned_commits(git_ref: &str) -> Result<BTreeSet<String>, String> {
+    let file = settings::config_dir().map(|dir| dir.join("pins.json"));
+    let mut kept: BTreeMap<String, BTreeSet<String>> = file
+        .as_ref()
+        .and_then(|f| fs::read_to_string(f).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    if let Some(pins) = kept.get(git_ref) {
+        return Ok(pins.clone());
+    }
+    let pins = fetch_pins(git_ref)?;
+    if let Some(file) = file.filter(|_| fixed(git_ref)) {
+        kept.insert(git_ref.to_string(), pins.clone());
+        if let Ok(text) = serde_json::to_string_pretty(&kept) {
+            let _ = fs::create_dir_all(file.parent().unwrap_or(&file));
+            let _ = fs::write(file, text);
+        }
+    }
+    Ok(pins)
+}
+
+/// A release tag (`v1.2.0`) or a full commit: what it points at never changes.
+pub fn fixed(git_ref: &str) -> bool {
+    let commit = git_ref.len() == 40 && git_ref.chars().all(|c| c.is_ascii_hexdigit());
+    let release = git_ref.starts_with('v') && git_ref[1..].split('.').all(|n| n.parse::<u64>().is_ok());
+    commit || release
+}
+
+fn fetch_pins(git_ref: &str) -> Result<BTreeSet<String>, String> {
     let tree = get(&format!(
         "https://api.github.com/repos/{REPO}/git/trees/{git_ref}?recursive=1"
     ))?;
@@ -207,6 +238,17 @@ mod tests {
         assert!(ref_commit(&annotated).is_err());
         assert!(ref_commit(r#"{"object":{"sha":"main","type":"commit"}}"#).is_err());
         assert!(ref_commit("<html>").is_err());
+    }
+
+    #[test]
+    fn only_fixed_refs_are_kept() {
+        assert!(fixed("v1.2.0"));
+        assert!(fixed("985d271a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e"));
+        assert!(!fixed("HEAD"));
+        assert!(!fixed("main"));
+        assert!(!fixed("dev"));
+        assert!(!fixed("v1.2.0-rc"));
+        assert!(!fixed("985d271"));
     }
 
     #[test]

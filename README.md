@@ -41,6 +41,23 @@ microphone.
 3. Accept the native-code notice, then **Jouer**. On macOS, allow the microphone when asked, for
    voice chat.
 
+**Microsoft account**: the first **Jouer** signs you in, once, with the Horizon launcher's code: the
+app shows the code in big letters (already copied, paste it), opens Microsoft's page and goes on
+by itself once you have signed in there. If the code expires or the sign-in fails, it says why in
+French, with **Nouveau code**. Top right, the window shows the account the game plays as
+("Connecté : name") and its head, as the Horizon launcher does, or "Pas connecté". It reads only names, UUIDs
+and skin links from the Horizon launcher's `accounts.json` (the tokens are in the system keychain,
+never read). The head is the face of the skin from `textures.minecraft.net` (or the one Mojang's
+session server lists), kept in the app's folder (`heads/`) so it shows offline; without one, the
+player's default skin from the game files Horizon prepared. With several accounts, **Changer de
+compte** picks the one that plays (`horizon-launcher account select`).
+
+**Multiplayer list**: before the game starts, the server is added to the instance's Multiplayer
+list ("Minetour", or "Minetour (test)" for the test version) if it isn't there, so a player who
+lost the connection joins again from the game. The Horizon launcher writes it (`multiplayer add`,
+at the end of the list); an entry of that name with an older address is replaced, the other
+servers are left alone, and a `servers.dat` that doesn't read is not touched.
+
 **Macs**: when Horizon publishes no macOS build of the Horizon version the mods are made for, the
 app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on disk), from this
 repository's `horizon-macos-<commit>` release, and installs it in the Horizon launcher as a local
@@ -61,7 +78,9 @@ instance, "Minetour (test)": its mods, options and worlds never mix with Minetou
 new one is picked up at once. Both instance names can be changed in **Réglages**.
 
 If GitHub can't be reached (or limits requests), the app says so and offers to retry, or to play
-with the mods already installed. Nothing needs administrator rights; its few settings are kept in
+with the mods already installed. The Horizon versions a release's (or a commit's) mods are made
+for never change, so they are read once and kept (`pins.json`): when nothing changed, "Vérification
+des mises à jour…" takes a fraction of a second. Nothing needs administrator rights; its few settings are kept in
 your user folder.
 
 `launcher/minetour.json` is read from the `main` branch: `server` (`host` or `host:port`; without

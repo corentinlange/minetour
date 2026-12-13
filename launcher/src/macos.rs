@@ -129,33 +129,6 @@ fn unpack(archive: &Path, into: &Path) -> io::Result<()> {
     tar::Archive::new(decoder).unpack(into)
 }
 
-/// The Horizon launcher's data folder: HORIZON_LAUNCHER_HOME, else the one it was moved to
-/// (its location.json), else the default.
-pub fn horizon_home() -> PathBuf {
-    if let Some(home) = std::env::var_os("HORIZON_LAUNCHER_HOME").filter(|h| !h.is_empty()) {
-        return home.into();
-    }
-    #[derive(Deserialize)]
-    struct Location {
-        roots: Roots,
-    }
-    #[derive(Deserialize)]
-    struct Roots {
-        launcher: PathBuf,
-    }
-    let pointer = std::env::var_os("HORIZON_LAUNCHER_LOCATION_FILE")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| dirs::config_dir().map(|d| d.join("horizon-launcher-location/location.json")));
-    let moved = pointer
-        .and_then(|p| fs::read(p).ok())
-        .and_then(|bytes| serde_json::from_slice::<Location>(&bytes).ok());
-    match moved {
-        Some(location) => location.roots.launcher,
-        None => dirs::data_dir().unwrap_or_default().join("horizon-launcher"),
-    }
-}
-
 /// Installs the package's base into `versions` as `developer-install` would: the same files under
 /// the tag their digest gives, marked complete last.
 pub fn install(package: &Package, versions: &Path) -> Result<(), String> {

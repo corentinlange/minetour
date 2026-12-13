@@ -8,6 +8,7 @@ mod horizon;
 mod install;
 #[cfg(target_os = "macos")]
 mod macos;
+mod player;
 mod settings;
 mod theme;
 mod ui;
@@ -149,7 +150,10 @@ fn headless(settings: &Settings, options: Options) -> i32 {
             | Event::LauncherMissing
             | Event::Playing
             | Event::Server(_)
-            | Event::ModsUnreachable { .. } => {}
+            | Event::ModsUnreachable { .. }
+            | Event::Accounts(_)
+            | Event::Head { .. }
+            | Event::AccountReady => {}
         }
     }
     1

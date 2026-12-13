@@ -179,7 +179,7 @@ fn word(url: &str) -> Result<String, String> {
 
 /// Whether `program --version` says `tag`: it starts, and is the release it should be.
 fn says(program: &Path, tag: &str) -> Result<(), String> {
-    let output = Command::new(program)
+    let output = crate::horizon::command(program)
         .arg("--version")
         .output()
         .map_err(|e| format!("Le nouveau launcher ne démarre pas : {e}"))?;
@@ -263,7 +263,7 @@ fn replace(zip: &Path, program: &Path, tag: &str, args: &[String]) -> Result<Res
 
 #[cfg(target_os = "macos")]
 fn ditto(flags: &[&str], from: &Path, to: &Path) -> Result<(), String> {
-    let output = Command::new("ditto")
+    let output = crate::horizon::command("ditto")
         .args(flags)
         .arg(from)
         .arg(to)

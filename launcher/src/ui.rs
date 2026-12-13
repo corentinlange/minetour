@@ -2,6 +2,8 @@
 
 use crate::flow::{self, Event, Options, Out};
 use crate::github;
+use crate::horizon::{self, SavedAccounts};
+use crate::player;
 use crate::settings::Settings;
 use crate::theme::{self, Theme};
 use crate::update::{self, Restart};
@@ -24,6 +26,11 @@ pub struct App {
     error: Option<String>,
     log: VecDeque<String>,
     sign_in: Option<(String, String)>,
+    /// The browser opened the sign-in page; the code was put in the clipboard.
+    sign_in_opened: bool,
+    code_copied: bool,
+    /// The last sign-in failed: offer a new code.
+    new_code: bool,
     launcher_missing: bool,
     /// The manifest's notice, and the server, as read at the last click.
     notice: Option<String>,
@@ -37,6 +44,15 @@ pub struct App {
     backdrop: Option<(String, TextureHandle)>,
     /// A new launcher, started once nothing runs.
     restart: Option<Restart>,
+    /// The Horizon launcher's accounts, read at start, when the window comes back to the front
+    /// and after a sign-in.
+    accounts: Option<SavedAccounts>,
+    /// The account and skin URL the head is (being) drawn for, and the head.
+    head_for: Option<(String, Option<String>)>,
+    head: Option<TextureHandle>,
+    /// `account select` runs.
+    switching: bool,
+    focused: bool,
 }
 
 impl App {
@@ -68,6 +84,9 @@ impl App {
             error: None,
             log: VecDeque::new(),
             sign_in: None,
+            sign_in_opened: false,
+            code_copied: false,
+            new_code: false,
             launcher_missing: false,
             notice: None,
             server: None,
@@ -78,10 +97,68 @@ impl App {
             logo: None,
             backdrop: None,
             restart: None,
+            accounts: None,
+            head_for: None,
+            head: None,
+            switching: false,
+            focused: true,
         };
         app.set_theme(ctx, theme::remembered().as_ref());
         app.start_up(args);
+        app.read_accounts();
         app
+    }
+
+    fn out(&self) -> Out {
+        Out::new(self.tx.clone(), self.wake.clone())
+    }
+
+    /// In the background: the accounts signed in to the Horizon launcher (a small file).
+    fn read_accounts(&self) {
+        let out = self.out();
+        std::thread::spawn(move || out.send(Event::Accounts(horizon::saved_accounts())));
+    }
+
+    /// Keeps the accounts read, and fetches the head of the one that plays if it changed.
+    fn got_accounts(&mut self, accounts: SavedAccounts) {
+        self.switching = false;
+        let playing = accounts.playing().cloned();
+        self.accounts = Some(accounts);
+        let Some(account) = playing else {
+            self.head_for = None;
+            self.head = None;
+            return;
+        };
+        let wanted = (account.uuid.clone(), account.skin_url().map(str::to_string));
+        if self.head_for.as_ref() == Some(&wanted) {
+            return;
+        }
+        if self.head_for.as_ref().map(|(uuid, _)| uuid) != Some(&wanted.0) {
+            self.head = None;
+        }
+        self.head_for = Some(wanted);
+        let out = self.out();
+        std::thread::spawn(move || {
+            let image = player::head(&account);
+            out.send(Event::Head {
+                uuid: account.uuid,
+                image,
+            });
+        });
+    }
+
+    /// Makes another account the one the game plays as, through the Horizon launcher.
+    fn switch_account(&mut self, uuid: String) {
+        self.switching = true;
+        let settings = self.settings.with_env();
+        let dry_run = self.options.dry_run;
+        let out = self.out();
+        std::thread::spawn(move || {
+            if let Err(e) = flow::select_account(&settings, &uuid, dry_run, &out) {
+                out.send(Event::Log(format!("Changement de compte impossible : {e}")));
+            }
+            out.send(Event::Accounts(horizon::saved_accounts()));
+        });
     }
 
     /// In the background: the theme as the manifest has it now, then the launcher's update.
@@ -132,6 +209,7 @@ impl App {
     fn start(&mut self, installed_only: bool) {
         self.error = None;
         self.sign_in = None;
+        self.new_code = false;
         self.note = None;
         self.notice = None;
         self.unreachable = None;
@@ -172,8 +250,21 @@ impl App {
                 Event::Log(line) => self.log(line),
                 Event::Status(line) => self.status = line,
                 Event::SignIn { link, code } => {
-                    let _ = webbrowser::open(&link);
+                    self.sign_in_opened = webbrowser::open(&link).is_ok();
+                    ctx.copy_text(code.clone());
+                    self.code_copied = true;
                     self.sign_in = Some((link, code));
+                }
+                Event::Accounts(accounts) => self.got_accounts(accounts),
+                Event::Head { uuid, image } => {
+                    if self.head_for.as_ref().is_some_and(|(u, _)| *u == uuid) {
+                        self.head =
+                            image.map(|image| ctx.load_texture("head", image, egui::TextureOptions::NEAREST));
+                    }
+                }
+                Event::AccountReady => {
+                    self.sign_in = None;
+                    self.read_accounts();
                 }
                 Event::LauncherMissing => self.launcher_missing = true,
                 Event::Playing => {
@@ -203,7 +294,8 @@ impl App {
                 Event::Finished(result) => {
                     self.running = false;
                     self.playing = false;
-                    self.sign_in = None;
+                    // A sign-in that ended in an error: another try needs a new code.
+                    self.new_code = self.sign_in.take().is_some() && result.is_err();
                     match result {
                         Ok(done) => {
                             self.log(format!("== {done}"));
@@ -328,6 +420,139 @@ impl App {
         }
     }
 
+    /// Top right: the head and name of the account the game plays as, as in the Horizon launcher.
+    fn account_ui(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let playing = self.accounts.as_ref().and_then(|a| a.playing()).cloned();
+        if let Some(account) = &playing {
+            let size = egui::vec2(44.0, 44.0);
+            match &self.head {
+                Some(head) => {
+                    ui.add(egui::Image::new(head).fit_to_exact_size(size));
+                }
+                None => {
+                    // No skin to draw from yet (first start offline): a plain head.
+                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 2.0, theme.secondary.gamma_multiply(0.35));
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        account.name.chars().next().unwrap_or('?'),
+                        egui::FontId::proportional(24.0),
+                        theme.text,
+                    );
+                }
+            }
+        }
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+            match &playing {
+                Some(account) => {
+                    ui.label(
+                        RichText::new(format!("Connecté : {}", account.name))
+                            .size(16.0)
+                            .strong(),
+                    );
+                }
+                None if self.accounts.is_some() => {
+                    ui.label(RichText::new("Pas connecté").size(16.0).strong());
+                    ui.label(
+                        RichText::new("« Jouer » te connecte à ton compte Microsoft.")
+                            .small()
+                            .color(theme.secondary),
+                    );
+                }
+                None => {}
+            }
+            let others: Vec<_> = self
+                .accounts
+                .iter()
+                .flat_map(|a| &a.accounts)
+                .filter(|a| Some(&a.uuid) != playing.as_ref().map(|p| &p.uuid))
+                .map(|a| (a.uuid.clone(), a.name.clone()))
+                .collect();
+            if !others.is_empty() {
+                let mut chosen = None;
+                ui.add_enabled_ui(!self.running && !self.switching, |ui| {
+                    egui::ComboBox::from_id_salt("account")
+                        .selected_text("Changer de compte")
+                        .show_ui(ui, |ui| {
+                            for (uuid, name) in &others {
+                                if ui.selectable_label(false, name).clicked() {
+                                    chosen = Some(uuid.clone());
+                                }
+                            }
+                        });
+                });
+                if let Some(uuid) = chosen {
+                    self.switch_account(uuid);
+                }
+            }
+            ui.label(RichText::new(update::VERSION).small().color(theme.secondary));
+        });
+    }
+
+    /// The Microsoft sign-in, step by step: the Horizon launcher's device code, to enter on
+    /// Microsoft's page. The flow goes on by itself once the player has signed in there.
+    fn sign_in_ui(&mut self, ui: &mut egui::Ui, link: &str, code: &str, theme: &Theme) {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new("Connexion à ton compte Microsoft")
+                    .size(18.0)
+                    .strong(),
+            );
+            ui.horizontal(|ui| {
+                ui.label("Ton code :");
+                ui.label(
+                    RichText::new(code)
+                        .monospace()
+                        .size(34.0)
+                        .strong()
+                        .color(theme.accent),
+                );
+                if ui.button("Copier le code").clicked() {
+                    ui.ctx().copy_text(code.to_string());
+                    self.code_copied = true;
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if self.sign_in_opened {
+                    ui.label("1. Une page Microsoft s'est ouverte dans ton navigateur.");
+                } else {
+                    ui.label("1. Ouvre la page Microsoft :");
+                }
+                if ui.button("Ouvrir la page").clicked() {
+                    self.sign_in_opened = webbrowser::open(link).is_ok();
+                }
+            });
+            let paste = if cfg!(target_os = "macos") {
+                "Cmd+V"
+            } else {
+                "Ctrl+V"
+            };
+            if self.code_copied {
+                ui.label(format!(
+                    "2. Colle le code dans la page ({paste}) : il est déjà copié. Sinon, recopie-le."
+                ));
+            } else {
+                ui.label("2. Recopie le code dans la page.");
+            }
+            ui.label("3. Connecte-toi avec le compte Microsoft qui possède Minecraft, puis accepte.");
+            ui.label("4. Reviens ici : ça continue tout seul.");
+            ui.label(
+                RichText::new(format!("Adresse de la page : {link}"))
+                    .small()
+                    .color(theme.secondary),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("En attente de ta connexion sur la page Microsoft…").strong());
+            });
+        });
+    }
+
     /// The background picture, covering the window, darkened under the text.
     fn backdrop(&self, ui: &egui::Ui) {
         let Some((_, texture)) = &self.backdrop else {
@@ -349,6 +574,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive(&ctx);
+        // Back to the front: the player may have signed in or switched accounts in Horizon.
+        let focused = ctx.input(|i| i.focused);
+        if focused && !self.focused {
+            self.read_accounts();
+        }
+        self.focused = focused;
         if self.auto {
             self.auto = false;
             self.start(false);
@@ -367,7 +598,7 @@ impl eframe::App for App {
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    ui.label(RichText::new(update::VERSION).small().color(theme.secondary));
+                    self.account_ui(ui, &theme);
                 });
             });
 
@@ -382,6 +613,9 @@ impl eframe::App for App {
             ui.label(RichText::new(&self.status).size(16.0));
             if let Some(error) = &self.error {
                 ui.label(RichText::new(error).color(Color32::from_rgb(240, 110, 90)));
+            }
+            if self.new_code && !self.running && ui.button("Nouveau code").clicked() {
+                self.start(false);
             }
             if let Some(installed) = self.unreachable
                 && !self.running
@@ -400,21 +634,7 @@ impl eframe::App for App {
             }
 
             if let Some((link, code)) = self.sign_in.clone() {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label("Connexion à ton compte Microsoft (celui qui possède Minecraft) :");
-                    ui.horizontal(|ui| {
-                        ui.label("1. Ouvre");
-                        ui.hyperlink(&link);
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("2. Entre le code");
-                        ui.label(RichText::new(&code).monospace().size(20.0).strong());
-                        if ui.button("Copier").clicked() {
-                            ui.ctx().copy_text(code.clone());
-                        }
-                    });
-                    ui.label("Cette fenêtre continue toute seule une fois connecté.");
-                });
+                self.sign_in_ui(ui, &link, &code, &theme);
             }
 
             if !self.settings.native_code_accepted {

@@ -48,6 +48,15 @@ pub enum Event {
     },
     /// A new launcher is in place: start it once nothing runs.
     Updated(crate::update::Restart),
+    /// The accounts signed in to the Horizon launcher, as read now.
+    Accounts(horizon::SavedAccounts),
+    /// The head of the account `uuid` plays as; None: no skin to draw it from.
+    Head {
+        uuid: String,
+        image: Option<eframe::egui::ColorImage>,
+    },
+    /// The account is ready to play (maybe just signed in): read the accounts again.
+    AccountReady,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -182,7 +191,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     let instance = instance(&cli, instance_name)?;
     let id = instance.id.clone();
 
-    out.status("Choix de la version d'Horizon…");
+    out.status("Vérification des mises à jour…");
     let chosen = [
         settings.horizon_version.as_str(),
         manifest.horizon_version.as_deref().unwrap_or(""),
@@ -238,7 +247,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
         let after = horizon::parse_mods(&cli.query(&mods_list).unwrap_or_default());
         let changes = horizon::describe_changes(&before, &after);
         if changes.is_empty() {
-            out.log("Les mods sont à jour.");
+            out.status("Les mods sont à jour.");
         }
         for line in changes {
             out.log(line);
@@ -254,6 +263,15 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     build.push("--trust-native-code");
     cli.run(&build)?;
 
+    let name = if settings.test {
+        "Minetour (test)"
+    } else {
+        "Minetour"
+    };
+    if let Err(e) = server_in_list(&cli, &instance, name, &server) {
+        out.log(format!("Serveur non ajouté à la liste Multijoueur : {e}"));
+    }
+
     if options.no_play {
         return Ok("Prêt : mods installés et compilés (jeu non lancé).".into());
     }
@@ -261,6 +279,33 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     out.send(Event::Playing);
     cli.run(&["play", "--instance", &id, "--server", &server])?;
     Ok("Partie terminée.".into())
+}
+
+/// The server in the instance's Multiplayer list, so that a player who lost the connection joins
+/// again from the game. Through the Horizon launcher, which keeps every other entry and field;
+/// an entry of this name with an older address is replaced. A servers.dat that doesn't read is
+/// left alone (the Horizon launcher would start a new list over it).
+fn server_in_list(cli: &Cli, instance: &horizon::Instance, name: &str, server: &str) -> Result<(), String> {
+    if let Some(home) = &instance.home {
+        let file = std::path::Path::new(home).join("servers.dat");
+        if let Ok(bytes) = std::fs::read(&file)
+            && !bytes.is_empty()
+            && !horizon::nbt_readable(&bytes)
+        {
+            return Err(format!("{} est illisible : laissé tel quel.", file.display()));
+        }
+    }
+    let id = instance.id.as_str();
+    let list = cli.query(&["--json", "multiplayer", "list", "--instance", id])?;
+    match horizon::server_list_change(&horizon::parse_server_list(&list)?, name, server) {
+        horizon::ServerListChange::Nothing => return Ok(()),
+        horizon::ServerListChange::Add => {}
+        horizon::ServerListChange::Replace(position) => {
+            let position = position.to_string();
+            cli.run(&["multiplayer", "remove", &position, "--instance", id])?;
+        }
+    }
+    cli.run(&["multiplayer", "add", server, "--name", name, "--instance", id])
 }
 
 /// MINETOUR_SERVER (maintainers' tests), else the manifest's, else `default`.
@@ -306,6 +351,7 @@ fn account(cli: &Cli) -> Result<(), String> {
     match accounts.next_step() {
         AccountStep::Ready(name) => {
             cli.out.log(format!("Compte Microsoft : {name}"));
+            cli.out.send(Event::AccountReady);
             return Ok(());
         }
         AccountStep::NotOwner(name) => {
@@ -322,14 +368,15 @@ fn account(cli: &Cli) -> Result<(), String> {
         }
         AccountStep::SignIn => {
             cli.out
-                .status("Connexion à Microsoft : suis les indications ci-dessous…");
-            cli.run(&["account", "sign-in"])?;
+                .status("Il faut te connecter à Microsoft, une seule fois.");
+            cli.run(&["account", "sign-in"])
+                .map_err(|e| horizon::sign_in_error(&e))?;
         }
         AccountStep::SignInAgain { uuid, name } => {
-            cli.out.status(format!(
-                "Le compte {name} doit se reconnecter : suis les indications ci-dessous…"
-            ));
-            cli.run(&["account", "sign-in", "--for", &uuid])?;
+            cli.out
+                .status(format!("Le compte {name} doit se reconnecter à Microsoft."));
+            cli.run(&["account", "sign-in", "--for", &uuid])
+                .map_err(|e| horizon::sign_in_error(&e))?;
         }
     }
     if cli.dry_run {
@@ -339,10 +386,22 @@ fn account(cli: &Cli) -> Result<(), String> {
     match accounts.next_step() {
         AccountStep::Ready(name) => {
             cli.out.log(format!("Compte Microsoft : {name}"));
+            cli.out.send(Event::AccountReady);
             Ok(())
         }
         _ => Err("La connexion au compte Microsoft n'a pas abouti. Réessaie.".into()),
     }
+}
+
+/// Makes the account `uuid` the one the game plays as, like the Horizon launcher's account menu.
+pub fn select_account(settings: &Settings, uuid: &str, dry_run: bool, out: &Out) -> Result<(), String> {
+    let cli = Cli {
+        launcher: horizon::locate(&settings.launcher_path)?,
+        env: Vec::new(),
+        dry_run,
+        out: out.clone(),
+    };
+    cli.run(&["account", "select", uuid])
 }
 
 fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
@@ -353,6 +412,7 @@ fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
     let named = || horizon::Instance {
         id: name.into(),
         name: name.into(),
+        home: None,
         version: None,
         java: None,
     };
@@ -439,7 +499,15 @@ fn base(
             .log(format!("Les mods sont faits pour Horizon {}.", &pin[..7]));
         if let Some(tag) = installed.iter().find(|t| horizon::game_tag_of(t, pin)) {
             ready(cli, tag)?;
+            cli.out.log(format!("Horizon {} : à jour.", &pin[..7]));
             return Ok(Some(tag.clone()));
+        }
+        // Minetour's build for Macs, already installed: no need to ask what Horizon publishes.
+        #[cfg(target_os = "macos")]
+        if let Some(package) = macos::extracted(pin).filter(|p| installed.contains(&p.tag)) {
+            ready(cli, &package.tag)?;
+            cli.out.log(format!("Horizon {} pour Mac : à jour.", &pin[..7]));
+            return Ok(Some(package.tag));
         }
         let releases = horizon::parse_releases(&cli.query(&["--json", "versions"]).unwrap_or_default())
             .unwrap_or_default();
@@ -519,11 +587,11 @@ fn unpublished(cli: &Cli, pin: &str) -> Result<Option<String>, String> {
             return Ok(Some(package.tag));
         }
         cli.out.status(format!("Installation d'Horizon {short}…"));
-        macos::install(&package, &macos::horizon_home().join("versions"))?;
+        macos::install(&package, &horizon::horizon_home().join("versions"))?;
         if !installed()? {
             return Err(format!(
                 "Le launcher Horizon ne trouve pas Horizon {short} installé dans {}.",
-                macos::horizon_home().display()
+                horizon::horizon_home().display()
             ));
         }
         cli.out.log(format!("Horizon {short} installé : {}", package.tag));
@@ -581,19 +649,13 @@ struct Cli {
 
 impl Cli {
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(&self.launcher.program);
+        let mut command = horizon::command(&self.launcher.program);
         command
             .args(&self.launcher.prefix)
             .args(args)
             .stdin(Stdio::null());
         for (key, value) in &self.env {
             command.env(key, value);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
         }
         command
     }
