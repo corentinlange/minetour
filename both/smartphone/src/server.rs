@@ -2,6 +2,7 @@
 //! calls, shared positions, music and videos, the photos and video frames
 //! phones send in, and what goes back to each phone.
 use crate::calls::{self, Calls, Refusal};
+use crate::crack;
 use crate::emergency::{self, Route};
 use crate::frame;
 use crate::instruments;
@@ -20,8 +21,8 @@ use crate::tube::Tube;
 use crate::voice::{self, Done, Job, Jukebox};
 use crate::{clock, png, video};
 use mod_api::{
-    Host, Identifier, ItemEntityRef, ItemKey, ItemStack, PayloadBytes, PayloadId, PayloadSendError,
-    PlayerRef, ServerHost, Text,
+    Hand, Host, Identifier, ItemEntityRef, ItemKey, ItemStack, LivingRef, PayloadBytes, PayloadId,
+    PayloadSendError, PlayerRef, ServerHost, Text,
 };
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -30,6 +31,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const ITEM: &str = "smartphone:smartphone";
+/// The phone with its screen cracked (`crack`).
+pub const CRACKED: &str = "smartphone:phone_cracked";
 /// The least time between two photos of a player.
 const PAUSE: Duration = Duration::from_millis(1500);
 /// Messages of a conversation a phone gets.
@@ -242,6 +245,8 @@ pub struct Server {
     /// entity id.
     here: BTreeSet<u128>,
     holds: HashMap<u128, (u32, Hold)>,
+    /// What the others were told of them, at most every `pose::GAP`.
+    relay: pose::Relay,
     /// Who holds their main hand on the left, as their game says.
     left_handed: BTreeSet<u128>,
     /// What each phone held shows, as its player's game says; and what
@@ -295,23 +300,31 @@ impl Server {
         }
     }
 
-    /// `uuid` holds the phone otherwise: the others are told.
+    /// `uuid`'s game says how they hold the phone: their own hold only,
+    /// the others told at the next tick (`tell_holds`).
     fn hold(&mut self, host: &dyn ServerHost, uuid: u128, hold: Hold) {
         let Some(entity) = host.player(uuid).map(|p| p.entity().id()) else {
             return;
         };
-        let before = if hold == Hold::None {
-            self.holds.remove(&uuid)
+        if hold == Hold::None {
+            self.holds.remove(&uuid);
         } else {
-            self.holds.insert(uuid, (entity, hold))
-        };
-        if before.map(|b| b.1).unwrap_or_default() == hold {
+            self.holds.insert(uuid, (entity, hold));
+        }
+    }
+
+    /// The holds that changed, told to everyone but their player; a hold
+    /// changed again and again is told at most every `pose::GAP`.
+    fn tell_holds(&mut self) {
+        let due = self.relay.due(&self.holds, Instant::now());
+        if due.is_empty() {
             return;
         }
-        let bytes = pose::write(&[(entity, hold)]);
-        let others: Vec<u128> = self.here.iter().copied().filter(|o| *o != uuid).collect();
-        for other in others {
-            self.queue(other, proto::POSE, bytes.clone());
+        let bytes = pose::write(&due);
+        // Their own player too, whose game goes by its own hold.
+        let here: Vec<u128> = self.here.iter().copied().collect();
+        for uuid in here {
+            self.queue(uuid, proto::POSE, bytes.clone());
         }
     }
 
@@ -384,6 +397,7 @@ impl Server {
 
     pub fn left(&mut self, host: &mut dyn ServerHost, uuid: u128) {
         self.left_handed.remove(&uuid);
+        self.relay.forget(uuid);
         if let Some((entity, _)) = self.holds.remove(&uuid) {
             let bytes = pose::write(&[(entity, Hold::None)]);
             for other in self
@@ -430,6 +444,47 @@ impl Server {
     }
 
     /// `/smartphone`: a phone for a player who has none.
+    /// Players hit by something (`living_damage_post`): a phone in their
+    /// hand may crack ([`crack::cracks`]), the main hand's first. It stays
+    /// the same phone: what was on the stack (a name...) goes with it.
+    pub fn blows(&mut self, host: &mut dyn ServerHost, hit: &[u32]) {
+        let players: Vec<PlayerRef> = host.players().server_players();
+        for player in players {
+            if !hit.contains(&player.entity().id()) {
+                continue;
+            }
+            let living = LivingRef::new(player.entity());
+            let stacks = [Hand::Main, Hand::Off].map(|h| living.hand_item(&*host, h));
+            let intact = stacks.each_ref().map(|s| {
+                s.as_ref()
+                    .is_some_and(|s| is_phone(&*host, s) && !is_cracked(&*host, s))
+            });
+            let Some(i) = crack::hand(intact) else {
+                continue;
+            };
+            if !crack::cracks(crack::roll()) {
+                continue;
+            }
+            let (Some(stack), Some(key)) = (&stacks[i], item(&*host, CRACKED)) else {
+                continue;
+            };
+            let Some(mut cracked) = ItemStack::new(key, stack.count()) else {
+                continue;
+            };
+            if let Some(components) = stack.components() {
+                let _ = cracked.set_components(components.as_nbt().clone());
+            }
+            let hand = [Hand::Main, Hand::Off][i];
+            if living.set_hand_item(host, hand, Some(cracked)) != Ok(true) {
+                continue;
+            }
+            player
+                .entity()
+                .play_sound(host, crack::BREAK_SOUND, 1.0, 1.1);
+            let _ = player.action_bar(host, Text::literal("Ton écran s'est fissuré !"));
+        }
+    }
+
     pub fn give_if_missing(&mut self, host: &mut dyn ServerHost, player: PlayerRef) {
         if carries_phone(&*host, player) {
             tell(host, player, "Tu as déjà un smartphone sur toi.");
@@ -1719,6 +1774,7 @@ impl Server {
         let now = Instant::now();
         let events = self.calls.tick(now);
         self.call_events(host, events);
+        self.tell_holds();
 
         for (viewer, target) in self.sharing.tick(now) {
             let line = format!("{} n'a pas répondu à ta demande.", self.name(target));
@@ -1962,7 +2018,12 @@ fn take_items(
 }
 
 pub fn is_phone(host: &dyn Host, stack: &ItemStack) -> bool {
-    item(host, ITEM) == Some(stack.item())
+    let kind = Some(stack.item());
+    item(host, ITEM) == kind || item(host, CRACKED) == kind
+}
+
+pub fn is_cracked(host: &dyn Host, stack: &ItemStack) -> bool {
+    item(host, CRACKED) == Some(stack.item())
 }
 
 /// A phone in the player's inventory, or held by the mouse in a menu.
@@ -1977,7 +2038,13 @@ fn carries_phone(host: &dyn Host, player: PlayerRef) -> bool {
             .flatten()
             .is_some_and(|s| is_phone(host, &s))
     };
-    in_inventory || carried()
+    // The main inventory leaves the off hand out.
+    let off_hand = || {
+        LivingRef::new(player.entity())
+            .hand_item(host, Hand::Off)
+            .is_some_and(|s| is_phone(host, &s))
+    };
+    in_inventory || carried() || off_hand()
 }
 
 /// Whether one whose eyes are at `eye`, looking `yaw` and `pitch` (the

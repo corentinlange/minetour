@@ -6,6 +6,7 @@
 use crate::caption::{self, MAX_CAPTION};
 use crate::capture::{self, Aim};
 use crate::clock::GameTime;
+use crate::crack;
 use crate::field::Field;
 use crate::frame::{self, Walls};
 use crate::image::{self, PHOTO, SHOWN, Shape, THUMB};
@@ -170,6 +171,14 @@ pub struct Client {
     holds: HashMap<u32, Hold>,
     hold_told: Hold,
     arms: HashMap<u32, Arm>,
+    /// When this player last clicked or typed on the phone (`pose::now`),
+    /// for the finger others see tap in the third person.
+    taps: Vec<f32>,
+    /// The phone this player uses has its screen cracked (`crack`); when a
+    /// press last did nothing, the screen flickering.
+    cracked: bool,
+    glitch: Option<Instant>,
+    cracked_item: Option<mod_api::ItemKey>,
     call: Call,
     /// When the call was picked up.
     call_start: Option<Instant>,
@@ -1244,7 +1253,9 @@ impl Client {
             .retain(|_, (at, _)| at.elapsed() < Duration::from_secs(1));
         if self.phone_item.is_none() {
             self.phone_item = server::item(host, server::ITEM);
+            self.cracked_item = server::item(host, server::CRACKED);
         }
+        self.cracked = phone_cracked(host);
         self.send_glance();
     }
 
@@ -1504,20 +1515,66 @@ impl Client {
         }
         let me = host.local_player().map(|p| p.entity().id());
         self.me = me;
+        let now = pose::now();
+        self.taps.retain(|t| now - t < 2.5);
+        // A phone in the hand is held up in front of the chest: drawn there
+        // a moment ago.
+        let seen = Duration::from_millis(300);
+        let in_hand: HashSet<u32> = self
+            .phones_seen
+            .iter()
+            .filter(|(_, (at, _))| at.elapsed() < seen)
+            .map(|((entity, _), _)| *entity)
+            .collect();
         let mut entities: HashSet<u32> = self.holds.keys().copied().collect();
         entities.extend(self.arms.keys().copied());
+        entities.extend(in_hand.iter().copied());
         entities.extend(me);
+        let my_selfie = self.films_face();
+        let mut shown = HashMap::new();
         for entity in entities {
-            let wanted = if Some(entity) == me {
+            let told = if Some(entity) == me {
                 mine
             } else {
                 self.holds.get(&entity).copied().unwrap_or_default()
             };
+            let wanted = match told {
+                Hold::None if in_hand.contains(&entity) => Hold::Held,
+                told => told,
+            };
+            // This player's own selfie: the arm points at the camera.
+            let aim = (Some(entity) == me && wanted == Hold::Selfie && my_selfie).then_some([
+                self.selfie_arm[0],
+                self.selfie_arm[1],
+                0.0,
+            ]);
             let arm = self.arms.entry(entity).or_default();
-            if !arm.tick(wanted) {
+            if !arm.tick(wanted, aim) {
                 self.arms.remove(&entity);
+                continue;
+            }
+            if arm.both() {
+                let taps = (Some(entity) == me).then(|| self.taps.clone());
+                shown.insert(entity, pose::Shown { arm: *arm, taps });
             }
         }
+        *pose::shown() = Some(shown);
+    }
+
+    /// This player clicked or typed on the phone: their finger taps.
+    fn tapped(&mut self) {
+        self.taps.push(pose::now());
+    }
+
+    /// A press on a cracked screen that does nothing, half of the time: the
+    /// screen flickers and a dead click sounds.
+    fn missed(&mut self) -> bool {
+        if !self.cracked || !crack::dead(crack::roll()) {
+            return false;
+        }
+        self.glitch = Some(Instant::now());
+        self.sounds.push(crack::DEAD_SOUND);
+        true
     }
 
     /// Other players' holds, as the server tells them.
@@ -1531,21 +1588,30 @@ impl Client {
         }
     }
 
-    /// The pose of `entity`'s arm holding a phone (the left arm or the
-    /// right, in the off hand or not); this player's own selfie follows
-    /// where they look.
-    pub fn arm_pose(&mut self, entity: u32, left: bool, off: bool) -> Option<mod_api::ArmPose> {
+    /// A phone drawn in `entity`'s hand (the left arm or the right, in the
+    /// off hand or not).
+    pub fn phone_seen(&mut self, entity: u32, left: bool, off: bool) {
         self.phones_seen
             .insert((entity, left), (Instant::now(), off));
         if Some(entity) == self.me {
             self.main_left = left != off;
         }
+    }
+
+    /// The pose of `entity`'s arms, the phone in that hand.
+    pub fn arm_pose(&mut self, entity: u32, left: bool, off: bool) -> Option<mod_api::ArmPose> {
+        self.phone_seen(entity, left, off);
+        let arm = self.arms.get_mut(&entity)?;
+        arm.left = left;
+        pose::pose(entity, arm)
+    }
+
+    /// The angles of `entity`'s right arm and left one, as posed (NaN: the
+    /// game's own).
+    pub fn arm_angles(&self, entity: u32) -> Option<[[f32; 3]; 2]> {
         let arm = self.arms.get(&entity)?;
-        let my_selfie = arm.hold == Hold::Selfie && self.films_face();
-        if Some(entity) == self.me && left == self.phone_left && my_selfie {
-            return pose::my_selfie(arm.step);
-        }
-        pose::pose(arm.hold, arm.step)
+        let mine = (Some(entity) == self.me).then_some(self.taps.as_slice());
+        Some(arm.angles(pose::finger(pose::now(), entity, mine)))
     }
 
     /// Ends the video message: sent, or thrown away.
@@ -2149,13 +2215,6 @@ impl Client {
     }
 
     /// The front camera, at the phone and turned to the face. The game's
-    /// The angles of this player's arm holding the phone out for a selfie,
-    /// `step` up: pointing where they look, so its hand is under the
-    /// camera.
-    pub fn my_selfie_arm(&self, step: u8) -> [f32; 3] {
-        pose::my_selfie_arm(step, self.selfie_arm)
-    }
-
     /// The hand slot of this player's phone while the selfie camera films
     /// them: their own phone isn't in its picture.
     pub fn hidden_phone(&self) -> Option<bool> {
@@ -2234,8 +2293,12 @@ impl Client {
         if self.opened.is_none() {
             return false;
         }
+        self.tapped();
         if button == 1 {
             self.back();
+            return true;
+        }
+        if self.missed() {
             return true;
         }
         let widgets = self.widgets(Instant::now());
@@ -2293,6 +2356,10 @@ impl Client {
     pub fn key(&mut self, key: &str) -> bool {
         if self.opened.is_none() {
             return false;
+        }
+        self.tapped();
+        if crack::may_miss(key) && self.missed() {
+            return true;
         }
         if self.speaking.is_some() {
             if key == "key.keyboard.escape" {
@@ -2364,6 +2431,11 @@ impl Client {
     pub fn typed(&mut self, c: char) -> bool {
         if self.opened.is_none() {
             return false;
+        }
+        self.tapped();
+        // A cracked screen misses letters one by one.
+        if self.missed() {
+            return true;
         }
         let most = if self.page == Some(Page::Caption) {
             MAX_CAPTION
@@ -2892,7 +2964,7 @@ impl Client {
             .iter()
             .map(|(k, (size, _))| (*k, *size))
             .collect();
-        ui::build(&ui::View {
+        let mut widgets = ui::build(&ui::View {
             album: &self.album,
             page,
             size: self.phone_size(),
@@ -2945,7 +3017,22 @@ impl Client {
                 playing: l.since.is_some(),
             }),
             format: image::ratio(self.photo_size()),
-        })
+        });
+        if self.cracked {
+            // Over the whole view for a page that fills it.
+            let size = self.phone_size();
+            let full = matches!(
+                page,
+                Page::Photo { full: true, .. } | Page::Picture { .. } | Page::Watch { full: true }
+            );
+            let glass = if full {
+                [0.0, 0.0, size[0], size[1]]
+            } else {
+                ui::screen_rect(ui::phone_rect(size, slide))
+            };
+            widgets.extend(crack::lines(glass));
+        }
+        widgets
     }
 
     /// Each frame: the phone's screen painted for the phone in the hand, in
@@ -3023,13 +3110,21 @@ impl Client {
         let hovered = ui::click_at(&widgets, self.mouse);
         self.on_mic = matches!(hovered, Some(Click::Mic(_)));
         let mut painter = Painter::new(s);
-        for widget in &widgets {
+        for (i, widget) in widgets.iter().enumerate() {
             painter.paint(draw, host, widget);
             if widget.click.is_some()
                 && widget.click == hovered
                 && ui::inside(widget.rect, self.mouse)
+                && ui::lights(&widgets, i)
             {
                 painter.fill(widget.rect, 0x30ff_ffff);
+            }
+        }
+        // A press a cracked screen missed: it flickers.
+        if let Some(at) = self.glitch {
+            let glass = ui::screen_rect(ui::phone_rect(self.phone_size(), 1.0));
+            for (rect, colour) in crack::glitch(glass, at.elapsed().as_secs_f32()) {
+                painter.fill(rect, colour);
             }
         }
         painter.flush(draw);
@@ -3685,10 +3780,35 @@ fn holds_phone(host: &dyn ClientHost, hand: Hand) -> bool {
     })
 }
 
+/// The phone this player uses has its screen cracked: the one in a hand
+/// (the main one first), or, in the pockets, when none of them is intact.
+fn phone_cracked(host: &dyn ClientHost) -> bool {
+    let Some(player) = host.local_player() else {
+        return false;
+    };
+    let living = LivingRef::new(player.entity());
+    for hand in [Hand::Main, Hand::Off] {
+        if let Some(stack) = living.hand_item(host, hand)
+            && server::is_phone(host, &stack)
+        {
+            return server::is_cracked(host, &stack);
+        }
+    }
+    let items = player.inventory(host).unwrap_or_default();
+    let mut phones = items
+        .iter()
+        .filter(|s| server::is_phone(host, s))
+        .peekable();
+    phones.peek().is_some() && phones.all(|s| server::is_cracked(host, s))
+}
+
 fn carries_phone(host: &dyn ClientHost) -> bool {
-    host.local_player()
+    let in_inventory = host
+        .local_player()
         .and_then(|player| player.inventory(host))
-        .is_some_and(|items| items.iter().any(|s| server::is_phone(host, s)))
+        .is_some_and(|items| items.iter().any(|s| server::is_phone(host, s)));
+    // The main inventory leaves the off hand out.
+    in_inventory || holds_phone(host, Hand::Off)
 }
 
 fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) -> Result<(), PayloadSendError> {

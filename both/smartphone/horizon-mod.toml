@@ -1,6 +1,6 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.8.4"
+version = "0.8.5"
 description = "A phone for every player: photos with zoom, selfie and wide angle, in 4:3, 3:4 or 1:1, with captions, a gallery, photos printed and hung on walls, contacts, messages with photos, video and voice messages, video calls, a compass to friends on the phone in the hand, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -15,6 +15,8 @@ voice_server = { version = "^0.4", optional = true }
 police = { version = "^0.2", optional = true }
 # leboncoin sells its instruments, for its bottle caps, when it is installed.
 instruments = { version = "^0.1", optional = true }
+# The hand tapping on the phone bends at the elbow when it is installed.
+animations = { version = "^0.2", optional = true }
 
 [native]
 game = "26.3"

@@ -2686,6 +2686,21 @@ impl Builder {
     }
 }
 
+/// Whether place `i` of `widgets` lights under the mouse: not over a photo
+/// or a video, which show as they are (a light over a whole picture greys
+/// it, blacks and all).
+pub fn lights(widgets: &[Widget], i: usize) -> bool {
+    let [x, y, w, h] = widgets[i].rect;
+    !widgets[..i].iter().any(|under| {
+        let [ux, uy, uw, uh] = under.rect;
+        matches!(under.paint, Paint::Sprite { .. })
+            && ux < x + w
+            && x < ux + uw
+            && uy < y + h
+            && y < uy + uh
+    })
+}
+
 /// What a click at `at` does: the topmost place there, inside the clip.
 pub fn click_at(widgets: &[Widget], at: [f32; 2]) -> Option<Click> {
     let mut clip: Option<Rect> = None;
@@ -3105,6 +3120,29 @@ mod tests {
             },
         );
         assert!(first.iter().all(|w| w.click != Some(Click::Prev)));
+    }
+
+    #[test]
+    fn pictures_never_light_under_the_mouse() {
+        let mut b = Builder::default();
+        let photo = [10.0, 10.0, 100.0, 75.0];
+        b.push(
+            photo,
+            Paint::Sprite {
+                name: PHOTO_TEXTURE.into(),
+                size: [4.0, 3.0],
+            },
+            None,
+        );
+        b.click(photo, Click::Full);
+        b.button([10.0, 100.0, 40.0, 12.0], "Envoyer", Click::Send);
+        let widgets = b.0;
+        let clicks: Vec<usize> = (0..widgets.len())
+            .filter(|i| widgets[*i].click.is_some())
+            .collect();
+        assert_eq!(clicks.len(), 2);
+        assert!(!lights(&widgets, clicks[0]));
+        assert!(lights(&widgets, clicks[1]));
     }
 
     #[test]

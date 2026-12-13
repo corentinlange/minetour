@@ -1,0 +1,7 @@
+{
+  "parent": "smartphone:item/smartphone",
+  "textures": {
+    "phone": "smartphone:item/phone_cracked",
+    "particle": "smartphone:item/phone_cracked"
+  }
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Draws the phone's 32x32 texture: both/smartphone/assets/smartphone/textures/item/smartphone.png.
+"""Draws the phone's 32x32 textures in both/smartphone/assets/smartphone/textures/item/:
+smartphone.png, and phone_cracked.png, the same with its glass cracked from a blow.
 
 Written by hand, without libraries. Run it again after changing the drawing.
 The model (assets/smartphone/models/item/smartphone.json) counts in units of 2 pixels:
@@ -112,6 +113,26 @@ def png(rows):
     )
 
 
-out = Path(__file__).parent.parent / "both/smartphone/assets/smartphone/textures/item/smartphone.png"
-out.write_bytes(png(pixels))
-print(out)
+folder = Path(__file__).parent.parent / "both/smartphone/assets/smartphone/textures/item"
+(folder / "smartphone.png").write_bytes(png(pixels))
+print(folder / "smartphone.png")
+
+# Cracked: lines of broken glass from where the blow landed, light over the
+# screen, a darker pixel beside each to give them an edge.
+CRACKS = [
+    [(7, 9), (6, 8), (5, 7), (4, 7), (3, 6), (2, 5), (1, 5)],
+    [(7, 9), (8, 8), (9, 6), (9, 5), (10, 4), (10, 3)],
+    [(7, 9), (8, 10), (9, 11), (10, 13), (10, 14)],
+    [(7, 9), (6, 11), (6, 12), (5, 14), (4, 16), (4, 17), (3, 19), (3, 20), (2, 22), (2, 23)],
+    [(6, 12), (7, 14), (8, 16), (8, 17), (9, 19)],
+    [(4, 7), (4, 9), (3, 10), (2, 12)],
+]
+cracked = [row[:] for row in pixels]
+for line in CRACKS:
+    for x, y in line:
+        cracked[y][x] = mix(pixels[y][x], (255, 255, 255), 0.7)
+        if x + 1 < 11 and (x + 1, y) not in line:
+            cracked[y][x + 1] = mix(pixels[y][x + 1], (0, 0, 0), 0.35)
+cracked[9][7] = WHITE
+(folder / "phone_cracked.png").write_bytes(png(cracked))
+print(folder / "phone_cracked.png")

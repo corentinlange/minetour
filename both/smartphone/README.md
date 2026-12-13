@@ -159,15 +159,30 @@ A phone for every player, GTA style. Installed on the server and on each player'
   (`render_hand`), lower than the game holds items so that all its screen shows, on the side of
   the hand holding it: the server tells each player's game which is their main hand
   (the game doesn't say it to mods while in the first person).
-- Everyone sees how a player holds the phone in their hand: half raised in front of the chest while
-  the phone is out, the arm held out in front of the face for a selfie (camera, video message or
+- Everyone sees how a player holds the phone in their hand: across the chest, the screen turned up
+  to the face, when it is only held; a little higher while the phone is out, the head bent over
+  it and the other hand tapping on it, by fits and starts (on this player's own clicks and keys
+  for them, now and then for the others); the arm held out in front of the face for a selfie (camera, video message or
   call; in the player's own selfie the arm points at the camera, following their eyes), both
   hands up at eye height to film or photograph what is in front; the arm comes up and
   goes down over three ticks. In a selfie the head turns to the lens: the mouse moves what the
   camera films, and the player's look is set towards the phone, so the picture shows them
   looking at it, and the others see them look at the phone held out. Each phone tells the server when its player's hold changes, the server
-  tells the others (`src/pose.rs`). Only a phone held in a hand poses the arm (a phone taken out
-  with P from the inventory doesn't).
+  tells the others, at most every 250 ms and only for that player (`src/pose.rs`). Only a phone
+  held in a hand poses the arm (a phone taken out with P from the inventory doesn't); a phone in
+  the off hand is held by that arm, the main one tapping. With the optional dependency
+  `animations` 0.2, the tapping arm bends at the elbow and the head bends over the phone.
+- Photos and videos show with their true colours: nothing lights up under the mouse over a
+  picture (only buttons and rows do).
+- A cracked screen: hit by something (a mob, a player, an arrow; not a fall, fire or drowning),
+  a player with a phone in a hand cracks its glass one time in ten (the main hand's first): the
+  glass breaks, « Ton écran s'est fissuré ! », and the phone becomes `smartphone:phone_cracked`,
+  the same phone (all on it is the player's, on the server; the stack's name goes with it). It
+  works, cracks drawn over its screen, but half the presses (clicks, keys, typed letters) do
+  nothing: the screen flickers and a dead click sounds. Escape, Backspace, Delete, the right
+  click back and putting it away always work. A glass pane mends it at a crafting table
+  (`data/smartphone/recipe/repair.json`, a vanilla transmute that keeps the stack's components;
+  in the recipe book once a cracked phone is in the inventory). `src/crack.rs`.
 
 ### leboncoin
 
@@ -275,10 +290,10 @@ numbered, all sent in order, and the game plays them from a 0.7 s buffer (`src/j
 - `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the wide angle, a
   pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
   frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.
-- `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone. `src/screen.rs`: the
+- `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone. `src/crack.rs`: the cracked screen. `src/screen.rs`: the
   screen of the phone in the hand.
 - `assets/`, `data/`: the item, its model (body, raised screen, camera bump, buttons) and its 32 x 32
-  texture (`scripts/dessiner-smartphone.py` draws it); the framed photo (the painting's icon) and
+  texture, and the cracked one (`scripts/dessiner-smartphone.py` draws both); the framed photo (the painting's icon) and
   its block.
 
 `Cargo.lock` keeps the versions the prebuilt game uses (`miniz_oxide` 0.8.9 with `simd`): commit the

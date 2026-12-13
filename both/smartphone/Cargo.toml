@@ -1,6 +1,6 @@
 [package]
 name = "smartphone"
-version = "0.8.4"
+version = "0.8.5"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -15,8 +15,8 @@ miniz_oxide = { version = "=0.8.9", features = ["simd"] }
 # are the voice chat's Opus frames, decoded to play them and to draw them.
 rusty-opus = "=1.0.2"
 
-# The launcher turns on the features `voice_server`, `police` and `instruments` when those
+# The launcher turns on the features `voice_server`, `police`, `instruments` and `animations` when those
 # mods are installed (`if_installed!`); without them the features are unknown
 # to a plain `cargo check`.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("voice_server", "police", "instruments"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("voice_server", "police", "instruments", "animations"))'] }

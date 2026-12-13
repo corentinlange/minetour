@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_transmute",
+  "category": "misc",
+  "input": "smartphone:phone_cracked",
+  "material": "minecraft:glass_pane",
+  "result": {
+    "id": "smartphone:smartphone"
+  }
+}

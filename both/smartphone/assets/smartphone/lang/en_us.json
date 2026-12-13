@@ -1,5 +1,6 @@
 {
   "item.smartphone.smartphone": "Smartphone",
+  "item.smartphone.phone_cracked": "Smartphone (cracked screen)",
   "item.smartphone.framed_photo": "Framed photo",
   "block.smartphone.photo_frame": "Framed photo",
   "key.smartphone.open": "Open the phone",

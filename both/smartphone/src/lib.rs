@@ -13,6 +13,7 @@ mod caption;
 pub mod capture;
 mod client;
 mod clock;
+mod crack;
 mod emergency;
 mod field;
 mod frame;
@@ -39,20 +40,20 @@ mod voice;
 use client::Client;
 use mod_api::{
     ArmPoseTransformEvent, CameraDistanceEvent, CameraPoseEvent, CameraType,
-    ClientDisconnectingEvent, ClientHost, ClientInformationUpdatedEvent, ClientTickPreEvent,
-    Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent, EntityRenderLayer,
-    EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent, GuiRenderPostEvent, Hand,
-    Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt, InteractionKey,
-    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemTossEvent,
-    KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelHost, LootDropsEvent, MainHand,
-    MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
-    PlayerLoggedOutEvent, PlayerModel, RegisterCommandsEvent, RegisterEntityLayersEvent, Registrar,
-    RegistrationContext, RenderFramePreEvent, RenderHandEvent, RenderWornEquipmentEvent,
-    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
-    ServerTickPhase, Text,
+    ClientDisconnectingEvent, ClientHost, ClientInformationUpdatedEvent, ClientSetupEvent,
+    ClientTickPreEvent, Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent,
+    EntityRenderLayer, EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent,
+    GuiRenderPostEvent, Hand, Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt,
+    InteractionKey, InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart,
+    ItemTossEvent, KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelHost, LevelRandomHost,
+    LivingDamagePostEvent, LootDropsEvent, MainHand, MouseScrollingEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel,
+    RegisterCommandsEvent, RegisterEntityLayersEvent, Registrar, RegistrationContext,
+    RenderFramePreEvent, RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent,
+    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent,
+    ServerTickEvent, ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
@@ -66,6 +67,8 @@ struct Smartphone {
     /// Pictures coming down: apart from the server, as removing their
     /// blocks from its tick calls back into the mod.
     takedown: Arc<Mutex<frame::Takedown>>,
+    /// Players hit since the last tick, by entity id: their phone may crack.
+    hits: Mutex<Vec<u32>>,
 }
 
 #[mod_api::horizon_mod]
@@ -92,9 +95,11 @@ impl Hooks for Smartphone {
                 .category("key.category.smartphone"),
         );
         pose::register(|name, both, offhand| r.register_arm_pose(name, both, offhand));
-        let phone = r.item_key(server::ITEM);
         let unread = self.client.lock().unwrap().unread_flag();
-        r.item_part(phone, RedDot(unread));
+        for phone in [server::ITEM, server::CRACKED] {
+            let phone = r.item_key(phone);
+            r.item_part(phone, RedDot(unread.clone()));
+        }
         // Printed photos, and the blocks that hang them.
         let framed = r.item_key(frame::ITEM);
         r.item_part(framed, frame::FramedItem);
@@ -246,14 +251,50 @@ impl Hooks for Smartphone {
         Flow::Cancel
     }
 
+    /// A player hit by something (not a fall, fire or drowning), and hurt:
+    /// their phone may crack, at the next tick.
+    fn living_damage_post(
+        &self,
+        _: &mut dyn LevelRandomHost,
+        event: &mut LivingDamagePostEvent<'_>,
+    ) {
+        let by_something = event.source.causing > 0 || event.source.direct > 0;
+        let hurt =
+            event.container.health_damage() > 0.0 && event.container.should_cause_side_effects();
+        if event.kind == "minecraft:player" && by_something && hurt && event.entity > 0 {
+            self.hits.lock().unwrap().push(event.entity as u32);
+        }
+    }
+
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            let hits = std::mem::take(&mut *self.hits.lock().unwrap());
+            if !hits.is_empty() {
+                self.server.lock().unwrap().blows(host, &hits);
+            }
             self.server.lock().unwrap().tick(host);
             frame::take_down(host, &self.takedown);
         }
     }
 
     // ---- Client ----
+
+    /// With the animations mod, the hand tapping on the phone bends at the
+    /// elbow (`pose::layer`).
+    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+        mod_api::if_installed!(host, animations, {
+            animations::add_layer(animations::Layer {
+                id: "smartphone:reading",
+                priority: 50,
+                bones: &[
+                    animations::Bone::RightArm,
+                    animations::Bone::LeftArm,
+                    animations::Bone::Head,
+                ],
+                pose: pose::layer,
+            });
+        });
+    }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         self.client.lock().unwrap().tick(host);
@@ -316,24 +357,27 @@ impl Hooks for Smartphone {
         // The arm holding it: the main arm, or the other one for the off hand.
         let off = matches!(event.hand, Hand::Off);
         let left = event.humanoid.main_arm_left != off;
-        self.client
-            .lock()
-            .unwrap()
-            .arm_pose(event.entity_id, left, off)
+        let mut client = self.client.lock().unwrap();
+        // A phone in each hand: the main one is the one held up.
+        let main_phone = event
+            .humanoid
+            .main_hand
+            .is_some_and(|s| server::is_phone(host, s));
+        if off && main_phone {
+            client.phone_seen(event.entity_id, left, off);
+            return None;
+        }
+        client.arm_pose(event.entity_id, left, off)
     }
 
+    /// Both arms of a player posed with the phone (`pose`).
     fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
-        let angles = if let Some(step) = pose::my_selfie_step(event.pose) {
-            Some(self.client.lock().unwrap().my_selfie_arm(step))
-        } else {
-            pose::which(event.pose).map(|(hold, step)| pose::angles(hold, step, event.right_arm))
+        let Some(entity) = pose::posed(event.pose) else {
+            return;
         };
-        if let Some(angles) = angles {
-            if event.right_arm {
-                event.angles.right = angles;
-            } else {
-                event.angles.left = angles;
-            }
+        if let Some([right, left]) = self.client.lock().unwrap().arm_angles(entity) {
+            event.angles.right = right;
+            event.angles.left = left;
         }
     }
 
