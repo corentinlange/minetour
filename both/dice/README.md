@@ -116,4 +116,6 @@ cd both/dice && cargo test
 - Stairs are slopes because they are two steps going down; a single step down is a ledge, not a slope.
 - Dice picked up in the inventory by drag and drop, not by shift-click.
 - The recipe book shows no dyeing recipe: the game has no recipe-book display for a mod's recipe kinds.
+  The die's and the cup's recipes are unlocked by `data/dice/advancement/recipes/misc/*.json` (bone meal
+  or an ink sac; leather or a die), as vanilla's are.
 - The cup's drawn-back model follows the charge for every cup shown, not only the one in hand.

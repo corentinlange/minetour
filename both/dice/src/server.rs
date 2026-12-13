@@ -487,6 +487,14 @@ fn publish(host: &mut dyn ServerHost, id: u32, rt: &mut Runtime) {
     let d = at.map(|p| [bottom[0] - p[0], bottom[1] - p[1], bottom[2] - p[2]]);
     let far = d.is_none_or(|d| d.iter().map(|v| v * v).sum::<f64>() > GLIDE_MAX * GLIDE_MAX);
     let still = d.is_some_and(|d| d.iter().all(|v| v.abs() < 1e-6));
+    // TEMPORARY trace, to see in the game's log how the entity follows the die.
+    if !still || rt.gliding {
+        eprintln!(
+            "dice-trace id={id} target={bottom:.3?} at={:.3?} vel={:.3?} far={far}",
+            at,
+            entity.velocity(&*host)
+        );
+    }
     if far {
         entity.teleport_to(host, bottom, None);
         let _ = entity.set_velocity(host, [0.0; 3]);
@@ -498,6 +506,7 @@ fn publish(host: &mut dyn ServerHost, id: u32, rt: &mut Runtime) {
         if entity.set_velocity(host, speed) {
             rt.gliding = !still;
         } else {
+            eprintln!("dice-trace id={id} set_velocity refused");
             entity.teleport_to(host, bottom, None);
             rt.gliding = false;
         }
