@@ -30,6 +30,18 @@ jour du launcher…"). Each release file's SHA-256 is published beside it (`<fil
 checked first. On macOS the app isn't signed, so after such an update macOS may ask again for the
 microphone.
 
+While its window stays open (minimized is fine), it also looks for new mods and a new launcher by
+itself: every 2 minutes for the test version, every 10 minutes otherwise. It never uses GitHub's
+API for that (60 requests an hour per address, shared by a household): the test version's commit
+comes from git's list of refs (about 3 kB), the latest release from the redirect of its page, at
+most every 10 minutes; when GitHub limits requests or can't be reached, it waits longer, up to an
+hour. Mods the app installed before are updated and built at once when the game isn't running, so
+**Jouer** is ready with the latest. During a game nothing is replaced: the window says "Nouvelle
+version des mods : relance le jeu" (with a notification on macOS and Linux, a bouncing or flashing
+icon everywhere), and updates them as soon as the game ends. If the server refused the game for
+having other mods, it says so, updates them and offers **Rejouer**. A new launcher is put in place
+at once and restarts when nothing runs. Closed, it does nothing: the next start catches up.
+
 1. Download it once ([links above](#download-the-launcher), always the latest release):
    - macOS: `minetour-launcher-macos.zip`, unzip it and move **Minetour** to Applications.
    - Windows: `minetour-launcher-windows.exe`, put it anywhere (your Desktop is fine).
@@ -84,7 +96,8 @@ for you alone, without administrator rights: `~/Applications/Horizon.app` on mac
 prerelease (main's latest commit, see [Develop](#develop)) on the test server, in its own Horizon
 instance, "Minetour (test)": its mods, options and worlds never mix with Minetour's, and back on
 **Minetour** you play exactly the release's mods. Every click reads which commit `dev` is at, so a
-new one is picked up at once. Both instance names can be changed in **Réglages**.
+new one is picked up at once, and the open window looks for it every 2 minutes. Both instance
+names can be changed in **Réglages**.
 
 If GitHub can't be reached (or limits requests), the app says so and offers to retry, or to play
 with the mods already installed. The Horizon versions a release's (or a commit's) mods are made
@@ -119,10 +132,12 @@ server; `MINETOUR_LAUNCHER_HOME` replaces the app's own folder (settings, downlo
 `MINETOUR_HORIZON_INSTALL_DIR` is where a missing Horizon launcher is installed;
 `MINETOUR_NO_SELF_UPDATE=1` turns the self-update off (builds without a release tag, "dev", never
 update); `MINETOUR_UPDATE_URL` is a folder or URL to update from instead of the latest release
-(`latest` holding a tag, then `<tag>/<file>` and `<tag>/<file>.sha256`); `--version` prints the
-app's version. A locally built Horizon is set with `--version` and the developer SDK in **Réglages >
-Avancé**, or `MINETOUR_HORIZON_VERSION` and `HORIZON_LAUNCHER_DEVELOPER_SDK`. The app is built in
-`launcher/` (`scripts/macos-app.sh` makes the macOS one).
+(`latest` holding a tag, then `<tag>/<file>` and `<tag>/<file>.sha256`); `MINETOUR_REFS_FILE` is a
+file read instead of the repository's list of refs (lines `<sha> refs/tags/dev`), to move `dev` by
+hand; `--version` prints the app's version. A locally built Horizon is set with `--version` and
+the developer SDK in **Réglages > Avancé**, or `MINETOUR_HORIZON_VERSION` and
+`HORIZON_LAUNCHER_DEVELOPER_SDK`. The app is built in `launcher/` (`scripts/macos-app.sh` makes the
+macOS one).
 
 ### By hand
 

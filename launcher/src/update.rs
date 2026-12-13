@@ -1,12 +1,13 @@
-//! The launcher updates itself without asking: at start, when the latest release is newer than
-//! this build and has this system's file, that file is downloaded, checked against the SHA-256
-//! published beside it, put in place of this one, and started instead.
+//! The launcher updates itself without asking: at start and while its window stays open
+//! (watch.rs), when the latest release is newer than this build and has this system's file,
+//! that file is downloaded, checked against the SHA-256 published beside it, put in place of
+//! this one, and started instead.
 //!
 //! Never twice for one release (self-update.json keeps the last one tried), never from a
 //! developer build (version "dev"), nor with MINETOUR_NO_SELF_UPDATE set.
 
 use crate::download;
-use crate::github::{self, REPO};
+use crate::github::REPO;
 use crate::settings;
 use std::fs;
 use std::io::Read;
@@ -85,7 +86,7 @@ pub fn newer(latest: &str, current: &str) -> bool {
     matches!((numbers(latest), numbers(current)), (Some(l), Some(c)) if l > c)
 }
 
-fn enabled() -> bool {
+pub fn enabled() -> bool {
     VERSION != "dev"
         && std::env::var_os("MINETOUR_NO_SELF_UPDATE").is_none_or(|v| v.is_empty())
         && std::env::var_os(UPDATED).is_none()
@@ -117,8 +118,13 @@ fn remember(tag: &str) {
 }
 
 /// Updates the launcher if a newer release has a file for this system; `status` gets a line
-/// once there is one. `args` are this launcher's, given again to the new one.
-pub fn run(args: &[String], status: &dyn Fn(String)) -> Result<Option<Restart>, String> {
+/// once there is one. `args` are this launcher's, given again to the new one. `latest` gives the
+/// latest release's tag (github::latest_tag, or what it said a moment ago).
+pub fn run(
+    args: &[String],
+    latest: impl FnOnce() -> Result<Option<String>, String>,
+    status: &dyn Fn(String),
+) -> Result<Option<Restart>, String> {
     if !enabled() {
         return Ok(None);
     }
@@ -128,7 +134,7 @@ pub fn run(args: &[String], status: &dyn Fn(String)) -> Result<Option<Restart>, 
         .filter(|v| !v.is_empty());
     let tag = match &base {
         Some(base) => Some(word(&format!("{base}/latest"))?),
-        None => github::latest_tag()?,
+        None => latest()?,
     };
     let Some(tag) = tag else {
         return Ok(None);

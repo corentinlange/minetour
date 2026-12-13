@@ -4,15 +4,19 @@ use crate::flow::{self, Event, Options, Out};
 use crate::github;
 use crate::horizon::{self, SavedAccounts};
 use crate::player;
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::theme::{self, Theme};
 use crate::update::{self, Restart};
+use crate::watch::{self, Action, Watch};
 use eframe::egui::{self, Color32, RichText, TextureHandle};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
 
 const LOG_LINES: usize = 5000;
+
+const RELAUNCH: &str = "Nouvelle version des mods : relance le jeu.";
 
 pub struct App {
     settings: Settings,
@@ -53,6 +57,17 @@ pub struct App {
     /// `account select` runs.
     switching: bool,
     focused: bool,
+    /// This launcher's arguments, given to a new one.
+    args: Vec<String>,
+    watch: Watch,
+    /// The mods are being updated by themselves, from this tag or commit.
+    background: Option<String>,
+    /// "Jouer" was pressed during that update: play once it is done.
+    play_next: bool,
+    /// New mods came out during the game.
+    relaunch: bool,
+    /// The server refused the last game for its mods.
+    refused: bool,
 }
 
 impl App {
@@ -102,9 +117,16 @@ impl App {
             head: None,
             switching: false,
             focused: true,
+            // "Jouer" has started by the time a new launcher could: that one shouldn't again.
+            args: args.into_iter().filter(|a| a != "--auto").collect(),
+            watch: Watch::new(Instant::now()),
+            background: None,
+            play_next: false,
+            relaunch: false,
+            refused: false,
         };
         app.set_theme(ctx, theme::remembered().as_ref());
-        app.start_up(args);
+        app.start_up();
         app.read_accounts();
         app
     }
@@ -161,27 +183,64 @@ impl App {
         });
     }
 
-    /// In the background: the theme as the manifest has it now, then the launcher's update.
-    fn start_up(&self, args: Vec<String>) {
-        let out = Out::new(self.tx.clone(), self.wake.clone());
-        let dry_run = self.options.dry_run;
+    /// In the background: the theme as the manifest has it now. The launcher's update comes
+    /// with the first look for new mods, at once.
+    fn start_up(&self) {
+        let out = self.out();
         std::thread::spawn(move || {
             if let Ok(Some(manifest)) = github::manifest() {
                 out.send(Event::Theme(manifest.theme));
             }
-            if dry_run {
-                return;
-            }
-            let status = |line: String| {
-                out.send(Event::Log(line.clone()));
-                out.send(Event::Status(line));
-            };
-            match update::run(&args, &status) {
-                Ok(Some(restart)) => out.send(Event::Updated(restart)),
-                Ok(None) => {}
-                Err(e) => out.send(Event::Log(format!("Mise à jour du launcher impossible : {e}"))),
-            }
         });
+    }
+
+    /// Looks for new mods and a new launcher when it is time, and comes back for the next look.
+    fn watch(&mut self, ctx: &egui::Context) {
+        if self.options.dry_run {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(look) = self.watch.look(now, self.settings.test, update::enabled()) {
+            watch::ask(look, self.args.clone(), self.out());
+        }
+        if let Some(next) = self.watch.next() {
+            ctx.request_repaint_after(next.saturating_duration_since(now));
+        }
+    }
+
+    /// Installs new mods if nothing runs, or tells the player in the game.
+    fn follow(&mut self, ctx: &egui::Context) {
+        let instance = self.settings.with_env().active_instance().to_string();
+        let installed = settings::mods_installed_from(&instance);
+        match self
+            .watch
+            .action(installed.as_deref(), self.playing, self.running)
+        {
+            Action::Nothing => {}
+            Action::Tell => {
+                self.relaunch = true;
+                self.log(format!("== {RELAUNCH}"));
+                notify(ctx, RELAUNCH);
+            }
+            Action::Update(from) => {
+                self.log(format!(
+                    "== Nouvelle version des mods ({}) : mise à jour.",
+                    short(&from)
+                ));
+                self.status = "Nouvelle version des mods : mise à jour…".into();
+                self.background = Some(from);
+                self.running = true;
+                let settings = self.settings.with_env();
+                let options = Options {
+                    no_play: true,
+                    installed_only: false,
+                    background: true,
+                    ..self.options
+                };
+                let out = self.out();
+                std::thread::spawn(move || flow::run(&settings, options, &out));
+            }
+        }
     }
 
     fn set_theme(&mut self, ctx: &egui::Context, value: Option<&serde_json::Value>) {
@@ -207,6 +266,11 @@ impl App {
 
     /// Runs the flow; `installed_only` plays with the mods already installed.
     fn start(&mut self, installed_only: bool) {
+        if self.background.is_some() {
+            self.play_next = true;
+            return;
+        }
+        self.refused = false;
         self.error = None;
         self.sign_in = None;
         self.new_code = false;
@@ -267,13 +331,26 @@ impl App {
                     self.read_accounts();
                 }
                 Event::LauncherMissing => self.launcher_missing = true,
+                Event::ModsRefused => self.refused = true,
+                Event::Installed(from) => self.watch.installed(from),
+                Event::Looked(found) => {
+                    if let Some(e) = &found.error {
+                        self.log(format!("Recherche de mises à jour impossible : {e}"));
+                    }
+                    self.watch.found(Instant::now(), self.settings.test, found);
+                    self.follow(ctx);
+                }
                 Event::Playing => {
                     self.playing = true;
                     self.sign_in = None;
                 }
                 Event::Notice(text) => self.notice = Some(text),
                 Event::Server(server) => self.server = Some(server),
-                Event::ModsUnreachable { installed } => self.unreachable = Some(installed),
+                Event::ModsUnreachable { installed } => {
+                    if self.background.is_none() {
+                        self.unreachable = Some(installed);
+                    }
+                }
                 Event::Theme(value) => {
                     theme::remember(value.as_ref());
                     self.set_theme(ctx, value.as_ref());
@@ -292,23 +369,67 @@ impl App {
                     self.restart_when_idle();
                 }
                 Event::Finished(result) => {
+                    let played = self.playing;
                     self.running = false;
                     self.playing = false;
-                    // A sign-in that ended in an error: another try needs a new code.
-                    self.new_code = self.sign_in.take().is_some() && result.is_err();
-                    match result {
-                        Ok(done) => {
-                            self.log(format!("== {done}"));
-                            self.status = done;
-                        }
-                        Err(e) => {
-                            self.log(format!("Erreur : {e}"));
-                            self.status = "Échec.".into();
-                            self.error = Some(e);
-                        }
+                    self.relaunch = false;
+                    if let Some(from) = self.background.take() {
+                        self.updated(from, result);
+                    } else {
+                        self.finished(result);
+                    }
+                    if played {
+                        // The server may have other mods by now: look at once.
+                        self.watch.soon(Instant::now());
+                    }
+                    if std::mem::take(&mut self.play_next) {
+                        self.start(false);
                     }
                     self.restart_when_idle();
+                    self.follow(ctx);
                 }
+            }
+        }
+    }
+
+    fn finished(&mut self, result: Result<String, String>) {
+        // A sign-in that ended in an error: another try needs a new code.
+        self.new_code = self.sign_in.take().is_some() && result.is_err();
+        match result {
+            Ok(_) if self.refused => {
+                self.log("== Le serveur a refusé la connexion : ses mods ne sont pas les tiens.".into());
+                self.status =
+                    "Le serveur a d'autres mods que les tiens : mise à jour dès qu'ils sont publiés.".into();
+            }
+            Ok(done) => {
+                self.log(format!("== {done}"));
+                self.status = done;
+            }
+            Err(e) => {
+                self.log(format!("Erreur : {e}"));
+                self.status = "Échec.".into();
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// The end of an update of the mods made by itself.
+    fn updated(&mut self, from: String, result: Result<String, String>) {
+        match result {
+            Ok(_) => {
+                self.log("== Mods à jour.".into());
+                self.status = if self.refused {
+                    "Mods mis à jour : tu peux rejouer.".into()
+                } else {
+                    "Mods à jour : prêt à jouer.".into()
+                };
+                self.error = None;
+                self.unreachable = None;
+            }
+            Err(e) => {
+                self.log(format!("Mise à jour des mods impossible : {e}"));
+                self.status = "Mise à jour des mods impossible pour l'instant : « Jouer » réessaiera.".into();
+                self.watch.update_failed(from);
             }
         }
     }
@@ -414,6 +535,8 @@ impl App {
             self.server = None;
             self.error = None;
             self.unreachable = None;
+            self.refused = false;
+            self.watch.switched(Instant::now());
             if let Err(e) = self.settings.save() {
                 self.error = Some(e);
             }
@@ -571,9 +694,14 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Also while the window is minimized or hidden.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.receive(ctx);
+        self.watch(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.receive(&ctx);
         // Back to the front: the player may have signed in or switched accounts in Horizon.
         let focused = ctx.input(|i| i.focused);
         if focused && !self.focused {
@@ -606,6 +734,16 @@ impl eframe::App for App {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(text).strong());
+                });
+            }
+            if self.relaunch {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(RELAUNCH).strong().color(theme.accent));
+                    ui.label(
+                        RichText::new("Ferme-le : le launcher met les mods à jour, puis « Jouer ».")
+                            .color(theme.secondary),
+                    );
                 });
             }
 
@@ -655,8 +793,12 @@ impl eframe::App for App {
             ui.vertical_centered(|ui| {
                 let label = if self.playing {
                     "En jeu…"
+                } else if self.background.is_some() && !self.play_next {
+                    "Mise à jour…"
                 } else if self.running {
                     "Patiente…"
+                } else if self.refused {
+                    "Rejouer"
                 } else if self.settings.test {
                     "Jouer en test"
                 } else {
@@ -668,7 +810,8 @@ impl eframe::App for App {
                         .corner_radius(10.0)
                         .min_size(egui::vec2(240.0, 58.0));
                 let ready = self.settings.native_code_accepted || self.options.dry_run;
-                if ui.add_enabled(!self.running && ready, button).clicked() {
+                let free = !self.running || (self.background.is_some() && !self.play_next);
+                if ui.add_enabled(free && ready, button).clicked() {
                     self.start(false);
                 }
                 if let Some(server) = &self.server {
@@ -698,4 +841,36 @@ impl eframe::App for App {
             });
         });
     }
+}
+
+/// A tag, or a commit shortened.
+fn short(from: &str) -> &str {
+    match from.get(..7) {
+        Some(start) if from.len() == 40 => start,
+        _ => from,
+    }
+}
+
+/// Tells the player, even in the game: the window asks for attention (the Dock icon bounces, the
+/// taskbar button flashes) and, on macOS and Linux, a notification shows.
+fn notify(ctx: &egui::Context, text: &str) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+        egui::UserAttentionType::Informational,
+    ));
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = horizon::command("osascript");
+        command
+            .arg("-e")
+            .arg(format!("display notification {text:?} with title \"Minetour\""));
+        command
+    } else if cfg!(windows) {
+        return;
+    } else {
+        let mut command = horizon::command("notify-send");
+        command.arg("Minetour").arg(text);
+        command
+    };
+    std::thread::spawn(move || {
+        let _ = command.status();
+    });
 }

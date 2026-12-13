@@ -13,6 +13,7 @@ mod settings;
 mod theme;
 mod ui;
 mod update;
+mod watch;
 
 use flow::{Event, Options, Out};
 use settings::Settings;
@@ -83,7 +84,7 @@ fn main() {
     update::clean_up();
     if args.headless {
         if !args.options.dry_run {
-            match update::run(&words, &|line| println!("{line}")) {
+            match update::run(&words, github::latest_tag, &|line| println!("{line}")) {
                 Ok(Some(restart)) => match restart.run() {
                     Ok(code) => std::process::exit(code),
                     Err(e) => eprintln!("{e}"),
@@ -140,6 +141,9 @@ fn headless(settings: &Settings, options: Options) -> i32 {
                 return 1;
             }
             Event::Notice(text) => println!(">> {text}"),
+            Event::ModsRefused => {
+                println!(">> Le serveur a refusé la connexion : ses mods ne sont pas les tiens.")
+            }
             Event::ModsUnreachable { installed: true } => {
                 println!(">> Pour jouer avec les mods installés : --installed-only")
             }
@@ -153,7 +157,9 @@ fn headless(settings: &Settings, options: Options) -> i32 {
             | Event::ModsUnreachable { .. }
             | Event::Accounts(_)
             | Event::Head { .. }
-            | Event::AccountReady => {}
+            | Event::AccountReady
+            | Event::Installed(_)
+            | Event::Looked(_) => {}
         }
     }
     1

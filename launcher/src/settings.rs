@@ -2,6 +2,7 @@
 //! repository's manifest.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -113,6 +114,25 @@ pub fn remember_shader_given(instance: &str) -> Result<(), String> {
     let mut given = shader_given();
     given.instances.push(instance.to_string());
     write_json("shader.json", &given)
+}
+
+/// What each instance's mods were last installed from (`mods.json`): the latest release's tag,
+/// or the test version's commit. The window updates them by itself when that changes on GitHub.
+fn installed() -> BTreeMap<String, String> {
+    config_dir()
+        .and_then(|dir| fs::read_to_string(dir.join("mods.json")).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn mods_installed_from(instance: &str) -> Option<String> {
+    installed().remove(instance.trim())
+}
+
+pub fn remember_mods_installed_from(instance: &str, from: &str) -> Result<(), String> {
+    let mut installed = installed();
+    installed.insert(instance.trim().to_string(), from.to_string());
+    write_json("mods.json", &installed)
 }
 
 fn write_json(name: &str, value: &impl Serialize) -> Result<(), String> {

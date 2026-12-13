@@ -57,6 +57,12 @@ pub enum Event {
     },
     /// The account is ready to play (maybe just signed in): read the accounts again.
     AccountReady,
+    /// The mods were installed from this tag or commit.
+    Installed(String),
+    /// The game ended after the server refused it for having other mods.
+    ModsRefused,
+    /// What a look for new mods and a new launcher found (watch.rs).
+    Looked(crate::watch::Found),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -67,6 +73,9 @@ pub struct Options {
     pub no_play: bool,
     /// Don't fetch the mods: play with the ones installed (GitHub unreachable).
     pub installed_only: bool,
+    /// Brings the mods of an instance played before up to date, asking the player nothing: no
+    /// Horizon launcher installed, no sign-in, no instance created.
+    pub background: bool,
 }
 
 /// Where a job's events go; `wake` asks the window to redraw.
@@ -142,9 +151,12 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     out.log(format!("Serveur : {server}"));
     out.send(Event::Server(server.clone()));
 
-    // The test version's mods: the commit the `dev` prerelease is at now. An error is kept for
-    // the mods step, which then offers to retry or to play with the installed mods.
-    let dev = if settings.test && !options.installed_only {
+    // Where the mods come from: the latest release, or for the test version the commit the `dev`
+    // prerelease is at now. A test version's error is kept for the mods step, which then offers
+    // to retry or to play with the installed mods.
+    let source = if options.installed_only {
+        None
+    } else if settings.test {
         out.status("Recherche de la version de test…");
         match github::dev_commit() {
             Ok(Some(commit)) => {
@@ -155,19 +167,19 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
             Err(e) => Some(Err(e)),
         }
     } else {
-        None
+        Some(github::latest_tag().map(|tag| tag.unwrap_or_else(|| "HEAD".into())))
     };
 
     out.status("Recherche du launcher Horizon…");
-    let launcher = if options.dry_run {
+    let launcher = if options.dry_run || options.background {
         horizon::locate(&settings.launcher_path)
     } else {
         install::locate_or_install(&settings.launcher_path, &mut |line| {
             out.log(line.clone());
             out.send(Event::Status(line));
         })
-    };
-    let launcher = launcher.inspect_err(|_| out.send(Event::LauncherMissing))?;
+        .inspect_err(|_| out.send(Event::LauncherMissing))
+    }?;
     let mut env = Vec::new();
     if !settings.developer_sdk.trim().is_empty() {
         env.push((
@@ -184,11 +196,13 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     let version = cli.query(&["--version"])?;
     out.log(format!("{} ({})", version.trim(), cli.launcher.display()));
 
-    out.status("Vérification du compte Microsoft…");
-    account(&cli)?;
+    if !options.background {
+        out.status("Vérification du compte Microsoft…");
+        account(&cli)?;
+    }
 
     out.status("Préparation de l'instance…");
-    let instance = instance(&cli, instance_name)?;
+    let instance = instance(&cli, instance_name, !options.background)?;
     let id = instance.id.clone();
 
     out.status("Vérification des mises à jour…");
@@ -199,7 +213,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     .into_iter()
     .map(str::trim)
     .find(|v| !v.is_empty());
-    let base = base(&cli, chosen, options.installed_only, dev.as_ref())?;
+    let base = base(&cli, chosen, source.as_ref())?;
     #[cfg(target_os = "macos")]
     let cli = with_mac_sdk(cli, base.as_deref().or(instance.version.as_deref()));
 
@@ -210,13 +224,13 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     } else {
         out.status("Installation et mise à jour des mods…");
         // The latest release, or for the test version the exact commit the `dev` tag is at.
-        let link = match &dev {
-            None => Ok(github::REPO_URL.to_string()),
-            Some(Ok(commit)) => Ok(format!("{}/commit/{commit}", github::REPO_URL)),
-            Some(Err(e)) => {
+        let link = match &source {
+            Some(Ok(commit)) if settings.test => Ok(format!("{}/commit/{commit}", github::REPO_URL)),
+            Some(Err(e)) if settings.test => {
                 out.log(format!("Version de test introuvable : {e}"));
                 Err(e.clone())
             }
+            _ => Ok(github::REPO_URL.to_string()),
         };
         let fetched = link.and_then(|link| {
             cli.run(&[
@@ -243,6 +257,15 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
             } else {
                 format!("{why} Réessaie un peu plus tard.")
             });
+        }
+        if let Some(Ok(from)) = &source
+            && from != "HEAD"
+            && !options.dry_run
+        {
+            if let Err(e) = settings::remember_mods_installed_from(instance_name, from) {
+                out.log(format!("Version des mods non retenue : {e}"));
+            }
+            out.send(Event::Installed(from.clone()));
         }
         let after = horizon::parse_mods(&cli.query(&mods_list).unwrap_or_default());
         let changes = horizon::describe_changes(&before, &after);
@@ -282,7 +305,14 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     }
     out.status(format!("En jeu sur {server}…"));
     out.send(Event::Playing);
-    cli.run(&["play", "--instance", &id, "--server", &server])?;
+    let played = cli.run(&["play", "--instance", &id, "--server", &server]);
+    if let Some(home) = instance.home.as_ref().filter(|_| !cli.dry_run) {
+        let log = std::fs::read_to_string(std::path::Path::new(home).join("logs/latest.log"));
+        if horizon::refused_for_mods(&log.unwrap_or_default()) {
+            out.send(Event::ModsRefused);
+        }
+    }
+    played?;
     Ok("Partie terminée.".into())
 }
 
@@ -453,7 +483,7 @@ pub fn select_account(settings: &Settings, uuid: &str, dry_run: bool, out: &Out)
     cli.run(&["account", "select", uuid])
 }
 
-fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
+fn instance(cli: &Cli, name: &str, create: bool) -> Result<horizon::Instance, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Indique un nom d'instance dans les réglages.".into());
@@ -487,6 +517,9 @@ fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
         ));
         return Ok(found.clone());
     }
+    if !create {
+        return Err(format!("L'instance « {name} » n'existe plus."));
+    }
     cli.out
         .log(format!("L'instance « {name} » n'existe pas encore : création."));
     cli.run(&["instance", "create", name])?;
@@ -500,22 +533,21 @@ fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
 }
 
 /// The installed Horizon version the mods build on (`native-build --version`), or None to let
-/// the Horizon launcher keep the one the instance plays. Follows the mods' `[native] horizon`
-/// pin, so a new Horizon is picked up when the mods move to it. `dev` is the test version's
-/// commit, whose pins are read instead of the latest release's.
+/// the Horizon launcher keep the one the instance plays. Follows the `[native] horizon` pin of
+/// the mods of `source` (a tag or commit; None: the installed mods), so a new Horizon is picked
+/// up when the mods move to it.
 fn base(
     cli: &Cli,
     chosen: Option<&str>,
-    installed_only: bool,
-    dev: Option<&Result<String, String>>,
+    source: Option<&Result<String, String>>,
 ) -> Result<Option<String>, String> {
     if let Some(chosen) = chosen {
         cli.out.log(format!("Version d'Horizon imposée : {chosen}"));
         return Ok(Some(chosen.to_string()));
     }
-    if installed_only {
+    let Some(source) = source else {
         return Ok(None);
-    }
+    };
     let installed = match horizon::parse_installed(&cli.query(&["--json", "versions", "--installed"])?) {
         Ok(installed) => installed,
         Err(e) => {
@@ -523,10 +555,7 @@ fn base(
             return Ok(None);
         }
     };
-    let pins = match dev {
-        None => github::latest_tag().and_then(|tag| github::pinned_commits(tag.as_deref().unwrap_or("HEAD"))),
-        Some(commit) => commit.clone().and_then(|c| github::pinned_commits(&c)),
-    };
+    let pins = source.clone().and_then(|r| github::pinned_commits(&r));
     let pin = match pins {
         Ok(pins) if pins.len() == 1 => pins.into_iter().next(),
         Ok(pins) => {

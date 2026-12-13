@@ -371,6 +371,15 @@ pub fn find_instance<'a>(list: &'a [Instance], wanted: &str) -> Option<&'a Insta
         .find(|i| i.name.eq_ignore_ascii_case(wanted) || i.id.eq_ignore_ascii_case(wanted))
 }
 
+/// Whether the game was last disconnected for having other mods than the server: in its
+/// latest.log, Horizon's "disconnected: incompatible payload <mod>:<message> …".
+pub fn refused_for_mods(log: &str) -> bool {
+    log.lines()
+        .rev()
+        .find_map(|line| line.split_once("Horizon: disconnected: "))
+        .is_some_and(|(_, why)| why.starts_with("incompatible payload"))
+}
+
 // ---- multiplayer list --json: the instance's servers.dat, as the game's Multiplayer screen shows it
 
 #[derive(Debug, Deserialize)]
@@ -584,6 +593,21 @@ pub fn needs_preparing(text: &str, tag: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_for_other_mods() {
+        let refused = "[20:01:12] [Render thread/INFO]: Horizon: disconnected: incompatible payload animations:dance (Play): Missing; local Some((\"1\", ToClient)), peer None\n\
+[20:01:15] [Render thread/INFO]: Stopping!\n";
+        assert!(refused_for_mods(refused));
+        // Only the last disconnection counts.
+        let later =
+            format!("{refused}[20:05:00] [Render thread/INFO]: Horizon: disconnected: Server closed\n");
+        assert!(!refused_for_mods(&later));
+        assert!(!refused_for_mods(
+            "[Render thread/INFO]: Horizon: disconnected: Connection refused (os error 61)"
+        ));
+        assert!(!refused_for_mods(""));
+    }
 
     #[test]
     fn accounts() {

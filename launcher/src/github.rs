@@ -103,26 +103,40 @@ pub fn tag_of(location: &str) -> Option<String> {
 }
 
 /// The commit the `dev` tag is at (the test version); None when there is no such tag yet.
-/// Asked of the API at every click, so a tag moved to a new commit is seen at once.
+/// Read from the refs git lists (~3 kB from github.com, not the API and its 60 requests an hour),
+/// so a tag moved to a new commit is seen at once. MINETOUR_REFS_FILE, for tests: such a list.
 pub fn dev_commit() -> Result<Option<String>, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/git/ref/tags/{DEV_TAG}");
-    match get(&url) {
-        Ok(text) => ref_commit(&text).map(Some),
-        Err(e) if e.contains("(404)") => Ok(None),
-        Err(e) => Err(e),
-    }
+    let refs = match std::env::var("MINETOUR_REFS_FILE") {
+        Ok(file) if !file.is_empty() => fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?,
+        _ => get(&format!("{REPO_URL}.git/info/refs?service=git-upload-pack"))?,
+    };
+    Ok(tag_commit(&refs, DEV_TAG))
 }
 
-/// The commit of a lightweight tag, from the API's `git/ref` answer.
-pub fn ref_commit(json: &str) -> Result<String, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("Tag {DEV_TAG} illisible : {e}"))?;
-    let object = &value["object"];
-    let sha = object["sha"].as_str().unwrap_or_default();
-    if object["type"] != "commit" || sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!("Le tag {DEV_TAG} ne désigne pas un commit."));
+/// The commit of `tag` in git's list of refs (lines "<length><sha> <ref>"). An annotated tag's
+/// commit is on the line of "<ref>^{}".
+pub fn tag_commit(refs: &str, tag: &str) -> Option<String> {
+    let name = format!("refs/tags/{tag}");
+    let mut found = None;
+    for line in refs.lines() {
+        let line = line.split('\0').next().unwrap_or_default();
+        let Some((left, reference)) = line.split_once(' ') else {
+            continue;
+        };
+        let Some(sha) = left.get(left.len().saturating_sub(40)..) else {
+            continue;
+        };
+        if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        if reference.strip_suffix("^{}") == Some(name.as_str()) {
+            return Some(sha.to_string());
+        }
+        if reference == name {
+            found = Some(sha.to_string());
+        }
     }
-    Ok(sha.to_string())
+    found
 }
 
 /// The Horizon commits the mods of `git_ref` pin (`[native] horizon` of each horizon-mod.toml).
@@ -229,15 +243,26 @@ mod tests {
 
     #[test]
     fn dev_tag_commit() {
-        let sha = "985d271a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e";
-        let json =
-            format!(r#"{{"ref":"refs/tags/dev","object":{{"sha":"{sha}","type":"commit","url":"x"}}}}"#);
-        assert_eq!(ref_commit(&json).unwrap(), sha);
-        // An annotated tag points at a tag object, not at the commit.
-        let annotated = json.replace(r#""type":"commit""#, r#""type":"tag""#);
-        assert!(ref_commit(&annotated).is_err());
-        assert!(ref_commit(r#"{"object":{"sha":"main","type":"commit"}}"#).is_err());
-        assert!(ref_commit("<html>").is_err());
+        let refs = "001e# service=git-upload-pack\n\
+000001597be2ac83ebd08f91f79cd6ce5c27d83e98917059 HEAD\0multi_ack thin-pack symref=HEAD:refs/heads/main\n\
+003d7be2ac83ebd08f91f79cd6ce5c27d83e98917059 refs/heads/main\n\
+003b985d271a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e refs/tags/dev\n\
+003e2c76781c64dc28253b91b3a2e15a62401767acc9 refs/tags/v0.6.5\n\
+0041017b5332a2daddc619c975288bb5241d49305b2a refs/tags/v0.6.5^{}\n\
+0000";
+        assert_eq!(
+            tag_commit(refs, "dev").as_deref(),
+            Some("985d271a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e")
+        );
+        // An annotated tag: its commit, not the tag object.
+        assert_eq!(
+            tag_commit(refs, "v0.6.5").as_deref(),
+            Some("017b5332a2daddc619c975288bb5241d49305b2a")
+        );
+        assert_eq!(tag_commit(refs, "de"), None);
+        assert_eq!(tag_commit(refs, "v0.6"), None);
+        assert_eq!(tag_commit("<html>", "dev"), None);
+        assert_eq!(tag_commit("003bnot-a-sha refs/tags/dev\n", "dev"), None);
     }
 
     #[test]
