@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::instrument::{Instrument, Mode, Quality, Rarity, Scale, Sound, Wear};
 use crate::play;
 use crate::proto::{self, Note};
+use crate::records::Records;
 use crate::repertoire::{Progress, Repertoire};
 use crate::session::{self, Band, Outcome, Place, Player};
 use crate::stats::Stats;
@@ -85,6 +86,7 @@ pub struct Server {
     rate: HashMap<u32, (i64, u32)>,
     pub audience: Audience,
     pub stats: Stats,
+    records: Records,
     /// The last note each player entity started, and on what.
     last_note: HashMap<u32, (i64, Instrument)>,
     pub tunes: Tunes,
@@ -358,6 +360,7 @@ impl Server {
             self.audience.regroup(&*host, now);
             self.band.warm_up(now);
             self.keep_teufs(&*host, &by_entity);
+            self.tell_records(host);
             self.repertoire.save_if_due();
         }
         self.count_playing(&*host, &by_entity, now);
@@ -450,20 +453,67 @@ impl Server {
             .collect()
     }
 
-    /// Once a second: the bands' teufs in the stats.
+    /// Once a second: the bands' teufs in the stats, and the records they
+    /// beat, to tell.
     fn keep_teufs(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
         for session in &self.band.sessions {
             let teuf = session.teuf.round() as u8;
             let mut names = Vec::new();
+            let mut beaten = Vec::new();
             for member in session.members.iter().filter(|m| m.joined <= self.now) {
                 if let Some(player) = by_entity.get(&member.entity) {
+                    if teuf > self.stats.best_teuf(player.uuid()) {
+                        beaten.push(player.uuid());
+                    }
                     self.stats.teuf(player.uuid(), member.instrument, teuf);
                     names.extend(player.name(host));
                 }
             }
             let tune = session.tune();
-            if !names.is_empty() {
-                self.stats.tune_teuf(&tune.id, &tune.name, teuf, names);
+            if names.is_empty() {
+                continue;
+            }
+            let record = self.stats.tune_record(&tune.id).map_or(0, |r| r.1);
+            let band = (teuf > record).then(|| names.clone());
+            self.records
+                .saw(session.id, &tune.name, teuf, &beaten, band);
+            self.stats.tune_teuf(&tune.id, &tune.name, teuf, names);
+        }
+    }
+
+    /// The records beaten by the bands that just finished, or whose teuf
+    /// fell back: the tune's to everyone, else each player's to them.
+    fn tell_records(&mut self, host: &mut dyn ServerHost) {
+        let playing: Vec<(u32, u8)> = self
+            .band
+            .sessions
+            .iter()
+            .map(|s| (s.id, s.teuf.round() as u8))
+            .collect();
+        for feat in self.records.due(&playing) {
+            match &feat.band {
+                Some(players) => {
+                    let line = format!(
+                        "Record de teuf sur « {} » : {} ! Bravo à {}.",
+                        feat.tune,
+                        feat.teuf,
+                        crate::stats::names(players)
+                    );
+                    for player in host.players().server_players() {
+                        tell(host, player, &line);
+                    }
+                }
+                None => {
+                    for (uuid, best) in &feat.personal {
+                        if let Some(player) = host.player(*uuid) {
+                            let line = format!(
+                                "Nouveau record personnel : teuf {best} sur « {} » !",
+                                feat.tune
+                            );
+                            tell(host, player, &line);
+                        }
+                    }
+                }
             }
         }
     }
@@ -660,7 +710,13 @@ impl Server {
     /// `player`'s stats, for their panel.
     pub fn send_mine(&self, host: &mut dyn ServerHost, player: PlayerRef) {
         let mine = self.stats.mine(player.uuid());
-        send(host, &[player], proto::MINE, proto::write_mine(&mine));
+        let record = self
+            .band
+            .session_of(player.entity().id())
+            .and_then(|s| self.stats.tune_record(&s.tune().id))
+            .map(|(_, teuf, players)| (teuf, players.to_vec()));
+        let bytes = proto::write_mine(&mine, record.as_ref());
+        send(host, &[player], proto::MINE, bytes);
         self.send_known(host, player);
     }
 

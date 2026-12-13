@@ -85,6 +85,8 @@
   "key.category.instruments": "Instruments",
   "key.instruments.octave_down": "Jouer une octave plus bas",
   "key.instruments.octave_up": "Jouer une octave plus haut",
+  "key.instruments.octave_down_page": "Jouer une octave plus bas (2e touche)",
+  "key.instruments.octave_up_page": "Jouer une octave plus haut (2e touche)",
   "key.instruments.panel": "Panneau de l'instrument (gamme, stats)",
   "key.instruments.sharp": "Jouer un demi-ton plus haut (dièse)",
   "key.instruments.tune_menu": "Morceaux : jouer, rejoindre, arrêter",

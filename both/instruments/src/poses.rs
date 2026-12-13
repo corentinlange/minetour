@@ -223,29 +223,29 @@ pub static FILES: [&str; 12] = [
       [1, 2, 3]
     ]
   },
+  "moves": {
+    "pivot": [12, 9, 6],
+    "sway": {
+      "rotation": [0, 0, 2.5]
+    },
+    "beat": {
+      "translation": [0, 0.3, 0]
+    }
+  },
   "arms": {
     "right": {
-      "rest": [-58, -10, 0],
+      "rest": [-76, -8, 0],
       "beat": [3, 0, 0],
-      "sway": [1.5, 0, 0]
+      "sway": [0, 0, -1.5]
     },
     "left": {
       "rest": [-50, 0, 0],
-      "sway": [1.5, 0, 0]
+      "sway": [0, 0, -1.5]
     }
   },
   "parts": {
     "mouthpiece": {
-      "follows": "head",
-      "pivot": [7.2, 7.4, 13.2],
-      "rest": {
-        "translation": [0, 0, 0],
-        "rotation": [130, 0, 0]
-      },
-      "playing": {
-        "translation": [0, 0, 0],
-        "rotation": [-130, 0, 0]
-      }
+      "follows": "head"
     },
     "valve1": {
       "pivot": [8, 8, 8],
@@ -367,7 +367,7 @@ pub static FILES: [&str; 12] = [
     r##"{
   "anchor": "body",
   "notes_from": [
-    [9.48, -0.97, 11.82]
+    [8.32, 1.19, 12.12]
   ],
   "place": {
     "translation": [0, 0, 0],
@@ -401,23 +401,23 @@ pub static FILES: [&str; 12] = [
   },
   "mounts": [
     {
-      "at": [6.37, -2.61, 10.71],
+      "at": [5.1, -0.24, 11.01],
       "rotation": [0, 0, 0]
     },
     {
-      "at": [6.7, -2.08, 13.97],
+      "at": [5.47, 0.28, 14.27],
       "rotation": [0, 0, 0]
     },
     {
-      "at": [9.54, -1.25, 15.49],
+      "at": [8.36, 0.9, 15.79],
       "rotation": [0, 0, 0]
     },
     {
-      "at": [12.47, -0.85, 13.97],
+      "at": [11.31, 1.1, 14.27],
       "rotation": [0, 0, 0]
     },
     {
-      "at": [12.99, -1.21, 10.71],
+      "at": [11.8, 0.7, 11.01],
       "rotation": [0, 0, 0]
     }
   ],

@@ -428,7 +428,18 @@ pub fn draw_panel(
                 &format!("{} de jeu, {} notes", duration(m.seconds), m.notes),
                 TEXT,
             );
-            line(draw, &format!("Meilleure teuf : {}", m.best_teuf), TEXT);
+            let best = c
+                .mine
+                .iter()
+                .flatten()
+                .map(|m| m.best_teuf)
+                .max()
+                .unwrap_or(0);
+            line(
+                draw,
+                &format!("Record de teuf : {} (tous : {best})", m.best_teuf),
+                TEXT,
+            );
         }
         None => line(draw, "…", GREY),
     }
@@ -457,6 +468,13 @@ pub fn draw_panel(
                 ),
                 TEXT,
             );
+            let record = match &c.record {
+                Some((teuf, players)) => {
+                    format!("Record du serveur : {teuf}, {}", by_whom(players))
+                }
+                None => "Record du serveur : aucun encore".to_owned(),
+            };
+            line(draw, &record, GREY);
         }
         None => line(draw, "Tu ne joues pas de morceau.", GREY),
     }
@@ -477,8 +495,9 @@ pub fn draw_panel(
             line(draw, "Alt + 1 à 5 : accessoires", GREY);
         }
     } else {
-        line(draw, "1 à 8 : notes, Alt : dièse", GREY);
-        line(draw, "↑ ↓ : octave, Maj : la plus loin", GREY);
+        line(draw, "1 à 8 : notes, clic droit : rejouer", GREY);
+        line(draw, "Alt : dièse, ↑ ↓ ou Pg↑ Pg↓ : octave", GREY);
+        line(draw, "Maj : l'octave la plus loin", GREY);
     }
     line(
         draw,
@@ -590,6 +609,18 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
     let (x, y) = corners.place(Corner::BottomRight, width, 13.0);
     draw.fill([x, y, width, 13.0], 0x7800_0000);
     draw.text(&said, [x + 4.0, y + 3.0], TEXT, true);
+}
+
+/// "Kero", "Kero et 3 autres": a record's players, short.
+fn by_whom(players: &[String]) -> String {
+    match players {
+        [] => "personne".to_owned(),
+        [one] => one.clone(),
+        [first, rest @ ..] => {
+            let s = if rest.len() > 1 { "s" } else { "" };
+            format!("{first} et {} autre{s}", rest.len())
+        }
+    }
 }
 
 #[cfg(test)]

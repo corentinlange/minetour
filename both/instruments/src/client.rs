@@ -21,6 +21,10 @@ pub const SHARP_KEY: &str = "sharp";
 /// The keys held to play an octave down or up.
 pub const OCTAVE_DOWN_KEY: &str = "octave_down";
 pub const OCTAVE_UP_KEY: &str = "octave_up";
+/// The octaves on Page Up and Page Down too: the arrows also turn the view
+/// (Horizon's own, which no mod can stop yet).
+pub const OCTAVE_DOWN_PAGE_KEY: &str = "octave_down_page";
+pub const OCTAVE_UP_PAGE_KEY: &str = "octave_up_page";
 /// The key that starts, joins or stops a tune (the tunes' menu).
 pub const TUNES_KEY: &str = "tune_menu";
 /// The key that opens the instrument's panel.
@@ -109,6 +113,8 @@ pub struct Client {
     pub(crate) reading: bool,
     /// The player's stats, for the panel, once the server sent them.
     pub(crate) mine: Option<[Mine; Instrument::COUNT]>,
+    /// The server's record on the tune the player's band plays.
+    pub(crate) record: Option<proto::TuneRecord>,
     /// The teuf the bar shows, following the band's.
     pub(crate) teuf: f64,
 }
@@ -133,18 +139,14 @@ impl Client {
             if let Some(instrument) = holding {
                 self.locked_said = false;
                 self.last = None;
-                let help = if instrument.takes_accessories() {
-                    format!(
-                        "1 à {} : frappes, Alt + 1 à 5 : accessoires",
-                        instrument.hits().len()
-                    )
-                } else if instrument.is_drum() {
+                // Short enough for a small window: the rest is on the panel.
+                let help = if instrument.is_drum() {
                     format!("1 à {} : frappes", instrument.hits().len())
                 } else {
-                    "1 à 8 : notes, ↑ ↓ Maj : octaves, Alt : dièse".to_owned()
+                    "1 à 8 : notes".to_owned()
                 };
                 let line = format!(
-                    "{} — {help}, clic droit : rejouer, {} : morceaux, {} : l'instrument",
+                    "{} — {help}, {} : morceaux, {} : aide",
                     instrument.name(),
                     key_name(&*host, TUNES_KEY),
                     key_name(&*host, PANEL_KEY),
@@ -183,7 +185,20 @@ impl Client {
         self.sounding.retain(|s| now - s.started < LONGEST);
         self.sessions.retain(|k| now - k.heard < FORGET);
         self.played.retain(|(_, at)| now - at < 40);
-        crate::looks::tick(now, me, me.is_some_and(|me| self.playing(me)));
+        let bands: Vec<(u32, i64, u32)> = self
+            .sessions
+            .iter()
+            .flat_map(|k| {
+                let s = &k.session;
+                s.members
+                    .iter()
+                    .filter(|m| m.joined <= now)
+                    .map(|m| (m.entity, s.start, s.tune().beat))
+            })
+            .collect();
+        crate::looks::tick(now, me, me.is_some_and(|me| self.playing(me)), &bands);
+        #[cfg(feature = "animations")]
+        crate::dancing::set(self.dancers(&*host, now));
     }
 
     fn play_sessions(&mut self, host: &dyn ClientHost) {
@@ -425,9 +440,9 @@ impl Client {
             .unwrap_or(false);
         let wanted = if sneaking {
             instrument.extreme()
-        } else if host.is_down(ID, OCTAVE_UP_KEY) {
+        } else if host.is_down(ID, OCTAVE_UP_KEY) || host.is_down(ID, OCTAVE_UP_PAGE_KEY) {
             1
-        } else if host.is_down(ID, OCTAVE_DOWN_KEY) {
+        } else if host.is_down(ID, OCTAVE_DOWN_KEY) || host.is_down(ID, OCTAVE_DOWN_PAGE_KEY) {
             -1
         } else {
             0
@@ -490,6 +505,11 @@ impl Client {
 
     /// The teuf of the band playing closest to `at`, within 32 blocks.
     pub fn teuf_near(&self, host: &dyn ClientHost, at: [f64; 3]) -> Option<u8> {
+        self.band_near(host, at).map(teuf_of)
+    }
+
+    /// The band playing closest to `at`, within 32 blocks.
+    fn band_near(&self, host: &dyn ClientHost, at: [f64; 3]) -> Option<&Session> {
         self.sessions
             .iter()
             .filter_map(|k| {
@@ -500,10 +520,28 @@ impl Client {
                     .filter_map(|m| host.entity(m.entity)?.position(host))
                     .map(|p| session::distance(p, at))
                     .fold(f64::INFINITY, f64::min);
-                (closest <= 32.0).then_some((closest, k.session.teuf))
+                (closest <= 32.0).then_some((closest, &k.session))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, teuf)| teuf.round().clamp(0.0, 100.0) as u8)
+            .map(|(_, session)| session)
+    }
+
+    /// The players in sight who dance by a band: not in one, near one
+    /// whose teuf is high enough.
+    #[cfg(feature = "animations")]
+    fn dancers(&self, host: &dyn ClientHost, now: i64) -> Vec<crate::dancing::Dancer> {
+        crate::dancing::in_sight()
+            .into_iter()
+            .filter(|id| !self.sessions.iter().any(|k| k.session.has(*id)))
+            .filter_map(|id| {
+                let at = host.entity(id)?.position(host)?;
+                let band = self.band_near(host, at)?;
+                let teuf = teuf_of(band);
+                let beat = band.tune().beat;
+                (teuf >= crate::dancing::DANCE_FROM)
+                    .then(|| crate::dancing::Dancer::new(id, now - band.start, beat, teuf))
+            })
+            .collect()
     }
 
     /// Whether the player knows tune number `tune` on `instrument`.
@@ -533,8 +571,9 @@ impl Client {
     }
 
     pub fn mine(&mut self, bytes: &[u8]) {
-        if let Some(mine) = proto::read_mine(bytes) {
+        if let Some((mine, record)) = proto::read_mine(bytes) {
             self.mine = Some(mine);
+            self.record = record;
         }
     }
 
@@ -703,23 +742,23 @@ impl Client {
         let [w, h] = draw.size();
         let rows = picker_rows([w, h]);
         draw.fill([0.0, 0.0, w, h], 0xc010_0c08);
-        let [x, y, width, _] = rows[0];
+        let top = rows[0][1] - PICKER_HEAD;
+        let left = rows[0][0];
+        let width = rows[1][0] + rows[1][2] - left;
         let title = "Choisis ton premier instrument";
         draw.text(
             title,
-            [(w - draw.text_width(title)) / 2.0, y - 34.0],
+            [(w - draw.text_width(title)) / 2.0, top],
             0xffff_d36b,
             true,
         );
         let note = "Il a déjà bien servi… à toi de le réparer et de le faire briller.";
-        draw.text(
-            note,
-            [(w - draw.text_width(note)) / 2.0, y - 20.0],
-            0xffc8_c0b0,
-            false,
-        );
+        for (n, line) in wrap(draw, note, width).iter().take(2).enumerate() {
+            let x = (w - draw.text_width(line)) / 2.0;
+            draw.text(line, [x, top + 13.0 + n as f32 * 10.0], 0xffc8_c0b0, false);
+        }
         self.hovered = rows.iter().position(|r| inside(*r, mouse));
-        for (n, (row, instrument)) in rows.iter().zip(Instrument::ALL).enumerate() {
+        for (n, (row, instrument)) in rows.iter().zip(picked()).enumerate() {
             let back = if self.hovered == Some(n) {
                 0xe05a_4428
             } else {
@@ -730,21 +769,24 @@ impl Client {
                 .ok()
                 .and_then(|id| host.item_key(&id))
             {
-                draw.item(key, [x + 6.0, row[1] + 6.0], 16.0);
+                draw.item(key, [row[0] + 3.0, row[1] + 3.0], 16.0);
             }
             draw.text(
                 instrument.name(),
-                [x + 30.0, row[1] + 5.0],
+                [row[0] + 23.0, row[1] + 7.0],
                 0xffff_ffff,
                 true,
             );
-            draw.text(
-                instrument.blurb(),
-                [x + 30.0, row[1] + 16.0],
-                0xffb8_b0a0,
-                false,
-            );
-            let _ = width;
+        }
+        // What the instrument under the mouse is like, under the rows.
+        let below = rows.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max) + 6.0;
+        let (text, colour) = match self.hovered {
+            Some(n) => (picked()[n].blurb(), 0xffe8_e0d0),
+            None => ("Passe la souris sur un instrument.", 0xff90_8878),
+        };
+        for (n, line) in wrap(draw, text, width).iter().take(2).enumerate() {
+            let x = (w - draw.text_width(line)) / 2.0;
+            draw.text(line, [x, below + n as f32 * 10.0], colour, false);
         }
     }
 
@@ -758,7 +800,7 @@ impl Client {
         let Some(n) = picker_rows(size).iter().position(|r| inside(*r, mouse)) else {
             return false;
         };
-        let instrument = Instrument::ALL[n];
+        let instrument = picked()[n];
         send(host, proto::CHOOSE, vec![instrument.index()]);
         self.screen = Screen::None;
         host.mod_screen_close(ID);
@@ -776,14 +818,59 @@ impl Client {
     }
 }
 
-/// The picker's rows, one per instrument, centred.
+/// Above the picker's rows: its title and two lines of text.
+const PICKER_HEAD: f32 = 38.0;
+/// Below them: two lines about the instrument under the mouse.
+const PICKER_FOOT: f32 = 26.0;
+
+/// The picker's rows, one per instrument, in two columns. Clear of the
+/// notices at the top right when there is room, centred otherwise: it fits
+/// a 1280x720 window at any GUI scale up to 4 (320x180).
 fn picker_rows([w, h]: [f32; 2]) -> Vec<[f32; 4]> {
-    let width = 330f32.min(w - 20.0);
-    let row = 30.0;
-    let top = ((h - row * 7.0) / 2.0 + 16.0).max(44.0);
-    (0..7)
-        .map(|n| [(w - width) / 2.0, top + n as f32 * (row + 2.0), width, row])
+    let (row, gap) = (22.0, 2.0);
+    let count = picked().len();
+    let per_column = count.div_ceil(2);
+    let width = 150f32.min((w - 26.0) / 2.0);
+    let left = (w - 2.0 * width - 6.0) / 2.0;
+    let rows = per_column as f32 * (row + gap) - gap;
+    let block = PICKER_HEAD + rows + PICKER_FOOT;
+    let top = if h - block >= 2.0 * 34.0 {
+        (h - block) / 2.0
+    } else if h - block >= 34.0 {
+        34.0
+    } else {
+        ((h - block) / 2.0).max(0.0)
+    } + PICKER_HEAD;
+    (0..count)
+        .map(|n| {
+            let (column, line) = (n / per_column, n % per_column);
+            let x = left + column as f32 * (width + 6.0);
+            [x, top + line as f32 * (row + gap), width, row]
+        })
         .collect()
+}
+
+/// The picker's instruments: the band's seven.
+fn picked() -> Vec<Instrument> {
+    Instrument::ALL
+        .into_iter()
+        .filter(|i| i.in_band())
+        .collect()
+}
+
+/// `text` cut into lines no wider than `width`, at spaces.
+fn wrap(draw: &dyn DrawContext, text: &str, width: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if draw.text_width(&format!("{line} {word}")) <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
 }
 
 fn inside([x, y, w, h]: [f32; 4], [mx, my]: [f32; 2]) -> bool {
@@ -949,6 +1036,11 @@ pub fn highlight(stack: &ItemStack, name: &mut Text) {
     }
 }
 
+/// A band's teuf, 0 to 100.
+fn teuf_of(session: &Session) -> u8 {
+    session.teuf.round().clamp(0.0, 100.0) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -957,9 +1049,27 @@ mod tests {
     fn note_names_and_picker_rows() {
         assert_eq!(note_name(60), "do4");
         assert_eq!(note_name(58), "si♭3");
-        let rows = picker_rows([480.0, 270.0]);
-        assert_eq!(rows.len(), 7);
-        assert!(rows.iter().all(|r| r[1] + r[3] <= 270.0));
+        // 1280x720 at GUI scales 2, 3 (auto) and 4.
+        for size in [[640.0, 360.0], [426.0, 240.0], [320.0, 180.0]] {
+            let rows = picker_rows(size);
+            assert_eq!(rows.len(), 7);
+            let top = rows.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+            let bottom = rows.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max);
+            assert!(
+                top - PICKER_HEAD >= 0.0 && bottom + PICKER_FOOT <= size[1],
+                "{size:?}"
+            );
+            assert!(rows.iter().all(|r| r[0] >= 0.0 && r[0] + r[2] <= size[0]));
+            for (n, a) in rows.iter().enumerate() {
+                for b in &rows[n + 1..] {
+                    let apart = a[0] + a[2] <= b[0] || a[1] + a[3] <= b[1];
+                    assert!(apart, "{a:?} {b:?}");
+                }
+            }
+        }
+        // Clear of the notices at the top right once there is room.
+        assert!(picker_rows([426.0, 240.0])[0][1] - PICKER_HEAD >= 34.0);
+        let rows = picker_rows([426.0, 240.0]);
         assert!(inside(rows[3], [rows[3][0] + 1.0, rows[3][1] + 1.0]));
     }
 }

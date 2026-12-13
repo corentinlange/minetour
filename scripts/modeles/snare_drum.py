@@ -1,9 +1,9 @@
 """The snare drum's 3D model, texture and pose (see both/instruments/MODELES.md).
 
-A marching snare, 14 inches: hoops 7 texels across, 4 deep. It hangs at the
-left thigh from a sling over the right shoulder, tilted down to the right.
-The sticks are moving parts that follow the arms: each is modelled in its
-hand with the arm at rest.
+A marching snare, 14 inches: hoops 7 texels across, 4 deep. It is carried
+in front of the belly from a sling over the right shoulder, tilted a little
+down to the right. The sticks are moving parts that follow the arms: each
+is modelled in its hand with the arm at rest.
 """
 import math
 import random
@@ -15,8 +15,8 @@ READY = True
 
 # The middle of the head, and the drum's tilt about it (degrees): down to
 # the player's right, the head a little toward them.
-HEAD = (9.6, -1.55, 11.9)
-TILT = (-8, 0, 12)
+HEAD = (8.4, 0.6, 12.2)
+TILT = (-8, 0, 8)
 
 # The arms, as pitch, yaw, roll (degrees). Not playing, the sticks lie on
 # the head, tips together (REST); playing, the arms are UP, the sticks over

@@ -20,6 +20,8 @@ mod audience;
 mod client;
 mod config;
 mod crowd;
+#[cfg(feature = "animations")]
+mod dancing;
 #[cfg(test)]
 mod demo;
 mod instrument;
@@ -30,6 +32,7 @@ mod percussion;
 mod play;
 mod poses;
 mod proto;
+mod records;
 mod repertoire;
 mod server;
 mod session;
@@ -40,6 +43,7 @@ mod tunefile;
 mod tunes;
 
 pub use instrument::{ACCESSORY_HITS, Instrument, Rarity, Wear};
+pub use looks::{Person, draw_person, person_arms};
 pub use percussion::{Accessory, Slot, accessories};
 pub use stats::PlayerStats;
 
@@ -73,6 +77,7 @@ use mod_api::{
     ServerTickPhase, StandaloneModelsEvent,
 };
 use server::{Blow, Server};
+use stats::Measure;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 static SERVER: LazyLock<Mutex<Server>> = LazyLock::new(Default::default);
@@ -161,6 +166,8 @@ impl Hooks for Instruments {
             (client::SHARP_KEY, "key.keyboard.left.alt"),
             (client::OCTAVE_DOWN_KEY, "key.keyboard.down"),
             (client::OCTAVE_UP_KEY, "key.keyboard.up"),
+            (client::OCTAVE_DOWN_PAGE_KEY, "key.keyboard.page.down"),
+            (client::OCTAVE_UP_PAGE_KEY, "key.keyboard.page.up"),
             (client::TUNES_KEY, "key.keyboard.n"),
             (client::PANEL_KEY, "key.keyboard.u"),
         ] {
@@ -419,6 +426,14 @@ impl Hooks for Instruments {
         event
             .commands
             .push(Command::op("instruments starter reset <player:player>", 2));
+        // The rankings: open to everyone, they only read.
+        event.commands.push(Command::new("instruments classement"));
+        event
+            .commands
+            .push(Command::new("instruments classement <what:word>"));
+        event
+            .commands
+            .push(Command::new("instruments classement <what:word> <of:word>"));
         event.commands.push(Command::op("instruments stats", 2));
         event
             .commands
@@ -454,6 +469,12 @@ impl Hooks for Instruments {
                 }
                 _ => "Nomme le joueur.".to_owned(),
             }
+        } else if words.get(1) == Some(&"classement") {
+            let word = |name| match event.command.argument(name) {
+                Some(CommandArgumentValue::String(s)) => Some(s.as_str()),
+                _ => None,
+            };
+            ranking_answer(me.map(|p| p.uuid()), word("what"), word("of"))
         } else if words.get(1) == Some(&"stats") {
             stats_answer(&*host, me, event.command.argument("player"))
         } else if words.get(2) == Some(&"reset") {
@@ -508,9 +529,13 @@ impl Hooks for Instruments {
     }
 
     fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
-        // The audience bends and dances the animations library's dances.
+        // The audience bends and dances the animations library's dances, so
+        // do the players standing by a band with the teuf, and a player's
+        // arms stay on the instrument they wear.
         mod_api::if_installed!(host, animations, {
             people::animate();
+            looks::animate();
+            dancing::animate();
         });
     }
 
@@ -689,6 +714,41 @@ fn stats_answer(
         }
         None => format!("{who} n'a encore ni joué ni bu."),
     }
+}
+
+/// `/instruments classement [teuf|notes|temps] [instrument|morceau]`.
+fn ranking_answer(me: Option<u128>, what: Option<&str>, of: Option<&str>) -> String {
+    let measure = match what.map(str::to_lowercase).as_deref() {
+        None | Some("teuf") => Measure::Teuf,
+        Some("notes") => Measure::Notes,
+        Some("temps") => Measure::Time,
+        Some(_) => {
+            return "Classement : teuf, notes ou temps, puis un instrument ou un morceau."
+                .to_owned();
+        }
+    };
+    let server = server();
+    let Some(of) = of else {
+        return stats::ranking_text(&server.stats, measure, None, me);
+    };
+    let wanted = of.to_lowercase().replace('-', "_");
+    let instrument = Instrument::ALL
+        .into_iter()
+        .find(|i| i.id() == wanted || i.name().to_lowercase().replace(' ', "_") == wanted);
+    if let Some(instrument) = instrument {
+        return stats::ranking_text(&server.stats, measure, Some(instrument), me);
+    }
+    let tune = server.tunes.find(of).map(|(_, t)| t.name.clone());
+    if tune.is_none() && server.stats.tune_record(of).is_none() {
+        return format!("Je ne connais ni l'instrument ni le morceau « {of} ».");
+    }
+    if measure != Measure::Teuf {
+        return "Par morceau, seul le record de teuf compte.".to_owned();
+    }
+    stats::tune_record_text(&server.stats, of).unwrap_or_else(|| {
+        let name = tune.unwrap_or_else(|| of.to_owned());
+        format!("Pas encore de record sur « {name} ».")
+    })
 }
 
 /// Clicks in the picker, acted on at the next tick (the screen hooks can't

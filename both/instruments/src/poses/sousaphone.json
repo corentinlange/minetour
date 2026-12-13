@@ -22,29 +22,29 @@
       [1, 2, 3]
     ]
   },
+  "moves": {
+    "pivot": [12, 9, 6],
+    "sway": {
+      "rotation": [0, 0, 2.5]
+    },
+    "beat": {
+      "translation": [0, 0.3, 0]
+    }
+  },
   "arms": {
     "right": {
-      "rest": [-58, -10, 0],
+      "rest": [-76, -8, 0],
       "beat": [3, 0, 0],
-      "sway": [1.5, 0, 0]
+      "sway": [0, 0, -1.5]
     },
     "left": {
       "rest": [-50, 0, 0],
-      "sway": [1.5, 0, 0]
+      "sway": [0, 0, -1.5]
     }
   },
   "parts": {
     "mouthpiece": {
-      "follows": "head",
-      "pivot": [7.2, 7.4, 13.2],
-      "rest": {
-        "translation": [0, 0, 0],
-        "rotation": [130, 0, 0]
-      },
-      "playing": {
-        "translation": [0, 0, 0],
-        "rotation": [-130, 0, 0]
-      }
+      "follows": "head"
     },
     "valve1": {
       "pivot": [8, 8, 8],

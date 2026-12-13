@@ -203,6 +203,119 @@ impl Stats {
     pub fn of(&self, uuid: u128) -> Option<PlayerStats> {
         self.players.get(&uuid).map(|entry| public(uuid, entry))
     }
+
+    /// `uuid`'s best teuf, all instruments together.
+    pub fn best_teuf(&self, uuid: u128) -> u8 {
+        self.players
+            .get(&uuid)
+            .map_or(0, |e| e.best.iter().copied().max().unwrap_or(0))
+    }
+
+    /// Tune `id`'s record: its name, teuf and who played it.
+    pub fn tune_record(&self, id: &str) -> Option<(&str, u8, &[String])> {
+        let r = self.tunes.get(id)?;
+        Some((&r.name, r.teuf, &r.players))
+    }
+
+    /// Everyone who has some of `measure` (on `instrument`, or on all), the
+    /// most first: their UUID, name and how much.
+    pub fn ranking(
+        &self,
+        measure: Measure,
+        instrument: Option<Instrument>,
+    ) -> Vec<(u128, &str, u64)> {
+        let mut all: Vec<(u128, &str, u64)> = self
+            .players
+            .iter()
+            .map(|(uuid, e)| {
+                let pick = |values: &[u64]| match instrument {
+                    Some(i) => values[usize::from(i.index())],
+                    None => match measure {
+                        Measure::Teuf => values.iter().copied().max().unwrap_or(0),
+                        _ => values.iter().sum(),
+                    },
+                };
+                let value = match measure {
+                    Measure::Teuf => pick(&e.best.map(u64::from)),
+                    Measure::Notes => pick(&e.notes),
+                    Measure::Time => pick(&e.ticks) / TICKS_PER_SECOND,
+                };
+                (*uuid, e.name.as_str(), value)
+            })
+            .filter(|(_, _, value)| *value > 0)
+            .collect();
+        all.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(b.1)));
+        all
+    }
+}
+
+/// What a ranking counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measure {
+    /// The best teuf.
+    Teuf,
+    Notes,
+    /// Seconds played.
+    Time,
+}
+
+/// How many a ranking shows.
+const TOP: usize = 10;
+
+/// What `/instruments classement` says: the first ten of `measure` (on
+/// `instrument`, or on all), and where `me` stands if lower.
+pub fn ranking_text(
+    stats: &Stats,
+    measure: Measure,
+    instrument: Option<Instrument>,
+    me: Option<u128>,
+) -> String {
+    let what = match measure {
+        Measure::Teuf => "meilleure teuf",
+        Measure::Notes => "notes jouées",
+        Measure::Time => "temps de jeu",
+    };
+    let of = instrument.map_or(String::new(), |i| format!(" {}", i.on_it()));
+    let mut lines = vec![format!("Classement, {what}{of} :")];
+    let all = stats.ranking(measure, instrument);
+    if all.is_empty() {
+        lines.push("  personne pour l'instant.".to_owned());
+    }
+    let said = |value: u64| match measure {
+        Measure::Teuf => format!("teuf {value}"),
+        Measure::Notes => format!("{value} notes"),
+        Measure::Time => duration(value),
+    };
+    for (n, (uuid, name, value)) in all.iter().enumerate().take(TOP) {
+        let you = if Some(*uuid) == me { " (toi)" } else { "" };
+        lines.push(format!("  {}. {name} — {}{you}", n + 1, said(*value)));
+    }
+    if let Some(me) = me {
+        match all.iter().position(|(uuid, _, _)| *uuid == me) {
+            Some(n) if n >= TOP => lines.push(format!("  Toi : {}e — {}", n + 1, said(all[n].2))),
+            Some(_) => {}
+            None => lines.push("  Toi : pas encore classé.".to_owned()),
+        }
+    }
+    lines.join("\n")
+}
+
+/// What `/instruments classement teuf <morceau>` says: its record.
+pub fn tune_record_text(stats: &Stats, id: &str) -> Option<String> {
+    let (name, teuf, players) = stats.tune_record(id)?;
+    Some(format!(
+        "Record de « {name} » : teuf {teuf}, par {}.",
+        names(players)
+    ))
+}
+
+/// "A", "A et B", "A, B et C".
+pub fn names(names: &[String]) -> String {
+    match names {
+        [] => "personne".to_owned(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} et {last}", rest.join(", ")),
+    }
 }
 
 fn public(uuid: u128, entry: &Entry) -> PlayerStats {
@@ -440,6 +553,47 @@ mod tests {
         // Less than a second played: not shown yet.
         assert!(again.of(ALICE).unwrap().instruments.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rankings_show_the_ten_first_and_my_place() {
+        let mut stats = Stats::default();
+        for n in 0..12u128 {
+            let entry = stats.players.entry(n).or_default();
+            entry.name = format!("P{n}");
+            entry.best[0] = 10 + n as u8;
+            entry.notes[1] = 100 * n as u64;
+        }
+        let text = ranking_text(&stats, Measure::Teuf, None, Some(0));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Classement, meilleure teuf :");
+        assert_eq!(lines[1], "  1. P11 — teuf 21");
+        assert_eq!(lines.len(), 12);
+        assert_eq!(lines[11], "  Toi : 12e — teuf 10");
+        let text = ranking_text(&stats, Measure::Notes, Some(Instrument::Trombone), Some(11));
+        assert!(text.starts_with("Classement, notes jouées au trombone :"));
+        assert!(text.contains("  1. P11 — 1100 notes (toi)"));
+        // No notes on the trombone for P0: not ranked.
+        assert_eq!(
+            stats
+                .ranking(Measure::Notes, Some(Instrument::Trombone))
+                .len(),
+            11
+        );
+        let text = ranking_text(&stats, Measure::Time, None, Some(3));
+        assert!(text.contains("personne pour l'instant"));
+        assert!(text.contains("Toi : pas encore classé."));
+        stats.tune_teuf(
+            "marche",
+            "La Marche",
+            64,
+            vec!["A".into(), "B".into(), "C".into()],
+        );
+        assert_eq!(
+            tune_record_text(&stats, "marche").unwrap(),
+            "Record de « La Marche » : teuf 64, par A, B et C."
+        );
+        assert_eq!(stats.best_teuf(5), 15);
     }
 
     #[test]

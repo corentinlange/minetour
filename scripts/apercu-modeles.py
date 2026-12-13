@@ -618,8 +618,10 @@ def worn(name, frames, wear, sig, head):
     else:
         bone = mul(frames["base"], part_pose(PARTS["body"][0], (0, 0, 0)))
     centre = mul(bone, to_centre)
-    quads = transformed(item_model(name, "none", wear=wear).quads(), mul(centre, T(-0.5, -0.5, -0.5)))
-    quads += mounted(name, mul(centre, T(-0.5, -0.5, -0.5)))
+    # The instrument's own moves (a breath, a sway), about its pivot.
+    own = mul(centre, T(-0.5, -0.5, -0.5), part_motion(pose.get("moves", {}), sig))
+    quads = transformed(item_model(name, "none", wear=wear).quads(), own)
+    quads += mounted(name, own)
     for spec, q in parts_of(name, wear):
         follows = spec.get("follows", "instrument")
         if follows == "head":
@@ -633,7 +635,8 @@ def worn(name, frames, wear, sig, head):
         elif follows in SHOULDERS:
             frame = mul(frames[follows], inverse(arm_at_rest(pose, follows, spec)), to_centre)
         else:
-            frame = centre
+            quads += transformed(q, mul(own, part_motion(spec, sig)))
+            continue
         quads += transformed(q, mul(frame, T(-0.5, -0.5, -0.5), part_motion(spec, sig)))
     if sig["beat"] > 0:
         points = pose["notes_from"]

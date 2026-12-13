@@ -85,6 +85,8 @@
   "key.category.instruments": "Instruments",
   "key.instruments.octave_down": "Play an octave down",
   "key.instruments.octave_up": "Play an octave up",
+  "key.instruments.octave_down_page": "Play an octave down (2nd key)",
+  "key.instruments.octave_up_page": "Play an octave up (2nd key)",
   "key.instruments.panel": "Instrument's panel (scale, stats)",
   "key.instruments.sharp": "Play a semitone up (sharp)",
   "key.instruments.tune_menu": "Tunes: play, join, stop",

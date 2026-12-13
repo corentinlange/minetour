@@ -17,7 +17,7 @@ With an instrument in the main hand:
 | Left Alt, held | the same notes a semitone up (♯) | |
 | Left Alt, held, + 1 to 5 | | snare and bass drum: the accessory in that slot (below) |
 | Left Alt + Shift, held, + 1 to 5 | | the hi-hat open |
-| Down / Up arrow, held, + 1 to 8 | the scale an octave down / up (with Octave) | |
+| Down / Up arrow (or Page Down / Page Up), held, + 1 to 8 | the scale an octave down / up (with Octave) | |
 | Shift (sneak), held, + 1 to 8 | the scale in the instrument's farthest octave (Octave III) | |
 | Right click | the last note again (hold it to hold the note) | the last hit again |
 | N | stop the tune played; else join the band nearby; else the tunes' menu | same |
@@ -47,8 +47,9 @@ moving it within what Octave unlocks). The tunes don't follow it: they play what
 For a drum or a hand percussion, the hits on each key; for the snare and the bass drum, their
 five accessory slots (the accessory mounted, free, or closed and the Panoplie level that opens
 it). Then the tunes with a part for that instrument, known or how far each one was read, the player's stats with it (time played,
-notes, best teuf: the server sends them when the panel opens), the band they play in (tune, bar,
-players, teuf) and the keys.
+notes, their teuf record with it and on all instruments: the server sends them when the panel
+opens), the band they play in (tune, bar, players, teuf, and the server's teuf record on that
+tune) and the keys.
 
 Everyone around sees the notes come out of the bell or the drum's head, as above a note block,
 coloured by their pitch. `/instruments-notes` (a client command) writes each one to the game's log,
@@ -379,6 +380,16 @@ most. Other programs read that file; its fields stay as they are, new ones only 
 
 `updated` is when it was written (Unix seconds); an instrument never played is left out.
 `/instruments stats [player]` (operators) shows someone's stats in the chat, or one's own.
+
+`/instruments classement [teuf|notes|temps] [instrument|morceau]` (everyone) shows the first ten
+in the chat, and one's own place below if lower: best teuf (by default), notes played or time
+played, on all instruments or one (`trompette`, `caisse_claire`, `trumpet`…). With a tune's id,
+its teuf record and who played it.
+
+**Records.** While a band plays, the server notes the records it beats (from a teuf of 20): the
+tune's record on the server, and each player's own best teuf. It tells them once per tune played,
+when the tune ends or when the teuf falls 10 below its best: the tune's record to everyone, with
+the musicians, otherwise each player's own record to them alone (`src/records.rs`).
 
 ## For other mods
 

@@ -19,7 +19,13 @@ holds, in the first and the third person, and what they play. The trumpet is the
   hides the item in their hand, and a layer on the player models (`looks::Layer`) draws it:
   in the hand at rest (the pose's `third_person` display, on the arm as vanilla would), at its
   anchor (the mouth or the chest, following the head or the body) while played, or whenever held
-  with `worn_when_held`. Mobs holding one keep the vanilla item.
+  with `worn_when_held`. Mobs holding one keep the vanilla item. With the `animations` mod, a
+  layer of it (`instruments:worn`, over its walk and the dances) poses the head, body and both
+  arms the same way while an instrument is worn: without it, the animations mod would draw the
+  free arm its own way.
+- **Other mods' people.** `instruments::person_arms` and `instruments::draw_person` give a
+  person of another mod (the police band's musicians) an instrument's arms and draw it on its
+  posed head, body and arms, playing or carried, as a player's.
 - **First person.** `render_hand` cancels the game's item and draws it again from the pose's
   `first_person` display, going to `first_person_playing` with `playing`, with its parts: the
   parts that follow an arm move as that arm does in the third person (the sticks hit).
@@ -144,7 +150,8 @@ and `DISPLAY_PLAYING` (`third_person`, `first_person`, `first_person_playing`).
   `beat_left` (the same, the notes alternating between them: sticks), `held` (1 while a note
   sounds, 8 ticks after it starts, then fading), `slide` (how far below its open note the note is,
   0 to 6 semitones as 0 to 1, from the `fingering`, eased over 2 ticks: the trombone's slide),
-  `valve1` to `valve3` (`held` while the note's fingering uses it), `sway` (−1 to 1 over 2 s),
+  `valve1` to `valve3` (`held` while the note's fingering uses it), `sway` (−1 to 1 over 2 s
+  alone; in a band, over two beats of its tune, so the band sways together),
   `playing` (1 while the player plays, eased over 3 ticks: from the rest to the ready pose).
   An arm's angles and a part's moves are its rest plus each signal times its value. A drum's hit
   is a note: `beat`, `beat_right`/`beat_left` work, `held`, `slide` and the valves stay 0 (a
@@ -164,9 +171,11 @@ and `DISPLAY_PLAYING` (`third_person`, `first_person`, `first_person_playing`).
     `rest` if left out), it follows the arm exactly as an item in that hand would (sticks,
     mallets); its moves still apply, in the instrument's frame.
 
-  Besides the signals, a part may have a `rest` move, always applied: with the same move
-  negated under `playing` (`commun.until_played`), it is where the part sits when not played
-  (the sousaphone's mouthpiece hangs ahead of the chest, and comes to the lips as one plays).
+  Besides the signals, a part may have a `rest` move, always applied.
+- **`moves`** (optional): the instrument's own moves while worn, as a part's, about its
+  `pivot` (texels): `{"pivot": [12, 9, 6], "sway": {"rotation": [0, 0, 2.5]}, "beat":
+  {"translation": [0, 0.3, 0]}}` rocks the sousaphone on its shoulder and lifts it at each
+  breath. The parts that follow the instrument move with it.
 - **`notes_from`**: one point, or one for each hand (right, left) for the drums, in the model's
   texels: on the bell's mouth or the drum's head. The particle goes up by itself.
 - **`mounts`** (snare and bass drum only): the five places of the accessories, slot 1 first,

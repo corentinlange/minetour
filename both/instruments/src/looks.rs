@@ -12,15 +12,16 @@ use mod_api::serde_json::Value;
 use mod_api::{
     ArmPose, ArmPoseTransformEvent, BlockEntityDrawContext, CameraType, ClientHost, CustomArmPose,
     EntityRenderLayer, EntityRenderState, Hand, HandRender, HumanoidPart, HumanoidRenderState,
-    Identifier, ItemDisplayContext, ItemStack, ModelRef, PartPose, ParticleKey, ParticleOptions,
-    PosedParts,
+    Identifier, ItemDisplayContext, ItemKey, ItemStack, ModelRef, PartPose, ParticleKey,
+    ParticleOptions, PosedParts,
 };
 use std::cell::Cell;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
-/// What a pose's arms and parts follow, each 0 to 1 (`sway` -1 to 1).
+/// What a pose's arms and parts follow, each 0 to 1 (`sway` -1 to 1, and
+/// only while playing).
 pub const SIGNALS: [&str; 10] = [
     "beat",
     "beat_right",
@@ -45,8 +46,8 @@ const HELD_TICKS: f32 = 8.0;
 /// ready to play or back to rest.
 const SLIDE_TICKS: f32 = 2.0;
 const READY_TICKS: f32 = 3.0;
-/// The arms' slow sway, in ticks.
-const SWAY_TICKS: f64 = 40.0;
+/// The sway's length, in ticks, played alone: in a band, two beats.
+const SWAY_TICKS: f32 = 40.0;
 /// HumanoidModel's TOOT_HORN pose turns the head's pitch at most this far.
 const PITCH_LIMIT: f32 = 1.2;
 /// The anchors, in the model's texels (+y down, -z the front): the mouth,
@@ -148,6 +149,8 @@ pub struct Look {
     /// The right arm, then the left.
     arms: [Arm; 2],
     parts: Vec<Part>,
+    /// The instrument's own moves while worn (a breath, a sway), about its pivot.
+    moves: Part,
     /// In the hand in the third person; in the first person, at rest and played.
     third_person: Place,
     first_person: Place,
@@ -227,40 +230,7 @@ fn parse(text: &str) -> Result<Look, String> {
     };
     let mut parts = Vec::new();
     for (name, spec) in v["parts"].as_object().into_iter().flatten() {
-        let follows = match spec["follows"].as_str() {
-            None | Some("instrument") => Follows::Instrument,
-            Some("head") => Follows::Head,
-            Some("body") => Follows::Body,
-            Some("right_arm") => Follows::Arm(0),
-            Some("left_arm") => Follows::Arm(1),
-            Some(other) => return Err(format!("{name} follows {other:?}")),
-        };
-        let mut moves = Vec::new();
-        for (key, value) in spec.as_object().into_iter().flatten() {
-            if !["pivot", "follows", "modelled_at"].contains(&key.as_str()) {
-                let signal = if key == "rest" {
-                    None
-                } else {
-                    Some(signal(key)?)
-                };
-                moves.push((
-                    signal,
-                    vec3(&value["translation"], 0.0)?,
-                    vec3(&value["rotation"], 0.0)?,
-                ));
-            }
-        }
-        let modelled_at = match &spec["modelled_at"] {
-            Value::Null => None,
-            v => Some(vec3(v, 0.0)?),
-        };
-        parts.push(Part {
-            name: name.clone(),
-            follows,
-            modelled_at,
-            pivot: vec3(&spec["pivot"], 8.0)?,
-            moves,
-        });
+        parts.push(read_part(name, spec)?);
     }
     let display = &v["display"];
     Ok(Look {
@@ -272,6 +242,7 @@ fn parse(text: &str) -> Result<Look, String> {
         valves,
         arms: [arm("right")?, arm("left")?],
         parts,
+        moves: read_part("moves", &v["moves"])?,
         third_person: read_place(&display["third_person"])?,
         first_person: read_place(&display["first_person"])?,
         first_person_playing: read_place(&display["first_person_playing"])?,
@@ -281,6 +252,44 @@ fn parse(text: &str) -> Result<Look, String> {
             .flatten()
             .map(|p| vec3(p, 8.0))
             .collect::<Result<_, _>>()?,
+    })
+}
+
+/// A moving part: what it follows, its pivot, and its moves by signal.
+fn read_part(name: &str, spec: &Value) -> Result<Part, String> {
+    let follows = match spec["follows"].as_str() {
+        None | Some("instrument") => Follows::Instrument,
+        Some("head") => Follows::Head,
+        Some("body") => Follows::Body,
+        Some("right_arm") => Follows::Arm(0),
+        Some("left_arm") => Follows::Arm(1),
+        Some(other) => return Err(format!("{name} follows {other:?}")),
+    };
+    let mut moves = Vec::new();
+    for (key, value) in spec.as_object().into_iter().flatten() {
+        if !["pivot", "follows", "modelled_at"].contains(&key.as_str()) {
+            let signal = if key == "rest" {
+                None
+            } else {
+                Some(signal(key)?)
+            };
+            moves.push((
+                signal,
+                vec3(&value["translation"], 0.0)?,
+                vec3(&value["rotation"], 0.0)?,
+            ));
+        }
+    }
+    let modelled_at = match &spec["modelled_at"] {
+        Value::Null => None,
+        v => Some(vec3(v, 0.0)?),
+    };
+    Ok(Part {
+        name: name.to_owned(),
+        follows,
+        modelled_at,
+        pivot: vec3(&spec["pivot"], 8.0)?,
+        moves,
     })
 }
 
@@ -542,6 +551,8 @@ struct Player {
     body_yaw: Option<f32>,
     /// The tick of the last note particle.
     shown: i64,
+    /// The band they play in: its first tick, and its beat in ticks.
+    band: Option<(i64, f32)>,
 }
 
 impl Player {
@@ -560,6 +571,7 @@ impl Player {
             is_player: false,
             body_yaw: None,
             shown: i64::MIN,
+            band: None,
         }
     }
 
@@ -584,6 +596,11 @@ impl Player {
         let playing = from + (to - from) * ((now - at).max(0.0) / READY_TICKS).min(1.0);
         let right = self.notes % 2 == 1;
         let valve = |n: usize| if self.valves[n] { held } else { 0.0 };
+        // Side to side over two beats of the band's tune, or slowly alone.
+        let swing = match self.band {
+            Some((start, beat)) => (now - start as f32) / beat * 0.5,
+            None => now / SWAY_TICKS,
+        };
         [
             beat,
             if right { beat } else { 0.0 },
@@ -593,7 +610,7 @@ impl Player {
             valve(0),
             valve(1),
             valve(2),
-            (f64::from(now) * 2.0 * PI / SWAY_TICKS).sin() as f32,
+            (f64::from(swing) * 2.0 * PI).sin() as f32 * playing,
             playing,
         ]
     }
@@ -617,6 +634,8 @@ struct State {
     me: Option<u32>,
     /// The moving parts' models: instrument, part, wear.
     models: Vec<((Instrument, usize, usize), ModelRef)>,
+    /// The instruments' items, for other mods' people (`draw_person`).
+    items: Vec<(Instrument, ItemKey)>,
 }
 
 impl State {
@@ -651,13 +670,21 @@ fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Every client tick: the time, the window's own player and whether they play.
-pub fn tick(now: i64, me: Option<u32>, playing: bool) {
+/// Every client tick: the time, the window's own player and whether they
+/// play, and who plays in a band: the entity, the tune's first tick and its
+/// beat in ticks.
+pub fn tick(now: i64, me: Option<u32>, playing: bool, bands: &[(u32, i64, u32)]) {
     let mut s = state();
     s.now = now;
     s.me = me;
     if let Some(me) = me {
         s.player(me).set_playing(playing, now as f32);
+    }
+    for p in &mut s.players {
+        p.band = bands
+            .iter()
+            .find(|(entity, _, _)| *entity == p.entity)
+            .map(|(_, start, beat)| (*start, (*beat).max(1) as f32));
     }
     s.players
         .retain(|p| now as f32 - p.last < 400.0 || now - p.held_at < 40);
@@ -880,6 +907,54 @@ pub fn arm_angles(event: &mut ArmPoseTransformEvent<'_>) {
     event.angles.left = left;
 }
 
+/// The arms' angles (radians, right then left) of a player wearing an
+/// instrument, as `arm_angles` gives them to the game this tick: for the
+/// animations mod, which draws the arm that holds nothing again.
+#[cfg(feature = "animations")]
+fn worn_arms(entity: u32) -> Option<[[f32; 3]; 2]> {
+    let s = state();
+    let p = s.players.iter().find(|p| p.entity == entity)?;
+    let held = p.held.iter().find(|h| h.worn)?;
+    Some(look(held.instrument).arm_angles(&p.signals(s.now as f32), p.head))
+}
+
+/// With the animations mod: it draws again the parts of a player that hold
+/// nothing, from its walk, and the free arm would swing off the instrument.
+/// This layer, over the walk, keeps both arms where the pose puts them, the
+/// body and the head as the game poses them (the instrument hangs on those).
+#[cfg(feature = "animations")]
+pub fn animate() {
+    use animations::Bone;
+    animations::add_layer(animations::Layer {
+        id: "instruments:worn",
+        priority: 90,
+        bones: &[Bone::Head, Bone::Body, Bone::RightArm, Bone::LeftArm],
+        pose: worn_pose,
+    });
+}
+
+#[cfg(feature = "animations")]
+fn worn_pose(s: &animations::State, out: &mut animations::Bones) -> f32 {
+    use animations::{Bone, BonePose};
+    let Some(arms) = worn_arms(s.entity).filter(|_| s.player) else {
+        return 0.0;
+    };
+    // Sneaking, as HumanoidModel lowers and leans them.
+    let crouch = if s.crouching { 1.0 } else { 0.0 };
+    for (bone, [x, y, z]) in [(Bone::RightArm, arms[0]), (Bone::LeftArm, arms[1])] {
+        let mut arm = BonePose::turned(x + 0.4 * crouch, y, z);
+        arm.offset[1] = 3.2 * crouch;
+        out.set(bone, arm);
+    }
+    let mut body = BonePose::turned(0.5 * crouch, 0.0, 0.0);
+    body.offset[1] = 3.2 * crouch;
+    out.set(Bone::Body, body);
+    let mut head = BonePose::turned(s.look[1], s.look[0], 0.0);
+    head.offset[1] = 4.2 * crouch;
+    out.set(Bone::Head, head);
+    1.0
+}
+
 /// `render_worn_equipment`: keeps where a player looks, for their arms, and
 /// says which hands' items the mod draws (main, off), to hide them.
 pub fn seen(entity: u32, body_yaw: f32, head_yaw: f32, pitch: f32, is_player: bool) -> [bool; 2] {
@@ -1017,7 +1092,14 @@ pub fn standalone_models(models: &mut Vec<String>) {
 /// `model_baking_completed`: the parts' models, again after each reload.
 pub fn baked(host: &dyn mod_api::ClientHost) {
     let mut models = Vec::new();
+    let mut items = Vec::new();
     for instrument in Instrument::ALL {
+        let item = Identifier::parse(&format!("instruments:{}", instrument.id()))
+            .ok()
+            .and_then(|id| host.item_key(&id));
+        if let Some(item) = item {
+            items.push((instrument, item));
+        }
         for (n, part) in look(instrument).parts.iter().enumerate() {
             for wear in 0..WEARS.len() {
                 let id = part_id(instrument, &part.name, wear);
@@ -1031,7 +1113,9 @@ pub fn baked(host: &dyn mod_api::ClientHost) {
             }
         }
     }
-    state().models = models;
+    let mut s = state();
+    s.models = models;
+    s.items = items;
 }
 
 // ---- The layer ----
@@ -1047,7 +1131,9 @@ impl EntityRenderLayer for Layer {
         parts: Option<&PosedParts>,
         draw: &mut dyn BlockEntityDrawContext,
     ) -> Result<(), String> {
-        let Some(parts) = parts else {
+        #[cfg(feature = "animations")]
+        crate::dancing::seen(entity.id);
+        let Some(posed) = parts.and_then(Posed::of) else {
             return Ok(());
         };
         // Copied out, so that no lock is held while the game draws.
@@ -1068,7 +1154,6 @@ impl EntityRenderLayer for Layer {
             (p.held.clone(), signals, models)
         };
         for (h, models) in held.iter().zip(models) {
-            let look = look(h.instrument);
             let signals = if h.hand == Hand::Main {
                 signals
             } else {
@@ -1079,56 +1164,188 @@ impl EntityRenderLayer for Layer {
             // (LivingEntityRenderer: +y down, -z ahead, 1.501 up).
             draw.translate([0.0, 1.501, 0.0]);
             turn(draw, 0, 180.0);
-            draw.push();
-            if to_instrument(draw, look, h, parts) {
-                draw.item(&h.stack, ItemDisplayContext::None, None, entity.id as i32);
-                draw.translate([-0.5; 3]);
-                crate::percussion::draw_mounted(draw, h.instrument, &h.stack);
-            }
-            draw.pop();
-            draw.set_glint(enchanted(&h.stack));
-            for (n, model) in models {
-                let Some(part) = look.parts.get(n) else {
-                    continue;
-                };
-                draw.push();
-                let placed = match (part.follows, h.worn) {
-                    // With the head while played, else with the body.
-                    (Follows::Head, true) => parts
-                        .get(HumanoidPart::Head)
-                        .zip(parts.get(HumanoidPart::Body))
-                        .map(|(head, body)| {
-                            let pose = between(&body.pose, &head.pose, signals[PLAYING]);
-                            part_pose(draw, &pose, pose.x_rot.clamp(-PITCH_LIMIT, PITCH_LIMIT));
-                            look.to_instrument(draw);
-                        }),
-                    (Follows::Body, true) => parts.get(HumanoidPart::Body).map(|body| {
-                        part_pose(draw, &body.pose, body.pose.x_rot);
-                        look.to_instrument(draw);
-                    }),
-                    (Follows::Body, false) => None,
-                    (Follows::Arm(a), true) => {
-                        let arm = [HumanoidPart::RightArm, HumanoidPart::LeftArm][a];
-                        parts.get(arm).map(|arm| {
-                            part_pose(draw, &arm.pose, arm.pose.x_rot);
-                            unpose_arm(draw, a, look.modelled_at(part, a));
-                            look.to_instrument(draw);
-                        })
-                    }
-                    _ => to_instrument(draw, look, h, parts).then_some(()),
-                };
-                if placed.is_some() {
-                    draw.translate([-0.5; 3]);
-                    motion(draw, part, &signals);
-                    let _ = draw.model(model, 0xFFFF_FFFF);
-                }
-                draw.pop();
-            }
-            draw.set_glint(false);
+            draw_held(draw, h, &posed, &signals, &models, entity.id as i32);
             draw.pop();
         }
         Ok(())
     }
+}
+
+/// The parts of a person an instrument hangs on, as posed this frame.
+struct Posed {
+    head: PartPose,
+    body: PartPose,
+    /// Right, then left.
+    arms: [PartPose; 2],
+}
+
+impl Posed {
+    fn of(parts: &PosedParts) -> Option<Posed> {
+        let pose = |part| parts.get(part).map(|p| p.pose);
+        Some(Posed {
+            head: pose(HumanoidPart::Head)?,
+            body: pose(HumanoidPart::Body)?,
+            arms: [pose(HumanoidPart::RightArm)?, pose(HumanoidPart::LeftArm)?],
+        })
+    }
+}
+
+/// An instrument and its moving parts, from the model's frame: in the hand,
+/// or at its anchor while worn.
+fn draw_held(
+    draw: &mut dyn BlockEntityDrawContext,
+    h: &Held,
+    posed: &Posed,
+    signals: &Signals,
+    models: &[(usize, ModelRef)],
+    seed: i32,
+) {
+    let look = look(h.instrument);
+    draw.push();
+    if to_instrument(draw, look, h, posed) {
+        if h.worn {
+            own_motion(draw, look, signals);
+        }
+        draw.item(&h.stack, ItemDisplayContext::None, None, seed);
+        draw.translate([-0.5; 3]);
+        crate::percussion::draw_mounted(draw, h.instrument, &h.stack);
+    }
+    draw.pop();
+    draw.set_glint(enchanted(&h.stack));
+    for (n, model) in models {
+        let Some(part) = look.parts.get(*n) else {
+            continue;
+        };
+        draw.push();
+        let placed = match (part.follows, h.worn) {
+            // With the head while played, else with the body.
+            (Follows::Head, true) => {
+                let pose = between(&posed.body, &posed.head, signals[PLAYING]);
+                part_pose(draw, &pose, pose.x_rot.clamp(-PITCH_LIMIT, PITCH_LIMIT));
+                look.to_instrument(draw);
+                true
+            }
+            (Follows::Body, true) => {
+                part_pose(draw, &posed.body, posed.body.x_rot);
+                look.to_instrument(draw);
+                true
+            }
+            (Follows::Body, false) => false,
+            (Follows::Arm(a), true) => {
+                let arm = &posed.arms[a];
+                part_pose(draw, arm, arm.x_rot);
+                unpose_arm(draw, a, look.modelled_at(part, a));
+                look.to_instrument(draw);
+                true
+            }
+            _ => {
+                let placed = to_instrument(draw, look, h, posed);
+                if placed && h.worn {
+                    own_motion(draw, look, signals);
+                }
+                placed
+            }
+        };
+        if placed {
+            draw.translate([-0.5; 3]);
+            motion(draw, part, signals);
+            let _ = draw.model(*model, 0xFFFF_FFFF);
+        }
+        draw.pop();
+    }
+    draw.set_glint(false);
+}
+
+// ---- Other mods' people ----
+
+/// A person of another mod with an instrument (the police band's
+/// musicians), as it is this frame: for `person_arms` and `draw_person`.
+#[derive(Clone, Copy, Debug)]
+pub struct Person<'a> {
+    /// The instrument's id, as `instrument_kinds` gives them: "trumpet".
+    pub instrument: &'a str,
+    /// Playing it (at the mouth, the sticks up), not only carrying it.
+    pub playing: bool,
+    /// 1 as a note starts, down to 0 after it.
+    pub beat: f32,
+    /// The note was the right hand's (a drum's sticks take turns).
+    pub right_hand: bool,
+    /// The head's pitch and yaw from the body, radians.
+    pub head: [f32; 2],
+}
+
+impl Person<'_> {
+    /// Its instrument, if modelled, and whether it is at its anchor.
+    fn held(&self) -> Option<(Instrument, bool)> {
+        let instrument = Instrument::ALL
+            .into_iter()
+            .find(|i| i.id() == self.instrument)?;
+        let look = look(instrument);
+        (look.anchor != Anchor::Hand).then_some((instrument, self.playing || look.worn_when_held))
+    }
+
+    fn signals(&self) -> Signals {
+        let beat = self.beat.clamp(0.0, 1.0);
+        let mut s = [0.0; 10];
+        s[BEAT] = beat;
+        s[if self.right_hand { 1 } else { 2 }] = beat;
+        s[3] = if beat > 0.0 { 1.0 } else { 0.0 };
+        s[PLAYING] = if self.playing { 1.0 } else { 0.0 };
+        s
+    }
+}
+
+/// The arms' angles (radians, right then left, as `ModelPart`'s) of a person
+/// playing or wearing its instrument; None when it only carries it in the
+/// hand, its arms then its own.
+pub fn person_arms(person: &Person) -> Option<[[f32; 3]; 2]> {
+    let (instrument, worn) = person.held()?;
+    worn.then(|| look(instrument).arm_angles(&person.signals(), person.head))
+}
+
+/// Draws a person's instrument, from its model's frame (LivingEntityRenderer's:
+/// +y down, facing -z, 1.501 above the feet), its head, body, right arm and
+/// left arm posed as `parts`: in its right hand, or played at its anchor.
+/// False when there is nothing to draw (an unknown instrument, the
+/// resources not loaded yet).
+pub fn draw_person(
+    draw: &mut dyn BlockEntityDrawContext,
+    person: &Person,
+    parts: &[PartPose; 4],
+    seed: i32,
+) -> bool {
+    let Some((instrument, worn)) = person.held() else {
+        return false;
+    };
+    let (item, models) = {
+        let s = state();
+        let item = s.items.iter().find(|(i, _)| *i == instrument).map(|i| i.1);
+        (item, s.models(instrument, 0))
+    };
+    let Some(item) = item else {
+        return false;
+    };
+    let held = Held {
+        instrument,
+        stack: ItemStack::of(item),
+        hand: Hand::Main,
+        left: false,
+        worn,
+    };
+    let posed = Posed {
+        head: parts[0],
+        body: parts[1],
+        arms: [parts[2], parts[3]],
+    };
+    draw_held(draw, &held, &posed, &person.signals(), &models, seed);
+    true
+}
+
+/// The instrument's own moves while worn, from its centre.
+fn own_motion(draw: &mut dyn BlockEntityDrawContext, look: &Look, signals: &Signals) {
+    draw.translate([-0.5; 3]);
+    motion(draw, &look.moves, signals);
+    draw.translate([0.5; 3]);
 }
 
 /// From the model's frame to the instrument's centre: at its anchor while
@@ -1137,35 +1354,22 @@ fn to_instrument(
     draw: &mut dyn BlockEntityDrawContext,
     look: &Look,
     held: &Held,
-    parts: &PosedParts,
+    posed: &Posed,
 ) -> bool {
     if held.worn {
-        let part = match look.anchor {
-            Anchor::Head => HumanoidPart::Head,
-            Anchor::Body => HumanoidPart::Body,
+        match look.anchor {
+            Anchor::Head => {
+                let head = &posed.head;
+                part_pose(draw, head, head.x_rot.clamp(-PITCH_LIMIT, PITCH_LIMIT));
+            }
+            Anchor::Body => part_pose(draw, &posed.body, posed.body.x_rot),
             Anchor::Hand => return false,
-        };
-        let Some(posed) = parts.get(part) else {
-            return false;
-        };
-        let x_rot = if part == HumanoidPart::Head {
-            posed.pose.x_rot.clamp(-PITCH_LIMIT, PITCH_LIMIT)
-        } else {
-            posed.pose.x_rot
-        };
-        part_pose(draw, &posed.pose, x_rot);
+        }
         look.to_instrument(draw);
         return true;
     }
-    let arm = if held.left {
-        HumanoidPart::LeftArm
-    } else {
-        HumanoidPart::RightArm
-    };
-    let Some(posed) = parts.get(arm) else {
-        return false;
-    };
-    part_pose(draw, &posed.pose, posed.pose.x_rot);
+    let arm = &posed.arms[usize::from(held.left)];
+    part_pose(draw, arm, arm.x_rot);
     turn(draw, 0, -90.0);
     turn(draw, 1, 180.0);
     let side = if held.left { -1.0 } else { 1.0 };

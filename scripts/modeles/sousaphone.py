@@ -6,11 +6,11 @@ up, +x the player's left. The big loop goes round the torso, tilted: over
 the left shoulder, under the right arm. From the shoulder the bell's neck
 climbs behind the head's left side, and the bell (13.5 texels, 75 cm)
 opens ahead above the head. The valves stand in front of the belly on the
-right, the leadpipe climbs from them to the mouth.
+right, under the right hand, the leadpipe climbs from them to the mouth.
 """
 import math
 
-from commun import paint_face, until_played
+from commun import paint_face
 
 NAME = "sousaphone"
 READY = True
@@ -109,7 +109,7 @@ TURN = math.radians(20)
 # The valves' casings: x, and z of each.
 VALVE_X = 3.0
 VALVES_Z = (12.0, 13.2, 14.4)
-VALVE_TOP = -1.3
+VALVE_TOP = 2.6
 
 
 def loop_point(t):
@@ -173,7 +173,7 @@ def build(m):
     m.bar("z", (8, 9.5), 10.6, 11.2, 1.4, "silver", part="mouthpiece")
     m.bar("z", (8, 9.5), 11.2, 12.0, 0.8, "silver", part="mouthpiece")
     tube(m, [8, 9.5, 11.8], [7.2, 7.4, 13.2], 0.9, part="mouthpiece")
-    path(m, [[7.2, 7.4, 13.2], [6.6, 1.0, 13.8], [vx + 0.6, top - 2.6, VALVES_Z[2]]], [0.9, 0.9])
+    path(m, [[7.2, 7.4, 13.2], [6.0, 4.6, 14.2], [vx + 0.6, top - 1.6, VALVES_Z[2]]], [0.9, 0.9])
     # Short numbers in the files.
     for b in m.boxes:
         b.frm = [round(v, 3) for v in b.frm]
@@ -198,9 +198,6 @@ DISPLAY = {
     "firstperson_righthand": seen_from((8, 12.5, 4.5)),
 }
 DISPLAY_PLAYING = {"firstperson_righthand": DISPLAY["firstperson_righthand"]}
-# How the mouthpiece hangs at rest, about where it meets the leadpipe.
-HANG = [130, 0, 0]
-
 POSE = {
     "anchor": "body",
     # The notes come out of the bell, above the head.
@@ -213,14 +210,17 @@ POSE = {
         "harmonics": [34, 41, 46, 50, 53, 56, 58, 62],
         "valves": [[], [2], [1], [1, 2], [2, 3], [1, 3], [1, 2, 3]],
     },
+    # Played, it rocks a little from side to side and lifts with each
+    # breath, about the shoulder it sits on.
+    "moves": {"pivot": [12, 9, 6], "sway": {"rotation": [0, 0, 2.5]}, "beat": {"translation": [0, 0.3, 0]}},
+    # The right hand on the valves, the left on the loop's front.
     "arms": {
-        "right": {"rest": [-58, -10, 0], "beat": [3, 0, 0], "sway": [1.5, 0, 0]},
-        "left": {"rest": [-50, 0, 0], "sway": [1.5, 0, 0]},
+        "right": {"rest": [-76, -8, 0], "beat": [3, 0, 0], "sway": [0, 0, -1.5]},
+        "left": {"rest": [-50, 0, 0], "sway": [0, 0, -1.5]},
     },
     "parts": {
-        # At rest the mouthpiece hangs ahead, down from the leadpipe, away
-        # from the face; played, it comes to the lips.
-        "mouthpiece": {"follows": "head", "pivot": [7.2, 7.4, 13.2], **until_played(rotation=HANG)},
+        # The mouthpiece stays at the lips, turning with the head as it plays.
+        "mouthpiece": {"follows": "head"},
         "valve1": {"pivot": [8, 8, 8], "valve1": {"translation": [0, -0.5, 0]}},
         "valve2": {"pivot": [8, 8, 8], "valve2": {"translation": [0, -0.5, 0]}},
         "valve3": {"pivot": [8, 8, 8], "valve3": {"translation": [0, -0.5, 0]}},

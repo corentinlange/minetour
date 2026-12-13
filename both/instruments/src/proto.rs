@@ -325,30 +325,44 @@ pub struct Mine {
     pub best_teuf: u8,
 }
 
-pub fn write_mine(all: &[Mine; Instrument::COUNT]) -> Vec<u8> {
+/// The server's teuf record on the tune a player's band plays: the teuf, and
+/// who played it.
+pub type TuneRecord = (u8, Vec<String>);
+
+/// Each instrument's stats, then the record of the tune played, if any.
+pub fn write_mine(all: &[Mine; Instrument::COUNT], record: Option<&TuneRecord>) -> Vec<u8> {
     let mut out = Vec::new();
     for m in all {
         out.extend_from_slice(&m.seconds.to_le_bytes());
         out.extend_from_slice(&m.notes.to_le_bytes());
         out.push(m.best_teuf);
     }
+    if let Some((teuf, players)) = record {
+        out.push(*teuf);
+        out.extend_from_slice(players.join("\n").as_bytes());
+    }
     out
 }
 
-pub fn read_mine(bytes: &[u8]) -> Option<[Mine; Instrument::COUNT]> {
-    let chunks = bytes.as_chunks::<9>();
-    if chunks.0.len() != Instrument::COUNT || !chunks.1.is_empty() {
-        return None;
-    }
+pub fn read_mine(bytes: &[u8]) -> Option<([Mine; Instrument::COUNT], Option<TuneRecord>)> {
+    let (stats, record) = bytes.split_at_checked(9 * Instrument::COUNT)?;
+    let record = match record.split_first() {
+        Some((teuf, names)) => {
+            let names = std::str::from_utf8(names).ok()?;
+            let players = names.split('\n').filter(|n| !n.is_empty());
+            Some(((*teuf).min(100), players.map(str::to_owned).collect()))
+        }
+        None => None,
+    };
     let mut all = [Mine::default(); Instrument::COUNT];
-    for (m, c) in all.iter_mut().zip(chunks.0) {
+    for (m, c) in all.iter_mut().zip(stats.as_chunks::<9>().0) {
         *m = Mine {
             seconds: u32::from_le_bytes(c[0..4].try_into().ok()?),
             notes: u32::from_le_bytes(c[4..8].try_into().ok()?),
             best_teuf: c[8].min(100),
         };
     }
-    Some(all)
+    Some((all, record))
 }
 
 #[cfg(test)]
@@ -406,7 +420,13 @@ mod tests {
             notes: 400,
             best_teuf: 81,
         }; Instrument::COUNT];
-        assert_eq!(read_mine(&write_mine(&mine)), Some(mine));
+        assert_eq!(read_mine(&write_mine(&mine, None)), Some((mine, None)));
+        let record = (72, vec!["Kero".to_owned(), "JackMacGaloche".to_owned()]);
+        assert_eq!(
+            read_mine(&write_mine(&mine, Some(&record))),
+            Some((mine, Some(record)))
+        );
+        assert_eq!(read_mine(&[0; 10]), None);
         let mut tune = [0; Instrument::COUNT];
         tune[..4].copy_from_slice(&[255, 0, 1, 2]);
         let known = write_known(3, true, &[tune]);
