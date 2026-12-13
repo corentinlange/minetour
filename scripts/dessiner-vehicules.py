@@ -6,7 +6,8 @@
     both/vehicles/assets/vehicles/textures/item/       car.png, minibus.png, key.png
 
 Each vehicle is a set of boxes in texels (16 to a block), x to its left, y up,
-z forward, its feet at the origin. Every box gets its own place on the
+z forward, its feet at the origin. Its doors are boxes of their own, turning
+about their hinge (or sliding, or lifting) in game. Every box gets its own place on the
 vehicle's texture, and each pixel of a face is painted from where it is on the
 vehicle, so windows, doors and lights line up across the boxes. The body
 ("paint") is drawn in greys and tinted with the vehicle's colour in game; the
@@ -56,18 +57,17 @@ def shade(colour, factor):
 
 
 def body(windows, doors=(), stripe=None, grille=None):
-    """Painted metal, in greys: panel lines, `windows` cut out (a function of
-    side, x, y, z), door seams at the `doors` (z, handle height), an optional
-    dark `stripe` (y range) and a front `grille`."""
+    """Painted metal, in greys: `windows` cut out (a function of side, x, y,
+    z), door handles behind the doors' front edges (z, height), an optional
+    dark `stripe` (y range) and a front `grille`. The doors' seams are the
+    darker edges every box of the body gets."""
 
     def paint(side, x, y, z):
         if windows(side, x, y, z):
             return CLEAR
         if side in ("left", "right"):
-            for seam, handle in doors:
-                if int(z) == seam and 7 <= y:
-                    return grey(150)
-                if seam - 4 <= z < seam - 2 and int(y) == handle:
+            for front, handle in doors:
+                if front - 4 <= z < front - 2 and int(y) == handle:
                     return grey(110)
         if stripe and stripe[0] <= y < stripe[1] and side in ("left", "right", "front", "back"):
             return grey(60)
@@ -103,15 +103,18 @@ def bumper(side, x, y, z):
 
 
 def tyre(centre, radius):
-    """A tyre: rim and hub on its flanks, tread round it."""
+    """A tyre: rim with five spokes and a hub on its flanks (the spokes show
+    it turning), tread round it."""
 
     def paint(side, x, y, z):
         if side in ("left", "right"):
             d = math.hypot(y - centre[1], z - centre[2])
-            if d < radius * 0.28:
+            if d < radius * 0.22:
                 return (180, 182, 186, 255)
-            if d < radius * 0.55:
-                return (120, 124, 130, 255) if d > radius * 0.45 else (150, 152, 158, 255)
+            if d < radius * 0.62:
+                angle = math.atan2(y - centre[1], z - centre[2])
+                spoke = math.cos(5 * angle) > 0.55
+                return (196, 198, 202, 255) if spoke else (70, 72, 78, 255)
             return (30, 30, 33, 255) if d < radius * 0.9 else (22, 22, 24, 255)
         return (26, 26, 28, 255) if (int(y) + int(z)) % 2 else (40, 40, 44, 255)
 
@@ -175,6 +178,24 @@ def mirror(box):
     return Box(box.group, frm, to, box.paint, box.omit, box.name)
 
 
+class Door:
+    """A door: its boxes (painted as the body), the point it turns about and
+    how it opens: `("Swing", side)` turns its back edge out to that side
+    (1 left, -1 right), `("Slide", side)` moves it out and back along the
+    side, `("Lift", 0)` lifts it up about its top edge."""
+
+    def __init__(self, boxes, hinge, opening):
+        self.boxes = boxes
+        self.hinge = hinge
+        self.opening = opening
+
+
+def mirror_door(door):
+    kind, side = door.opening
+    hinge = (-door.hinge[0], door.hinge[1], door.hinge[2])
+    return Door([mirror(b) for b in door.boxes], hinge, (kind, -side))
+
+
 def car():
     def windows(side, x, y, z):
         if not 20 <= y < 28:
@@ -185,13 +206,13 @@ def car():
             return -12 <= x < 12
         return False
 
-    paint = body(windows, doors=((5, 16), (-9, 16)), grille=lambda x, y: -7 <= x < 7 and 11 <= y < 16)
+    paint = body(windows, doors=((6, 16), (-9, 16)), grille=lambda x, y: -7 <= x < 7 and 11 <= y < 16)
     trim = (52, 54, 60, 255)
     boxes = [
         Box("paint", (-15, 6, 8), (15, 18, 30), paint),
-        Box("paint", (-15, 6, -26), (15, 18, 8), paint, omit=("top",)),
+        Box("paint", (-15, 6, -26), (15, 18, 8), paint, omit=("top", "left", "right")),
         Box("paint", (-15, 6, -30), (15, 18, -26), paint),
-        Box("paint", (-14, 18, -26), (14, 30, 8), paint, omit=("bottom",)),
+        Box("paint", (-14, 18, -26), (14, 30, 8), paint, omit=("bottom", "left", "right", "back")),
         Box("trim", (-13, 6, -26), (13, 7, 8), flat((44, 44, 48, 255))),
         Box("trim", (-15, 5, 30), (15, 10, 32), bumper),
         Box("trim", (-15, 5, -32), (15, 10, -30), bumper),
@@ -203,15 +224,34 @@ def car():
         Box("trim", (10, 30, -22), (12, 31, 4), flat(trim)),
         Box("trim", (15, 19, 4), (17, 21, 6), flat(trim)),
         Box("trim", (-6, 9, -34), (6, 21, -30), spare((0, 15, 0), 6)),
-        Box("lights", (9, 13, 30), (13, 16, 31), lamp((255, 246, 200, 255))),
-        Box("lights", (11, 13, -31), (14, 16, -30), lamp((200, 30, 30, 255))),
+        Box("head", (9, 13, 30), (13, 16, 31), lamp((255, 246, 200, 255))),
+        Box("tail", (11, 13, -31), (14, 16, -30), lamp((200, 30, 30, 255))),
     ]
     # The front passenger's seat, a roof rail, a mirror and the lights on the right.
     for i in (8, 9, 12, 13, 15, 16):
         boxes.append(mirror(boxes[i]))
+    # The sides between and around the doors, below and beside the windows.
+    for z0, z1 in ((-26, -24), (6, 8)):
+        for b in (
+            Box("paint", (14, 6, z0), (15, 18, z1), paint),
+            Box("paint", (13, 18, z0), (14, 30, z1), paint),
+        ):
+            boxes += [b, mirror(b)]
+    # The doors, hinged at their front edge, and the hatch at the back.
+    doors = []
+    for z0, z1 in ((-9, 6), (-24, -9)):
+        door = Door(
+            [Box("paint", (14, 6, z0), (15, 18, z1), paint), Box("paint", (13, 18, z0), (14, 30, z1), paint)],
+            (15, 18, z1),
+            ("Swing", 1),
+        )
+        doors += [door, mirror_door(door)]
+    # Front left, front right, back left, back right, then the hatch.
+    doors.append(Door([Box("paint", (-14, 18, -26), (14, 30, -25), paint)], (0, 30, -26), ("Lift", 0)))
     return {
         "name": "CAR",
         "boxes": boxes,
+        "doors": doors,
         "wheel": Box("wheel", (-2.5, -7, -7), (2.5, 7, 7), tyre((0, 0, 0), 7)),
         "wheels": [(13.5, 7, 19, True), (-13.5, 7, 19, True), (13.5, 7, -19, False), (-13.5, 7, -19, False)],
         "steering": Box("steering", (-4, -4, -0.5), (4, 4, 0.5), steering),
@@ -231,12 +271,12 @@ def minibus():
             return 25 <= y < 36 and -15 <= x < 15
         return False
 
-    paint = body(windows, doors=((31, 17), (16, 17)), stripe=(19, 21), grille=lambda x, y: -8 <= x < 8 and 10 <= y < 19)
+    paint = body(windows, doors=((32, 17), (16, 17)), stripe=(19, 21), grille=lambda x, y: -8 <= x < 8 and 10 <= y < 19)
     trim = (52, 54, 60, 255)
     boxes = [
         Box("paint", (-18, 6, 32), (18, 22, 46), paint),
-        Box("paint", (-18, 6, -46), (18, 22, 32), paint, omit=("top",)),
-        Box("paint", (-18, 22, -46), (18, 40, 32), paint, omit=("bottom",)),
+        Box("paint", (-18, 6, -46), (18, 22, 32), paint, omit=("top", "left", "right", "back")),
+        Box("paint", (-18, 22, -46), (18, 40, 32), paint, omit=("bottom", "left", "right", "back")),
         Box("trim", (-17, 6, -46), (17, 8, 32), flat((44, 44, 48, 255))),
         Box("trim", (-18, 5, 46), (18, 11, 48), bumper),
         Box("trim", (-18, 5, -48), (18, 11, -46), bumper),
@@ -246,14 +286,26 @@ def minibus():
         boxes.append(Box("trim", (-17, 9, row - 5), (17, 12, row + 5), seat_fabric))
         boxes.append(Box("trim", (-17, 12, row - 7), (17, 27, row - 5), seat_fabric))
     mirror_box = Box("trim", (18, 26, 30), (20, 29, 32), flat(trim))
-    head = Box("lights", (10, 14, 46), (15, 18, 47), lamp((255, 246, 200, 255)))
-    tail = Box("lights", (14, 12, -47), (17, 18, -46), lamp((200, 30, 30, 255)))
+    head = Box("head", (10, 14, 46), (15, 18, 47), lamp((255, 246, 200, 255)))
+    tail = Box("tail", (14, 12, -47), (17, 18, -46), lamp((200, 30, 30, 255)))
     for b in (mirror_box, head, tail):
         boxes.append(b)
         boxes.append(mirror(b))
+    # The sides around the doors: a door on each side in front, the sliding
+    # door on the right (the kerb's side), the tailgate at the back.
+    boxes.append(Box("paint", (17, 6, -46), (18, 40, 16), paint))
+    boxes.append(Box("paint", (-18, 6, -46), (-17, 40, -2), paint))
+    front = Door([Box("paint", (17, 6, 16), (18, 40, 32), paint)], (18, 23, 32), ("Swing", 1))
+    doors = [
+        front,
+        mirror_door(front),
+        Door([Box("paint", (-18, 6, -2), (-17, 40, 16), paint)], (-18, 23, 16), ("Slide", -1)),
+        Door([Box("paint", (-18, 6, -46), (18, 40, -45), paint)], (0, 40, -46), ("Lift", 0)),
+    ]
     return {
         "name": "MINIBUS",
         "boxes": boxes,
+        "doors": doors,
         "wheel": Box("wheel", (-2.5, -7, -7), (2.5, 7, 7), tyre((0, 0, 0), 7)),
         "wheels": [(16.5, 7, 34, True), (-16.5, 7, 34, True), (16.5, 7, -32, False), (-16.5, 7, -32, False)],
         "steering": Box("steering", (-4, -4, -0.5), (4, 4, 0.5), steering),
@@ -344,12 +396,25 @@ def rust_shape(v, texture, size):
     out = [f"pub const {v['name']}: Shape = Shape {{"]
     out.append(f'    texture: "vehicles:entity/{texture}",')
     out.append(f"    texture_size: [{size[0]}, {size[1]}],")
-    for group in ("paint", "trim", "lights"):
-        out.append(f"    {group}: &[")
+    for group, field in (("paint", "paint"), ("trim", "trim"), ("head", "head_lights"), ("tail", "tail_lights")):
+        out.append(f"    {field}: &[")
         for b in v["boxes"]:
             if b.group == group:
                 out.append(f"        {cuboid(b)},")
         out.append("    ],")
+    out.append("    doors: &[")
+    for d in v["doors"]:
+        kind, side = d.opening
+        opening = "Opening::Lift" if kind == "Lift" else f"Opening::{kind}({num(side)})"
+        out.append("        DoorShape {")
+        out.append("            parts: &[")
+        for b in d.boxes:
+            out.append(f"                {cuboid(b, d.hinge)},")
+        out.append("            ],")
+        out.append(f"            hinge: [{', '.join(num(c) for c in d.hinge)}],")
+        out.append(f"            opening: {opening},")
+        out.append("        },")
+    out.append("    ],")
     out.append(f"    wheel: {cuboid(v['wheel'])},")
     out.append("    wheels: &[")
     for x, y, z, front in v["wheels"]:
@@ -384,8 +449,12 @@ pub struct Shape {
     pub paint: &'static [Cuboid],
     /// Bumpers, seats, the dashboard...
     pub trim: &'static [Cuboid],
-    /// Head and tail lights, lit with the engine.
-    pub lights: &'static [Cuboid],
+    /// Lit with the engine.
+    pub head_lights: &'static [Cuboid],
+    /// Lit with the engine, brighter when braking.
+    pub tail_lights: &'static [Cuboid],
+    /// The doors, in the order of the vehicle's `doors` (`kind.rs`).
+    pub doors: &'static [DoorShape],
     /// One wheel, about its centre.
     pub wheel: Cuboid,
     /// Where each wheel's centre is, in texels with y up and z forward, and
@@ -395,6 +464,26 @@ pub struct Shape {
     pub steering: Cuboid,
     /// The steering wheel's centre, in texels with y up and z forward.
     pub steering_at: [f32; 3],
+}
+
+/// How a door opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    /// Its back edge turns out to that side (1 left, -1 right), about its
+    /// front edge.
+    Swing(f32),
+    /// It moves out to that side, then back along it.
+    Slide(f32),
+    /// It lifts up about its top edge.
+    Lift,
+}
+
+/// A door: its boxes about its hinge, painted as the body.
+pub struct DoorShape {
+    pub parts: &'static [Cuboid],
+    /// In texels with y up and z forward.
+    pub hinge: [f32; 3],
+    pub opening: Opening,
 }
 """
 
@@ -483,7 +572,8 @@ KEY_PALETTE = dict(PALETTE, b=(40, 42, 48, 255), o=(90, 92, 100, 255))
 def main():
     shapes = [HEADER]
     for vehicle, texture, width in ((car(), "car", 256), (minibus(), "minibus", 256)):
-        boxes = vehicle["boxes"] + [vehicle["wheel"], vehicle["steering"]]
+        door_boxes = [b for d in vehicle["doors"] for b in d.boxes]
+        boxes = vehicle["boxes"] + door_boxes + [vehicle["wheel"], vehicle["steering"]]
         height = place(boxes, width)
         sheet = [[CLEAR] * width for _ in range(height)]
         for b in boxes:

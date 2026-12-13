@@ -16,6 +16,11 @@ pub struct Vehicle {
     /// A dye, 0 to 15.
     pub color: u8,
     pub engine: bool,
+    /// Its open doors, a bit each, in the order of its `doors`.
+    pub doors: u8,
+    /// The driver brakes: the tail lights light up. Saved only because the
+    /// attachment reaches the clients the way it is saved.
+    pub brake: bool,
 }
 
 /// On each vehicle entity: saved with it, and sent to the players who see it
@@ -63,6 +68,8 @@ impl Vehicle {
             locked: false,
             color: kind.spec().color,
             engine: false,
+            doors: 0,
+            brake: false,
         }
     }
 
@@ -74,6 +81,8 @@ impl Vehicle {
             ("locked".into(), Tag::Byte(i8::from(self.locked))),
             ("color".into(), Tag::Byte(self.color as i8)),
             ("engine".into(), Tag::Byte(i8::from(self.engine))),
+            ("doors".into(), Tag::Byte(self.doors as i8)),
+            ("brake".into(), Tag::Byte(i8::from(self.brake))),
         ])
     }
 
@@ -85,6 +94,9 @@ impl Vehicle {
             locked: byte(data, "locked")? != 0,
             color: byte(data, "color")?.min(15),
             engine: byte(data, "engine")? != 0,
+            // Not there before 0.1.1.
+            doors: byte(data, "doors").unwrap_or(0),
+            brake: byte(data, "brake").unwrap_or(0) != 0,
         })
     }
 
@@ -109,6 +121,18 @@ impl Vehicle {
     pub fn title(&self) -> String {
         let spec = self.kind.spec();
         format!("{} {}", spec.name, color_name(self.color, spec.feminine))
+    }
+
+    pub fn door_open(&self, door: usize) -> bool {
+        self.doors & (1 << door) != 0
+    }
+
+    pub fn set_door(&mut self, door: usize, open: bool) {
+        if open {
+            self.doors |= 1 << door;
+        } else {
+            self.doors &= !(1 << door);
+        }
     }
 
     /// What its keys say they open.
@@ -213,7 +237,16 @@ mod tests {
         v.locked = true;
         v.engine = true;
         v.color = 11;
+        v.set_door(2, true);
+        v.set_door(3, true);
+        v.set_door(3, false);
+        assert!(v.door_open(2) && !v.door_open(3));
         assert_eq!(Vehicle::from_nbt(&v.to_nbt()), Some(v));
+        // As 0.1.0 saved it: doors shut.
+        let mut old = v.to_nbt();
+        old.remove(&"doors".into());
+        old.remove(&"brake".into());
+        assert_eq!(Vehicle::from_nbt(&old).map(|o| o.doors), Some(0));
         assert_eq!((STATE.codec.as_ref().unwrap().decode)(&v.to_nbt()), Ok(v));
         let mut broken = v.to_nbt();
         broken.insert("kind".into(), Tag::String("tank".into()));

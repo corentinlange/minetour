@@ -1,6 +1,6 @@
 id = "vehicles"
 name = "Vehicles"
-version = "0.1.0"
+version = "0.1.1"
 description = "Cars to drive with friends: a 5-seat car and a 9-seat minibus, off-road, with keys to lock and start them, seats to choose and a horn. Each comes in a quality from one to five stars: the worse it is, the more often its engine won't start."
 authors = ["Corentin Lange"]
 license = "MIT"

@@ -1,14 +1,17 @@
 //! The client: the driver's keys sent to the server, the view turned with
-//! the vehicle, the engines heard, and what the renderer needs to draw the
-//! vehicles (their colour, lights, wheels).
+//! the vehicle, the engines heard, the place or door looked at outlined, and
+//! what the renderer needs to draw the vehicles (their colour, lights,
+//! wheels, doors).
 use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT};
-use crate::physics::{self, Controls};
+use crate::physics::{self, Aabb, Controls};
 use crate::proto::{self, Act};
-use crate::{items, quality, seats};
+use crate::seats::{self, Aim, Ray};
+use crate::{items, quality};
 use mod_api::{
-    ClientHost, EntityRef, Holder, ItemStack, PayloadBytes, PayloadId, SoundPlay, SoundRef,
-    SoundSource, SoundState, Text,
+    ClientHost, CrosshairTarget, EntityRef, Holder, ItemStack, PayloadBytes, PayloadId, SoundPlay,
+    SoundRef, SoundSource, SoundState, Text, WorldDepth, WorldDrawContext, WorldLine,
+    WorldRenderView, WorldText,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
@@ -22,16 +25,47 @@ const NEAR: f64 = 96.0;
 /// How far an engine is heard.
 const HEARD: f64 = 40.0;
 
+/// Up to this many doors a vehicle.
+pub const DOORS: usize = 8;
+
 /// What a vehicle looks like this tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub color: u32,
+    /// Headlights and tail lights on.
     pub lit: bool,
+    /// Brake lights on.
+    pub brake: bool,
     /// The wheels' turn, in degrees, and how much they turned this tick.
     pub wheel: f32,
     pub wheel_step: f32,
     /// How far the front wheels are turned, in degrees, left above 0.
     pub steer: f32,
+    /// How open each door is, 0 to 1, this tick and the last.
+    pub doors: [f32; DOORS],
+    pub doors_before: [f32; DOORS],
+}
+
+impl Look {
+    pub fn new(color: u8) -> Look {
+        Look {
+            color: data::color_rgb(color),
+            lit: false,
+            brake: false,
+            wheel: 0.0,
+            wheel_step: 0.0,
+            steer: 0.0,
+            doors: [0.0; DOORS],
+            doors_before: [0.0; DOORS],
+        }
+    }
+
+    /// How open `door` is at `partial` of a tick, eased.
+    pub fn door(&self, door: usize, partial: f32) -> f32 {
+        let (a, b) = (self.doors_before[door], self.doors[door]);
+        let t = a + (b - a) * partial;
+        t * t * (3.0 - 2.0 * t)
+    }
 }
 
 /// Read by the renderer, which has no host: only locked for a moment.
@@ -47,8 +81,12 @@ pub fn look(id: u32) -> Option<Look> {
 
 /// What the client follows of a vehicle near it.
 struct Seen {
+    kind: Kind,
     pos: [f64; 3],
     yaw: f32,
+    /// Where it was the tick before, to draw outlines between ticks.
+    pos_before: [f64; 3],
+    yaw_before: f32,
     look: Look,
     locked: bool,
     /// Ticks left of the lights flashing, after a lock or an unlock.
@@ -64,11 +102,23 @@ struct Place {
     kind: Kind,
 }
 
+/// What is outlined: an area of a vehicle (in its frame) and its name.
+struct Outline {
+    vehicle: u32,
+    area: Option<Aabb>,
+    label: String,
+    color: u32,
+}
+
 #[derive(Default)]
 pub struct Client {
     ticks: u64,
     seen: HashMap<u32, Seen>,
     place: Option<Place>,
+    /// The place or door looked at, outside a vehicle.
+    aimed: Option<Outline>,
+    /// A place a number key asked for, outlined until a tick.
+    asked: Option<(Outline, u64)>,
     /// The vehicle's yaw last tick, to turn the view with it.
     turned: Option<(u32, f32)>,
     /// What was last sent, and when.
@@ -84,6 +134,17 @@ impl Client {
         };
         self.follow(host, me);
         let place = riding(&*host, me);
+        self.aimed = match place {
+            None => self.aim(&*host, me),
+            Some(_) => None,
+        };
+        if self
+            .asked
+            .as_ref()
+            .is_some_and(|(_, until)| self.ticks >= *until)
+        {
+            self.asked = None;
+        }
         if place != self.place {
             if let Some(p) = place {
                 self.hint(host, p);
@@ -124,15 +185,12 @@ impl Client {
                 .flatten()
                 .unwrap_or_else(|| Vehicle::new(kind, 0, 0));
             let mut seen = self.seen.remove(&id).unwrap_or(Seen {
+                kind,
                 pos,
                 yaw: rot[0],
-                look: Look {
-                    color: data::color_rgb(v.color),
-                    lit: false,
-                    wheel: 0.0,
-                    wheel_step: 0.0,
-                    steer: 0.0,
-                },
+                pos_before: pos,
+                yaw_before: rot[0],
+                look: Look::new(v.color),
                 locked: v.locked,
                 flash: 0,
                 engine: None,
@@ -153,13 +211,25 @@ impl Client {
             } else {
                 seen.look.steer
             };
+            // Each door swings open or shut in about five ticks.
+            let before = seen.look.doors;
+            let mut doors = before;
+            for (i, d) in doors.iter_mut().enumerate() {
+                let target = if v.door_open(i) { 1.0 } else { 0.0 };
+                *d += (target - *d).clamp(-0.2, 0.2);
+            }
             seen.look = Look {
                 color: data::color_rgb(v.color),
                 lit: v.engine || (seen.flash / 3) % 2 == 1,
+                brake: v.brake,
                 wheel: (seen.look.wheel + step) % 360.0,
                 wheel_step: step,
                 steer: seen.look.steer + (wanted - seen.look.steer) * 0.4,
+                doors,
+                doors_before: before,
             };
+            seen.pos_before = seen.pos;
+            seen.yaw_before = seen.yaw;
             seen.pos = pos;
             seen.yaw = rot[0];
             let distance = ((pos[0] - here[0]).powi(2)
@@ -226,7 +296,8 @@ impl Client {
         }
     }
 
-    /// A number key, seated: that place. True when it was ours.
+    /// A number key, seated: that place, outlined a moment. True when it
+    /// was ours (then the game doesn't act on it).
     pub fn key(&mut self, host: &mut dyn ClientHost, mapping: &str, pressed: bool) -> bool {
         let Some(place) = self.place else {
             return false;
@@ -237,13 +308,197 @@ impl Client {
         else {
             return false;
         };
-        if n == 0 || n > place.kind.spec().seats.len() {
+        // Seated, the number keys are the places' and never the hotbar's,
+        // even those past the last place (the mouse wheel still picks).
+        if n == 0 || n > 9 {
             return false;
         }
-        if pressed {
+        if pressed && n <= place.kind.spec().seats.len() {
             send(host, proto::ACT, proto::write_act(Act::Seat(n as u8 - 1)));
+            let spec = place.kind.spec();
+            let taken = n - 1 != place.index && self.taken(&*host, place.vehicle)[n - 1];
+            let outline = Outline {
+                vehicle: place.vehicle,
+                area: Some(seats::seat_area(spec.seats[n - 1])),
+                label: if taken {
+                    format!("{} (prise)", seats::label(spec, n - 1))
+                } else {
+                    seats::label(spec, n - 1)
+                },
+                color: if taken { TAKEN } else { FREE },
+            };
+            self.asked = Some((outline, self.ticks + 30));
         }
         true
+    }
+
+    /// Which places of `vehicle` someone sits in: the client has the seats
+    /// and who rides them, not the order the server keeps, so each seat is
+    /// known by where it is.
+    fn taken(&self, host: &dyn ClientHost, vehicle: u32) -> Vec<bool> {
+        let Some(seen) = self.seen.get(&vehicle) else {
+            return Vec::new();
+        };
+        let spec = seen.kind.spec();
+        let mut taken = vec![false; spec.seats.len()];
+        let Some(level) = host.entity(vehicle).and_then(|v| v.level(host)) else {
+            return taken;
+        };
+        let r = spec.body.length;
+        let p = seen.pos;
+        let near = level
+            .entities_in(
+                host,
+                [p[0] - r, p[1] - 1.0, p[2] - r],
+                [p[0] + r, p[1] + 4.0, p[2] + r],
+            )
+            .unwrap_or_default();
+        for e in near {
+            let Some(seat) = e
+                .vehicle(host)
+                .filter(|s| kind_id(host, *s).as_deref() == Some(SEAT))
+            else {
+                continue;
+            };
+            if seat.vehicle(host).map(|v| v.id()) != Some(vehicle) {
+                continue;
+            }
+            if let Some(i) = place_of(host, seat, p, seen.yaw, seen.kind) {
+                taken[i] = true;
+            }
+        }
+        taken
+    }
+
+    /// The place or door the player looks at, outside a vehicle: only when
+    /// the crosshair is on one of ours.
+    fn aim(&self, host: &dyn ClientHost, me: EntityRef) -> Option<Outline> {
+        let Some(CrosshairTarget::Entity { entity, .. }) = host.crosshair_target() else {
+            return None;
+        };
+        let vehicle = if kind_id(host, entity).as_deref() == Some(SEAT) {
+            entity.vehicle(host)?
+        } else {
+            entity
+        };
+        let seen = self.seen.get(&vehicle.id())?;
+        let spec = seen.kind.spec();
+        if seen.locked {
+            return Some(Outline {
+                vehicle: vehicle.id(),
+                area: None,
+                label: "Verrouillé".to_owned(),
+                color: LOCKED,
+            });
+        }
+        let ray = Ray::of_look(
+            me.eye_position(host)?,
+            me.rotation(host)?,
+            seen.pos,
+            f64::from(seen.yaw),
+        );
+        let sneaking = me.is_shift_key_down(host) == Some(true);
+        let taken = self.taken(host, vehicle.id());
+        let aim = seats::aim(spec, &taken, &ray, sneaking)
+            .or_else(|| seats::aim(spec, &taken, &ray, false))?;
+        Some(match aim {
+            Aim::Seat(i) => Outline {
+                vehicle: vehicle.id(),
+                area: Some(seats::seat_area(spec.seats[i])),
+                label: seats::label(spec, i),
+                color: FREE,
+            },
+            Aim::Door(i) => {
+                let door = &spec.doors[i];
+                let what = if seen.look.doors[i] > 0.5 {
+                    "fermer"
+                } else {
+                    "ouvrir"
+                };
+                Outline {
+                    vehicle: vehicle.id(),
+                    area: Some(door.area),
+                    label: format!("{} : {what}", door.name),
+                    color: FREE,
+                }
+            }
+            Aim::Full => Outline {
+                vehicle: vehicle.id(),
+                area: None,
+                label: "Complet".to_owned(),
+                color: LOCKED,
+            },
+        })
+    }
+
+    /// Draws the outline of the place or door looked at, or asked for, like
+    /// the game's outline of the block looked at, with its name above.
+    pub fn draw(&self, view: &WorldRenderView, draw: &mut dyn WorldDrawContext) {
+        let asked = self.asked.as_ref().map(|(o, _)| o);
+        let Some(outline) = asked.or(self.aimed.as_ref()) else {
+            return;
+        };
+        let Some(seen) = self.seen.get(&outline.vehicle) else {
+            return;
+        };
+        let t = f64::from(view.partial_tick);
+        let at: [f64; 3] =
+            std::array::from_fn(|i| seen.pos_before[i] + (seen.pos[i] - seen.pos_before[i]) * t);
+        let turn = physics::wrap(f64::from(seen.yaw - seen.yaw_before));
+        let yaw = f64::from(seen.yaw_before) + turn * t;
+        let world = |p: [f64; 3]| {
+            let o = seats::to_world(p, yaw);
+            [at[0] + o[0], at[1] + o[1], at[2] + o[2]]
+        };
+        let top = match outline.area {
+            Some(a) => {
+                let corner = |i: usize| {
+                    world([
+                        if i & 1 == 0 { a[0] } else { a[3] },
+                        if i & 2 == 0 { a[1] } else { a[4] },
+                        if i & 4 == 0 { a[2] } else { a[5] },
+                    ])
+                };
+                let edges = [
+                    (0, 1),
+                    (2, 3),
+                    (4, 5),
+                    (6, 7),
+                    (0, 2),
+                    (1, 3),
+                    (4, 6),
+                    (5, 7),
+                    (0, 4),
+                    (1, 5),
+                    (2, 6),
+                    (3, 7),
+                ];
+                let lines: Vec<WorldLine> = edges
+                    .iter()
+                    .map(|(a, b)| {
+                        WorldLine::new(
+                            corner(*a),
+                            corner(*b),
+                            outline.color,
+                            2.0,
+                            WorldDepth::ThroughWalls,
+                        )
+                    })
+                    .collect();
+                let _ = draw.lines(&lines);
+                world([(a[0] + a[3]) / 2.0, a[4] + 0.25, (a[2] + a[5]) / 2.0])
+            }
+            None => world([0.0, seen.kind.spec().body.height + 0.4, 0.0]),
+        };
+        let text = WorldText::new(
+            top,
+            outline.label.clone(),
+            outline.color | 0xFF00_0000,
+            WorldDepth::ThroughWalls,
+        )
+        .scale(0.5)
+        .background();
+        let _ = draw.text(&text);
     }
 
     /// On getting in: the vehicle, its quality, the place and the keys.
@@ -264,8 +519,8 @@ impl Client {
         }
         let n = spec.seats.len();
         let mut rest = format!(
-            " · place {}/{n} · 1-{n} : changer · Maj : descendre",
-            seats::label(place.index)
+            " · place {} · 1-{n} : changer · Maj : descendre",
+            seats::label(spec, place.index)
         );
         if place.index == 0 {
             rest += &format!(
@@ -286,6 +541,8 @@ impl Client {
         }
         *looks() = None;
         self.place = None;
+        self.aimed = None;
+        self.asked = None;
         self.turned = None;
         self.sent = None;
     }
@@ -326,6 +583,12 @@ fn engine_sound(
     Some((sound, gear))
 }
 
+/// Outline colours: a free place or a door, a taken place, a locked or
+/// full vehicle.
+const FREE: u32 = 0xCC_FF_FF_FF;
+const TAKEN: u32 = 0xCC_FF_A0_40;
+const LOCKED: u32 = 0xCC_FF_50_50;
+
 /// The place `me` sits in, if in a vehicle.
 fn riding(host: &dyn ClientHost, me: EntityRef) -> Option<Place> {
     let seat = me.vehicle(host)?;
@@ -334,16 +597,27 @@ fn riding(host: &dyn ClientHost, me: EntityRef) -> Option<Place> {
     }
     let vehicle = seat.vehicle(host)?;
     let kind = Kind::from_id(&kind_id(host, vehicle)?)?;
-    let index = vehicle
-        .passengers(host)?
-        .into_iter()
-        .filter(|p| kind_id(host, *p).as_deref() == Some(SEAT))
-        .position(|p| p.id() == seat.id())?;
+    let at = vehicle.position(host)?;
+    let yaw = vehicle.rotation(host)?[0];
     Some(Place {
         vehicle: vehicle.id(),
-        index,
+        index: place_of(host, seat, at, yaw, kind)?,
         kind,
     })
+}
+
+/// Which place a seat is, from where it sits on its vehicle at `at`
+/// facing `yaw` (the client doesn't know the order the seats ride in).
+fn place_of(
+    host: &dyn ClientHost,
+    seat: EntityRef,
+    at: [f64; 3],
+    yaw: f32,
+    kind: Kind,
+) -> Option<usize> {
+    let p = seat.position(host)?;
+    let local = seats::to_local([p[0] - at[0], p[1] - at[1], p[2] - at[2]], f64::from(yaw));
+    seats::index_at(kind.spec(), local)
 }
 
 fn kind_id(host: &dyn ClientHost, entity: EntityRef) -> Option<String> {

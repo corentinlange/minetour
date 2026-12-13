@@ -21,8 +21,12 @@ pub struct Shape {
     pub paint: &'static [Cuboid],
     /// Bumpers, seats, the dashboard...
     pub trim: &'static [Cuboid],
-    /// Head and tail lights, lit with the engine.
-    pub lights: &'static [Cuboid],
+    /// Lit with the engine.
+    pub head_lights: &'static [Cuboid],
+    /// Lit with the engine, brighter when braking.
+    pub tail_lights: &'static [Cuboid],
+    /// The doors, in the order of the vehicle's `doors` (`kind.rs`).
+    pub doors: &'static [DoorShape],
     /// One wheel, about its centre.
     pub wheel: Cuboid,
     /// Where each wheel's centre is, in texels with y up and z forward, and
@@ -32,6 +36,26 @@ pub struct Shape {
     pub steering: Cuboid,
     /// The steering wheel's centre, in texels with y up and z forward.
     pub steering_at: [f32; 3],
+}
+
+/// How a door opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    /// Its back edge turns out to that side (1 left, -1 right), about its
+    /// front edge.
+    Swing(f32),
+    /// It moves out to that side, then back along it.
+    Slide(f32),
+    /// It lifts up about its top edge.
+    Lift,
+}
+
+/// A door: its boxes about its hinge, painted as the body.
+pub struct DoorShape {
+    pub parts: &'static [Cuboid],
+    /// In texels with y up and z forward.
+    pub hinge: [f32; 3],
+    pub opening: Opening,
 }
 
 pub const CAR: Shape = Shape {
@@ -55,13 +79,7 @@ pub const CAR: Shape = Shape {
             uv: [104, 0],
             origin: [-15.0, -18.0, -8.0],
             size: [30.0, 12.0, 34.0],
-            faces: &[
-                Direction::Up,
-                Direction::West,
-                Direction::North,
-                Direction::East,
-                Direction::South,
-            ],
+            faces: &[Direction::Up, Direction::North, Direction::South],
         },
         Cuboid {
             uv: [0, 46],
@@ -80,8 +98,106 @@ pub const CAR: Shape = Shape {
             uv: [68, 46],
             origin: [-14.0, -30.0, -8.0],
             size: [28.0, 12.0, 34.0],
+            faces: &[Direction::Down, Direction::North],
+        },
+        Cuboid {
+            uv: [0, 168],
+            origin: [14.0, -18.0, 24.0],
+            size: [1.0, 12.0, 2.0],
             faces: &[
                 Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [6, 168],
+            origin: [-15.0, -18.0, 24.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [12, 168],
+            origin: [13.0, -30.0, 24.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [18, 168],
+            origin: [-14.0, -30.0, 24.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [24, 168],
+            origin: [14.0, -18.0, -8.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [30, 168],
+            origin: [-15.0, -18.0, -8.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [36, 168],
+            origin: [13.0, -30.0, -8.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
+                Direction::West,
+                Direction::North,
+                Direction::East,
+                Direction::South,
+            ],
+        },
+        Cuboid {
+            uv: [42, 168],
+            origin: [-14.0, -30.0, -8.0],
+            size: [1.0, 12.0, 2.0],
+            faces: &[
+                Direction::Down,
+                Direction::Up,
                 Direction::West,
                 Direction::North,
                 Direction::East,
@@ -286,7 +402,7 @@ pub const CAR: Shape = Shape {
             ],
         },
     ],
-    lights: &[
+    head_lights: &[
         Cuboid {
             uv: [96, 141],
             origin: [9.0, -16.0, -31.0],
@@ -301,9 +417,9 @@ pub const CAR: Shape = Shape {
             ],
         },
         Cuboid {
-            uv: [106, 141],
-            origin: [11.0, -16.0, 30.0],
-            size: [3.0, 3.0, 1.0],
+            uv: [238, 141],
+            origin: [-13.0, -16.0, -31.0],
+            size: [4.0, 3.0, 1.0],
             faces: &[
                 Direction::Down,
                 Direction::Up,
@@ -313,10 +429,12 @@ pub const CAR: Shape = Shape {
                 Direction::South,
             ],
         },
+    ],
+    tail_lights: &[
         Cuboid {
-            uv: [238, 141],
-            origin: [-13.0, -16.0, -31.0],
-            size: [4.0, 3.0, 1.0],
+            uv: [106, 141],
+            origin: [11.0, -16.0, 30.0],
+            size: [3.0, 3.0, 1.0],
             faces: &[
                 Direction::Down,
                 Direction::Up,
@@ -340,8 +458,155 @@ pub const CAR: Shape = Shape {
             ],
         },
     ],
+    doors: &[
+        DoorShape {
+            parts: &[
+                Cuboid {
+                    uv: [48, 168],
+                    origin: [-1.0, 0.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+                Cuboid {
+                    uv: [80, 168],
+                    origin: [-2.0, -12.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+            ],
+            hinge: [15.0, 18.0, 6.0],
+            opening: Opening::Swing(1.0),
+        },
+        DoorShape {
+            parts: &[
+                Cuboid {
+                    uv: [112, 168],
+                    origin: [0.0, 0.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+                Cuboid {
+                    uv: [144, 168],
+                    origin: [1.0, -12.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+            ],
+            hinge: [-15.0, 18.0, 6.0],
+            opening: Opening::Swing(-1.0),
+        },
+        DoorShape {
+            parts: &[
+                Cuboid {
+                    uv: [176, 168],
+                    origin: [-1.0, 0.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+                Cuboid {
+                    uv: [208, 168],
+                    origin: [-2.0, -12.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+            ],
+            hinge: [15.0, 18.0, -9.0],
+            opening: Opening::Swing(1.0),
+        },
+        DoorShape {
+            parts: &[
+                Cuboid {
+                    uv: [0, 195],
+                    origin: [0.0, 0.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+                Cuboid {
+                    uv: [32, 195],
+                    origin: [1.0, -12.0, 0.0],
+                    size: [1.0, 12.0, 15.0],
+                    faces: &[
+                        Direction::Down,
+                        Direction::Up,
+                        Direction::West,
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                    ],
+                },
+            ],
+            hinge: [-15.0, 18.0, -9.0],
+            opening: Opening::Swing(-1.0),
+        },
+        DoorShape {
+            parts: &[Cuboid {
+                uv: [64, 195],
+                origin: [-14.0, 0.0, -1.0],
+                size: [28.0, 12.0, 1.0],
+                faces: &[
+                    Direction::Down,
+                    Direction::Up,
+                    Direction::West,
+                    Direction::North,
+                    Direction::East,
+                    Direction::South,
+                ],
+            }],
+            hinge: [0.0, 30.0, -26.0],
+            opening: Opening::Lift,
+        },
+    ],
     wheel: Cuboid {
-        uv: [0, 168],
+        uv: [122, 195],
         origin: [-2.5, -7.0, -7.0],
         size: [5.0, 14.0, 14.0],
         faces: &[
@@ -360,7 +625,7 @@ pub const CAR: Shape = Shape {
         ([-13.5, 7.0, -19.0], false),
     ],
     steering: Cuboid {
-        uv: [38, 168],
+        uv: [160, 195],
         origin: [-4.0, -4.0, -0.5],
         size: [8.0, 8.0, 1.0],
         faces: &[
@@ -395,7 +660,20 @@ pub const MINIBUS: Shape = Shape {
             uv: [0, 30],
             origin: [-18.0, -22.0, -32.0],
             size: [36.0, 16.0, 78.0],
+            faces: &[Direction::Up, Direction::North],
+        },
+        Cuboid {
+            uv: [0, 124],
+            origin: [-18.0, -40.0, -32.0],
+            size: [36.0, 18.0, 78.0],
+            faces: &[Direction::Down, Direction::North],
+        },
+        Cuboid {
+            uv: [40, 342],
+            origin: [17.0, -40.0, -16.0],
+            size: [1.0, 34.0, 62.0],
             faces: &[
+                Direction::Down,
                 Direction::Up,
                 Direction::West,
                 Direction::North,
@@ -404,11 +682,12 @@ pub const MINIBUS: Shape = Shape {
             ],
         },
         Cuboid {
-            uv: [0, 124],
-            origin: [-18.0, -40.0, -32.0],
-            size: [36.0, 18.0, 78.0],
+            uv: [166, 342],
+            origin: [-18.0, -40.0, 2.0],
+            size: [1.0, 34.0, 44.0],
             faces: &[
                 Direction::Down,
+                Direction::Up,
                 Direction::West,
                 Direction::North,
                 Direction::East,
@@ -574,7 +853,7 @@ pub const MINIBUS: Shape = Shape {
             ],
         },
     ],
-    lights: &[
+    head_lights: &[
         Cuboid {
             uv: [0, 342],
             origin: [10.0, -18.0, -47.0],
@@ -601,6 +880,8 @@ pub const MINIBUS: Shape = Shape {
                 Direction::South,
             ],
         },
+    ],
+    tail_lights: &[
         Cuboid {
             uv: [24, 342],
             origin: [14.0, -18.0, 46.0],
@@ -628,8 +909,78 @@ pub const MINIBUS: Shape = Shape {
             ],
         },
     ],
+    doors: &[
+        DoorShape {
+            parts: &[Cuboid {
+                uv: [0, 438],
+                origin: [-1.0, -17.0, 0.0],
+                size: [1.0, 34.0, 16.0],
+                faces: &[
+                    Direction::Down,
+                    Direction::Up,
+                    Direction::West,
+                    Direction::North,
+                    Direction::East,
+                    Direction::South,
+                ],
+            }],
+            hinge: [18.0, 23.0, 32.0],
+            opening: Opening::Swing(1.0),
+        },
+        DoorShape {
+            parts: &[Cuboid {
+                uv: [34, 438],
+                origin: [0.0, -17.0, 0.0],
+                size: [1.0, 34.0, 16.0],
+                faces: &[
+                    Direction::Down,
+                    Direction::Up,
+                    Direction::West,
+                    Direction::North,
+                    Direction::East,
+                    Direction::South,
+                ],
+            }],
+            hinge: [-18.0, 23.0, 32.0],
+            opening: Opening::Swing(-1.0),
+        },
+        DoorShape {
+            parts: &[Cuboid {
+                uv: [68, 438],
+                origin: [0.0, -17.0, 0.0],
+                size: [1.0, 34.0, 18.0],
+                faces: &[
+                    Direction::Down,
+                    Direction::Up,
+                    Direction::West,
+                    Direction::North,
+                    Direction::East,
+                    Direction::South,
+                ],
+            }],
+            hinge: [-18.0, 23.0, 16.0],
+            opening: Opening::Slide(-1.0),
+        },
+        DoorShape {
+            parts: &[Cuboid {
+                uv: [106, 438],
+                origin: [-18.0, 0.0, -1.0],
+                size: [36.0, 34.0, 1.0],
+                faces: &[
+                    Direction::Down,
+                    Direction::Up,
+                    Direction::West,
+                    Direction::North,
+                    Direction::East,
+                    Direction::South,
+                ],
+            }],
+            hinge: [0.0, 40.0, -46.0],
+            opening: Opening::Lift,
+        },
+    ],
     wheel: Cuboid {
-        uv: [40, 342],
+        uv: [180, 438],
         origin: [-2.5, -7.0, -7.0],
         size: [5.0, 14.0, 14.0],
         faces: &[
@@ -648,7 +999,7 @@ pub const MINIBUS: Shape = Shape {
         ([-16.5, 7.0, -32.0], false),
     ],
     steering: Cuboid {
-        uv: [78, 342],
+        uv: [218, 438],
         origin: [-4.0, -4.0, -0.5],
         size: [8.0, 8.0, 1.0],
         faces: &[

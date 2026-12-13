@@ -151,6 +151,34 @@ impl Footprint {
         })
     }
 
+    /// How far to move a box (an entity's) out of the body this footprint
+    /// stands for, from `bottom` to `top`: onto its roof when its feet are
+    /// near the top, else the shortest way out sideways. None when the box
+    /// isn't in the body.
+    pub fn push_out(&self, bottom: f64, top: f64, b: &Aabb) -> Option<[f64; 3]> {
+        if b[1] >= top - EPS || b[4] <= bottom + EPS || !self.overlaps_box(b) {
+            return None;
+        }
+        if b[1] >= top - 0.6 {
+            return Some([0.0, top - b[1], 0.0]);
+        }
+        let center = [(b[0] + b[3]) / 2.0, (b[2] + b[5]) / 2.0];
+        let half = [(b[3] - b[0]) / 2.0, (b[5] - b[2]) / 2.0];
+        let axes = [[1.0, 0.0], [0.0, 1.0], forward(self.yaw), left(self.yaw)];
+        let mut best: Option<(f64, [f64; 2])> = None;
+        for a in axes {
+            let (c, r) = self.project(a);
+            let bc = center[0] * a[0] + center[1] * a[1];
+            let br = half[0] * a[0].abs() + half[1] * a[1].abs();
+            let depth = r + br - (c - bc).abs();
+            let away = if bc >= c { 1.0 } else { -1.0 } * (depth + 0.02);
+            if best.is_none_or(|(d, _)| depth < d) {
+                best = Some((depth, [a[0] * away, a[1] * away]));
+            }
+        }
+        best.map(|(_, v)| [v[0], 0.0, v[1]])
+    }
+
     /// Whether it overlaps another footprint.
     pub fn overlaps(&self, other: &Footprint) -> bool {
         let axes = [
@@ -746,6 +774,33 @@ mod tests {
         let other = Footprint::of(&BODY, [3.5, 0.0, 0.0], 90.0);
         assert!(!straight.overlaps(&other));
         assert!(straight.overlaps(&Footprint::of(&BODY, [2.9, 0.0, 0.0], 90.0)));
+    }
+
+    #[test]
+    fn people_are_put_out_of_the_body() {
+        let fp = Footprint::of(&BODY, [0.0, 64.0, 0.0], 0.0);
+        let (bottom, top) = (64.0, 65.9);
+        // A player walking into its left side is put back out on that side.
+        let player = |x: f64, y: f64, z: f64| [x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3];
+        let out = fp.push_out(bottom, top, &player(0.8, 64.0, 0.0)).unwrap();
+        assert!(out[0] > 0.0 && out[1] == 0.0 && out[2] == 0.0);
+        assert!(0.8 + out[0] >= 1.0 + 0.3);
+        // At its front, out the front.
+        let out = fp.push_out(bottom, top, &player(0.0, 64.0, 1.9)).unwrap();
+        assert!(out[2] > 0.0 && 1.9 + out[2] >= 2.0 + 0.3);
+        // Feet sinking into the roof: back on it.
+        let out = fp.push_out(bottom, top, &player(0.0, 65.7, 0.0)).unwrap();
+        assert!((out[1] - 0.2).abs() < 1e-9);
+        // Beside it, on it, or under the ground: left alone.
+        assert_eq!(fp.push_out(bottom, top, &player(1.4, 64.0, 0.0)), None);
+        assert_eq!(fp.push_out(bottom, top, &player(0.0, 65.9, 0.0)), None);
+        assert_eq!(fp.push_out(bottom, top, &player(0.0, 62.0, 0.0)), None);
+        // Turned a quarter, its left is south.
+        let turned = Footprint::of(&BODY, [0.0, 64.0, 0.0], 90.0);
+        let out = turned
+            .push_out(bottom, top, &player(0.0, 64.0, 0.8))
+            .unwrap();
+        assert!(out[2] > 0.0 && out[0].abs() < 1e-9);
     }
 
     #[test]

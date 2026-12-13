@@ -23,13 +23,22 @@ driver's keys, draws the vehicles and plays their engines.
     24 blocks; seated at the wheel, start or stop the engine instead;
   - sneak and right click the vehicle: pick it up (nobody inside). The item keeps its quality,
     colour and key: placed again, it gives no new key.
-- **Getting in**: right click an unlocked vehicle with anything but its key or a dye; you sit in
-  the free place nearest to where you clicked. A locked vehicle stays shut (a handle rattles).
+- **Getting in**: look at a place through the vehicle and right click it with anything but its
+  key or a dye. The place you will sit in is outlined, with its name (*Volant*, *Passager
+  avant*, *Rang 2 gauche*...); a taken place passes the look on to the next free one behind it,
+  and a look at nothing picks the free place nearest to it. Its door opens, you sit, it shuts
+  a second later. A locked vehicle shows *Verrouillé* and stays shut (a handle rattles).
+- **Doors**: sneak and right click the door you look at (outlined) to open or shut it; it stays
+  as you leave it. A right click on the back opens or shuts the boot (car) or the tailgate
+  (minibus), sneaking or not. Locking shuts every door. The car has four doors and a boot,
+  the minibus a door on each side in front, a sliding door on the right for the back rows
+  and a tailgate. Nothing is stored in the boot for now.
 - **In the vehicle**:
-  - **1** to **5** (car) or **1** to **9** (minibus): move to that place, if it is free. Place 1
-    is the driver's, on the left.
-  - **Shift**: get out, beside your own door (else the other side, the back, the front, or the
-    roof when everything is walled in).
+  - **1** to **5** (car) or **1** to **9** (minibus): move to that place, if it is free; the
+    place is outlined a moment. Place 1 is the driver's, on the left. Seated, the number
+    keys never change the hotbar slot (the mouse wheel still does).
+  - **Shift**: get out through your place's door, which opens a moment (else the other side, the
+    back, the front, or the roof when everything is walled in).
   - the view turns with the vehicle.
 - **Driving** (place 1, engine running): the game's movement keys (**Z/Q/S/D** on AZERTY, W/A/S/D
   on QWERTY, whatever is set in Controls). Forward accelerates, back brakes then reverses,
@@ -42,8 +51,11 @@ driver's keys, draws the vehicles and plays their engines.
   as a note block's sound carries), at most every 0.6 s.
 - Both keys are in the game's **Options > Controls > Key Binds**, category *Véhicules*.
 - **Colour**: right click with a dye, carrying its key. The car starts red, the minibus white.
-- Vehicles can't be hurt or killed by hits, fire, falls or explosions. Living things in the way
-  are pushed aside.
+- Vehicles can't be hurt or killed by hits, fire, falls or explosions. Players and mobs can't
+  walk into one: they are put back out (or onto its roof); hit at speed, they are knocked away.
+- Lights: headlights and tail lights on with the engine, the tail lights brighter when the
+  driver brakes (Space, or back while going forward). The wheels turn with the speed, the front
+  ones and the steering wheel turn with the steering.
 
 ### Quality
 
@@ -81,20 +93,23 @@ coughs (*Le moteur tousse…*) and you try again.
   blocks and other vehicles it runs into, climbing a step up to its height (`step`) a bit each
   tick (so it rises smoothly), sliding along walls, following the ground down and falling.
   Water slows it down. Everything there is tested without the game.
-- `src/seats.rs`: the places, which is nearest to a click, and where to get out.
+- `src/seats.rs`: the places: the look of a player turned into the vehicle's frame, the place or
+  door it aims at (the first box it goes through), which place a seat is from where it sits
+  (the client doesn't know the seats' order), where to get out.
 - `src/quality.rs`: the stars, their odds and the chance to start.
-- `src/data.rs`: what a vehicle keeps (kind, quality, key, locked, colour, engine), in an
+- `src/data.rs`: what a vehicle keeps (kind, quality, key, locked, colour, engine, open doors,
+  braking), in an
   attachment saved with the entity and synced to clients, and in the item's `custom_data` when
   picked up; the keys' data; the 16 dyes' colours.
 - `src/server.rs`: placing, picking up, clicks, keys, engines, the horn, driving, getting in and
   out. Our entities are listed as they join and leave their level; summoning or removing one
   calls those hooks back at once, so they only touch that list.
 - `src/client.rs`: the driver's keys (sent when they change, and once a second), the horn and
-  engine keys, the number keys while seated, the view, the engine sounds, and what the renderer
-  reads.
+  engine keys, the number keys while seated, the view, the engine sounds, the outline of the
+  place or door looked at, and what the renderer reads (doors swinging over five ticks).
 - `src/render.rs`: the boxes of `src/shapes.rs`, the body tinted with the vehicle's colour, the
   lights full bright when the engine runs, the wheels turning and the front ones steering, the
-  steering wheel.
+  steering wheel, the doors turning about their hinges (or sliding, or lifting).
 - `src/proto.rs`: the two messages to the server: `vehicles:input` (the driver's keys, one byte)
   and `vehicles:act` (horn, engine, move to place n).
 
@@ -106,13 +121,15 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | Driving after each level's tick: `level_tick_post`; acts left over dropped in `server_tick` (`ServerTickEnd`) | `hooks/level_tick_post.rs`, `hooks/server_tick.rs` |
 | Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
 | Getting off, and refusing other riders: `entity_mount` | `hooks/interaction_key_mapping_triggered.rs` |
-| Clicks on a vehicle: `entity_interact_specific` (with the point clicked, the acting player from `players().acting_player()`), `entity_interact` (the client's answer, and the click without its point) | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs` |
+| Clicks on a vehicle: `entity_interact_specific` (the acting player from `players().acting_player()`), `entity_interact` (the client's answer, and the same click again); the place or door from the player's `EntityRef::eye_position` and `rotation` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `host/entities.rs` |
 | Placing, and the key on a block or in the air: `right_click_block`, `right_click_item`, both cancelled with `InteractionResult::Success` | `hooks/right_click_block.rs`, `hooks/right_click_item.rs` |
 | Never hurt, never dropping anything: `living_incoming_damage`, `attack_entity`, `living_drops`, `living_experience_drop` | `hooks/entity_leave_level.rs`, `hooks/attack_entity.rs`, `hooks/living_drops.rs`, `hooks/living_experience_drop.rs` |
 | A player leaving gets out first (else the game would save the vehicle with them): `player_logged_out` | `hooks/player_logged_out.rs` |
 | Key copies: `prepare_item_craft`, the grid read with `PlayerRef::container_menu` | `hooks/prepare_item_craft.rs`, `host/players.rs` |
 | Moving the vehicle: `EntityRef::set_no_physics`, `set_no_gravity`, `set_velocity`, `set_rotation`, `set_head_yaw`; its goals removed with `MobRef::remove_goal` | `host/entities.rs`, `host/mobs.rs` |
 | The world around: `LevelRef::collision_boxes`, `has_collisions`, `entities_in`; `EntityRef::fluid_heights` | `host/levels.rs`, `host/entities.rs` |
+| Keeping players and mobs out: `entities_in`, `EntityRef::bounding_box`, `teleport_to`, `push` (no mod-made entity type collides as a boat or a shulker does: the templates are mobs) | `host/levels.rs`, `host/entities.rs` |
+| The outline: `crosshair_target` (only when the game's own pick is on the vehicle or a seat), `submit_custom_geometry` with `WorldDrawContext::lines` and `text` | `host/client_view.rs`, `client/world_draw.rs` |
 | Seats: `ServerHost::summon`, `EntityRef::start_riding` (forced), `stop_riding`, `passengers`, `vehicle`, `teleport_to`, `set_invisible` | `host/entities.rs` |
 | The vehicle's data: `AttachmentType` (`sync: true`), `get_existing`, `set` on `Holder::Entity` | `horizon-mod-runtime/src/attachments.rs` |
 | Items: `ItemStack::apply_components` (`minecraft:custom_data`), `PlayerRef::give_stack`, `inventory_slots`, `set_inventory_slot`; tooltips with `item_tooltip` | `item/item_stack.rs`, `host/players.rs`, `hooks/item_tooltip.rs` |
@@ -129,8 +146,8 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 - `assets/vehicles/textures/`, `src/shapes.rs`: drawn and written by
   `scripts/dessiner-vehicules.py` (the boxes and their pixel art together, so they always match).
 - `assets/vehicles/sounds/`: synthesised by `scripts/sons-vehicules.py` (starter, coughing,
-  engine loop, engine stopping, two horns, lock, unlock, locked door, door), no samples; needs
-  `oggenc`.
+  engine loop, engine stopping, two horns, lock, unlock, locked door, door opening and
+  shutting), no samples; needs `oggenc`.
 
 ```sh
 scripts/sdk.sh both/vehicles
@@ -141,16 +158,15 @@ cd both/vehicles && cargo test
 
 - The server drives: the driver feels their ping between a key and the vehicle's answer, and
   other players see it with the game's usual smoothing of mobs.
-- A vehicle is solid for other vehicles, not for players and mobs (they are pushed aside, and
-  can walk through a stopped one).
+- Players and mobs are put back out of a vehicle by the server each tick, not stopped by it as
+  by a block: walking into one jolts back, and standing on its roof jitters a little (the
+  client falls a bit each tick and is put back up).
 - Its click and view box is a square as wide as the vehicle (a scaled cat's), plus its seats':
-  the front and back of a long vehicle are not clickable from straight ahead.
+  the hood of a long vehicle is not clickable from straight ahead. The place is chosen by the
+  look, not by that box.
+- The boot holds nothing yet: a mod's chest menu would have to move every item itself.
 - Being a cat underneath, creepers and phantoms keep away from it.
-- The seats' order on another client follows the order they reached it; after a reload, the
-  places' numbers shown there may differ from the server's for a moment.
 - The windows are clear holes; the headlights don't light the ground.
 - A key keeps the colour its vehicle had when it was made; the plate still names its vehicle.
-- While seated, the number keys change places instead of the hotbar slot (the mouse wheel still
-  works).
 - The engine's pitch rises in five steps with the speed, not continuously (a playing sound's
   pitch can't change).

@@ -1,7 +1,7 @@
 //! The places in a vehicle: which one a click picks, and where someone
 //! getting out stands.
-use crate::kind::Seat;
-use crate::physics::{Body, forward, left};
+use crate::kind::{Seat, Spec};
+use crate::physics::{Aabb, Body, forward, left};
 
 /// A point in the vehicle's frame (x to its left, y up, z forward), from
 /// its feet, as an offset in the world.
@@ -24,30 +24,155 @@ pub fn to_local(offset: [f64; 3], yaw: f64) -> [f64; 3] {
     ]
 }
 
-/// The free place nearest `point` (in the vehicle's frame), if any.
-pub fn nearest_free(seats: &[Seat], taken: &[bool], point: [f64; 3]) -> Option<usize> {
-    let distance = |s: &Seat| {
-        let d = [s[0] - point[0], s[1] - point[1], s[2] - point[2]];
-        d[0] * d[0] + d[1] * d[1] * 0.25 + d[2] * d[2]
+/// A ray in the vehicle's frame: where a player looks from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ray {
+    pub from: [f64; 3],
+    pub dir: [f64; 3],
+}
+
+/// How far a look reaches into a vehicle, from the eyes.
+pub const REACH: f64 = 6.0;
+
+impl Ray {
+    /// A player's look, from `eye` along their `yaw` and `pitch` (degrees,
+    /// as the game has them), in the frame of a vehicle at `at` facing `yaw`.
+    pub fn of_look(eye: [f64; 3], look: [f32; 2], at: [f64; 3], yaw: f64) -> Ray {
+        let (y, p) = (
+            f64::from(look[0]).to_radians(),
+            f64::from(look[1]).to_radians(),
+        );
+        let dir = [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()];
+        let offset = [eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]];
+        Ray {
+            from: to_local(offset, yaw),
+            dir: to_local(dir, yaw),
+        }
+    }
+
+    /// How far along the ray it enters `area`, if it does within `REACH`
+    /// (0 when it starts inside).
+    pub fn hits(&self, area: &Aabb) -> Option<f64> {
+        let (mut near, mut far) = (0.0f64, REACH);
+        for i in 0..3 {
+            let (lo, hi) = (area[i], area[i + 3]);
+            if self.dir[i].abs() < 1e-12 {
+                if self.from[i] < lo || self.from[i] > hi {
+                    return None;
+                }
+                continue;
+            }
+            let a = (lo - self.from[i]) / self.dir[i];
+            let b = (hi - self.from[i]) / self.dir[i];
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+            if near > far {
+                return None;
+            }
+        }
+        Some(near)
+    }
+
+    /// How far `point` is from the ray (from its start, if behind it).
+    pub fn miss(&self, point: [f64; 3]) -> f64 {
+        let d = [
+            point[0] - self.from[0],
+            point[1] - self.from[1],
+            point[2] - self.from[2],
+        ];
+        let t = (d[0] * self.dir[0] + d[1] * self.dir[1] + d[2] * self.dir[2]).max(0.0);
+        let off = [
+            d[0] - t * self.dir[0],
+            d[1] - t * self.dir[1],
+            d[2] - t * self.dir[2],
+        ];
+        (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt()
+    }
+}
+
+/// The room a seated player takes, in the vehicle's frame: what a look
+/// picks, and the outline shown.
+pub fn seat_area(seat: Seat) -> Aabb {
+    [
+        seat[0] - 0.33,
+        seat[1] - 0.35,
+        seat[2] - 0.4,
+        seat[0] + 0.33,
+        seat[1] + 0.95,
+        seat[2] + 0.4,
+    ]
+}
+
+/// What a look at a vehicle is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// A free place, to sit in.
+    Seat(usize),
+    /// A door: sneaking at the side doors, or at the back.
+    Door(usize),
+    /// Places only, all taken.
+    Full,
+}
+
+/// What `ray` aims at in a vehicle of `spec` whose places `taken` are.
+/// Sneaking, the doors only. Else the back door if it comes first, or the
+/// free place the ray goes through first, else the one it passes nearest.
+pub fn aim(spec: &Spec, taken: &[bool], ray: &Ray, sneaking: bool) -> Option<Aim> {
+    let first = |areas: &mut dyn Iterator<Item = (usize, Aabb)>| {
+        areas
+            .filter_map(|(i, a)| ray.hits(&a).map(|t| (i, t)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     };
-    seats
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !taken.get(*i).copied().unwrap_or(false))
-        .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))
-        .map(|(i, _)| i)
+    let doors = &mut spec.doors.iter().map(|d| d.area).enumerate();
+    if sneaking {
+        return first(doors).map(|(i, _)| Aim::Door(i));
+    }
+    let back = spec.doors.len() - 1;
+    let free = |i: &usize| !taken.get(*i).copied().unwrap_or(false);
+    let any_seat = first(&mut spec.seats.iter().map(|s| seat_area(*s)).enumerate());
+    if let Some(t) = ray.hits(&spec.doors[back].area)
+        && any_seat.is_none_or(|(_, s)| t < s)
+    {
+        return Some(Aim::Door(back));
+    }
+    let hit = first(
+        &mut spec
+            .seats
+            .iter()
+            .map(|s| seat_area(*s))
+            .enumerate()
+            .filter(|(i, _)| free(i)),
+    );
+    if let Some((i, _)) = hit {
+        return Some(Aim::Seat(i));
+    }
+    let nearest = (0..spec.seats.len()).filter(free).min_by(|a, b| {
+        ray.miss(spec.seats[*a])
+            .total_cmp(&ray.miss(spec.seats[*b]))
+    });
+    Some(nearest.map_or(Aim::Full, Aim::Seat))
+}
+
+/// Which place is at `local` (a seat's position in the vehicle's frame),
+/// going by x and z: its height is the seat's own business.
+pub fn index_at(spec: &Spec, local: [f64; 3]) -> Option<usize> {
+    let distance = |s: &Seat| (s[0] - local[0]).powi(2) + (s[2] - local[2]).powi(2);
+    (0..spec.seats.len())
+        .min_by(|a, b| distance(&spec.seats[*a]).total_cmp(&distance(&spec.seats[*b])))
+        .filter(|i| distance(&spec.seats[*i]) < 0.25)
 }
 
 /// Where someone leaving `seat` could stand, best first, in the vehicle's
-/// frame: beside their door (the right one for the middle seats), the other
-/// side, behind, in front. The last resort, on the roof, is the caller's.
-pub fn exits(body: &Body, seat: Seat) -> [[f64; 3]; 4] {
-    let side = if seat[0] > 0.01 { 1.0 } else { -1.0 };
+/// frame: outside its door, the other side, behind, in front. The last
+/// resort, on the roof, is the caller's.
+pub fn exits(body: &Body, seat: Seat, door: Option<[f64; 2]>) -> [[f64; 3]; 4] {
     let beside = body.width / 2.0 + 0.45;
     let out = body.length / 2.0 + 0.5;
+    let side = if seat[0] > 0.01 { beside } else { -beside };
+    let [x, z] = door.unwrap_or([side, seat[2]]);
     [
-        [side * beside, 0.0, seat[2]],
-        [-side * beside, 0.0, seat[2]],
+        [x, 0.0, z],
+        [-x, 0.0, z],
         [seat[0], 0.0, -out],
         [seat[0], 0.0, out],
     ]
@@ -71,12 +196,11 @@ pub fn pick_exit(
     })
 }
 
-/// "1, conducteur", "3".
-pub fn label(index: usize) -> String {
-    if index == 0 {
-        "1, conducteur".to_owned()
-    } else {
-        (index + 1).to_string()
+/// "1 · Volant".
+pub fn label(spec: &Spec, index: usize) -> String {
+    match spec.seat_names.get(index) {
+        Some(name) => format!("{} · {name}", index + 1),
+        None => (index + 1).to_string(),
     }
 }
 
@@ -103,34 +227,127 @@ mod tests {
         assert!(close(to_world([1.0, 0.0, 0.0], 90.0), [0.0, 0.0, 1.0]));
     }
 
+    /// A car facing south at the origin, looked at from `eye` towards `at`.
+    fn look(eye: [f64; 3], at: [f64; 3]) -> Ray {
+        let d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        Ray {
+            from: eye,
+            dir: [d[0] / len, d[1] / len, d[2] / len],
+        }
+    }
+
     #[test]
-    fn a_click_picks_the_nearest_free_seat() {
-        let seats = Kind::Car.spec().seats;
+    fn a_look_is_turned_into_the_vehicle() {
+        // Facing south (yaw 0) along +z, from 3 blocks west of a vehicle facing west.
+        let ray = Ray::of_look([-3.0, 1.62, 0.0], [-90.0, 0.0], [0.0; 3], 90.0);
+        // Looking east, at a vehicle whose front is west: towards its back.
+        assert!(close(ray.dir, [0.0, 0.0, -1.0]));
+        // Standing west of it is standing in front of it.
+        assert!(close(ray.from, [0.0, 1.62, 3.0]));
+    }
+
+    #[test]
+    fn a_seat_is_known_by_where_it_sits() {
+        let spec = Kind::Minibus.spec();
+        for (i, s) in spec.seats.iter().enumerate() {
+            assert_eq!(
+                index_at(spec, [s[0] + 0.05, s[1] - 0.4, s[2] - 0.05]),
+                Some(i)
+            );
+        }
+        assert_eq!(index_at(spec, [5.0, 0.0, 0.0]), None);
+    }
+
+    #[test]
+    fn rays_hit_boxes() {
+        let area = [-1.0, 0.0, -1.0, 1.0, 1.0, 1.0];
+        let ray = look([-3.0, 0.5, 0.0], [0.0, 0.5, 0.0]);
+        assert!((ray.hits(&area).unwrap() - 2.0).abs() < 1e-9);
+        assert_eq!(look([-3.0, 2.0, 0.0], [3.0, 2.0, 0.0]).hits(&area), None);
+        // Away from it, or too far.
+        assert_eq!(look([-3.0, 0.5, 0.0], [-6.0, 0.5, 0.0]).hits(&area), None);
+        assert_eq!(look([-9.0, 0.5, 0.0], [0.0, 0.5, 0.0]).hits(&area), None);
+        assert_eq!(
+            look([0.0, 0.5, 0.0], [5.0, 0.5, 0.0]).hits(&area),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn a_look_picks_the_place_it_is_on() {
+        let spec = Kind::Car.spec();
         let none = [false; 5];
-        // At the driver's door.
-        assert_eq!(nearest_free(seats, &none, [1.0, 0.8, 0.2]), Some(0));
-        // At the back on the right.
-        assert_eq!(nearest_free(seats, &none, [-1.0, 0.8, -1.0]), Some(4));
-        // The driver's seat taken: the one behind.
-        let driver = [true, false, false, false, false];
-        assert_eq!(nearest_free(seats, &driver, [1.0, 0.8, 0.2]), Some(2));
-        assert_eq!(nearest_free(seats, &[true; 5], [0.0; 3]), None);
+        // From the left (+x), at each place on that side.
+        let at = |s: Seat| look([4.0, 1.6, s[2]], [s[0], s[1] + 0.3, s[2]]);
+        assert_eq!(
+            aim(spec, &none, &at(spec.seats[0]), false),
+            Some(Aim::Seat(0))
+        );
+        assert_eq!(
+            aim(spec, &none, &at(spec.seats[2]), false),
+            Some(Aim::Seat(2))
+        );
+        // From the right, the places on the right.
+        let right = |s: Seat| look([-4.0, 1.6, s[2]], [s[0], s[1] + 0.3, s[2]]);
+        assert_eq!(
+            aim(spec, &none, &right(spec.seats[1]), false),
+            Some(Aim::Seat(1))
+        );
+        assert_eq!(
+            aim(spec, &none, &right(spec.seats[4]), false),
+            Some(Aim::Seat(4))
+        );
+        // The driver's taken: the passenger's, across, along the same look.
+        let mut taken = none;
+        taken[0] = true;
+        assert_eq!(
+            aim(spec, &taken, &at(spec.seats[0]), false),
+            Some(Aim::Seat(1))
+        );
+        // A look past the places: the free one nearest it.
+        let above = look([4.0, 3.5, 0.2], [0.0, 3.5, 0.2]);
+        assert_eq!(aim(spec, &taken, &above, false), Some(Aim::Seat(1)));
+        assert_eq!(aim(spec, &[true; 5], &above, false), Some(Aim::Full));
+    }
+
+    #[test]
+    fn a_look_at_the_back_or_sneaking_picks_a_door() {
+        let spec = Kind::Car.spec();
+        let none = [false; 5];
+        let back = look([0.0, 1.6, -5.0], [0.0, 1.2, 0.0]);
+        assert_eq!(aim(spec, &none, &back, false), Some(Aim::Door(4)));
+        let side = look([4.0, 1.6, -0.1], [0.0, 1.0, -0.1]);
+        assert_eq!(aim(spec, &none, &side, true), Some(Aim::Door(0)));
+        let rear_right = look([-4.0, 1.6, -1.0], [0.0, 1.0, -1.0]);
+        assert_eq!(aim(spec, &none, &rear_right, true), Some(Aim::Door(3)));
+        // Sneaking, a look at nothing.
+        assert_eq!(
+            aim(spec, &none, &look([4.0, 5.0, 0.0], [0.0, 5.0, 0.0]), true),
+            None
+        );
     }
 
     #[test]
     fn people_get_out_by_their_door() {
         let spec = Kind::Minibus.spec();
-        let driver = exits(&spec.body, spec.seats[0]);
+        let by = |i: usize| {
+            exits(
+                &spec.body,
+                spec.seats[i],
+                spec.doors[spec.seat_doors[i]].outside,
+            )
+        };
         assert!(
-            driver[0][0] > spec.body.width / 2.0,
+            by(0)[0][0] > spec.body.width / 2.0,
             "the driver on the left"
         );
-        assert_eq!(driver[0][2], spec.seats[0][2]);
-        let right = exits(&spec.body, spec.seats[2]);
-        assert!(right[0][0] < -spec.body.width / 2.0);
-        let middle = exits(&spec.body, spec.seats[4]);
-        assert!(middle[0][0] < 0.0, "the middle on the right, by the kerb");
-        assert!(middle[2][2] < -spec.body.length / 2.0);
+        assert!(by(2)[0][0] < -spec.body.width / 2.0);
+        // The back rows by the sliding door, on the right.
+        assert!(by(6)[0][0] < -spec.body.width / 2.0);
+        assert!(by(6)[2][2] < -spec.body.length / 2.0);
+        // With no door, by its side.
+        assert!(exits(&spec.body, spec.seats[0], None)[0][0] > 0.0);
     }
 
     #[test]
@@ -145,7 +362,7 @@ mod tests {
 
     #[test]
     fn seat_labels() {
-        assert_eq!(label(0), "1, conducteur");
-        assert_eq!(label(4), "5");
+        assert_eq!(label(Kind::Car.spec(), 0), "1 · Volant");
+        assert_eq!(label(Kind::Minibus.spec(), 8), "9 · Rang 3 droite");
     }
 }

@@ -4,8 +4,10 @@
 //! The key locks and unlocks its vehicle (a right click on it, or in the air
 //! nearby); the driver needs it to start the engine, which may cough
 //! instead, more often the worse the vehicle (one to five stars, drawn when
-//! it is first placed). A right click gets in, at the free place nearest
-//! the click; the number keys change places, Shift gets out by the door.
+//! it is first placed). A right click gets in, at the free place looked at
+//! (outlined); the number keys change places, Shift gets out by the door,
+//! which opens and shuts for them. Sneaking, a click opens or shuts the door
+//! looked at; a click at the back, the boot.
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! server drives the vehicles and keeps their keys, locks and engines with
@@ -32,7 +34,7 @@ use mod_api::{
     LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
     PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent, PrepareItemCraftEvent,
     RegisterEntityRenderersEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+    RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -338,6 +340,15 @@ impl Hooks for Vehicles {
         } else {
             Flow::Continue
         }
+    }
+
+    /// The place or door looked at, outlined.
+    fn submit_custom_geometry(
+        &self,
+        _: &dyn ClientHost,
+        event: &mut SubmitCustomGeometryEvent<'_>,
+    ) {
+        client().draw(event.view, event.draw);
     }
 
     fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {

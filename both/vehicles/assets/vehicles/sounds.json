@@ -78,5 +78,13 @@
       }
     ],
     "subtitle": "subtitles.vehicles.door"
+  },
+  "door.open": {
+    "sounds": [
+      {
+        "name": "vehicles:door_open"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.door_open"
   }
 }

@@ -11,6 +11,7 @@
     lock, unlock    the remote's beeps and the locks' clunk
     locked          a locked door's handle
     door            a door shut
+    door_open       a door opened
 
 Needs oggenc (vorbis-tools: brew install vorbis-tools). Writes
 both/vehicles/assets/vehicles/sounds/ and sounds.json; running it again gives
@@ -214,6 +215,20 @@ def locked():
     return fade(normalise(out, 0.6))
 
 
+def door_open():
+    """The latch, then the hinges' short creak."""
+    rng = random.Random(13)
+    n = int(0.3 * RATE)
+    latch = lowpass([rng.uniform(-1, 1) * math.exp(-i / (0.004 * RATE)) for i in range(n)], 2500)
+    creak = [
+        math.sin(2 * math.pi * (300 + 120 * i / n) * i / RATE) * math.sin(math.pi * i / n) * 0.25
+        * (1 + 0.5 * math.sin(2 * math.pi * 31 * i / RATE))
+        for i in range(n)
+    ]
+    out = mix(latch, lowpass(creak, 1500), 0.05)
+    return fade(normalise(out, 0.6))
+
+
 def door():
     rng = random.Random(11)
     n = int(0.35 * RATE)
@@ -250,6 +265,7 @@ SOUND_LIST = {
     "unlock": (unlock, "unlock"),
     "locked": (locked, "locked"),
     "door": (door, "door"),
+    "door_open": (door_open, "door_open"),
 }
 
 

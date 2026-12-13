@@ -9,6 +9,7 @@ use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT, Spec};
 use crate::physics::{self, Controls, Footprint, Motion, Obstacle, Surroundings};
 use crate::proto::Act;
+use crate::seats::{Aim, Ray};
 use crate::{items, quality, seats};
 use mod_api::{
     BlockClick, Compound, EntityRef, Hand, Holder, ItemStack, LevelRef, PlayerRef, ServerHost,
@@ -21,6 +22,8 @@ use std::sync::{Mutex, MutexGuard};
 const HORN_GAP: u64 = 12;
 /// How far a key locks and unlocks its vehicle from.
 const KEY_RANGE: f64 = 24.0;
+/// Ticks a door opened for someone getting in or out stays open.
+const DOOR_OPEN: u64 = 20;
 
 /// One of our entities in a loaded level.
 #[derive(Clone)]
@@ -105,6 +108,9 @@ pub struct Server {
     /// Who last clicked a vehicle, and when: a click comes once with its
     /// point, then may come again without.
     last_click: Option<(u128, u64)>,
+    /// Doors opened for someone getting in or out, by vehicle and door, and
+    /// when they shut. A door opened by hand stays open.
+    closing: HashMap<(u32, usize), u64>,
 }
 
 impl Server {
@@ -280,6 +286,11 @@ impl Server {
             &env,
         );
         let m = rt.motion;
+        v.brake = v.engine
+            && (controls.brake
+                || (controls.back && m.speed > 0.02)
+                || (controls.forward && m.speed < -0.02));
+        self.shut_doors(host, t.level, m.pos, id, &mut v);
         let velocity = [m.pos[0] - pos[0], m.pos[1] - pos[1], m.pos[2] - pos[2]];
         entity.set_velocity(host, velocity);
         entity.set_rotation(host, m.yaw as f32, 0.0);
@@ -294,7 +305,7 @@ impl Server {
                 0.8,
             );
         }
-        if push_aside(host, t.level, &m, spec) && m.speed.abs() > 0.2 {
+        if keep_out(host, t.level, &m, spec) {
             rt.motion.speed *= 0.9;
         }
         if entity.is_on_fire(&*host) == Some(true) {
@@ -304,6 +315,61 @@ impl Server {
             let _ = STATE.set(host, Holder::Entity(id), v);
         }
         self.vehicles.insert(id, rt);
+    }
+
+    /// The doors opened for someone getting in or out whose time is up.
+    fn shut_doors(
+        &mut self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        at: [f64; 3],
+        id: u32,
+        v: &mut Vehicle,
+    ) {
+        let now = self.now;
+        let due: Vec<usize> = self
+            .closing
+            .iter()
+            .filter(|((vehicle, _), when)| *vehicle == id && **when <= now)
+            .map(|((_, door), _)| *door)
+            .collect();
+        for door in due {
+            self.closing.remove(&(id, door));
+            if v.door_open(door) {
+                v.set_door(door, false);
+                sound(host, level, at, "vehicles:door", 0.8);
+            }
+        }
+    }
+
+    /// Opens `door` (with its sound) unless it is: for someone getting in or
+    /// out (`a_moment`), it shuts again by itself; else it stays open. A
+    /// door already open by hand stays so. The caller saves `v`.
+    fn open_door(
+        &mut self,
+        host: &mut dyn ServerHost,
+        vehicle: EntityRef,
+        v: &mut Vehicle,
+        door: usize,
+        a_moment: bool,
+    ) {
+        let key = (vehicle.id(), door);
+        if v.door_open(door) {
+            if a_moment && self.closing.contains_key(&key) {
+                self.closing.insert(key, self.now + DOOR_OPEN);
+            }
+            if !a_moment {
+                self.closing.remove(&key);
+            }
+            return;
+        }
+        v.set_door(door, true);
+        if a_moment {
+            self.closing.insert(key, self.now + DOOR_OPEN);
+        }
+        if let (Some(level), Some(at)) = (vehicle.level(&*host), vehicle.position(&*host)) {
+            sound(host, level, at, "vehicles:door.open", 0.8);
+        }
     }
 
     /// The other vehicles near `pos`, which this one can't drive into.
@@ -434,7 +500,11 @@ impl Server {
             rider.start_riding(host, place.seat, true);
             return;
         }
-        bar(host, player, &format!("Place {}.", seats::label(n)));
+        bar(
+            host,
+            player,
+            &format!("Place {}.", seats::label(place.kind.spec(), n)),
+        );
     }
 
     /// Someone got off a seat (Shift, or the game put them off): by their
@@ -465,8 +535,9 @@ impl Server {
         );
     }
 
-    /// Stands `rider` beside the door of the place they had.
-    fn put_out(&self, host: &mut dyn ServerHost, rider: EntityRef, place: Place) {
+    /// Stands `rider` outside the door of the place they had, the door
+    /// opening for them a moment.
+    fn put_out(&mut self, host: &mut dyn ServerHost, rider: EntityRef, place: Place) {
         let spec = place.kind.spec();
         let (Some(pos), Some(level)) =
             (place.vehicle.position(&*host), place.vehicle.level(&*host))
@@ -474,8 +545,14 @@ impl Server {
             return;
         };
         let yaw = self.yaw_of(&*host, place.vehicle);
-        let seat = spec.seats[place.index.min(spec.seats.len() - 1)];
-        let spots: Vec<[f64; 3]> = seats::exits(&spec.body, seat)
+        let index = place.index.min(spec.seats.len() - 1);
+        let seat = spec.seats[index];
+        let door = spec.seat_doors[index];
+        if let Some(mut v) = vehicle_data(host, place.vehicle) {
+            self.open_door(host, place.vehicle, &mut v, door, true);
+            let _ = STATE.set(host, Holder::Entity(place.vehicle.id()), v);
+        }
+        let spots: Vec<[f64; 3]> = seats::exits(&spec.body, seat, spec.doors[door].outside)
             .iter()
             .map(|l| add(pos, seats::to_world(*l, yaw)))
             .collect();
@@ -489,8 +566,10 @@ impl Server {
 
     // ---- Clicks ----
 
-    /// A right click on a vehicle or one of its seats, at `point` in the
-    /// world when the game says where.
+    /// A right click on a vehicle or one of its seats. It comes twice, once
+    /// with the point clicked on its box (`point`) and once without: the
+    /// second is dropped. The box is a square, so the point isn't used:
+    /// the player's look picks the place or door (`seats::aim`).
     pub fn clicked(
         &mut self,
         host: &mut dyn ServerHost,
@@ -535,7 +614,7 @@ impl Server {
                 self.lock(host, player, vehicle, v);
             }
             (None, Some(dye)) => self.paint(host, player, vehicle, v, dye),
-            (None, None) => self.board(host, player, vehicle, v, point),
+            (None, None) => self.use_vehicle(host, player, vehicle, v, sneaking),
         }
     }
 
@@ -602,10 +681,19 @@ impl Server {
         vehicle: EntityRef,
         v: Vehicle,
     ) {
+        let mut v = v;
+        let shut = v.locked && v.doors != 0;
+        if v.locked {
+            v.doors = 0;
+            self.closing.retain(|(id, _), _| *id != vehicle.id());
+        }
         let _ = STATE.set(host, Holder::Entity(vehicle.id()), v);
         let (Some(level), Some(at)) = (vehicle.level(&*host), vehicle.position(&*host)) else {
             return;
         };
+        if shut {
+            sound(host, level, at, "vehicles:door", 1.0);
+        }
         let e = if v.kind.spec().feminine { "e" } else { "" };
         if v.locked {
             sound(host, level, at, "vehicles:lock", 1.0);
@@ -648,13 +736,16 @@ impl Server {
         bar(host, player, &format!("{} repeint{e}.", v.title()));
     }
 
-    fn board(
+    /// A click on an unlocked vehicle with nothing special in hand: the
+    /// place looked at to sit in, or the door looked at (sneaking, or the
+    /// back one) to open or shut.
+    fn use_vehicle(
         &mut self,
         host: &mut dyn ServerHost,
         player: PlayerRef,
         vehicle: EntityRef,
-        v: Vehicle,
-        point: Option<[f64; 3]>,
+        mut v: Vehicle,
+        sneaking: bool,
     ) {
         let spec = v.kind.spec();
         let rider = player.entity();
@@ -664,9 +755,9 @@ impl Server {
         let (Some(pos), Some(level)) = (vehicle.position(&*host), vehicle.level(&*host)) else {
             return;
         };
+        let e = if spec.feminine { "e" } else { "" };
         if v.locked {
             sound(host, level, pos, "vehicles:locked", 1.0);
-            let e = if spec.feminine { "e" } else { "" };
             bar(
                 host,
                 player,
@@ -682,15 +773,30 @@ impl Server {
             .iter()
             .map(|s| rider_of(&*host, *s).is_some())
             .collect();
-        let at = point.or_else(|| rider.position(&*host)).unwrap_or(pos);
-        let yaw = self.yaw_of(&*host, vehicle);
-        let local = seats::to_local([at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]], yaw);
-        let Some(i) = seats::nearest_free(&spec.seats[..places.len()], &taken, local) else {
-            bar(host, player, &format!("Plus de place dans {}.", spec.the()));
+        let (Some(eye), Some(look)) = (rider.eye_position(&*host), rider.rotation(&*host)) else {
             return;
         };
-        if rider.start_riding(host, places[i], true) {
-            sound(host, level, pos, "vehicles:door", 0.8);
+        let ray = Ray::of_look(eye, look, pos, self.yaw_of(&*host, vehicle));
+        let aim = seats::aim(spec, &taken, &ray, sneaking)
+            .or_else(|| seats::aim(spec, &taken, &ray, false));
+        match aim {
+            Some(Aim::Door(door)) => {
+                if v.door_open(door) {
+                    v.set_door(door, false);
+                    self.closing.remove(&(vehicle.id(), door));
+                    sound(host, level, pos, "vehicles:door", 1.0);
+                } else {
+                    self.open_door(host, vehicle, &mut v, door, false);
+                }
+                let _ = STATE.set(host, Holder::Entity(vehicle.id()), v);
+            }
+            Some(Aim::Seat(i)) if i < places.len() => {
+                if rider.start_riding(host, places[i], true) {
+                    self.open_door(host, vehicle, &mut v, spec.seat_doors[i], true);
+                    let _ = STATE.set(host, Holder::Entity(vehicle.id()), v);
+                }
+            }
+            _ => bar(host, player, &format!("Plus de place dans {}.", spec.the())),
         }
     }
 
@@ -959,20 +1065,20 @@ fn set_up(host: &mut dyn ServerHost, entity: EntityRef) {
     entity.set_invulnerable(host, true);
 }
 
-/// Living things in the way are pushed aside; true when there were some.
-fn push_aside(host: &mut dyn ServerHost, level: LevelRef, m: &Motion, spec: &Spec) -> bool {
-    if m.speed.abs() < 0.05 {
-        return false;
-    }
+/// Players and mobs are kept out of the body: put back out the shortest
+/// way, or onto the roof, each tick (the game has no solid entities a mod
+/// can make). Hit at speed, they are knocked away too; true then.
+fn keep_out(host: &mut dyn ServerHost, level: LevelRef, m: &Motion, spec: &Spec) -> bool {
     let fp = Footprint::of(&spec.body, m.pos, m.yaw);
     let b = fp.bounds();
-    let min = [b[0], m.pos[1], b[1]];
-    let max = [b[2], m.pos[1] + spec.body.height, b[3]];
+    let (bottom, top) = (m.pos[1], m.pos[1] + spec.body.height);
+    let min = [b[0], bottom - 0.1, b[1]];
+    let max = [b[2], top + 0.1, b[3]];
     let Some(near) = level.entities_in(&*host, min, max) else {
         return false;
     };
     let f = physics::forward(m.yaw);
-    let mut pushed = false;
+    let mut knocked = false;
     for e in near {
         if host.living(e).is_none() || e.vehicle(&*host).is_some() || is_ours(&*host, e) {
             continue;
@@ -980,21 +1086,26 @@ fn push_aside(host: &mut dyn ServerHost, level: LevelRef, m: &Motion, spec: &Spe
         let (Some(bb), Some(p)) = (e.bounding_box(&*host), e.position(&*host)) else {
             continue;
         };
-        if !fp.overlaps_box(&[bb[0][0], bb[0][1], bb[0][2], bb[1][0], bb[1][1], bb[1][2]]) {
+        let area = [bb[0][0], bb[0][1], bb[0][2], bb[1][0], bb[1][1], bb[1][2]];
+        let Some(out) = fp.push_out(bottom, top, &area) else {
             continue;
+        };
+        e.teleport_to(host, add(p, out), None);
+        if m.speed.abs() > 0.2 && out[1] == 0.0 {
+            let len = (out[0] * out[0] + out[2] * out[2]).sqrt().max(0.01);
+            let s = m.speed;
+            e.push(
+                host,
+                [
+                    out[0] / len * 0.3 + f[0] * s,
+                    if s.abs() > 0.3 { 0.2 } else { 0.05 },
+                    out[2] / len * 0.3 + f[1] * s,
+                ],
+            );
+            knocked = true;
         }
-        let away = [p[0] - m.pos[0], p[2] - m.pos[2]];
-        let len = (away[0] * away[0] + away[1] * away[1]).sqrt().max(0.01);
-        let s = m.speed;
-        let push = [
-            away[0] / len * 0.3 + f[0] * s,
-            if s.abs() > 0.3 { 0.2 } else { 0.05 },
-            away[1] / len * 0.3 + f[1] * s,
-        ];
-        e.push(host, push);
-        pushed = true;
     }
-    pushed
+    knocked
 }
 
 /// Where a player standing near `p` would stand: feet on a block, nothing

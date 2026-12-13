@@ -1,5 +1,5 @@
 //! The two vehicles and what sets them apart.
-use crate::physics::{Body, Handling};
+use crate::physics::{Aabb, Body, Handling};
 use crate::shapes::{self, Shape};
 
 /// The invisible seats the passengers sit on, one per place, riding the
@@ -8,6 +8,15 @@ pub const SEAT: &str = "vehicles:seat";
 
 /// A seat, in blocks from the vehicle's feet: x to its left, y up, z forward.
 pub type Seat = [f64; 3];
+
+/// A door, in the vehicle's frame (blocks, x to its left, y up, z forward).
+pub struct Door {
+    pub name: &'static str,
+    /// Where a click opens it, and its outline.
+    pub area: Aabb,
+    /// Where someone getting out by it stands (x, z); None for the back.
+    pub outside: Option<[f64; 2]>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -26,6 +35,13 @@ pub struct Spec {
     /// The places, the driver's first. Its entity type has the same points,
     /// divided by its `minecraft:scale`, as `passenger_attachments`.
     pub seats: &'static [Seat],
+    /// What each place is called.
+    pub seat_names: &'static [&'static str],
+    /// The door of each place.
+    pub seat_doors: &'static [usize],
+    /// The doors, the boot's (or tailgate's) last: the shape draws them in
+    /// the same order.
+    pub doors: &'static [Door],
     pub horn: &'static str,
     /// The dye it comes in.
     pub color: u8,
@@ -62,6 +78,41 @@ const CAR: Spec = Spec {
         [0.5, 0.5625, -1.0625],
         [0.0, 0.5625, -1.0625],
         [-0.5, 0.5625, -1.0625],
+    ],
+    seat_names: &[
+        "Volant",
+        "Passager avant",
+        "Arrière gauche",
+        "Arrière milieu",
+        "Arrière droite",
+    ],
+    seat_doors: &[0, 1, 2, 3, 3],
+    doors: &[
+        Door {
+            name: "Porte avant gauche",
+            area: [0.65, 0.375, -0.5625, 1.05, 1.875, 0.375],
+            outside: Some([1.45, -0.1]),
+        },
+        Door {
+            name: "Porte avant droite",
+            area: [-1.05, 0.375, -0.5625, -0.65, 1.875, 0.375],
+            outside: Some([-1.45, -0.1]),
+        },
+        Door {
+            name: "Porte arrière gauche",
+            area: [0.65, 0.375, -1.5, 1.05, 1.875, -0.5625],
+            outside: Some([1.45, -1.05]),
+        },
+        Door {
+            name: "Porte arrière droite",
+            area: [-1.05, 0.375, -1.5, -0.65, 1.875, -0.5625],
+            outside: Some([-1.45, -1.05]),
+        },
+        Door {
+            name: "Coffre",
+            area: [-0.95, 0.375, -2.0, 0.95, 1.875, -1.55],
+            outside: None,
+        },
     ],
     horn: "vehicles:horn.car",
     color: 14,
@@ -100,6 +151,40 @@ const MINIBUS: Spec = Spec {
         [0.6875, 0.75, -1.125],
         [0.0, 0.75, -1.125],
         [-0.6875, 0.75, -1.125],
+    ],
+    seat_names: &[
+        "Volant",
+        "Avant milieu",
+        "Avant droite",
+        "Rang 2 gauche",
+        "Rang 2 milieu",
+        "Rang 2 droite",
+        "Rang 3 gauche",
+        "Rang 3 milieu",
+        "Rang 3 droite",
+    ],
+    seat_doors: &[0, 1, 1, 2, 2, 2, 2, 2, 2],
+    doors: &[
+        Door {
+            name: "Porte avant gauche",
+            area: [0.85, 0.375, 1.0, 1.2, 2.5, 2.0],
+            outside: Some([1.65, 1.5]),
+        },
+        Door {
+            name: "Porte avant droite",
+            area: [-1.2, 0.375, 1.0, -0.85, 2.5, 2.0],
+            outside: Some([-1.65, 1.5]),
+        },
+        Door {
+            name: "Porte coulissante",
+            area: [-1.2, 0.375, -0.125, -0.85, 2.5, 1.0],
+            outside: Some([-1.65, 0.45]),
+        },
+        Door {
+            name: "Hayon",
+            area: [-1.125, 0.375, -2.95, 1.125, 2.5, -2.7],
+            outside: None,
+        },
     ],
     horn: "vehicles:horn.minibus",
     color: 0,
@@ -186,6 +271,50 @@ mod tests {
         let rest = text.split(key).nth(1).expect(key);
         let end = rest.find([',', '}', '\n']).unwrap_or(rest.len());
         rest[..end].trim().parse().expect("number")
+    }
+
+    /// Every place has a name and a door at its side; the doors are where
+    /// the drawing has them.
+    #[test]
+    fn places_and_doors_agree() {
+        for kind in Kind::ALL {
+            let spec = kind.spec();
+            assert_eq!(spec.seat_names.len(), spec.seats.len());
+            assert_eq!(spec.seat_doors.len(), spec.seats.len());
+            assert_eq!(spec.doors.len(), spec.shape.doors.len());
+            for (seat, door) in spec.seats.iter().zip(spec.seat_doors) {
+                let door = &spec.doors[*door];
+                let [x, z] = door.outside.expect("a side door");
+                // Out of the body, beside the place or a row or two away.
+                assert!(x.abs() > spec.body.width / 2.0 + 0.3, "{}", door.name);
+                assert!((z - seat[2]).abs() < 2.0, "{}", door.name);
+                // On the place's side, or the right for the middle.
+                assert!(x * seat[0] >= 0.0 || seat[0].abs() < 0.8 * spec.body.width / 2.0);
+            }
+            for (door, shape) in spec.doors.iter().zip(spec.shape.doors) {
+                // The drawn door's length (along z) lies within its area.
+                let z0 = shape
+                    .parts
+                    .iter()
+                    .map(|c| -(c.origin[2] + c.size[2]))
+                    .fold(f32::MAX, f32::min);
+                let z1 = shape
+                    .parts
+                    .iter()
+                    .map(|c| -c.origin[2])
+                    .fold(f32::MIN, f32::max);
+                let (z0, z1) = (
+                    f64::from(z0 + shape.hinge[2]) / 16.0,
+                    f64::from(z1 + shape.hinge[2]) / 16.0,
+                );
+                assert!(
+                    z0 >= door.area[2] - 0.3 && z1 <= door.area[5] + 0.3,
+                    "{}: {z0} {z1}",
+                    door.name
+                );
+            }
+            assert!(spec.doors.last().unwrap().outside.is_none());
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@
   "key.vehicles.engine": "Start or stop the engine",
   "key.vehicles.horn": "Horn",
   "subtitles.vehicles.door": "Door shuts",
+  "subtitles.vehicles.door_open": "Door opens",
   "subtitles.vehicles.engine": "Engine runs",
   "subtitles.vehicles.engine_stop": "Engine stops",
   "subtitles.vehicles.horn": "Horn honks",
