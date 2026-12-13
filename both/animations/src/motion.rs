@@ -23,6 +23,9 @@ pub struct Motion {
     step: [f32; 2],
     rise: [f32; 2],
     air: [f32; 2],
+    /// Where `air` is heading: two easings one after the other, so that
+    /// it sets off and arrives gently.
+    air_aim: f32,
 }
 
 /// Its motion between two ticks, `partial` of the way.
@@ -52,6 +55,7 @@ impl Motion {
             step: [0.0; 2],
             rise: [0.0; 2],
             air: [0.0; 2],
+            air_aim: 0.0,
         }
     }
 
@@ -86,7 +90,8 @@ impl Motion {
         push(&mut self.speed, speed);
         let turn = ease(self.turn[1], turned, 0.3);
         let rise = ease(self.rise[1], dy, 0.5);
-        let air = ease(self.air[1], ground, 0.35);
+        self.air_aim = ease(self.air_aim, ground, 0.5);
+        let air = ease(self.air[1], self.air_aim, 0.5);
         push(&mut self.turn, turn);
         push(&mut self.step, step);
         push(&mut self.rise, rise);
@@ -120,6 +125,32 @@ impl Motion {
     }
 }
 
+/// How far a player's head turns from the body before the body follows.
+const HEAD_FREE: f32 = 50.0;
+
+/// The yaw (degrees) of a player's body a tick on, as the game turns it:
+/// toward where they walk (`moved`, blocks along x and z this tick), facing
+/// where they look if they walk backwards, three tenths of the way a tick;
+/// and never more than `HEAD_FREE` from where they look (`look`). The game
+/// tells a client this for the others only, not for its own player.
+pub fn body_follows(body: f32, look: f32, moved: [f64; 2]) -> f32 {
+    let [dx, dz] = moved;
+    let mut aim = body;
+    if dx * dx + dz * dz > 0.0025 {
+        aim = (dz.atan2(dx).to_degrees() - 90.0) as f32;
+        let back = wrap(look - aim).abs();
+        if back > 95.0 && back < 265.0 {
+            aim -= 180.0;
+        }
+    }
+    let mut body = body + wrap(aim - body) * 0.3;
+    let head = wrap(look - body);
+    if head.abs() > HEAD_FREE {
+        body += head - HEAD_FREE.copysign(head);
+    }
+    body
+}
+
 fn push(v: &mut [f32; 2], to: f32) {
     *v = [v[1], to];
 }
@@ -129,7 +160,7 @@ fn ease(from: f32, to: f32, by: f32) -> f32 {
 }
 
 /// An angle in degrees, between -180 and 180.
-fn wrap(degrees: f32) -> f32 {
+pub fn wrap(degrees: f32) -> f32 {
     (degrees + 180.0).rem_euclid(360.0) - 180.0
 }
 
@@ -151,6 +182,23 @@ mod tests {
         m.tick(Some([0.0, 64.0, 199.0 * 0.216]));
         let stopping = m.now(1.0);
         assert!(stopping.speed > 0.1 && stopping.accel < 0.0, "{stopping:?}");
+    }
+
+    #[test]
+    fn the_body_follows_the_look_and_the_way_walked() {
+        // Looking 80 degrees away, standing: the body comes within 50.
+        let body = body_follows(0.0, 80.0, [0.0, 0.0]);
+        assert!((body - 30.0).abs() < 1e-4, "{body}");
+        // Walking south (+z, yaw 0) while looking south-west: the body
+        // turns to where it walks.
+        let mut body = 40.0;
+        for _ in 0..20 {
+            body = body_follows(body, 40.0, [0.0, 0.2]);
+        }
+        assert!(body.abs() < 0.1, "{body}");
+        // Walking backwards (north, looking south): it keeps facing south.
+        let body = body_follows(0.0, 0.0, [0.0, -0.2]);
+        assert!(body.abs() < 1e-4, "{body}");
     }
 
     #[test]

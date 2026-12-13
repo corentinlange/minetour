@@ -41,7 +41,7 @@ fn pose(s: &State, out: &mut Bones) -> f32 {
         0.0
     };
     for (bone, side) in [(Bone::RightLeg, 1.0), (Bone::LeftLeg, -1.0)] {
-        let swinging = (-sin * side).max(0.0);
+        let swinging = soft_half(-sin * side);
         let mut leg = BonePose::turned(
             -reach * cos * side - lift * swinging - 0.6 * landing,
             0.0,
@@ -56,8 +56,10 @@ fn pose(s: &State, out: &mut Bones) -> f32 {
     let swing = lerp(0.45, 0.95, run) * walk;
     let elbow = lerp(0.2, 1.3, run) * walk + 0.08 * still;
     let shoulders = lerp(0.1, 0.16, run) * walk * cos;
+    // The forearms come a little after the arms, as if swung by them.
+    let late = (s.step - 0.5).cos();
     for (bone, side) in [(Bone::RightArm, 1.0), (Bone::LeftArm, -1.0)] {
-        let forward = (-cos * side).max(0.0);
+        let forward = soft_half(-late * side);
         let mut arm = BonePose::turned(
             swing * cos * side - 0.2 * run + 0.4 * crouch,
             0.0,
@@ -73,9 +75,11 @@ fn pose(s: &State, out: &mut Bones) -> f32 {
     body.offset[1] = 3.2 * crouch;
     out.set(Bone::Body, body);
 
-    // The head looks where the player does, against the shoulders' turn.
+    // The head looks where the player does, against the shoulders' turn,
+    // nodding a little after each step lands.
+    let nod = 0.03 * walk * (2.0 * s.step - 0.6).cos();
     let mut head = BonePose::turned(
-        s.look[1] - 0.02 * breath * still,
+        s.look[1] - 0.02 * breath * still + nod,
         s.look[0] - shoulders,
         0.0,
     );
@@ -138,6 +142,13 @@ fn airborne(bone: Bone, ground: BonePose, s: &State) -> BonePose {
         s.air
     };
     ground.lerp(air_pose, weight)
+}
+
+/// For x going round from -1 to 1 and back: 0 at -1, 1 at 1, smoothly all
+/// the way (no corner where it would start from 0).
+fn soft_half(x: f32) -> f32 {
+    let x = (1.0 + x.clamp(-1.0, 1.0)) / 2.0;
+    x * x
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {

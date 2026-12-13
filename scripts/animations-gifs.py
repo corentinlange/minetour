@@ -387,7 +387,9 @@ def inside(part, point):
 
 def through(frames):
     """How far the arms go into the body or the head, at most (texels), and
-    in how many frames, for each arm."""
+    in how many frames, for each arm: from the shoulder's pivot down (above
+    it, the arm's end goes into the body as soon as it is raised, in the
+    game's own model too)."""
     out = {}
     for arm in ("right_arm", "left_arm"):
         deepest, count = 0.0, 0
@@ -396,7 +398,7 @@ def through(frames):
             a = parts[arm]
             (x0, y0, z0), (w, h, d) = BOXES[arm]
             pts = [a.world(x0 + w * i / 2, y0 + h * j / 6, z0 + d * k / 2)
-                   for i in range(3) for j in range(7) for k in range(3)]
+                   for i in range(3) for j in range(2, 7) for k in range(3)]
             depth = max(inside(parts[o], p) for o in ("body", "head") for p in pts)
             deepest = max(deepest, depth)
             count += depth > 0.5
@@ -416,6 +418,33 @@ def jumps(frames):
             + abs(a["parts"][n]["bend"] - b["parts"][n]["bend"]) for n in PARTS))
     steps = sorted(change(a, b) for a, b in zip(frames, frames[1:]))
     return steps[-1], steps[len(steps) // 2], change(frames[-1], frames[0])
+
+
+def smoothness(frames, fps, loop):
+    """How fast each bone turns at most (degrees a second) and how fast that
+    changes (degrees a second squared), and the bone doing it: a jerk shows
+    as a sharp change of speed. A dance's frames make a loop."""
+    def angles(frame):
+        out = {}
+        for name, bone in frame["parts"].items():
+            for i, r in enumerate(bone["rotation"]):
+                out[f"{name}.{'xyz'[i]}"] = r
+            if name.endswith(("arm", "leg")):
+                out[f"{name}.bend"] = bone["bend"]
+        return out
+    seq = [angles(f) for f in frames]
+    if loop:
+        seq = seq + seq[:2]
+
+    def diff(a, b):
+        return {k: (b[k] - a[k] + math.pi) % math.tau - math.pi for k in a}
+    speeds = [diff(a, b) for a, b in zip(seq, seq[1:])]
+    accels = [{k: b[k] - a[k] for k in a} for a, b in zip(speeds, speeds[1:])]
+
+    def most(steps, scale):
+        value, bone = max((abs(v), k) for step in steps for k, v in step.items())
+        return math.degrees(value) * scale, bone
+    return most(speeds, fps), most(accels, fps * fps)
 
 
 def bounce(frames):
@@ -582,9 +611,10 @@ def scene_frames(scene, fps):
     return out, w, h
 
 
-def board(dances, fps, size=(150, 210)):
-    """The dances side by side, four a row, three-quarter front."""
-    cols, rows = 4, (len(dances) + 3) // 4
+def board(dances, fps, size=(130, 185)):
+    """The dances side by side, six a row, three-quarter front."""
+    cols = 6
+    rows = (len(dances) + cols - 1) // cols
     w, h = cols * (size[0] + 2), rows * (size[1] + BAR)
     setups = []
     for scene in dances:
@@ -643,6 +673,9 @@ def main():
             line.append(f"feet slide {mean:.2f} b/s (at most {most:.2f}) at {speed:.2f} b/s")
         line.append("arms in the body " + ", ".join(f"{d:.1f} px x{n}" for d, n in arms.values()))
         line.append(f"turns by frame at most {most_turn:.0f} deg (usually {usual:.0f}), loop {seam:.0f}")
+        (speed_most, speed_bone), (accel_most, accel_bone) = smoothness(frames, fps, scene.get("dance"))
+        line.append(f"turning at most {speed_most:.0f} deg/s ({speed_bone}), "
+                    f"speeding up at most {accel_most / 1000:.0f}k deg/s2 ({accel_bone})")
         if scene.get("dance"):
             mean_phase, late, early = bounce(frames)
             line.append(f"lowest {mean_phase:+.2f} beat from the beat ({early:+.2f} to {late:+.2f})")

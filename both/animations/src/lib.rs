@@ -23,7 +23,7 @@ mod pose;
 #[cfg(test)]
 mod preview;
 
-pub use dance::{DANCE_BEAT, DANCES, own_dance};
+pub use dance::{DANCE_BEAT, DANCES, dance_title, own_dance};
 pub use drawn::{DrawnPart, DrawnPose};
 pub use pose::{Bone, BonePose, Bones, Layer, State, add_layer, rest, stride};
 
@@ -77,6 +77,17 @@ const DANCING: [Bone; 7] = [
     Bone::Torso,
     Bone::Root,
 ];
+/// The bones of a dance to take for someone whose arms are busy (playing
+/// an instrument): legs, hips, waist and head. The waist turns the arms
+/// with it, so what they hold leans and sways with the dance.
+pub const WITHOUT_ARMS: [Bone; 6] = [
+    Bone::Head,
+    Bone::Body,
+    Bone::RightLeg,
+    Bone::LeftLeg,
+    Bone::Torso,
+    Bone::Root,
+];
 /// How long the pose a person was drawn in is kept (`drawn_parts`).
 const DRAWN_KEPT: Duration = Duration::from_secs(1);
 
@@ -114,12 +125,33 @@ pub fn clip_pose(name: &str, seconds: f32, mirror: bool) -> Option<Bones> {
 /// looking where it does.
 pub fn dance_pose(name: Option<&str>, state: &State, beats: f32) -> Option<Bones> {
     let (own, lag, mirror) = own_dance(state.entity);
-    let mut bones = clip_pose(name.unwrap_or(own), (beats + lag) * DANCE_BEAT, mirror)?;
+    let mut bones = dance_bones(name.unwrap_or(own), state.entity, beats + lag, mirror)?;
     let mut head = bones.get(Bone::Head).unwrap_or_default();
     head.rotation[0] += state.look[1];
     head.rotation[1] += state.look[0];
     bones.set(Bone::Head, head);
     Some(bones)
+}
+
+/// Dance `name` `beats` into the music, as `entity` dances it: each round
+/// of eight beats one of its takes, one way round or the other
+/// (`dance::take`), the next coming in over the last beat of the round.
+fn dance_bones(name: &str, entity: u32, beats: f32, mirror: bool) -> Option<Bones> {
+    let seconds = beats * DANCE_BEAT;
+    let bis = format!("{name}_bis");
+    let has_bis = has_clip(&bis);
+    let round = (beats / 8.0).floor();
+    let pose = |round: f32| {
+        let (second, flip) = dance::take(entity, round as i64);
+        let clip = if second && has_bis { &bis } else { name };
+        clip_pose(clip, seconds, mirror ^ flip)
+    };
+    let this = pose(round)?;
+    let next = eased(beats - round * 8.0 - 7.0);
+    if next > 0.0 {
+        return Some(this.blend(&pose(round + 1.0)?, next));
+    }
+    Some(this)
 }
 
 /// What a player dances when standing still, as a mod says: one of
@@ -395,6 +427,15 @@ struct Client {
     placed: HashMap<u32, ([f64; 3], f32, bool)>,
     /// The pose each person was drawn in last, and when.
     drawn: HashMap<u32, (DrawnPose, Instant)>,
+    /// The window's own player's body, which the game tells nobody: its
+    /// yaw at the last two ticks, that tick, and where the player stood.
+    own_body: Option<OwnBody>,
+}
+
+struct OwnBody {
+    yaw: [f32; 2],
+    tick: i32,
+    at: Option<[f64; 3]>,
 }
 
 struct Danced {
@@ -592,11 +633,11 @@ fn may_dance(state: &State, using: bool) -> bool {
 
 /// A player's own dance `beats` into the music, showing `weight` of it:
 /// all but the head, over the layers and under a clip.
-fn own_dance_laid(name: &str, beats: f32, weight: f32) -> Option<Laid<'static>> {
+fn own_dance_laid(name: &str, entity: u32, beats: f32, weight: f32) -> Option<Laid<'static>> {
     Some(Laid {
         priority: FORCED_PRIORITY,
         bones: &DANCING,
-        pose: clip_pose(name, beats * DANCE_BEAT, false)?,
+        pose: dance_bones(name, entity, beats, false)?,
         weight,
         head_adds: false,
     })
@@ -841,7 +882,7 @@ fn player_layers(host: &dyn ClientHost, seen: &Seen) -> Option<(State, Vec<Laid<
     if weight > 0.0
         && let Some((name, beats)) = cue
     {
-        laid.extend(own_dance_laid(name, beats, weight));
+        laid.extend(own_dance_laid(name, id, beats, weight));
     }
     if let Some((pose, weight)) = client().clip(id) {
         laid.push(Laid {
@@ -1023,14 +1064,32 @@ impl Hooks for Animations {
         let Some(entity) = host.local_player().map(|p| p.entity()) else {
             return;
         };
-        let (Some(body_yaw), Some([yaw, pitch]), Some(age)) = (
-            entity.body_yaw(host),
-            entity.rotation(host),
-            entity.tick_count(host),
-        ) else {
+        let (Some([yaw, pitch]), Some(age)) = (entity.rotation(host), entity.tick_count(host))
+        else {
             return;
         };
         let partial = event.world_partial_tick;
+        // The game tells a client the body's yaw of the others only: its
+        // own player's is followed here as the game turns it.
+        let body_yaw = entity.body_yaw(host).unwrap_or_else(|| {
+            let at = entity.position(host);
+            let mut client = client();
+            let body = client.own_body.get_or_insert(OwnBody {
+                yaw: [yaw; 2],
+                tick: age,
+                at,
+            });
+            for _ in 0..(age - body.tick).clamp(0, 5) {
+                let moved = match (body.at, at) {
+                    (Some(a), Some(b)) => [b[0] - a[0], b[2] - a[2]],
+                    _ => [0.0; 2],
+                };
+                body.yaw = [body.yaw[1], motion::body_follows(body.yaw[1], yaw, moved)];
+                body.at = at;
+            }
+            body.tick = age;
+            body.yaw[0] + motion::wrap(body.yaw[1] - body.yaw[0]) * partial
+        });
         let seen = Seen {
             id: entity.id(),
             body_yaw,
@@ -1212,8 +1271,9 @@ fn people_dance(
         return format!("Danse inconnue. Danses : {}, toutes.", names.join(", "));
     }
     let count = force_dance(host, op, &name, bpm);
+    let title = dance_title(&name).unwrap_or(asked);
     format!(
-        "{asked} à {bpm} BPM pour {count} entités autour (seuls les personnages des mods dansent)."
+        "{title} à {bpm} BPM pour {count} entités autour (seuls les personnages des mods dansent)."
     )
 }
 
@@ -1255,8 +1315,9 @@ fn dance_still(
     }
     send(host, player, dance::OWN, dance::write(&own));
     let bpm = own.bpm;
+    let title = dance_title(&own.name).unwrap_or(asked);
     server().own.insert(entity, (player, own));
-    format!("{asked} à {bpm} BPM dès que tu restes immobile ; /animer moi stop pour arrêter.")
+    format!("{title} à {bpm} BPM dès que tu restes immobile ; /animer moi stop pour arrêter.")
 }
 
 /// What the server sends.
@@ -1453,7 +1514,7 @@ mod tests {
         let half = toward(0.0, 1.0, DANCE_FADE / 2.0, DANCE_FADE);
         assert!((eased(half) - 0.5).abs() < 1e-6);
         own_clips();
-        let laid = own_dance_laid(DANCES[0], 1.0, 0.5).unwrap();
+        let laid = own_dance_laid(DANCES[0], 1, 1.0, 0.5).unwrap();
         assert!(laid.pose.get(Bone::Head).is_some() && !laid.bones.contains(&Bone::Head));
     }
 
@@ -1465,6 +1526,31 @@ mod tests {
             .chain(&DANCES)
         {
             assert!(has_clip(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_dance_goes_from_round_to_round_without_a_jump() {
+        own_clips();
+        let gap = |a: &Bones, b: &Bones| {
+            Bone::ALL
+                .iter()
+                .filter_map(|bone| Some((a.get(*bone)?, b.get(*bone)?)))
+                .flat_map(|(a, b)| (0..3).map(move |i| (a.rotation[i] - b.rotation[i]).abs()))
+                .fold(0.0f32, f32::max)
+        };
+        for name in DANCES {
+            for entity in 0..6 {
+                for round in 1..4 {
+                    let seam = round as f32 * 8.0;
+                    let before = dance_bones(name, entity, seam - 0.001, false).unwrap();
+                    let after = dance_bones(name, entity, seam + 0.001, false).unwrap();
+                    // A turn all the way round faces the same way.
+                    let jump = gap(&before, &after) % std::f32::consts::TAU;
+                    let jump = jump.min(std::f32::consts::TAU - jump);
+                    assert!(jump < 0.05, "{name}, {entity}, round {round}: {jump}");
+                }
+            }
         }
     }
 }

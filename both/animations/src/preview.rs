@@ -11,9 +11,12 @@ use crate::model::part_poses;
 use crate::motion::Motion;
 use crate::pose::{self, Laid};
 use crate::{
-    Bone, BonePose, Bones, DANCE_BEAT, DANCE_FADE, DANCES, FORCED_PRIORITY, State, clip_pose,
+    Bone, BonePose, Bones, DANCE_FADE, DANCES, FORCED_PRIORITY, State, WITHOUT_ARMS, dance_bones,
     eased, may_dance, own_dance_laid, toward,
 };
+
+/// Who dances the dances, for their rounds' takes.
+const DANCER: u32 = 7;
 use mod_api::serde_json::{Map, Value, json};
 use std::f32::consts::TAU;
 
@@ -253,7 +256,7 @@ fn play(scene: &Scene) -> Vec<Value> {
             let to = if may_dance(&state, false) { 1.0 } else { 0.0 };
             dancing = toward(dancing, to, 1.0 / FPS as f32, DANCE_FADE);
             let beats = seconds * BPM / 60.0;
-            laid.extend(own_dance_laid(name, beats, eased(dancing)));
+            laid.extend(own_dance_laid(name, 1, beats, eased(dancing)));
         }
         let (bones, _) = pose::mix([BonePose::default(); 8], laid);
         let (last, at) = (seen.last, seen.body.at);
@@ -291,9 +294,11 @@ fn layered(state: &State) -> Vec<Laid<'static>> {
 }
 
 /// A dance at `BPM`, standing: eight beats.
-fn dance(name: &str) -> Vec<Value> {
+/// Two rounds of dance `name`, each its own take; with `busy` arms, as a
+/// musician dances it, the arms held out to an instrument.
+fn dance(name: &str, busy: bool) -> Vec<Value> {
     let beat = 60.0 / BPM;
-    let frames = (8.0 * beat * FPS as f32).round() as u32;
+    let frames = (16.0 * beat * FPS as f32).round() as u32;
     (0..frames)
         .map(|f| {
             let seconds = f as f32 / FPS as f32;
@@ -307,11 +312,26 @@ fn dance(name: &str) -> Vec<Value> {
             let mut laid = layered(&state);
             laid.push(Laid {
                 priority: FORCED_PRIORITY,
-                bones: &Bone::ALL,
-                pose: clip_pose(name, beats * DANCE_BEAT, false).unwrap(),
+                bones: if busy { &WITHOUT_ARMS } else { &Bone::ALL },
+                pose: dance_bones(name, DANCER, beats, false).unwrap(),
                 weight: 1.0,
                 head_adds: false,
             });
+            if busy {
+                let mut arms = Bones::default();
+                for (bone, side) in [(Bone::RightArm, 1.0), (Bone::LeftArm, -1.0)] {
+                    let mut arm = BonePose::turned(-1.25, -0.35 * side, 0.0);
+                    arm.bend = -0.9;
+                    arms.set(bone, arm);
+                }
+                laid.push(Laid {
+                    priority: FORCED_PRIORITY + 30,
+                    bones: &[Bone::RightArm, Bone::LeftArm],
+                    pose: arms,
+                    weight: 1.0,
+                    head_adds: false,
+                });
+            }
             let (bones, _) = pose::mix([BonePose::default(); 8], laid);
             let mut frame = frame(seconds, [0.0; 3], &bones);
             frame["beat"] = json!(round(beats));
@@ -372,8 +392,11 @@ fn poses() {
     }
     for name in DANCES {
         let short = name.trim_start_matches("animations:");
-        scenes.push(json!({"name": short, "dance": true, "bpm": BPM, "frames": dance(name)}));
+        scenes
+            .push(json!({"name": short, "dance": true, "bpm": BPM, "frames": dance(name, false)}));
     }
+    let frames = dance("animations:fanfare", true);
+    scenes.push(json!({"name": "fanfare-instrument", "dance": true, "bpm": BPM, "frames": frames}));
     let out = json!({
         "fps": FPS,
         "about": "Model frame: texels, +x the player's left, +y down, -z the front; turns in \

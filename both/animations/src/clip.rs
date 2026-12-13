@@ -191,7 +191,10 @@ fn vector(v: &Value) -> Result<[f32; 3], String> {
     }
 }
 
-fn sample(keys: &[Key], t: f32) -> Option<[f32; 3]> {
+/// The value of a channel at `t`. In a loop whose keys run from 0 to its
+/// `length`, the curve goes on through the seam as through any key, without
+/// changing speed.
+fn sample(keys: &[Key], t: f32, length: Option<f32>) -> Option<[f32; 3]> {
     let first = keys.first()?;
     let last = keys.last()?;
     if t <= first.time {
@@ -203,11 +206,28 @@ fn sample(keys: &[Key], t: f32) -> Option<[f32; 3]> {
     let i = keys.iter().rposition(|k| k.time <= t)?;
     let (a, b) = (keys[i], keys[i + 1]);
     let f = (t - a.time) / (b.time - a.time);
+    // (A turn all the way round ends where it started, its values apart:
+    // no going through the seam for it.)
+    let looped =
+        keys.len() > 2 && first.time == 0.0 && length == Some(last.time) && first.post == last.pre;
+    // The keys before and after, across the seam in a loop (where the last
+    // key is the first again).
+    let seam = keys.len() - 1;
+    let before = match i {
+        0 if looped => Some(keys[seam - 1]),
+        0 => None,
+        _ => Some(keys[i - 1]),
+    };
+    let after = match keys.get(i + 2) {
+        Some(k) => Some(*k),
+        None if looped => Some(keys[1]),
+        None => None,
+    };
     Some(match (a.ease, b.ease) {
         (Ease::Step, _) => a.post,
         (Ease::Smooth, _) | (_, Ease::Smooth) => {
-            let p0 = if i > 0 { keys[i - 1].post } else { a.post };
-            let p3 = keys.get(i + 2).map_or(b.pre, |k| k.pre);
+            let p0 = before.map_or(a.post, |k| k.post);
+            let p3 = after.map_or(b.pre, |k| k.pre);
             std::array::from_fn(|c| catmull_rom(p0[c], a.post[c], b.pre[c], p3[c], f))
         }
         _ => std::array::from_fn(|c| a.post[c] + (b.pre[c] - a.post[c]) * f),
@@ -234,10 +254,11 @@ impl Clip {
     /// The pose of each bone it moves at `t` seconds into the clip.
     pub fn pose(&self, t: f32, mirror: bool) -> Bones {
         let mut out = Bones::default();
+        let length = (self.repeat == Repeat::Loop).then_some(self.length);
         for (bone, track) in &self.tracks {
-            let r = sample(&track.rotation, t).unwrap_or_default();
-            let p = sample(&track.position, t).unwrap_or_default();
-            let b = sample(&track.bend, t).unwrap_or_default();
+            let r = sample(&track.rotation, t, length).unwrap_or_default();
+            let p = sample(&track.position, t, length).unwrap_or_default();
+            let b = sample(&track.bend, t, length).unwrap_or_default();
             let mut pose = BonePose {
                 rotation: [-r[0], -r[1], r[2]].map(f32::to_radians),
                 offset: [-p[0], -p[1], p[2]],
@@ -319,13 +340,38 @@ mod tests {
             ease,
         };
         let linear = [k(0.0, 0.0, Ease::Linear), k(1.0, 10.0, Ease::Linear)];
-        assert_eq!(sample(&linear, 0.25), Some([2.5; 3]));
-        assert_eq!(sample(&linear, 5.0), Some([10.0; 3]));
+        assert_eq!(sample(&linear, 0.25, None), Some([2.5; 3]));
+        assert_eq!(sample(&linear, 5.0, None), Some([10.0; 3]));
         let step = [k(0.0, 0.0, Ease::Step), k(1.0, 10.0, Ease::Linear)];
-        assert_eq!(sample(&step, 0.9), Some([0.0; 3]));
+        assert_eq!(sample(&step, 0.9, None), Some([0.0; 3]));
         let smooth = [k(0.0, 0.0, Ease::Smooth), k(1.0, 10.0, Ease::Smooth)];
-        let mid = sample(&smooth, 0.5).unwrap()[0];
+        let mid = sample(&smooth, 0.5, None).unwrap()[0];
         assert!((mid - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_loop_goes_through_its_seam_at_speed() {
+        // A wave: 0, up, 0, down, 0 again at the end of a 4-second loop.
+        let k = |time, v| Key {
+            time,
+            pre: [v; 3],
+            post: [v; 3],
+            ease: Ease::Smooth,
+        };
+        let wave = [
+            k(0.0, 0.0),
+            k(1.0, 10.0),
+            k(2.0, 0.0),
+            k(3.0, -10.0),
+            k(4.0, 0.0),
+        ];
+        let speed = |t: f32| {
+            let at = |t| sample(&wave, t, Some(4.0)).unwrap()[0];
+            (at(t + 0.001) - at(t - 0.001)) / 0.002
+        };
+        // Rising through 0 at the seam as at 2 seconds it falls through it.
+        assert!((speed(3.999) - speed(0.001)).abs() < 0.1);
+        assert!((speed(0.001) + speed(2.0)).abs() < 0.1);
     }
 
     #[test]

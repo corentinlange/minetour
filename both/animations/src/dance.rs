@@ -3,8 +3,9 @@
 //! keeps time with any music by counting its beats; and the dances an
 //! operator starts on the people around.
 
-/// The dances, each a loop of eight beats.
-pub const DANCES: [&str; 8] = [
+/// The dances, each a loop of eight beats. New ones come at the end, so
+/// that an index into it keeps its dance.
+pub const DANCES: [&str; 17] = [
     "animations:balancement",
     "animations:claquements",
     "animations:sauts",
@@ -13,7 +14,57 @@ pub const DANCES: [&str; 8] = [
     "animations:robot",
     "animations:vagues",
     "animations:fanfare",
+    "animations:moulinets",
+    "animations:nouille",
+    "animations:guitare",
+    "animations:twerk",
+    "animations:gabber",
+    "animations:shuffle",
+    "animations:six_seven",
+    "animations:floss",
+    "animations:canards",
 ];
+
+/// The dances' names to show, in `DANCES`' order.
+const TITLES: [&str; 17] = [
+    "Balancement",
+    "Claquements",
+    "Sauts",
+    "Pas chassés",
+    "Disco",
+    "Robot",
+    "Vagues",
+    "Fanfare",
+    "Moulinets",
+    "Nouille",
+    "Guitare imaginaire",
+    "Twerk",
+    "Gabber",
+    "Shuffle",
+    "Six seven",
+    "Floss",
+    "Danse des canards",
+];
+
+/// The name to show of dance `name` (one of `DANCES`, with its namespace
+/// or not): `animations:six_seven` is « Six seven ».
+pub fn dance_title(name: &str) -> Option<&'static str> {
+    let i = DANCES
+        .iter()
+        .position(|d| *d == name || d.strip_prefix("animations:") == Some(name))?;
+    Some(TITLES[i])
+}
+
+/// How `entity` dances the `round`-th eight beats of a dance: the dance's
+/// second take (`<name>_bis`, if it has one) or not, and the other way
+/// round or not. The same for everyone around, and a little different from
+/// one round to the next.
+pub fn take(entity: u32, round: i64) -> (bool, bool) {
+    let h = (u64::from(entity) ^ (round as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    let h = h ^ (h >> 29);
+    (h & 2 != 0, h & 1 != 0)
+}
 
 /// A beat of the dances, in seconds of the clip.
 pub const DANCE_BEAT: f32 = 0.5;
@@ -85,6 +136,16 @@ mod tests {
         };
         assert_eq!(read(&write(&f)), Some(f.clone()));
         assert_eq!(read(&write(&f)[..12]), None);
+    }
+
+    #[test]
+    fn rounds_vary_but_everyone_sees_the_same() {
+        let takes: std::collections::HashSet<_> = (0..16).map(|r| take(7, r)).collect();
+        assert_eq!(takes.len(), 4);
+        assert_eq!(take(7, 3), take(7, 3));
+        assert_eq!(dance_title("six_seven"), Some("Six seven"));
+        assert_eq!(dance_title("animations:chasses"), Some("Pas chassés"));
+        assert_eq!(dance_title("valse"), None);
     }
 
     #[test]

@@ -94,6 +94,26 @@ impl Bones {
     pub fn get(&self, bone: Bone) -> Option<BonePose> {
         self.bones[bone as usize]
     }
+
+    /// `t` of the way from these bones to `to`'s, each turn the short way
+    /// round (a dancer turned all the way round faces as one who isn't); a
+    /// bone only one of them sets is taken as it is.
+    pub(crate) fn blend(&self, to: &Bones, t: f32) -> Bones {
+        let mut out = *self;
+        for (mine, theirs) in out.bones.iter_mut().zip(to.bones) {
+            *mine = match (*mine, theirs) {
+                (Some(a), Some(mut b)) => {
+                    for (to, from) in b.rotation.iter_mut().zip(a.rotation) {
+                        let tau = std::f32::consts::TAU;
+                        *to = from + (*to - from + tau / 2.0).rem_euclid(tau) - tau / 2.0;
+                    }
+                    Some(a.lerp(b, t))
+                }
+                (a, b) => a.or(b),
+            };
+        }
+        out
+    }
 }
 
 /// What a layer knows of the entity it poses, this frame.
