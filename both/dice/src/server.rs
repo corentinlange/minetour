@@ -466,23 +466,13 @@ fn with(mut stack: ItemStack, patch: Compound) -> Option<ItemStack> {
     Some(stack)
 }
 
-/// A die item: its colours kept, and shown on its icon.
+/// A die item: its colours kept (the icon reads them, see `lib.rs`).
 pub fn die_stack(paint: Paint, count: u32) -> Option<ItemStack> {
     let stack = ItemStack::new(items()?.die, count)?;
-    let colors = Tag::List(vec![
-        Tag::Int(colors::body_rgb(paint.back) as i32),
-        Tag::Int(colors::pips_rgb(paint.pips) as i32),
-    ]);
-    let patch = Compound::from([
-        (
-            "minecraft:custom_data".into(),
-            Tag::Compound(cup::die_data(paint)),
-        ),
-        (
-            "minecraft:custom_model_data".into(),
-            Tag::Compound(Compound::from([("colors".into(), colors)])),
-        ),
-    ]);
+    let patch = Compound::from([(
+        "minecraft:custom_data".into(),
+        Tag::Compound(cup::die_data(paint)),
+    )]);
     with(stack, patch)
 }
 

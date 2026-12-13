@@ -12,7 +12,7 @@ the server how long the click was held.
   - Dé (two of them): `BB / BI`, B bone meal, I ink sac.
   - Gobelet: `L L / L L / _L_`, L leather (five).
 - **The cup** holds up to **5 dice**. Its tooltip says how many.
-  - **Left click, held**: charges the throw (the action bar fills up, one second for the hardest);
+  - **Left click, held**: charges the throw like a bow (the cup is drawn back, the view narrows a little; one second for the hardest);
     let go to throw all its dice at once, abreast, the way you look: the pitch of your view
     makes them go up or down. The click doesn't hit or mine while the cup holds a die. Without
     any, it does as usual.
@@ -69,8 +69,8 @@ the server how long the click was held.
   The shapeless recipes `data/dice/recipe/dye_1..4.json` (a die and one to four of any dyes) make
   the game prepare a result; `prepare_item_craft` replaces it with the die in its new colours.
 - `src/server.rs`: the throws, the dice's ticks, picking up, the crafting, the inventory.
-- `src/client.rs`, `src/render.rs`, `src/proto.rs`: the held click (`key_mapping_pre` on
-  `key.attack`, cancelled while the cup holds a die), its charge on the action bar, the one message
+- `src/client.rs`, `src/render.rs`, `src/proto.rs`: the held click (`key.attack` read each tick, its hit
+  and dig cancelled while the cup holds a die), its charge drawn on the cup's model and in the view, the one message
   to the server (`dice:throw`, how many ticks it was held; the server caps it and checks the cup is in
   the hand), and the drawing: a cube of 16 texels scaled to a quarter block, once for the body and
   once, a hair larger, for the pips, each tinted by its own colour. The die's icon is tinted the same
@@ -87,7 +87,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | The cup's right click: `right_click_item`, `right_click_block` | `hooks/right_click_item.rs`, `hooks/right_click_block.rs` |
 | The inventory: `item_stacked_on_other` (the cursor and the clicked slot) | `hooks/item_stacked_on_other.rs` |
 | Dyeing: `prepare_item_craft`, the grid read with `PlayerRef::container_menu`, `MenuRef::slot` | `hooks/prepare_item_craft.rs`, `host/players.rs` |
-| The held click: `key_mapping_pre`, `show_action_bar`, `send_payload_to_server`; `client_tick_post` | `hooks/key_mapping_pre.rs`, `host/client_view.rs`, `host/payloads.rs` |
+| The held click: `interaction_key_mapping_triggered`, `mapping`, `send_payload_to_server`; `client_tick_post`. Icons and charge: `item_tint_source`, `item_model_range_property`, `compute_fov_modifier` | `hooks/interaction_key_mapping_triggered.rs`, `host/client_input.rs`, `host/payloads.rs`, `hooks/item_tint_source.rs` |
 | What the server keeps: `AttachmentType` (`sync: true`), items' `minecraft:custom_data` and `minecraft:custom_model_data` | `horizon-mod-runtime/src/attachments.rs`, `item/item_stack.rs` |
 | Drawing: `register_entity_renderers`, `BlockEntityDrawContext::model_part`, `rotate_about`, `scale`; the cube from `CubeListBuilder::add_box_with` | `hooks/register_entity_renderers.rs`, `client/entity_renderers.rs`, `client/model_layers.rs` |
 
@@ -114,4 +114,4 @@ cd both/dice && cargo test
 - Dice picked up in the inventory by drag and drop, not by shift-click.
 - Dyeing relies on `prepare_item_craft` replacing the result of the placeholder recipes; if the game
   doesn't call it for them, a die and a dye give a plain die.
-- The charge shows on the action bar, not in a bar of its own.
+- The cup's drawn-back model follows the charge for every cup shown, not only the one in hand.

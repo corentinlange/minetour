@@ -179,6 +179,14 @@ def item_cup():
         pixels[y][x] = (242, 237, 224, 255)
     pixels[3][7] = (27, 27, 31, 255)
     save(TEXTURES / "item/cup.png", pixels)
+    # Drawn back as the throw charges, like a bow: down and to the side.
+    for step in (1, 2):
+        moved = blank(16, 16)
+        for y in range(16):
+            for x in range(16):
+                if pixels[y][x][3] and 0 <= x - step < 16 and y + step < 16:
+                    moved[y + step][x - step] = pixels[y][x]
+        save(TEXTURES / f"item/cup_pull_{step}.png", moved)
 
 
 if __name__ == "__main__":

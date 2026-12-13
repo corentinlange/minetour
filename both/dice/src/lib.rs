@@ -22,12 +22,15 @@ mod state;
 use client::Client;
 use mod_api::{
     AttackEntityEvent, ClientDisconnectingEvent, ClientHost, ClientTickPostEvent,
-    EntityInteractEvent, EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent,
-    Flow, GeneralEntityCategory, GeneralSavePolicy, Hand, Hooks, HostSide, IPayloadContext,
-    IPayloadHandler, InteractionResult, ItemKey, ItemStackedOnOtherEvent, ItemTooltipEvent,
-    KeyMappingPreEvent, LevelTickPostEvent, LoopContext, PayloadBytes, PayloadHandleError,
-    PayloadId, PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+    ComputeFovModifierEvent, EntityInteractEvent, EntityInteractSpecificEvent,
+    EntityJoinLevelEvent, EntityLeaveLevelEvent, Flow, GeneralEntityCategory, GeneralSavePolicy,
+    Hand, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionKey,
+    InteractionKeyMappingTriggeredEvent, InteractionResult, ItemKey, ItemModelRangePropertyEvent,
+    ItemStackedOnOtherEvent, ItemTintSourceEvent, ItemTooltipEvent, LevelTickPostEvent,
+    LoopContext, PayloadBytes, PayloadHandleError, PayloadId, PrepareItemCraftEvent,
+    RegisterEntityRenderersEvent, RegisterItemTintSourcesEvent,
+    RegisterRangeSelectItemModelPropertyEvent, Registrar, RegistrationContext,
+    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -240,17 +243,66 @@ impl Hooks for Dice {
         client().disconnected();
     }
 
-    /// The left click, with a cup in hand, charges a throw instead of hitting.
-    fn key_mapping_pre(
+    /// The left click, with dice in the cup, throws instead of hitting or digging.
+    /// The key stays held for the game, so the client can see how long.
+    fn interaction_key_mapping_triggered(
         &self,
         host: &mut dyn ClientHost,
-        event: &mut KeyMappingPreEvent<'_>,
+        event: &mut InteractionKeyMappingTriggeredEvent,
     ) -> Flow {
-        if client().key(host, event.mapping, event.pressed) {
+        if event.key == InteractionKey::Attack && client().attack(&*host) {
+            event.swing_hand = false;
             Flow::Cancel
         } else {
             Flow::Continue
         }
+    }
+
+    fn register_item_tint_sources(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterItemTintSourcesEvent<'_>,
+    ) {
+        event.sources.push("dice:paint".into());
+    }
+
+    /// The die's icon: its body (tint 0) and its pips (tint 1).
+    fn item_tint_source(&self, _: &dyn ClientHost, event: &mut ItemTintSourceEvent<'_>) {
+        if event.source != "dice:paint" {
+            return;
+        }
+        let paint = cup::die_paint(server::custom_data(event.stack).as_ref());
+        let pips = matches!(event.config.get("part"), Some(Tag::String(p)) if *p == "pips".into());
+        let rgb = if pips {
+            colors::pips_rgb(paint.pips)
+        } else {
+            colors::body_rgb(paint.back)
+        };
+        event.color = 0xFF00_0000 | rgb;
+    }
+
+    fn register_range_select_item_model_property(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterRangeSelectItemModelPropertyEvent<'_>,
+    ) {
+        event.properties.push("dice:charge".into());
+    }
+
+    /// How far the throw is charged, for the cup drawn back like a bow.
+    fn item_model_range_property(
+        &self,
+        _: &dyn ClientHost,
+        event: &mut ItemModelRangePropertyEvent<'_>,
+    ) {
+        if event.property == "dice:charge" {
+            event.value = client::charge();
+        }
+    }
+
+    /// The view narrows a little as the throw charges, as with a bow.
+    fn compute_fov_modifier(&self, _: &dyn ClientHost, event: &mut ComputeFovModifierEvent<'_>) {
+        event.modifier *= 1.0 - 0.12 * client::charge();
     }
 
     fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
