@@ -1,6 +1,6 @@
 id = "police"
 name = "Police"
-version = "0.2.1"
+version = "0.2.2"
 description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier and a brass band."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -11,6 +11,9 @@ capabilities = ["registries"]
 [dependencies]
 # Officers, courier and band walk the animations mod's way when it is installed.
 animations = { version = "^0.2", optional = true }
+# The band's musicians carry and play the instruments mod's trumpets and snare
+# drums when it is installed.
+instruments = { version = "^0.1.11", optional = true }
 
 [native]
 game = "26.3"

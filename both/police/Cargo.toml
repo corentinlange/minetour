@@ -1,6 +1,6 @@
 [package]
 name = "police"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -10,7 +10,8 @@ publish = false
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 log = "0.4"
 
-# The launcher turns on the feature `animations` when that mod is installed
-# (`if_installed!`); without it the feature is unknown to a plain `cargo check`.
+# The launcher turns on the features `animations` and `instruments` when those
+# mods are installed (`if_installed!`); without them they are unknown to a
+# plain `cargo check`.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("animations"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("animations", "instruments"))'] }

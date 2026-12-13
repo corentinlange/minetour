@@ -23,15 +23,22 @@ pub const KINDS: [&str; 4] = [
 /// Patrols and visitors act every this many ticks.
 pub const EVERY: u64 = 10;
 /// How far around the caller the officers stand.
-const RING: f64 = 2.5;
+const RING: f64 = 3.5;
+/// An officer this close to their place stops there.
+const IN_PLACE: f64 = 0.7;
+/// Officers set off one after another, this many ticks apart, so as not to
+/// walk in a bunch.
+const STAGGER: u64 = 15;
 /// Closer than this to the caller, an officer has arrived.
 const ARRIVED: f64 = 5.0;
 /// Further than this from the caller, an officer leaving may vanish.
 pub const OUT_OF_SIGHT: f64 = 24.0;
-/// Walking speeds, as multiples of the officers' own.
-pub const HURRY: f64 = 0.65;
-pub const WALK: f64 = 0.5;
-const CHASE: f64 = 0.8;
+/// Walking speeds, as multiples of the officers' own (a wandering trader's,
+/// 0.7). A mob goes about as fast as the square of its speed: 0.45 is a
+/// player's walk (4.3 blocks a second), 0.4 a stroll, 0.53 a sprint.
+pub const HURRY: f64 = 0.45;
+pub const WALK: f64 = 0.4;
+const CHASE: f64 = 0.53;
 /// Tells the clients around that officers or visitors move their arm: their
 /// entity ids, four bytes each, little-endian.
 pub const SWING: &str = "police:swing";
@@ -613,13 +620,23 @@ fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64, dama
         let idle = officer.mob.is_done(&*host).unwrap_or(true);
         // Paths are asked for again now and then: the caller moves.
         let repath = idle || now.is_multiple_of(2 * EVERY);
+        if phase == Phase::Arriving && now < patrol.timeline.since + n as u64 * STAGGER {
+            continue;
+        }
         let target = match (phase, caller) {
-            (Phase::Arriving | Phase::Staying, Some(c)) => patrol::slot(c, n, count, RING),
+            (Phase::Arriving | Phase::Staying, Some(c)) => {
+                patrol::slot_towards(c, patrol.origin, n, count, RING)
+            }
             (Phase::Leaving, _) => patrol::slot(patrol.origin, n, count, 1.0),
             _ => continue,
         };
+        // In place, or already as close to the caller as they stand: no
+        // further, not into them.
+        let close = caller.is_some_and(|c| {
+            flat_distance(at, target) <= IN_PLACE || flat_distance(at, c) < RING - 0.5
+        });
         match (phase, caller) {
-            (Phase::Staying, Some(c)) if flat_distance(at, target) <= 2.0 => {
+            (Phase::Arriving | Phase::Staying, Some(c)) if close => {
                 if !idle {
                     officer.mob.stop(host);
                 }

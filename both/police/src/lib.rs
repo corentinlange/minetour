@@ -118,6 +118,10 @@ impl Hooks for PoliceMod {
         mod_api::if_installed!(host, animations, {
             client::animate();
         });
+        // The band plays the instruments mod's instruments, as players do.
+        mod_api::if_installed!(host, instruments, {
+            client::with_instruments();
+        });
     }
 
     fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {

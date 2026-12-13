@@ -160,6 +160,30 @@ pub fn slot(center: [f64; 3], index: usize, count: usize, radius: f64) -> [f64; 
     ]
 }
 
+/// How far apart (radians) officers stand around the caller, at most.
+const SPREAD: f64 = 0.9;
+
+/// Where officer `index` of `count` stands, `radius` from `center`, on an
+/// arc facing `from` (where they come from): none walks round the caller
+/// to get there, nor stands where another does.
+pub fn slot_towards(
+    center: [f64; 3],
+    from: [f64; 3],
+    index: usize,
+    count: usize,
+    radius: f64,
+) -> [f64; 3] {
+    let count = count.max(1);
+    let spread = (std::f64::consts::TAU / count as f64).min(SPREAD);
+    let towards = (from[2] - center[2]).atan2(from[0] - center[0]);
+    let angle = towards + (index as f64 - (count - 1) as f64 / 2.0) * spread;
+    [
+        center[0] + radius * angle.cos(),
+        center[1],
+        center[2] + radius * angle.sin(),
+    ]
+}
+
 /// The horizontal distance between two points.
 pub fn flat_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let (dx, dz) = (a[0] - b[0], a[2] - b[2]);
@@ -327,5 +351,27 @@ mod tests {
         assert!((yaw_towards([0.0, 0.0, 5.0], [0.0, 0.0, 0.0]).abs() - 180.0).abs() < 1e-3);
         assert!((yaw_towards([5.0, 0.0, 0.0], [0.0, 0.0, 0.0]) - 90.0).abs() < 1e-3);
         assert!(yaw_towards([0.0, 0.0, 0.0], [0.0, 0.0, 5.0]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn officers_stand_apart_on_the_side_they_come_from() {
+        let center = [0.0, 64.0, 0.0];
+        let from = [30.0, 64.0, 0.0];
+        for count in 1..=8 {
+            let slots: Vec<_> = (0..count)
+                .map(|i| slot_towards(center, from, i, count, 3.5))
+                .collect();
+            for (i, a) in slots.iter().enumerate() {
+                assert!((flat_distance(*a, center) - 3.5).abs() < 1e-9);
+                for b in &slots[i + 1..] {
+                    assert!(flat_distance(*a, *b) > 2.5, "{count}: {a:?} {b:?}");
+                }
+            }
+        }
+        // One comes straight up, two flank the way they came.
+        let one = slot_towards(center, from, 0, 1, 3.5);
+        assert!((one[0] - 3.5).abs() < 1e-9 && one[2].abs() < 1e-9);
+        let two = [0, 1].map(|i| slot_towards(center, from, i, 2, 3.5));
+        assert!(two.iter().all(|s| s[0] > 0.0));
     }
 }

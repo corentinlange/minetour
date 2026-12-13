@@ -6,7 +6,9 @@
 //!
 //! With the animations mod installed, they walk as players do there (knees
 //! and elbows bending), what they carry hanging on the parts as before, and
-//! the musicians march on the spot while they play.
+//! the musicians march on the spot while they play. With the instruments
+//! mod, the musicians carry its trumpets and snare drums and play them as a
+//! player does: at the mouth, the sticks taking turns.
 use mod_api::{
     BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, EntityRenderer,
     LayerDefinition, MeshDefinition, ModelPart, PartPose,
@@ -14,18 +16,17 @@ use mod_api::{
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Mutex;
-#[cfg(feature = "animations")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a blow's swing lasts: a mob's six ticks.
 const SWING_TIME: Duration = Duration::from_millis(300);
 
-/// When each officer (by entity id) last swung, as the server told.
-static SWINGS: Mutex<Option<HashMap<u32, Instant>>> = Mutex::new(None);
+/// When each officer (by entity id) last swung, as the server told, and how
+/// many times in a row (a musician's notes, for the hand that plays it).
+static SWINGS: Mutex<Option<HashMap<u32, (Instant, u32)>>> = Mutex::new(None);
 
 /// A musician who played a note this recently is playing.
-#[cfg(feature = "animations")]
 const PLAYING: Duration = Duration::from_secs(1);
 
 /// The server says officer `id` strikes now (or musician `id` plays a note).
@@ -33,8 +34,23 @@ pub fn swung(id: u32) {
     let now = Instant::now();
     let mut swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
     let swings = swings.get_or_insert_with(HashMap::new);
-    swings.retain(|_, at| now.duration_since(*at) < Duration::from_secs(2));
-    swings.insert(id, now);
+    swings.retain(|_, (at, _)| now.duration_since(*at) < Duration::from_secs(2));
+    let count = swings.get(&id).map_or(0, |(_, n)| n.wrapping_add(1));
+    swings.insert(id, (now, count));
+}
+
+/// When `id` last swung, and how many times in a row.
+fn last_swing(id: u32) -> Option<(Instant, u32)> {
+    let swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
+    swings.as_ref()?.get(&id).copied()
+}
+
+/// Whether the instruments mod draws the band's instruments.
+static INSTRUMENTS: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "instruments")]
+pub fn with_instruments() {
+    INSTRUMENTS.store(true, Ordering::Relaxed);
 }
 
 /// Whether the animations mod poses these people.
@@ -66,13 +82,7 @@ fn march(s: &animations::State, out: &mut animations::Bones) -> f32 {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .contains(&s.entity);
-    let playing = SWINGS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|swings| swings.get(&s.entity))
-        .is_some_and(|at| at.elapsed() < PLAYING);
-    if !musician || !playing || s.speed > 0.05 {
+    if !musician || !playing(s.entity) || s.speed > 0.05 {
         return 0.0;
     }
     let beats = s.ticks / (2 * crate::tune::TICKS_PER_EIGHTH) as f32;
@@ -87,10 +97,14 @@ fn march(s: &animations::State, out: &mut animations::Bones) -> f32 {
 
 /// How far officer `id` is through a swing, 0 to 1; None when it isn't swinging.
 fn swing_of(id: u32) -> Option<f32> {
-    let swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
-    let at = swings.as_ref()?.get(&id)?;
+    let (at, _) = last_swing(id)?;
     let done = at.elapsed().as_secs_f32() / SWING_TIME.as_secs_f32();
     (done < 1.0).then_some(done)
+}
+
+/// Whether musician `id` played a note lately.
+fn playing(id: u32) -> bool {
+    last_swing(id).is_some_and(|(at, _)| at.elapsed() < PLAYING)
 }
 
 /// A player's model (`PlayerModel.createMesh`, wide arms) on a 64x64 skin:
@@ -374,17 +388,111 @@ pub struct Person {
     pub model: ModelPart,
     pub hold: Hold,
     pub gear: ModelPart,
+    /// The instruments mod's instrument for what it holds, and its gear
+    /// without the box one (its hat kept).
+    instrument: Option<(&'static str, ModelPart)>,
 }
 
 impl Person {
     pub fn new(sprite: String, hold: Hold, bag: bool, shako: bool) -> Self {
+        let instrument = match hold {
+            Hold::Horn => Some("trumpet"),
+            Hold::Drum => Some("snare_drum"),
+            _ => None,
+        };
         Self {
             sprite,
             model: player_model(),
             hold,
             gear: gear_model(hold, bag, shako),
+            instrument: instrument.map(|i| (i, gear_model(Hold::Nothing, bag, shako))),
         }
     }
+
+    /// What it plays, drawn by the instruments mod, when that is installed.
+    fn played(&self, id: u32, head: [f32; 2]) -> Option<Played> {
+        if !INSTRUMENTS.load(Ordering::Relaxed) {
+            return None;
+        }
+        let (instrument, _) = self.instrument.as_ref()?;
+        let (beat, notes) = match last_swing(id) {
+            Some((at, n)) => {
+                let done = at.elapsed().as_secs_f32() / SWING_TIME.as_secs_f32();
+                ((1.0 - done).max(0.0), n)
+            }
+            None => (0.0, 0),
+        };
+        Some(Played {
+            instrument,
+            playing: playing(id),
+            beat,
+            right_hand: notes % 2 == 0,
+            head,
+        })
+    }
+
+    /// The gear to draw: without the instrument the instruments mod draws.
+    fn gear_for(&self, played: Option<&Played>) -> &ModelPart {
+        match (&self.instrument, played) {
+            (Some((_, bare)), Some(_)) => bare,
+            _ => &self.gear,
+        }
+    }
+}
+
+/// A musician's instrument as the instruments mod draws it (its `Person`).
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "instruments"), allow(dead_code))]
+struct Played {
+    instrument: &'static str,
+    playing: bool,
+    beat: f32,
+    right_hand: bool,
+    head: [f32; 2],
+}
+
+#[cfg(feature = "instruments")]
+impl Played {
+    /// The arms' angles while it plays or wears it; None when it only
+    /// carries it in the hand.
+    fn arms(&self) -> Option<[[f32; 3]; 2]> {
+        instruments::person_arms(&self.person())
+    }
+
+    /// Draws it, from the model's frame, on the parts posed `parts` (head,
+    /// body, right arm, left arm).
+    fn draw(&self, draw: &mut dyn BlockEntityDrawContext, parts: &[PartPose; 4], seed: i32) {
+        instruments::draw_person(draw, &self.person(), parts, seed);
+    }
+
+    fn person(&self) -> instruments::Person<'static> {
+        instruments::Person {
+            instrument: self.instrument,
+            playing: self.playing,
+            beat: self.beat,
+            right_hand: self.right_hand,
+            head: self.head,
+        }
+    }
+}
+
+/// Without the instruments mod nothing is ever `Played`.
+#[cfg(not(feature = "instruments"))]
+impl Played {
+    fn arms(&self) -> Option<[[f32; 3]; 2]> {
+        None
+    }
+
+    fn draw(&self, _: &mut dyn BlockEntityDrawContext, _: &[PartPose; 4], _: i32) {}
+}
+
+/// The turns and places of a posed model's head, body and arms.
+fn part_poses(model: &ModelPart) -> [PartPose; 4] {
+    ["head", "body", "right_arm", "left_arm"].map(|name| {
+        model.get_child(name).map_or(PartPose::ZERO, |p| {
+            PartPose::offset_and_rotation(p.x, p.y, p.z, p.x_rot, p.y_rot, p.z_rot)
+        })
+    })
 }
 
 impl EntityRenderer for Person {
@@ -402,17 +510,29 @@ impl EntityRenderer for Person {
         {
             return self.draw_animated(entity, living, bones, draw);
         }
+        let head = [living.x_rot.to_radians(), living.y_rot.to_radians()];
+        let played = self.played(entity.id, head);
+        // Carried in the hand, the instruments mod's instrument hangs from
+        // an arm held as the baton's; played, its arms are the mod's.
+        let (hold, attack) = match played {
+            Some(_) => (Hold::Baton, 0.0),
+            None => (self.hold, swing_of(entity.id).unwrap_or(0.0)),
+        };
         let mut model = self.model.clone();
-        let mut gear = self.gear.clone();
-        let pose = pose(
+        let mut gear = self.gear_for(played.as_ref()).clone();
+        let mut pose = pose(
             living.walk_animation_pos,
             living.walk_animation_speed,
             entity.age,
             living.y_rot,
             living.x_rot,
-            self.hold,
-            swing_of(entity.id).unwrap_or(0.0),
+            hold,
+            attack,
         );
+        if let Some([right, left]) = played.as_ref().and_then(Played::arms) {
+            pose.right_arm = right;
+            pose.left_arm = left;
+        }
         apply(&mut model, &pose);
         apply(&mut gear, &pose);
         // `LivingEntityRenderer.submit`: turned with the body, tipped over
@@ -437,6 +557,9 @@ impl EntityRenderer for Person {
         }
         if !draw.model_part(&gear, GEAR, tint) {
             return Err(format!("no sprite {GEAR}"));
+        }
+        if let Some(played) = played {
+            played.draw(draw, &part_poses(&model), entity.id as i32);
         }
         Ok(())
     }
@@ -464,22 +587,31 @@ impl Person {
                 musicians.drain(..len.saturating_sub(32));
             }
         }
-        let attack = swing_of(entity.id).unwrap_or(0.0);
-        let own = pose(
+        let head = [living.x_rot.to_radians(), living.y_rot.to_radians()];
+        let played = self.played(entity.id, head);
+        let (hold, attack) = match played {
+            Some(_) => (Hold::Baton, 0.0),
+            None => (self.hold, swing_of(entity.id).unwrap_or(0.0)),
+        };
+        let mut own = pose(
             living.walk_animation_pos,
             living.walk_animation_speed,
             entity.age,
             living.y_rot,
             living.x_rot,
-            self.hold,
+            hold,
             attack,
         );
         let striking = attack > 0.0;
-        let (right, left) = match self.hold {
+        let (mut right, mut left) = match hold {
             Hold::Baton => (true, striking),
             Hold::Horn | Hold::Drum => (true, true),
             Hold::Nothing => (striking, striking),
         };
+        if let Some([r, l]) = played.as_ref().and_then(Played::arms) {
+            (own.right_arm, own.left_arm) = (r, l);
+            (right, left) = (true, true);
+        }
         let [x, y, z] = own.right_arm;
         if right {
             bones[Bone::RightArm as usize] = BonePose::turned(x, y, z);
@@ -492,7 +624,7 @@ impl Person {
             bones[Bone::Body as usize].rotation[1] = own.body;
         }
         let model = animations::person_model(&bones);
-        let mut gear = self.gear.clone();
+        let mut gear = self.gear_for(played.as_ref()).clone();
         let poses = animations::part_poses(&bones);
         for (name, pose) in ["head", "body", "right_arm"].into_iter().zip([0, 1, 2]) {
             if let Some(part) = gear.get_child_mut(name) {
@@ -515,6 +647,10 @@ impl Person {
         }
         if !draw.model_part(&gear, GEAR, tint) {
             return Err(format!("no sprite {GEAR}"));
+        }
+        if let Some(played) = played {
+            let parts = [poses[0], poses[1], poses[2], poses[3]];
+            played.draw(draw, &parts, entity.id as i32);
         }
         Ok(())
     }
