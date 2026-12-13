@@ -1,0 +1,27 @@
+{
+  "textures": { "t": "vehicles:entity/minibus", "particle": "vehicles:entity/minibus" },
+  "elements": [
+    {
+      "from": [15, 14, -15.5], "to": [16.5, 17, -15],
+      "faces": {
+        "up": { "uv": [1.5625, 10.6875, 1.75, 10.71875], "texture": "#t", "tintindex": 0 },
+        "down": { "uv": [1.75, 10.71875, 1.9375, 10.6875], "texture": "#t", "tintindex": 0 },
+        "west": { "uv": [1.5, 10.71875, 1.5625, 10.90625], "texture": "#t", "tintindex": 0 },
+        "south": { "uv": [1.5625, 10.71875, 1.75, 10.90625], "texture": "#t", "tintindex": 0 },
+        "east": { "uv": [1.75, 10.71875, 1.8125, 10.90625], "texture": "#t", "tintindex": 0 },
+        "north": { "uv": [1.8125, 10.71875, 2, 10.90625], "texture": "#t", "tintindex": 0 }
+      }
+    },
+    {
+      "from": [-0.5, 14, -15.5], "to": [1, 17, -15],
+      "faces": {
+        "up": { "uv": [2.0625, 10.6875, 2.25, 10.71875], "texture": "#t", "tintindex": 0 },
+        "down": { "uv": [2.25, 10.71875, 2.4375, 10.6875], "texture": "#t", "tintindex": 0 },
+        "west": { "uv": [2, 10.71875, 2.0625, 10.90625], "texture": "#t", "tintindex": 0 },
+        "south": { "uv": [2.0625, 10.71875, 2.25, 10.90625], "texture": "#t", "tintindex": 0 },
+        "east": { "uv": [2.25, 10.71875, 2.3125, 10.90625], "texture": "#t", "tintindex": 0 },
+        "north": { "uv": [2.3125, 10.71875, 2.5, 10.90625], "texture": "#t", "tintindex": 0 }
+      }
+    }
+  ]
+}

@@ -5,6 +5,7 @@
 //! turning and steering, the steering wheel, the doors opening. The seats
 //! draw nothing.
 use crate::client::{self, Look};
+use crate::far;
 use crate::kind::Kind;
 use crate::ride;
 use crate::shapes::{Cuboid, Opening, Shape};
@@ -81,6 +82,7 @@ impl EntityRenderer for VehicleRenderer {
         entity: &EntityRenderState,
         draw: &mut dyn BlockEntityDrawContext,
     ) -> Result<(), String> {
+        far::drawn(entity.id);
         let spec = self.0.spec();
         let shape = spec.shape;
         let model = model(self.0);

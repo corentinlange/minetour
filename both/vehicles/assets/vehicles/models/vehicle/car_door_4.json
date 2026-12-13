@@ -1,0 +1,16 @@
+{
+  "textures": { "t": "vehicles:entity/car", "particle": "vehicles:entity/car" },
+  "elements": [
+    {
+      "from": [1, 2, 8], "to": [15, 8, 8.5],
+      "faces": {
+        "up": { "uv": [4.0625, 12.1875, 5.8125, 12.25], "texture": "#t", "tintindex": 0 },
+        "down": { "uv": [5.8125, 12.25, 7.5625, 12.1875], "texture": "#t", "tintindex": 0 },
+        "west": { "uv": [4, 12.25, 4.0625, 13], "texture": "#t", "tintindex": 0 },
+        "south": { "uv": [4.0625, 12.25, 5.8125, 13], "texture": "#t", "tintindex": 0 },
+        "east": { "uv": [5.8125, 12.25, 5.875, 13], "texture": "#t", "tintindex": 0 },
+        "north": { "uv": [5.875, 12.25, 7.625, 13], "texture": "#t", "tintindex": 0 }
+      }
+    }
+  ]
+}

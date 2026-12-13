@@ -1,0 +1,27 @@
+{
+  "textures": { "t": "vehicles:entity/car", "particle": "vehicles:entity/car" },
+  "elements": [
+    {
+      "from": [7.5, 2, 0.5], "to": [8, 8, 8],
+      "faces": {
+        "up": { "uv": [3.9375, 10.5, 4, 11.4375], "texture": "#t", "tintindex": 0 },
+        "down": { "uv": [4, 11.4375, 4.0625, 10.5], "texture": "#t", "tintindex": 0 },
+        "west": { "uv": [3, 11.4375, 3.9375, 12.1875], "texture": "#t", "tintindex": 0 },
+        "south": { "uv": [3.9375, 11.4375, 4, 12.1875], "texture": "#t", "tintindex": 0 },
+        "east": { "uv": [4, 11.4375, 4.9375, 12.1875], "texture": "#t", "tintindex": 0 },
+        "north": { "uv": [4.9375, 11.4375, 5, 12.1875], "texture": "#t", "tintindex": 0 }
+      }
+    },
+    {
+      "from": [7, 8, 0.5], "to": [7.5, 14, 8],
+      "faces": {
+        "up": { "uv": [5.9375, 10.5, 6, 11.4375], "texture": "#t", "tintindex": 0 },
+        "down": { "uv": [6, 11.4375, 6.0625, 10.5], "texture": "#t", "tintindex": 0 },
+        "west": { "uv": [5, 11.4375, 5.9375, 12.1875], "texture": "#t", "tintindex": 0 },
+        "south": { "uv": [5.9375, 11.4375, 6, 12.1875], "texture": "#t", "tintindex": 0 },
+        "east": { "uv": [6, 11.4375, 6.9375, 12.1875], "texture": "#t", "tintindex": 0 },
+        "north": { "uv": [6.9375, 11.4375, 7, 12.1875], "texture": "#t", "tintindex": 0 }
+      }
+    }
+  ]
+}

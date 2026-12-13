@@ -1,0 +1,16 @@
+{
+  "textures": { "t": "vehicles:entity/minibus", "particle": "vehicles:entity/minibus" },
+  "elements": [
+    {
+      "from": [8, -0.5, -1], "to": [8.5, 16.5, 8],
+      "faces": {
+        "up": { "uv": [5.375, 13.6875, 5.4375, 14.25], "texture": "#t", "tintindex": 0 },
+        "down": { "uv": [5.4375, 14.25, 5.5, 13.6875], "texture": "#t", "tintindex": 0 },
+        "west": { "uv": [4.25, 14.25, 5.375, 15.3125], "texture": "#t", "tintindex": 0 },
+        "south": { "uv": [5.375, 14.25, 5.4375, 15.3125], "texture": "#t", "tintindex": 0 },
+        "east": { "uv": [5.4375, 14.25, 6.5625, 15.3125], "texture": "#t", "tintindex": 0 },
+        "north": { "uv": [6.5625, 14.25, 6.625, 15.3125], "texture": "#t", "tintindex": 0 }
+      }
+    }
+  ]
+}

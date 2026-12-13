@@ -16,7 +16,9 @@
 mod boost;
 mod client;
 mod data;
+mod far;
 mod kind;
+mod models;
 mod people;
 mod physics;
 mod proto;
@@ -35,10 +37,11 @@ use mod_api::{
     EntityJoinLevelEvent, EntityLeaveLevelEvent, EntityMountEvent, Flow, GetArmPoseEvent, Hooks,
     HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemKey, ItemTooltipEvent,
     KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
-    LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError,
-    PayloadId, PlayerLoggedOutEvent, PrepareItemCraftEvent, RegisterEntityRenderersEvent,
-    Registrar, RegistrationContext, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent,
-    ServerHost, ServerTickEvent, ServerTickPhase, SubmitCustomGeometryEvent,
+    LivingExperienceDropEvent, LivingIncomingDamageEvent, ModelBakingCompletedEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedOutEvent, PrepareItemCraftEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
+    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+    StandaloneModelsEvent, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -332,6 +335,15 @@ impl Hooks for Vehicles {
             .register(SEAT.to_owned(), Arc::new(render::Nothing));
     }
 
+    /// The parts' models, for the vehicles the game leaves out (`far.rs`).
+    fn standalone_models(&self, _: &RegistrationContext, event: &mut StandaloneModelsEvent<'_>) {
+        event.models.extend(far::model_ids());
+    }
+
+    fn model_baking_completed(&self, host: &mut dyn ClientHost, _: &mut ModelBakingCompletedEvent) {
+        far::resolve(&*host);
+    }
+
     fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
         // The people seated move the animations mod's way when it is installed.
         mod_api::if_installed!(host, animations, {
@@ -376,7 +388,8 @@ impl Hooks for Vehicles {
         }
     }
 
-    /// The place or door looked at, outlined.
+    /// The vehicles the game left out, and the place or door looked at,
+    /// outlined.
     fn submit_custom_geometry(
         &self,
         _: &dyn ClientHost,

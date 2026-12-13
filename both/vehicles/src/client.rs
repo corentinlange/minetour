@@ -4,6 +4,7 @@
 //! draw the vehicles (their colour, lights, wheels, doors, springs).
 use crate::boost::Boost;
 use crate::data::{self, Key, STATE, Vehicle};
+use crate::far;
 use crate::kind::{Kind, SEAT};
 use crate::people::{self, Rider};
 use crate::physics::{self, Aabb, Controls};
@@ -13,9 +14,9 @@ use crate::seats::{self, Aim, Ray};
 use crate::{items, quality};
 use mod_api::{
     ClientHost, Corner, Corners, CrosshairTarget, DrawContext, EntityRef, EquipmentSlot, Hand,
-    Holder, ItemStack, ParticleKey, ParticleOptions, PayloadBytes, PayloadId, SoundPlay, SoundRef,
-    SoundSource, SoundState, Text, WorldDepth, WorldDrawContext, WorldLine, WorldRenderView,
-    WorldText,
+    Holder, ItemStack, LevelRef, LightCoords, LightLayer, ParticleKey, ParticleOptions,
+    PayloadBytes, PayloadId, SoundPlay, SoundRef, SoundSource, SoundState, Text, WorldDepth,
+    WorldDrawContext, WorldLine, WorldRenderView, WorldText,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -30,7 +31,7 @@ pub static FLAME: OnceLock<ParticleKey> = OnceLock::new();
 pub static SMOKE: OnceLock<ParticleKey> = OnceLock::new();
 
 /// How far vehicles are followed (drawn, heard).
-const NEAR: f64 = 96.0;
+const NEAR: f64 = far::FAR;
 /// How far an engine is heard.
 const HEARD: f64 = 40.0;
 
@@ -115,6 +116,8 @@ struct Seen {
     rise: f64,
     /// Its boost as seen from here: when it last boosted.
     boost: Boost,
+    /// The light where it stands, for `far.rs`.
+    light: LightCoords,
 }
 
 /// The place the local player sits in.
@@ -233,6 +236,7 @@ impl Client {
                 speed: 0.0,
                 rise: 0.0,
                 boost: Boost::default(),
+                light: LightCoords::FULL_BRIGHT,
             });
             let spec = kind.spec();
             let f = physics::forward(f64::from(rot[0]));
@@ -286,6 +290,7 @@ impl Client {
             seen.yaw_before = seen.yaw;
             seen.pos = pos;
             seen.yaw = rot[0];
+            seen.light = light_at(&*host, level, pos).unwrap_or(seen.light);
             let distance = ((pos[0] - here[0]).powi(2)
                 + (pos[1] - here[1]).powi(2)
                 + (pos[2] - here[2]).powi(2))
@@ -553,7 +558,37 @@ impl Client {
 
     /// Draws the outline of the place or door looked at, or asked for, like
     /// the game's outline of the block looked at, with its name above.
+    /// The vehicles the game left out this frame, then the outline.
     pub fn draw(&self, view: &WorldRenderView, draw: &mut dyn WorldDrawContext) {
+        let drawn = far::take_drawn();
+        let t = f64::from(view.partial_tick);
+        let mut left_out = Vec::new();
+        for (id, seen) in &self.seen {
+            if drawn.contains(id) {
+                continue;
+            }
+            let at: [f64; 3] = std::array::from_fn(|i| {
+                seen.pos_before[i] + (seen.pos[i] - seen.pos_before[i]) * t
+            });
+            let away: f64 = (0..3).map(|i| (at[i] - view.camera[i]).powi(2)).sum();
+            if away > far::FAR * far::FAR {
+                continue;
+            }
+            let turn = physics::wrap(f64::from(seen.yaw - seen.yaw_before));
+            left_out.push(far::Far {
+                kind: seen.kind,
+                at,
+                yaw: (f64::from(seen.yaw_before) + turn * t) as f32,
+                look: seen.look,
+                light: seen.light,
+                partial: view.partial_tick,
+            });
+        }
+        far::draw(&left_out, draw);
+        self.outline(view, draw);
+    }
+
+    fn outline(&self, view: &WorldRenderView, draw: &mut dyn WorldDrawContext) {
         let asked = self.asked.as_ref().map(|(o, _)| o);
         let Some(outline) = asked.or(self.aimed.as_ref()) else {
             return;
@@ -723,6 +758,14 @@ fn flames(host: &mut dyn ClientHost, kind: Kind, pos: [f64; 3], yaw: f32) {
             host.add_particle(&ParticleOptions::simple(*key), at, velocity);
         }
     }
+}
+
+/// The block and sky light a little above `pos`.
+fn light_at(host: &dyn ClientHost, level: LevelRef, pos: [f64; 3]) -> Option<LightCoords> {
+    let at = [pos[0].floor(), pos[1].floor() + 1.0, pos[2].floor()].map(|c| c as i32);
+    let block = level.brightness(host, LightLayer::Block, at)?;
+    let sky = level.brightness(host, LightLayer::Sky, at)?;
+    LightCoords::new(block.clamp(0, 15) as u8, sky.clamp(0, 15) as u8)
 }
 
 /// Whether a player wears and holds nothing and has no cape: the animations

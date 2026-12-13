@@ -131,6 +131,13 @@ coughs (*Le moteur tousse…*) and you try again.
 - `src/render.rs`: the boxes of `src/shapes.rs`, the body tinted with the vehicle's colour, the
   lights full bright when the engine runs, the wheels turning and the front ones steering, the
   steering wheel, the doors turning about their hinges (or sliding, or lifting).
+- `src/far.rs`, `src/models.rs`: the vehicles the game leaves out. It draws a vehicle as the cat
+  it is made from: it drops it once that cat's little box leaves the screen, even with half the
+  vehicle still on it, and past the distance it draws a cat at (60 blocks at a render distance
+  of 12). The renderer notes the vehicles it is asked to draw; after it, the others up to
+  128 blocks away are drawn again as copies of their parts' block models, which the game culls
+  by their own bounds. The models (`assets/vehicles/models/vehicle/`) are made from
+  `src/shapes.rs` by the tests (`VEHICLES_WRITE_MODELS=1 cargo test` writes them again).
 - `src/proto.rs`: the two messages to the server: `vehicles:input` (the driver's keys, one byte)
   and `vehicles:act` (horn, engine, boost, move to place n).
 
@@ -163,11 +170,14 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | The people seated: the animations mod's `add_layer` when installed (`if_installed!` in `client_setup`); else `get_arm_pose` with a pose of `register_arm_pose`, `arm_pose_transform` | `hooks/get_arm_pose.rs`, `hooks/arm_pose_transform.rs`, `parts/arm_poses.rs` |
 | The boost: its flames, `particle_key`, `add_particle`; its gauge, `render_gui_post` (`Corners`); its sound, `LevelRef::play_sound` (vanilla's fire charge and rocket) | `parts/particles.rs`, `host/effects.rs`, `hooks/render_gui_post.rs` |
 | Messages: `payload_handlers`, `send_payload_to_server` | `payload/registrar.rs`, `host/payloads.rs` |
+| The vehicles left out: `standalone_models`, `model_baking_completed`, `render_assets().model`, `WorldDrawContext::draw_model_instances`; the light: `LevelRef::brightness` | `hooks/standalone_models.rs`, `client/model_instance.rs`, `host/levels.rs` |
 
 ## Files
 
 - `assets/vehicles/textures/`, `src/shapes.rs`: drawn and written by
   `scripts/dessiner-vehicules.py` (the boxes and their pixel art together, so they always match).
+- `assets/vehicles/models/vehicle/`: written from `src/shapes.rs` by
+  `VEHICLES_WRITE_MODELS=1 cargo test` (after the script).
 - `assets/vehicles/sounds/`: synthesised by `scripts/sons-vehicules.py` (starter, coughing,
   engine loop, engine stopping, two horns, lock, unlock, locked door, door opening and
   shutting), no samples; needs `oggenc`.
@@ -184,12 +194,14 @@ cd both/vehicles && cargo test
 - Players and mobs are put back out of a vehicle by the server each tick, not stopped by it as
   by a block: walking into one jolts back, and standing on its roof jitters a little (the
   client falls a bit each tick and is put back up).
-- Its click and view box is a cat's, in its middle, plus its seats' (a cat's each, at the
+- Its click box is a cat's, in its middle, plus its seats' (a cat's each, at the
   places): the hood and the back are not clickable. The place is chosen by the look, not by
   those boxes.
 - The boot holds nothing yet: a mod's chest menu would have to move every item itself.
 - Being a cat underneath, creepers and phantoms keep away from it.
 - The windows are clear holes; the headlights don't light the ground.
+- Where the game leaves a vehicle out (half off the screen, or far), its copies have no shadow
+  and the light of the block above its feet.
 - A key keeps the colour its vehicle had when it was made; the plate still names its vehicle.
 - The engine's pitch rises in five steps with the speed, not continuously (a playing sound's
   pitch can't change).
