@@ -233,6 +233,8 @@ pub struct Server {
     /// entity id.
     here: BTreeSet<u128>,
     holds: HashMap<u128, (u32, Hold)>,
+    /// Who holds their main hand on the left, as their game says.
+    left_handed: BTreeSet<u128>,
 }
 
 impl Server {
@@ -270,6 +272,8 @@ impl Server {
         }
         self.presence(host, uuid, true);
         self.queue(uuid, proto::CALL, Call::Idle.write());
+        let left = self.left_handed.contains(&uuid);
+        self.queue(uuid, proto::HAND, vec![u8::from(left)]);
         // How the others hold their phones, now.
         self.here.insert(uuid);
         let holds: Vec<(u32, Hold)> = self.holds.values().copied().collect();
@@ -298,7 +302,22 @@ impl Server {
         }
     }
 
+    /// `uuid`'s game says which is their main hand: their phone learns it
+    /// (it comes before they join, and again when they change it).
+    pub fn main_hand(&mut self, uuid: u128, left: bool) {
+        let known = self.left_handed.contains(&uuid);
+        if left {
+            self.left_handed.insert(uuid);
+        } else {
+            self.left_handed.remove(&uuid);
+        }
+        if self.here.contains(&uuid) && known != left {
+            self.queue(uuid, proto::HAND, vec![u8::from(left)]);
+        }
+    }
+
     pub fn left(&mut self, host: &mut dyn ServerHost, uuid: u128) {
+        self.left_handed.remove(&uuid);
         if let Some((entity, _)) = self.holds.remove(&uuid) {
             let bytes = pose::write(&[(entity, Hold::None)]);
             for other in self

@@ -37,6 +37,10 @@ pub const DIALED: &str = "smartphone:dialed";
 pub const SHOP: &str = "smartphone:shop";
 /// Server to client: how other players hold their phones (`pose::write`).
 pub const POSE: &str = "smartphone:pose";
+/// Server to client: whether the player's main hand is the left one (one
+/// byte, 1 for the left), as their game told the server: the phone in the
+/// hand is drawn on that side.
+pub const HAND: &str = "smartphone:hand";
 /// Server to client: a voice message's file ([`write_memo`]).
 pub const MEMO: &str = "smartphone:memo";
 /// Server to client: the voice message being recorded, as it goes

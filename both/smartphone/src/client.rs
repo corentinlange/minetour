@@ -16,6 +16,7 @@ use crate::proto::{
     self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, MemoLevel, Music, Notice,
     NoticeKind, Saved, Shop, Thread, Upload,
 };
+use crate::screen::{self, Screen, Target, View, Way};
 use crate::store::MAX_TEXT;
 use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
 use crate::{clock, memo, movie, server, video};
@@ -226,6 +227,17 @@ pub struct Client {
     phone_left: bool,
     phone_off: bool,
     selfie_arm: [f32; 2],
+    /// Where the player looks this frame (`camera_pose`), in degrees.
+    pub look_yaw: f32,
+    /// This player's main hand is the left one, as their game told the
+    /// server, or as the game drew them.
+    main_left: bool,
+    /// A phone held, by entity and arm (true for the left), when the game
+    /// last drew it: their screen is lit.
+    phones_seen: HashMap<(u32, bool), Instant>,
+    /// A phone is in one of this player's hands.
+    phone_held: bool,
+    white_made: bool,
     /// The voice message being recorded, and whether the mouse was on its
     /// button at the last frame.
     speaking: Option<Speaking>,
@@ -475,6 +487,156 @@ impl Client {
         }
     }
 
+    /// The game says which is this player's main hand.
+    pub fn main_hand_left(&mut self, left: bool) {
+        self.main_left = left;
+    }
+
+    /// Whether this player's `hand` is on the left.
+    pub fn hand_is_left(&self, hand: Hand) -> bool {
+        self.main_left != (hand == Hand::Off)
+    }
+
+    /// The world's time, `14:05`, as phones show it.
+    pub fn time(&self) -> String {
+        self.game.as_ref().map(GameTime::time).unwrap_or_default()
+    }
+
+    /// The arms of `entity` holding a phone with its screen lit (true for
+    /// the left); none for this player's phone hidden from the selfie.
+    pub fn phones_out(&self, entity: u32) -> Vec<bool> {
+        if Some(entity) == self.me && self.films_face() {
+            return Vec::new();
+        }
+        let seen = Duration::from_millis(300);
+        [false, true]
+            .into_iter()
+            .filter(|left| {
+                self.phones_seen
+                    .get(&(entity, *left))
+                    .is_some_and(|at| at.elapsed() < seen)
+            })
+            .collect()
+    }
+
+    /// What the phone in the hand shows: the app it was left on when that
+    /// app has something live (the call, the compass, the music, a
+    /// conversation), else the compass when someone shares their position,
+    /// else the lock screen.
+    pub fn screen(&self) -> Screen {
+        let call_time = match &self.call {
+            Call::On { secs: Some(_), .. } => Some(screen::duration(self.call_secs())),
+            Call::On { secs: None, .. } => Some("Ça sonne…".to_owned()),
+            _ => None,
+        };
+        let name_of = |uuid: u128| {
+            let people = &self.directory.people;
+            people
+                .iter()
+                .find(|p| p.uuid == uuid)
+                .map(|p| p.name.clone())
+        };
+        let music = || {
+            let track = self.music.playing.as_ref()?;
+            Some(View::Music {
+                title: track.title.clone(),
+                at: self.elapsed(),
+                of: track.seconds,
+                paused: self.music.paused,
+            })
+        };
+        let chat = |with: u128| {
+            let thread = self.thread.as_ref().filter(|t| t.with == with)?;
+            let lines = thread.lines.iter().rev().take(8).rev();
+            let lines = lines.map(|line| (line.mine, line_text(line))).collect();
+            Some(View::Chat {
+                with: name_of(with).unwrap_or_else(|| "Conversation".into()),
+                lines,
+            })
+        };
+        let compass = || View::Compass {
+            targets: self.targets(),
+        };
+        let left_on = match &self.page {
+            Some(Page::Locate) => Some(compass()),
+            Some(Page::Music | Page::Watch { .. }) => music(),
+            Some(Page::Chat(with) | Page::Picture { chat: with, .. }) => chat(*with),
+            _ => None,
+        };
+        let view = match (&self.call, &self.page) {
+            (Call::Ringing { name, .. }, _) => View::Ringing { name: name.clone() },
+            (Call::On { people, .. }, Some(Page::Call)) => {
+                let names: Vec<&str> = people.iter().map(|p| p.name.as_str()).collect();
+                let video = people.iter().find_map(|p| {
+                    let (size, _) = self.videos.get(&p.uuid)?;
+                    Some((ui::video_texture(p.uuid), *size))
+                });
+                View::Call {
+                    name: names.join(", "),
+                    time: call_time.clone().unwrap_or_default(),
+                    video,
+                }
+            }
+            _ => match left_on {
+                Some(view) => view,
+                None if !self.locate.seeing.is_empty() => compass(),
+                None => View::Lock {
+                    notices: self
+                        .popups
+                        .iter()
+                        .rev()
+                        .map(|p| (p.title.clone(), p.text.clone()))
+                        .collect(),
+                    unread: self.unread.load(std::sync::atomic::Ordering::Relaxed),
+                },
+            },
+        };
+        let call_bar = match view {
+            View::Call { .. } => None,
+            _ => call_time.map(|t| format!("En appel · {t}")),
+        };
+        Screen {
+            time: self.time(),
+            day: self
+                .game
+                .as_ref()
+                .map(|g| format!("Jour {}", g.day))
+                .unwrap_or_default(),
+            yaw: self.look_yaw,
+            call_bar,
+            view,
+        }
+    }
+
+    /// Who the player sees on the map, the nearest first, those in another
+    /// dimension last.
+    fn targets(&self) -> Vec<Target> {
+        let here = self.here.as_ref();
+        let mut targets: Vec<Target> = self
+            .locate
+            .seeing
+            .iter()
+            .map(|spot| {
+                let way = here.and_then(|h| {
+                    let (blocks, _) = ui::bearing(h, spot)?;
+                    let [dx, dy, dz] = [0, 1, 2].map(|i| spot.pos[i] - h.pos[i]);
+                    Some(Way {
+                        towards: (-dx).atan2(dz).to_degrees() as f32,
+                        blocks,
+                        rise: dy.round() as i32,
+                    })
+                });
+                Target {
+                    name: spot.name.clone(),
+                    way,
+                    elsewhere: format!("Autre dimension ({})", ui::dimension_name(&spot.dimension)),
+                }
+            })
+            .collect();
+        targets.sort_by_key(|t| t.way.map_or(u32::MAX, |w| w.blocks));
+        targets
+    }
+
     /// How far what plays has played, in seconds.
     fn elapsed(&self) -> u32 {
         let since = match self.music_at {
@@ -615,6 +777,8 @@ impl Client {
             walls: self.walls.clone(),
             framed: std::mem::take(&mut self.framed),
             wood_made: self.wood_made,
+            white_made: self.white_made,
+            main_left: self.main_left,
             to_stop: self
                 .listening
                 .take()
@@ -775,6 +939,18 @@ impl Client {
         self.video_textures(host);
         self.listen(host);
         self.framed_textures(host);
+        // The phone in the hand: the main one if both hold one.
+        let in_main = holds_phone(host, Hand::Main);
+        self.phone_held = in_main || holds_phone(host, Hand::Off);
+        if self.phone_held {
+            self.phone_off = !in_main;
+            self.phone_left = self.hand_is_left(if in_main { Hand::Main } else { Hand::Off });
+        }
+        if self.phone_held && !self.white_made {
+            self.white_made = upload_texture(host, screen::WHITE, &screen::white(), false);
+        }
+        self.phones_seen
+            .retain(|_, at| at.elapsed() < Duration::from_secs(1));
     }
 
     /// The voice message stops recording: it goes, or not.
@@ -1061,18 +1237,18 @@ impl Client {
         }
     }
 
-    /// The pose of `entity`'s arm holding the phone.
-    /// The pose of `entity`'s arm holding the phone (the left arm or the
+    /// The pose of `entity`'s arm holding a phone (the left arm or the
     /// right, in the off hand or not); this player's own selfie follows
     /// where they look.
     pub fn arm_pose(&mut self, entity: u32, left: bool, off: bool) -> Option<mod_api::ArmPose> {
-        let arm = self.arms.get(&entity)?;
+        self.phones_seen.insert((entity, left), Instant::now());
         if Some(entity) == self.me {
-            self.phone_left = left;
-            self.phone_off = off;
-            if arm.hold == Hold::Selfie && self.films_face() {
-                return pose::my_selfie(arm.step);
-            }
+            self.main_left = left != off;
+        }
+        let arm = self.arms.get(&entity)?;
+        let my_selfie = arm.hold == Hold::Selfie && self.films_face();
+        if Some(entity) == self.me && left == self.phone_left && my_selfie {
+            return pose::my_selfie(arm.step);
         }
         pose::pose(arm.hold, arm.step)
     }
@@ -1480,7 +1656,7 @@ impl Client {
             }
             return true;
         }
-        if attack || !press || hand != Hand::Main || !holds_phone(host) {
+        if attack || !press || !holds_phone(host, hand) {
             return false;
         }
         self.open(host);
@@ -2465,7 +2641,11 @@ impl Client {
             draw_recording(draw, w, h, recording, self.videos.get(&ui::SELF));
             return;
         }
-        self.draw_arrows(draw, w);
+        // The phone in the hand shows them on its compass: the arrows are
+        // for a phone in the pocket, or out of sight in another view.
+        if !self.phone_held || host.camera_type() != CameraType::FirstPerson {
+            self.draw_arrows(draw, w);
+        }
         // The call's video, at the top right, while the phone is away.
         if self.opened.is_none()
             && let Call::On { people, .. } = &self.call
@@ -2713,8 +2893,29 @@ fn here(host: &dyn ClientHost) -> Option<Here> {
     })
 }
 
+/// A message as one line of text: its words, or what it carries.
+fn line_text(line: &proto::Line) -> String {
+    let carried = if line.photo != 0 {
+        "Photo".to_owned()
+    } else if line.memo != 0 {
+        format!(
+            "Message vocal ({})",
+            screen::duration(u32::from(line.seconds))
+        )
+    } else if line.clip != 0 {
+        format!("Vidéo ({})", screen::duration(u32::from(line.seconds)))
+    } else {
+        String::new()
+    };
+    match (carried.is_empty(), line.text.is_empty()) {
+        (true, _) => line.text.clone(),
+        (false, true) => carried,
+        (false, false) => format!("{carried} · {}", line.text),
+    }
+}
+
 /// Goes from 1 to -1 and back every [`RING_EVERY`].
-fn pulse() -> f32 {
+pub fn pulse() -> f32 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -3007,10 +3208,10 @@ fn icon(draw: &mut dyn DrawContext, host: &dyn ClientHost, item: &str, at: [f32;
     }
 }
 
-fn holds_phone(host: &dyn ClientHost) -> bool {
+fn holds_phone(host: &dyn ClientHost, hand: Hand) -> bool {
     host.local_player().is_some_and(|player| {
         LivingRef::new(player.entity())
-            .hand_item(host, Hand::Main)
+            .hand_item(host, hand)
             .is_some_and(|stack| server::is_phone(host, &stack))
     })
 }

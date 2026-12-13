@@ -2,7 +2,7 @@
 //! takes it out: a home screen with its apps, a camera that takes real
 //! screenshots (zoom, selfie, fisheye), a gallery, a phone number,
 //! contacts, text and photo messages, group calls, shared positions with
-//! an arrow on the HUD, and music.
+//! a compass on the phone in the hand, and music.
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! server keeps the photos, galleries, numbers, contacts and messages
@@ -26,6 +26,7 @@ mod movie;
 mod png;
 mod pose;
 mod proto;
+mod screen;
 mod server;
 mod shop;
 mod store;
@@ -36,16 +37,17 @@ mod voice;
 
 use client::Client;
 use mod_api::{
-    ArmPoseTransformEvent, CameraDistanceEvent, CameraPoseEvent, ClientDisconnectingEvent,
-    ClientHost, ClientTickPreEvent, Command, CommandSource, ComputeFovEvent,
-    ContainerLootFilledEvent, EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent,
-    GuiRenderPostEvent, Hand, Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt,
-    InteractionKey, InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart,
-    ItemTossEvent, KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
-    RegisterCommandsEvent, Registrar, RegistrationContext, RenderWornEquipmentEvent,
-    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ArmPoseTransformEvent, CameraDistanceEvent, CameraPoseEvent, CameraType,
+    ClientDisconnectingEvent, ClientHost, ClientInformationUpdatedEvent, ClientTickPreEvent,
+    Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent, EntityRenderLayer,
+    EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent, GuiRenderPostEvent, Hand,
+    Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt, InteractionKey,
+    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemTossEvent,
+    KeyRegistration, LayerTarget, LevelHost, LootDropsEvent, MainHand, MouseScrollingEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    PlayerModel, RegisterCommandsEvent, RegisterEntityLayersEvent, Registrar, RegistrationContext,
+    RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent, ScreenCharTypedPreEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
     ServerTickPhase, Text,
@@ -133,6 +135,7 @@ impl Hooks for Smartphone {
             proto::POSE,
             proto::MEMO,
             proto::MEMO_LEVEL,
+            proto::HAND,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -162,21 +165,13 @@ impl Hooks for Smartphone {
         self.server.lock().unwrap().left(host, event.player);
     }
 
-    fn player_swap_hands(
+    fn client_information_updated(
         &self,
-        host: &mut dyn ServerHost,
-        event: &mut PlayerSwapHandsEvent<'_>,
-    ) -> Flow {
-        // The phone is held in the right hand only.
-        if event
-            .to_off_hand
-            .as_ref()
-            .is_some_and(|s| server::is_phone(&*host, s))
-        {
-            Flow::Cancel
-        } else {
-            Flow::Continue
-        }
+        _: &mut dyn ServerHost,
+        event: &mut ClientInformationUpdatedEvent<'_>,
+    ) {
+        let left = event.new.main_hand == MainHand::Left;
+        self.server.lock().unwrap().main_hand(event.player, left);
     }
 
     fn item_toss(&self, host: &mut dyn ServerHost, event: &mut ItemTossEvent) -> Flow {
@@ -340,7 +335,40 @@ impl Hooks for Smartphone {
             .and_then(|p| p.body_yaw(host))
             .unwrap_or(event.yaw - 180.0);
         let mut client = self.client.lock().unwrap();
+        // Where the player looks this frame, for the compass in their hand.
+        let front = host.camera_type() == CameraType::ThirdPersonFront;
+        client.look_yaw = if front { event.yaw - 180.0 } else { event.yaw };
         client.camera_pose(body_yaw, event.position, &mut event.yaw, &mut event.pitch);
+    }
+
+    /// The phone in the hand, in the first person: drawn here, with what its
+    /// screen shows.
+    fn render_hand(&self, host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
+        let Some(stack) = event.render.stack else {
+            return Flow::Continue;
+        };
+        if !server::is_phone(host, stack) {
+            return Flow::Continue;
+        }
+        let (shown, left) = {
+            let client = self.client.lock().unwrap();
+            (client.screen(), client.hand_is_left(event.render.hand))
+        };
+        screen::in_hand(event.render, stack, left, event.draw, &shown);
+        Flow::Cancel
+    }
+
+    fn register_entity_layers(
+        &self,
+        _: &RegistrationContext,
+        event: &mut RegisterEntityLayersEvent<'_>,
+    ) {
+        let layer: Arc<dyn EntityRenderLayer> = Arc::new(screen::Layer(self.client.clone()));
+        for model in [PlayerModel::Wide, PlayerModel::Slim] {
+            if let Err(e) = event.layers.add(LayerTarget::Player(model), layer.clone()) {
+                log::warn!("smartphone: no lit screen on the players' phones: {e:?}");
+            }
+        }
     }
 
     /// The selfie camera is the phone: the player's own phone isn't in its
@@ -601,6 +629,7 @@ impl IPayloadHandler for ToClient {
                     client.memo_received(id, file);
                 }
             }
+            proto::HAND => client.main_hand_left(bytes.first() == Some(&1)),
             proto::MEMO_LEVEL => {
                 if let Some(level) = proto::MemoLevel::read(bytes) {
                     client.memo_level(level);

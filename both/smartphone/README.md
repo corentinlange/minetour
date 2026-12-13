@@ -4,7 +4,7 @@ A phone for every player, GTA style. Installed on the server and on each player'
 (`side = "both"`): a player without it, or with another version, is refused at join, by name.
 
 - Every player gets a phone the first time they join; `/smartphone` gives one to a player who has none.
-- Use key with the phone in hand, or the up arrow anywhere (Options > Controls > Smartphone),
+- Use key with the phone in hand (either hand), or the up arrow anywhere (Options > Controls > Smartphone),
   takes it out: it slides up at the bottom right, with the time, the world's time of day
   (`Minecraft : 14:32 · jour 12`, also in the status bar with a sun or a moon), the player's
   number, unread badges and seven apps. The phone draws at about three quarters of the game's
@@ -85,11 +85,13 @@ A phone for every player, GTA style. Installed on the server and on each player'
   (see below), and the player's view is their own.
 - **Localiser**: asks a contact to share their position. They get a notification and accept or
   refuse in the app (unanswered, the request goes after 2 minutes); either can stop at any time,
-  and leaving the game stops it; nothing else does, however close they get. While it lasts an
-  arrow at the top of the screen points to them, with the distance (`Musos · 143 blocs`;
+  and leaving the game stops it; nothing else does, however close they get. While it lasts, the
+  phone held in a hand shows a compass on its screen (see below): its needle points to them, with
+  the distance in blocks and how much higher or lower they are, the others on a line each. With
+  the phone in the pocket, or in another view than the first person, an arrow at the top of the
+  screen points to them instead, with the distance (`Musos · 143 blocs`;
   `Musos · à côté de toi · 6 blocs` within 8 blocks, a dot instead of the arrow under 3), or says
-  which dimension they are in. Positions come
-  twice a second, only for accepted pairs.
+  which dimension they are in. Positions come twice a second, only for accepted pairs.
 - **Text fields** (a message, the music's search, a caption) work alike: a click in one gives it the
   keys (a blue frame and a blinking caret), a click elsewhere or Escape lets them go, and its text
   stays. Empty, it shows what to write, greyed. The arrows left and right, Home and End move the
@@ -118,7 +120,17 @@ A phone for every player, GTA style. Installed on the server and on each player'
   icon, who, a line of text or the photo; a call rings until answered, as a card there, and a
   call going shows as a green pill with its length and who is on it. Something unread puts a red
   dot on the phone's icon, in the hotbar and the inventory.
-- The phone stays in the main hand: the swap-hands key doesn't move it.
+- The phone is held in either hand: in the off hand (the swap-hands key), the main hand stays free
+  and the phone shows on the other side. Its screen is lit in the hand and shows, in the first
+  person, the app it was left on when that app has something live: the call (who, how long, the
+  other's video), the compass of « Localiser » (it turns as the player looks), the music
+  (title, how far it played) or the conversation (its last messages). Otherwise the compass when
+  someone shares their position, else a lock screen with the world's time, its day and the
+  notifications. A call going over another app is a green bar at the top. Seen from outside,
+  a phone in a hand shows a lit screen with the time. Drawn in the hand by the mod
+  (`render_hand`, `src/screen.rs`), lower than the game holds items so that all its screen shows,
+  on the side of the hand holding it: the server tells each player's game which is their main hand
+  (the game doesn't say it to mods while in the first person).
 - Everyone sees how a player holds the phone in their hand: half raised in front of the chest while
   the phone is out, the arm held out in front of the face for a selfie (camera, video message or
   call; in the player's own selfie the arm points at the camera, following their eyes), both
@@ -225,7 +237,8 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
 - `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the wide angle, a
   pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
   frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.
-- `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone.
+- `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone. `src/screen.rs`: the
+  screen of the phone in the hand.
 - `assets/`, `data/`: the item, its model (body, raised screen, camera bump, buttons) and its 32 x 32
   texture (`scripts/dessiner-smartphone.py` draws it); the framed photo (the painting's icon) and
   its block.
