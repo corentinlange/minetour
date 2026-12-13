@@ -497,14 +497,25 @@ At least one output file must be specified";
     }
 
     /// A stand-in for `ffmpeg` that writes `frames` black frames of 4 x 2.
+    /// Written by a child `sh`: a file this process had open for writing
+    /// could leak into another test's fork, and running it would then fail
+    /// with "Text file busy".
     fn fake_ffmpeg(name: &str, frames: usize) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("frames-ffmpeg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         let script = format!("#!/bin/sh\nhead -c {} /dev/zero\n", frames * 4 * 2 * 3);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let written = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                "sh",
+            ])
+            .arg(script)
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(written.success());
         path.display().to_string()
     }
 
