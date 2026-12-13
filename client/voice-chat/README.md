@@ -11,7 +11,7 @@
 ## Minetour version
 
 This copy comes from [JKearnsl/voice-chat](https://github.com/JKearnsl/voice-chat) (MIT), pinned to the
-Horizon build our server runs. Changes from upstream, version 1.1.2:
+Horizon build our server runs. Changes from upstream, version 1.1.3:
 
 - No heads of speaking players in the top-left corner.
 - Voice activation by default instead of push-to-talk on Caps Lock. A saved setting is kept.
@@ -21,6 +21,8 @@ Horizon build our server runs. Changes from upstream, version 1.1.2:
 - The microphone thread waits for a whole 20 ms frame. Sound cards that hand over fewer samples at a
   time (512 on macOS) made it end the sentence between frames and restart Opus: the voice, and the
   phone's voice and video messages, crackled and stuttered.
+- A sound is never panned all the way to one ear: the far ear keeps about a third, so a voice or a
+  video on the left is still heard with a single earbud or a mono headset.
 
 ## Features
 

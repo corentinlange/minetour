@@ -181,6 +181,9 @@ pub struct Listener {
     pub yaw: f32,
 }
 
+/// How far a sound may lean to one ear (1: all of it).
+const MAX_PAN: f32 = 0.6;
+
 /// Left and right gains for a voice at `at`, heard up to `max_distance`:
 /// none past it, full at the listener, linear between, and panned with equal
 /// power by the side it comes from. None when out of reach.
@@ -204,8 +207,11 @@ pub fn spatial(listener: &Listener, at: [f64; 3], max_distance: f32) -> Option<[
     } else {
         ((d[0] * right[0] + d[2] * right[1]) / flat) as f32
     };
-    // A source straight ahead sounds as loud as one heard without panning.
-    let angle = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+    // Never fully on one side, as in the game: the far ear keeps about a
+    // third, so a sound on the left is still heard with only a right earbud
+    // or through a mono Bluetooth headset. A source straight ahead sounds as
+    // loud as one heard without panning.
+    let angle = (pan.clamp(-1.0, 1.0) * MAX_PAN + 1.0) * std::f32::consts::FRAC_PI_4;
     let norm = std::f32::consts::SQRT_2;
     Some([gain * angle.cos() * norm, gain * angle.sin() * norm])
 }
@@ -267,7 +273,7 @@ mod tests {
         assert!((ahead[0] - 0.5).abs() < 1e-4 && (ahead[1] - 0.5).abs() < 1e-4);
         // Facing south, west (-X) is on the right.
         let west = spatial(&l, [-10.0, 64.0, 0.0], 48.0).unwrap();
-        assert!(west[1] > 0.9 && west[0] < 1e-3);
+        assert!(west[1] > 0.9 && west[0] > 0.25 && west[0] < west[1] / 2.5);
         assert!(spatial(&l, [0.0, 64.0, 60.0], 48.0).is_none());
         let close = spatial(&l, [0.0, 64.0, 0.0], 48.0).unwrap();
         assert!((close[0] - 1.0).abs() < 1e-4);
