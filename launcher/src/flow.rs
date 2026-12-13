@@ -6,7 +6,7 @@ use crate::horizon::{self, AccountStep, Launcher};
 use crate::install;
 #[cfg(target_os = "macos")]
 use crate::macos;
-use crate::settings::{Settings, valid_address};
+use crate::settings::{self, Settings, valid_address};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
@@ -271,6 +271,11 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     if let Err(e) = server_in_list(&cli, &instance, name, &server) {
         out.log(format!("Serveur non ajouté à la liste Multijoueur : {e}"));
     }
+    if !options.installed_only
+        && let Err(e) = shader_pack(&cli, &id)
+    {
+        out.log(format!("Shader {SHADER_PACK} non installé ou pas à jour : {e}"));
+    }
 
     if options.no_play {
         return Ok("Prêt : mods installés et compilés (jeu non lancé).".into());
@@ -279,6 +284,50 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     out.send(Event::Playing);
     cli.run(&["play", "--instance", &id, "--server", &server])?;
     Ok("Partie terminée.".into())
+}
+
+/// The shader pack every instance gets, from Horizon's registry: the Horizon launcher checks it
+/// against the SHA-256 listed there.
+const SHADER_PACK: &str = "softlight";
+
+/// Installs the shader pack the first time an instance is played, and turns it on unless another
+/// pack already runs. After that it is only updated: a pack turned off, replaced or removed by
+/// the player stays so.
+fn shader_pack(cli: &Cli, id: &str) -> Result<(), String> {
+    let installed = || {
+        let list = cli.query(&["--json", "mods", "list", "--instance", id])?;
+        let packs = horizon::parse_browser_packs(&list)?;
+        Ok::<_, String>(packs.into_iter().find(|p| p.project == SHADER_PACK))
+    };
+    if installed()?.is_some() {
+        return cli.run(&["mods", "update", SHADER_PACK, "--instance", id]);
+    }
+    if settings::shader_given_to(id) {
+        return Ok(());
+    }
+    let list = cli.query(&["--json", "packs", "list", "--kind", "shader", "--instance", id])?;
+    let other_on = horizon::parse_packs(&list)?.iter().any(|p| p.enabled);
+    cli.run(&[
+        "mods",
+        "install",
+        SHADER_PACK,
+        "--source",
+        "horizon",
+        "--instance",
+        id,
+    ])?;
+    if cli.dry_run {
+        return Ok(());
+    }
+    settings::remember_shader_given(id)?;
+    let Some(pack) = installed()? else {
+        return Err("absent de la liste après son installation".into());
+    };
+    if other_on {
+        return Ok(());
+    }
+    let file = pack.file.trim_start_matches("shaderpacks/");
+    cli.run(&["packs", "on", file, "--kind", "shader", "--instance", id])
 }
 
 /// The server in the instance's Multiplayer list, so that a player who lost the connection joins

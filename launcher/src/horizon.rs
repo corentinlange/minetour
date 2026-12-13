@@ -471,6 +471,28 @@ pub fn nbt_readable(bytes: &[u8]) -> bool {
     root && payload(&mut rest, 8, 0).is_some() && payload(&mut rest, 10, 0).is_some()
 }
 
+// ---- mods list --json: what the mod browser installed (not the native mods); packs list --json
+
+#[derive(Debug, Deserialize)]
+pub struct BrowserPack {
+    pub project: String,
+    /// Relative to the instance: `shaderpacks/softlight-2.3.2.hshader`.
+    pub file: String,
+}
+
+pub fn parse_browser_packs(json: &str) -> Result<Vec<BrowserPack>, String> {
+    serde_json::from_str(json).map_err(|e| format!("Liste des packs illisible : {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListedPack {
+    pub enabled: bool,
+}
+
+pub fn parse_packs(json: &str) -> Result<Vec<ListedPack>, String> {
+    serde_json::from_str(json).map_err(|e| format!("Liste des packs illisible : {e}"))
+}
+
 // ---- mods list (text: its --json leaves native mods out)
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -804,6 +826,26 @@ mod tests {
         );
         // A pack from the mod browser.
         assert!(parse_mods("Faithful  1.2  (Modrinth, faithful)\n  file.zip  abc\n").is_empty());
+    }
+
+    #[test]
+    fn shader_packs() {
+        let browser = parse_browser_packs(
+            r#"[{"source": "horizon", "project": "softlight", "slug": "softlight",
+                "kind": "shader", "version": "2.3.2",
+                "file": "shaderpacks/softlight-2.3.2.hshader", "checksum": "SHA-256:3e97"}]"#,
+        )
+        .unwrap();
+        assert_eq!(browser[0].project, "softlight");
+        assert_eq!(browser[0].file, "shaderpacks/softlight-2.3.2.hshader");
+        assert!(parse_browser_packs("[]").unwrap().is_empty());
+
+        let packs = parse_packs(
+            r#"[{"kind": "shader", "file": "a.zip", "title": "A", "enabled": false},
+                {"kind": "shader", "file": "b.hshader", "title": "B", "enabled": true}]"#,
+        )
+        .unwrap();
+        assert!(packs.iter().any(|p| p.enabled));
     }
 
     #[test]

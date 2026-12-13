@@ -58,6 +58,15 @@ lost the connection joins again from the game. The Horizon launcher writes it (`
 at the end of the list); an entry of that name with an older address is replaced, the other
 servers are left alone, and a `servers.dat` that doesn't read is not touched.
 
+**Shader pack**: the first time an instance is played, the app installs
+[Softlight](https://playhorizon.dev/mods/softlight) (a light Horizon shader pack by liqttt,
+adapted from TheCMK's Mellow, MIT or Apache-2.0) from Horizon's registry, which the Horizon
+launcher checks against the registry's SHA-256 (`mods install softlight --source horizon`), and
+turns it on unless another shader pack already runs. After that it is only updated (`mods
+update`): a player who turns it off, picks another pack or removes it keeps that choice. The
+instances that got it once are listed in `shader.json` in the app's folder. On a weak GPU, set
+its **Bloom** to 0 (Options > Video Settings > Shaders > Shader Packs > Softlight).
+
 **Macs**: when Horizon publishes no macOS build of the Horizon version the mods are made for, the
 app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on disk), from this
 repository's `horizon-macos-<commit>` release, and installs it in the Horizon launcher as a local
