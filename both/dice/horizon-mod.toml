@@ -1,6 +1,6 @@
 id = "dice"
 name = "Dice"
-version = "0.1.0"
+version = "0.1.1"
 description = "Dice to throw and pick up: a cup holds up to five, thrown in the way you look (hold the left click to throw harder), rolling and bouncing on the terrain; dyes colour their background and their pips."
 authors = ["Corentin Lange"]
 license = "MIT"
