@@ -29,11 +29,6 @@ pub const PLAIN_BODY: u32 = 0xF2EDE0;
 /// Ink, a plain die's pips.
 pub const PLAIN_PIPS: u32 = 0x1B1B1F;
 
-/// Which dye an item is.
-pub fn dye_of(item: &str) -> Option<u8> {
-    DYES.iter().position(|(id, _)| *id == item).map(|i| i as u8)
-}
-
 /// What a die's body looks like painted `dye` (a dye's index, else plain).
 pub fn body_rgb(dye: u8) -> u32 {
     DYES.get(usize::from(dye)).map_or(PLAIN_BODY, |d| d.1)
@@ -76,12 +71,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_dye_is_known_and_the_rest_are_not() {
+    fn the_sixteen_dyes_are_each_listed_once() {
         for (i, (id, _)) in DYES.iter().enumerate() {
-            assert_eq!(dye_of(id), Some(i as u8));
+            assert!(id.starts_with("minecraft:") && id.ends_with("_dye"), "{id}");
+            assert!(DYES[..i].iter().all(|(other, _)| other != id), "{id}");
         }
-        assert_eq!(dye_of("minecraft:bone_meal"), None);
-        assert_eq!(dye_of("minecraft:ink_sac"), None);
     }
 
     #[test]

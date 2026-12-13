@@ -56,10 +56,11 @@ impl EntityRenderer for DieRenderer {
         let look = client::look(entity.id);
         let paint = look.map_or_else(Paint::default, |l| l.paint);
         let rot = look.map_or(orient::IDENTITY, |l| l.rot(entity.partial));
+        let [x, y, z] = look.map_or([0.0; 3], |l| l.lag(entity.partial));
         let model = model();
         // The entity's origin is under the die: up to its centre, turned as it lies.
         draw.push();
-        draw.translate([0.0, HALF as f32, 0.0]);
+        draw.translate([x, y + HALF as f32, z]);
         let (axis, degrees) = axis_angle(rot);
         draw.rotate_about(axis, degrees, [0.0; 3]);
         // The model's own frame: y down, its front towards -z; a quarter of a block.

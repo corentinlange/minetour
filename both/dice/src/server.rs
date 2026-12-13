@@ -5,7 +5,7 @@
 //! A die is an entity of its own type (`dice:die`, a general entity: no AI,
 //! no health, no gravity of the game's): the server sets its position each
 //! tick, and the game sends that to the players who see it.
-use crate::colors::{self, Paint};
+use crate::colors::Paint;
 use crate::cup;
 use crate::dye::{self, Slot};
 use crate::orient;
@@ -622,39 +622,50 @@ fn replace_clicked(click: &mut mod_api::StackedOnOther<'_>, stack: Option<ItemSt
     }
 }
 
-/// The die a crafting grid makes when it holds a die and dyes set against it
-/// (`dye::plan`): the slots of the crafting table (3 by 3) or of the
-/// inventory (2 by 2). When the grid holds a die and dyes that mean nothing, the die
-/// comes out as it went in. None when the grid isn't a die with dyes.
-pub fn dye_craft(host: &dyn ServerHost, player: u128) -> Option<ItemStack> {
+/// The dyeing of a die in a crafting grid, a crafting recipe of the mod's
+/// (`dice:dye`): matches a die with dyes laid out as `dye::plan` reads them.
+pub struct DyeRecipe;
+
+impl mod_api::CraftingRecipeKind for DyeRecipe {
+    type Value = bool;
+
+    fn codec(&self) -> Option<mod_api::CraftingRecipeCodec<bool>> {
+        Some(mod_api::CraftingRecipeCodec::wire())
+    }
+
+    fn decode(&self, _: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    fn write(&self, _: &bool) -> Result<String, String> {
+        Ok("{}".to_owned())
+    }
+
+    fn matches(&self, _: &bool, grid: mod_api::CraftingGrid) -> bool {
+        grid_paint(&grid).is_some()
+    }
+
+    fn assemble(&self, _: &bool, grid: mod_api::CraftingGrid) -> Option<ItemStack> {
+        die_stack(grid_paint(&grid)?, 1)
+    }
+}
+
+/// The die's new colours, if `grid` is a dyeing.
+fn grid_paint(grid: &mod_api::CraftingGrid) -> Option<Paint> {
     let items = items()?;
-    let menu = host.player(player)?.container_menu(host)?;
-    let table = menu.kind(host).flatten().as_deref() == Some("minecraft:crafting");
-    let (slots, width) = if table { (1..=9, 3) } else { (1..=4, 2) };
-    let mut cells = Vec::new();
-    let mut any_dye = false;
-    let mut die = None;
-    for slot in slots {
-        let cell = match menu.slot(host, slot).flatten() {
+    let cells: Vec<Slot> = grid
+        .cells
+        .iter()
+        .map(|cell| match cell {
             None => Slot::Empty,
             Some(stack) if stack.item() == items.die => {
-                let paint = cup::die_paint(custom_data(&stack).as_ref());
-                die.get_or_insert(paint);
-                Slot::Die(paint)
+                Slot::Die(cup::die_paint(custom_data(stack).as_ref()))
             }
-            Some(stack) => match colors::dye_of(&stack.item().id(host)) {
-                Some(dye) => {
-                    any_dye = true;
-                    Slot::Dye(dye)
-                }
+            Some(stack) => match items.dyes.iter().position(|d| *d == stack.item()) {
+                Some(dye) => Slot::Dye(dye as u8),
                 None => Slot::Other,
             },
-        };
-        cells.push(cell);
-    }
-    if !any_dye {
-        return None;
-    }
-    let paint = dye::plan(&cells, width).or(die)?;
-    die_stack(paint, 1)
+        })
+        .collect();
+    dye::plan(&cells, grid.width as usize)
 }

@@ -68,15 +68,16 @@ the server how long the click was held.
 - `src/cup.rs`, `src/colors.rs`: what the cup and the dice items keep (`minecraft:custom_data`),
   the sixteen dyes' colours.
 - `src/dye.rs`: what a crafting grid makes of a die and its dyes (the grid read into cells; tested).
-  No recipe matches a die with dyes, so the game asks `prepare_item_craft`, which gives the die in its
-  new colours (the game only asks it when no recipe made a result).
+  It is a crafting recipe kind of the mod (`dice:dye`, `data/dice/recipe/dye.json`,
+  `server::DyeRecipe`): the game asks it whether a grid matches and what it makes.
 - `src/server.rs`: the throws, the dice's ticks, picking up, the crafting, the inventory.
 - `src/client.rs`, `src/render.rs`, `src/proto.rs`: the held click (`key.attack` read each tick, its hit
   and dig cancelled while the cup holds a die), its charge drawn on the cup's model and in the view, the one message
   to the server (`dice:throw`, how many ticks it was held; the server caps it and checks the cup is in
   the hand), and the drawing: a cube of 16 texels scaled to a quarter block, once for the body and
-  once, a hair larger, for the pips, each tinted by its own colour. The die's icon is tinted the same
-  way through `custom_model_data` colours.
+  once, a hair larger, for the pips, each tinted by its own colour, eased between the positions of the
+  last two ticks (the game draws a moved entity where it was put, without easing). The die's icon is
+  tinted through the mod's tint source `dice:paint`.
 
 Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, under `src/`):
 
@@ -88,7 +89,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | Picking up: the die aimed at on a right click with the cup (`right_click_item`, `right_click_block`), also `entity_interact_specific`, `entity_interact`; hits refused: `attack_entity` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `hooks/attack_entity.rs` |
 | The cup's right click: `right_click_item`, `right_click_block` | `hooks/right_click_item.rs`, `hooks/right_click_block.rs` |
 | The inventory: `item_stacked_on_other` (the cursor and the clicked slot) | `hooks/item_stacked_on_other.rs` |
-| Dyeing: `prepare_item_craft`, the grid read with `PlayerRef::container_menu`, `MenuRef::slot` | `hooks/prepare_item_craft.rs`, `host/players.rs` |
+| Dyeing: `Registrar::register_crafting_recipe_serializer`, `CraftingRecipeKind` | `parts/crafting_recipes.rs`, `docs/modding/src/crafting-recipe-kinds.md` |
 | The held click: `interaction_key_mapping_triggered`, `mapping`, `send_payload_to_server`; `client_tick_post`. Icons and charge: `item_tint_source`, `item_model_range_property`, `compute_fov_modifier` | `hooks/interaction_key_mapping_triggered.rs`, `host/client_input.rs`, `host/payloads.rs`, `hooks/item_tint_source.rs` |
 | What the server keeps: `AttachmentType` (`sync: true`), items' `minecraft:custom_data` and `minecraft:custom_model_data` | `horizon-mod-runtime/src/attachments.rs`, `item/item_stack.rs` |
 | Drawing: `register_entity_renderers`, `BlockEntityDrawContext::model_part`, `rotate_about`, `scale`; the cube from `CubeListBuilder::add_box_with` | `hooks/register_entity_renderers.rs`, `client/entity_renderers.rs`, `client/model_layers.rs` |
@@ -114,5 +115,5 @@ cd both/dice && cargo test
   would be a lot, a handful is nothing.
 - Stairs are slopes because they are two steps going down; a single step down is a ledge, not a slope.
 - Dice picked up in the inventory by drag and drop, not by shift-click.
-- The recipe book shows no dyeing recipe: the die's colours are the mod's, not a recipe's.
+- The recipe book shows no dyeing recipe: the game has no recipe-book display for a mod's recipe kinds.
 - The cup's drawn-back model follows the charge for every cup shown, not only the one in hand.

@@ -27,8 +27,8 @@ use mod_api::{
     HostSide, IPayloadContext, IPayloadHandler, InteractionKey,
     InteractionKeyMappingTriggeredEvent, InteractionResult, ItemKey, ItemModelRangePropertyEvent,
     ItemStackedOnOtherEvent, ItemTintSourceEvent, ItemTooltipEvent, LevelTickPostEvent,
-    LoopContext, PayloadBytes, PayloadHandleError, PayloadId, PrepareItemCraftEvent,
-    ProjectileImpactEvent, RegisterEntityRenderersEvent, RegisterItemTintSourcesEvent,
+    LoopContext, PayloadBytes, PayloadHandleError, PayloadId, ProjectileImpactEvent,
+    RegisterEntityRenderersEvent, RegisterItemTintSourcesEvent,
     RegisterRangeSelectItemModelPropertyEvent, Registrar, RegistrationContext,
     RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag,
 };
@@ -50,6 +50,8 @@ fn client() -> MutexGuard<'static, Client> {
 pub(crate) struct Items {
     pub die: ItemKey,
     pub cup: ItemKey,
+    /// The sixteen dyes, in `colors::DYES`' order.
+    pub dyes: [ItemKey; 16],
 }
 
 static ITEMS: OnceLock<Items> = OnceLock::new();
@@ -67,7 +69,10 @@ impl Hooks for Dice {
         let _ = ITEMS.set(Items {
             die: r.item_key("dice:die"),
             cup: r.item_key("dice:cup"),
+            dyes: colors::DYES.map(|(id, _)| r.item_key(id)),
         });
+        // A die and dyes in a crafting grid (`data/dice/recipe/dye.json`).
+        r.register_crafting_recipe_serializer("dice:dye", server::DyeRecipe);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         channels.play_to_server(PayloadId(proto::THROW.into()), Arc::new(ToServer));
@@ -160,16 +165,6 @@ impl Hooks for Dice {
             server().clicked(host, player, die);
         }
         Some(InteractionResult::Consume)
-    }
-
-    /// A die and dyes in a crafting grid: the dye beside the die colours its
-    /// body, the dye above or below it its pips.
-    fn prepare_item_craft(
-        &self,
-        host: &mut dyn ServerHost,
-        event: &mut PrepareItemCraftEvent<'_>,
-    ) -> Option<mod_api::ItemStack> {
-        server::dye_craft(&*host, event.player)
     }
 
     /// Nobody hits a die.
