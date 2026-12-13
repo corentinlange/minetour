@@ -20,14 +20,16 @@ With an instrument in the main hand:
 | Down / Up arrow, held, + 1 to 8 | the scale an octave down / up (with Octave) | |
 | Shift (sneak), held, + 1 to 8 | the scale in the instrument's farthest octave (Octave III) | |
 | Right click | the last note again (hold it to hold the note) | the last hit again |
-| M | stop the tune played; else join the band nearby; else the tunes' menu | same |
+| N | stop the tune played; else join the band nearby; else the tunes' menu | same |
 | U | the instrument's panel: scale, stats, tunes known | same |
 | Left click | hit with it | hit with it |
 
 A note lasts as long as its key is held. While an instrument is held, the number keys don't change
-the hotbar slot (the wheel still does). Left Alt, the arrows, M and U are under Controls,
+the hotbar slot (the wheel still does). Left Alt, the arrows, N and U are under Controls,
 "Instruments"; none is bound to anything else by default (J, I and R, the obvious ones, are the
-voice chat's mute, the vehicles' engine and the phone's selfie). Shift wins over the arrows.
+voice chat's mute, the vehicles' engine and the phone's selfie). Keys go by their place on a QWERTY
+keyboard, so M was out (it is the comma on AZERTY); N and U sit at the same place on both. Shift wins
+over the arrows.
 
 ### The instrument's panel (U)
 
@@ -146,13 +148,13 @@ A server adds its own: files in `instruments/tunes/*.toml` in its folder, read w
 sent to the players as they join, compiled (`MORCEAUX.md` has their format, and
 `scripts/morceaux/au_clair_de_la_lune.toml` one of them). Any tempo, meter and their changes.
 
-M with an instrument in hand: when playing, stops; else, within 16 blocks of a band with a bar
+N with an instrument in hand: when playing, stops; else, within 16 blocks of a band with a bar
 still to play, joins it; else opens the tunes' menu, where a click starts a tune. A newcomer starts
 on the band's next bar, at the same tempo and on the same beat, with their own instrument's part.
 Up to 16 players per tune. A player leaves when they put the instrument away, switch to another,
-stop (M), or walk more than 32 blocks from everyone else in it; a looping tune ends when its last
-player leaves, one that doesn't loop when it is over. Close to a band, the HUD says "M : jouer avec
-« La Marche »", "M : déchiffrer « La Marche »" or "Tu ne connais pas « La Marche »".
+stop (N), or walk more than 32 blocks from everyone else in it; a looping tune ends when its last
+player leaves, one that doesn't loop when it is over. Close to a band, the HUD says "N : jouer avec
+« La Marche »", "N : déchiffrer « La Marche »" or "Tu ne connais pas « La Marche »".
 
 ### Knowing a tune
 

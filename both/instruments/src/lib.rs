@@ -161,7 +161,7 @@ impl Hooks for Instruments {
             (client::SHARP_KEY, "key.keyboard.left.alt"),
             (client::OCTAVE_DOWN_KEY, "key.keyboard.down"),
             (client::OCTAVE_UP_KEY, "key.keyboard.up"),
-            (client::TUNES_KEY, "key.keyboard.m"),
+            (client::TUNES_KEY, "key.keyboard.n"),
             (client::PANEL_KEY, "key.keyboard.u"),
         ] {
             r.register_key_mapping(
