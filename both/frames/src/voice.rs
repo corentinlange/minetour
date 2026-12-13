@@ -73,6 +73,12 @@ pub fn cached_video(url: &str) -> Option<PathBuf> {
     with::cached_video(url)
 }
 
+/// Up to 8 YouTube videos for `words`, as the phone finds them. Takes up to
+/// 30 seconds: called on a thread of its own.
+pub fn search(words: &str) -> Result<Vec<crate::proto::Track>, String> {
+    with::search(words)
+}
+
 /// `voice_server`'s functions, called only once [`installed`] said yes
 /// (the caller checked it before starting the sound).
 #[cfg(feature = "voice_server")]
@@ -115,6 +121,16 @@ mod with {
         let id = voice_server::cache::video_id(url)?;
         voice_server::cache::cached(&id)?.video
     }
+
+    pub fn search(words: &str) -> Result<Vec<crate::proto::Track>, String> {
+        let tracks = music::search(words)?;
+        let found = tracks.into_iter().map(|t| crate::proto::Track {
+            title: t.title,
+            url: t.url,
+            seconds: t.seconds.into(),
+        });
+        Ok(found.collect())
+    }
 }
 
 /// Without `voice_server` in the build: never called, as it is never
@@ -142,6 +158,10 @@ mod with {
 
     pub fn cached_video(_: &str) -> Option<PathBuf> {
         None
+    }
+
+    pub fn search(_: &str) -> Result<Vec<crate::proto::Track>, String> {
+        Err(ABSENT.into())
     }
 }
 

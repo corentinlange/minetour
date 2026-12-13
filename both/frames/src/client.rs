@@ -6,12 +6,14 @@ use crate::display::{Display, Kind, MediaKind};
 use crate::editor::{self, Editor};
 use crate::facing::{Dir, Facing};
 use crate::geometry::{self, FRAME_DEPTH, FRAME_EDGE, Mount, TV_DEPTH, TV_EDGE};
+use crate::light::Beam;
 use crate::picture::{self, Image};
 use crate::proto::{self, Open, Piece, State};
 use crate::slots::{self, Candidate, Class, SLOTS};
 use mod_api::{
     BlockEntityDrawContext, BlockEntityRenderBoundingBoxEvent, BlockEntitySubmitEvent, BlockState,
     ClientHost, CubeFace, DynamicTextureError, Identifier, PayloadBytes, PayloadId, Text,
+    WorldDepth, WorldDrawContext, WorldQuad,
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -26,6 +28,13 @@ const CASE: &str = "frames:block/tv_case";
 const PICTURES: usize = 24;
 /// The most pieces a picture comes in.
 const MAX_PIECES: u16 = 32;
+/// A projector's beam: warm white, faint.
+const BEAM: u32 = 0x16FF_F4D8;
+/// A shadow on a projected picture.
+const SHADOW: u32 = 0xB000_0000;
+/// A beam not drawn for this long is gone: its projector is out of sight,
+/// off or broken.
+const BEAM_KEPT: Duration = Duration::from_millis(300);
 
 /// Property `key` of a block state as the game writes it:
 /// `frames:tv[facing=east,mount=wall]` has `wall` for `mount`.
@@ -89,6 +98,8 @@ pub struct Client {
     frames: HashMap<[i32; 3], Vec<u8>>,
     watched: Vec<([i32; 3], u8)>,
     watched_at: Option<Instant>,
+    /// The beams of the lit projectors drawn lately.
+    beams: HashMap<[i32; 3], (Beam, Instant)>,
 }
 
 impl Client {
@@ -99,6 +110,47 @@ impl Client {
     pub fn state(&mut self, state: State) {
         if let Some(editor) = &mut self.editor {
             editor.state(state);
+        }
+    }
+
+    /// The lit projectors' beams, and the shadows of what stands in them,
+    /// over the world (after its translucent blocks).
+    pub fn draw_light(&mut self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
+        self.beams.retain(|_, (_, at)| at.elapsed() < BEAM_KEPT);
+        if self.beams.is_empty() {
+            return;
+        }
+        let level = host
+            .local_player()
+            .and_then(|p| p.dimension(host))
+            .and_then(|d| host.level(&d.to_string()));
+        let mut quads = Vec::new();
+        for (beam, _) in self.beams.values() {
+            for side in beam.sides() {
+                quads.push(WorldQuad::new(side, BEAM, WorldDepth::Tested));
+            }
+            let (min, max) = beam.bounds();
+            let inside = level.and_then(|level| level.entities_in(host, min, max));
+            for entity in inside.unwrap_or_default() {
+                let Some([low, high]) = entity.bounding_box(host) else {
+                    continue;
+                };
+                if low == high {
+                    continue;
+                }
+                if let Some(shadow) = beam.shadow(low, high) {
+                    quads.push(WorldQuad::new(shadow, SHADOW, WorldDepth::Tested));
+                }
+            }
+        }
+        if let Err(e) = draw.quads(&quads) {
+            log::debug!("frames: drawing the projectors' light: {e:?}");
+        }
+    }
+
+    pub fn found(&mut self, found: proto::Found) {
+        if let Some(editor) = &mut self.editor {
+            editor.found(found);
         }
     }
 
@@ -394,6 +446,24 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
         at: Instant::now(),
     };
     let texture = crate::client().shows(event.pos, shown);
+    if kind == Kind::Projector {
+        let state = host.block_state_string(event.state).unwrap_or_default();
+        if property(&state, "lit") == Some("true") {
+            let world = |p: [f32; 3]| {
+                let p = facing.apply(p);
+                [0, 1, 2].map(|i| f64::from(event.pos[i]) + f64::from(p[i]))
+            };
+            let [w, h] = place.size;
+            let beam = Beam {
+                // Its lens, on its front.
+                lens: world([0.5, 0.5, 1.0]),
+                corners: place.corners(w, h).map(world),
+            };
+            crate::client()
+                .beams
+                .insert(event.pos, (beam, Instant::now()));
+        }
+    }
     let draw = &mut *event.draw;
     draw.push();
     let (yaw, pitch) = facing.turns();

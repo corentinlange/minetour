@@ -1,6 +1,6 @@
 id = "frames"
 name = "Frames"
-version = "0.1.0"
+version = "0.1.1"
 description = "Picture frames, televisions and projectors that show a picture or a video from a link (PNG, JPEG, GIF, WebP, YouTube, MP4, WebM), sized, turned and lit as you like, with a remote, the same for every player. Inspired by WaterFrames; none of its code or assets."
 authors = ["Corentin Lange"]
 license = "MIT"

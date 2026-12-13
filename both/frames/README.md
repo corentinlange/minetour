@@ -26,16 +26,24 @@ Three blocks and an item, in the creative tab *Cadres et télés*:
 A display shows a picture (PNG, JPEG, GIF, WebP, BMP), an animated GIF or WebP (played in a
 loop), or a video: a YouTube link (`youtube.com/watch`, `youtu.be`, `shorts`, `live`) or a
 direct link to a file (MP4, MOV, WebM, MKV, Ogg, AVI). A projector's picture lands on the first
-block in front of it (up to 48 blocks), or at the distance chosen.
+block in front of it (up to 48 blocks), or at the distance chosen. While it shows something, a
+projector is lit: its lens glows, it gives off light (10), a faint beam goes from it to its
+picture, and whoever stands in the beam casts a shadow on the picture (their box, seen from the
+lens, drawn by each player's game).
 
 **Right click** a display (empty hand or anything but a display block or a remote; sneak to
 place a block against it) opens its menu, for everybody:
 
-- the link (Ctrl+V pastes);
+- the field: a link (Ctrl+V pastes), or words to look for on YouTube (*Chercher* or Enter): the
+  first six videos found are listed with their length, and the one clicked is saved and shown at
+  once. The field's hint shows only while it is empty and not being typed in; the field being
+  typed in is framed in blue, with its caret;
 - *Lecture/Pause*, *Début*, *-10 s*, *+10 s*, *Recharger* (fetched again): they act at once, on
   the link saved;
-- *Largeur*, *Hauteur*: a quarter of a block at a time up to 4 blocks, then a whole block (16
-  blocks at most, 32 for a projector). The picture fits inside, its shape kept;
+- *Taille*: the picture's longest side, a quarter of a block at a time up to 4 blocks, then a
+  whole block (16 blocks at most, 32 for a projector). The other side follows the picture's own
+  shape: nothing is ever stretched. A television's screen stays 16:9 and shows a picture of
+  another shape whole within it;
 - *Décalage x, y, z*: moved right, up and out, by eighths of a block (16 blocks at most);
 - *Rotation* (quarter turns), *Miroir*, *Boucle* (a video starts again at its end), *Éclairé*
   (as bright by night as by day; a frame isn't by default);
@@ -48,7 +56,7 @@ its display, it opens a small panel: play/pause, start, ±10 s, volume.
 
 A video plays while a player is within 64 blocks of it, and holds where it was otherwise; its
 position is kept in the block every 5 seconds, so a restart picks it up there. Its sound plays
-from the picture, through the voice chat, as far as the display's range (needs `voice_server`
+from the picture (a projector's from the projector), through the voice chat, as far as the display's range (needs `voice_server`
 0.4.2 or later on the server and `voice-chat` on the players' games; without them videos are
 silent).
 
@@ -95,12 +103,15 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
   the farthest show a dark screen until one goes. A display keeps its slot while it can, so
   nothing is sent again as the player walks about.
 - **Resolution.** A still picture: 512 pixels on its longest side (320 × 180 at most in a small
-  slot). A video: the screen's shape, as many pixels as 384 × 216 (192 × 108 in a small slot),
+  slot). A video: its own shape, as many pixels as 384 × 216 (192 × 108 in a small slot),
   10 frames a second, in 16-bit colour. Each player is sent the size their slot shows, only for
   the videos they see: about 0.5 to 1 MB/s for a video in a large slot.
 - Videos are decoded on the server, once, whoever watches: about one core's tenth each.
 - A YouTube video is found again (a few seconds) each time it starts, unless the voice server's
-  cache has it.
+  cache has it (it keeps every video it plays). A YouTube video is taken as 16:9: a vertical
+  short shows within a 16:9 picture.
+- Searching on YouTube needs `voice_server` (its `music::search`, as the phone's): without it the
+  menu says the server can't. Four searches at most run at once, one per player.
 - Pistons can't move displays. A picture larger than its block hangs past it, but only its
   block can be clicked.
 
@@ -117,13 +128,16 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
   video to start or stop, its frames to the players who show it, a menu's settings.
 - `src/slots.rs`, `src/client.rs`: the textures and which display has which; the drawing.
 - `src/geometry.rs`, `src/facing.rs`: where a picture lies, turned with its block.
-- `src/editor.rs`: the menu and the remote's panel. `src/proto.rs`: the messages.
+- `src/editor.rs`: the menu, its search, and the remote's panel. `src/proto.rs`: the messages.
+- `src/light.rs`: a lit projector's beam and the shadows on its picture; `client.rs` draws them in
+  `render_level_stage`, after the translucent blocks.
 - `src/voice.rs`: the sound, through `voice_server` (`music::play_file`, `play_for`,
-  `set_source`, `set_volume`, `set_distance`), each display on a channel of its own.
+  `set_source`, `set_volume`, `set_distance`), each display on a channel of its own; the
+  search (`music::search`).
 
 Messages (`proto.rs`): `frames:open`, `frames:state`, `frames:piece` (a still picture in pieces of
-192 KB), `frames:frame` (server to client); `frames:save`, `frames:control`, `frames:want`,
-`frames:watch` (client to server). The server takes a save or a button only for the display
+192 KB), `frames:frame`, `frames:found` (server to client); `frames:save`, `frames:control`,
+`frames:want`, `frames:watch`, `frames:search` (client to server). The server takes a save or a button only for the display
 whose menu or remote it last opened for that player.
 
 Textures are drawn by `scripts/dessiner-cadres.py`.

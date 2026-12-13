@@ -68,8 +68,7 @@ impl Kind {
     pub fn defaults(self) -> Settings {
         let base = Settings {
             url: String::new(),
-            width: 16,
-            height: 16,
+            size: 16,
             offset: [0; 3],
             rotation: 0,
             mirror: false,
@@ -86,15 +85,10 @@ impl Kind {
                 range: 8,
                 ..base
             },
-            // 16:9, two blocks wide.
-            Kind::Tv => Settings {
-                width: 32,
-                height: 18,
-                ..base
-            },
+            // Two blocks wide.
+            Kind::Tv => Settings { size: 32, ..base },
             Kind::Projector => Settings {
-                width: 64,
-                height: 36,
+                size: 64,
                 range: 24,
                 ..base
             },
@@ -118,9 +112,9 @@ pub const MAX_DISTANCE: u8 = 48;
 pub struct Settings {
     /// What it shows: a picture's or a video's link; empty for nothing.
     pub url: String,
-    /// The picture's size, in sixteenths of a block.
-    pub width: u16,
-    pub height: u16,
+    /// The picture's longest side, in sixteenths of a block: its shape is
+    /// the picture's own, never stretched.
+    pub size: u16,
     /// Moved right, up and out from where it would be, in sixteenths.
     pub offset: [i16; 3],
     /// Quarter turns clockwise of what shows in the picture, 0 to 3.
@@ -147,8 +141,7 @@ impl Settings {
     pub fn tidy(mut self, kind: Kind) -> Settings {
         self.url = clean_url(&self.url);
         let max = kind.max_side();
-        self.width = self.width.clamp(MIN_SIDE, max);
-        self.height = self.height.clamp(MIN_SIDE, max);
+        self.size = self.size.clamp(MIN_SIDE, max);
         for o in &mut self.offset {
             *o = (*o).clamp(-MAX_OFFSET, MAX_OFFSET);
         }
@@ -285,6 +278,38 @@ impl Display {
         f32::from(d)
     }
 
+    /// The shape of what it shows, width and height in any unit: the
+    /// picture's or the video's own, or the usual one of `kind` until the
+    /// server says.
+    pub fn shape(&self) -> [u16; 2] {
+        match self.media.size {
+            [w, h] if w > 0 && h > 0 => [w, h],
+            _ if self.kind == Kind::Frame => [1, 1],
+            _ => [16, 9],
+        }
+    }
+
+    /// The picture's width and height as it shows, in blocks: its shape,
+    /// turned, its longest side the size chosen. A television's screen
+    /// stays 16:9: a picture of another shape shows whole within it.
+    pub fn picture(&self) -> [f32; 2] {
+        let shape = if self.kind == Kind::Tv {
+            [16, 9]
+        } else {
+            self.shape()
+        };
+        let [mut w, mut h] = shape.map(f32::from);
+        if self.settings.rotation % 2 == 1 {
+            (w, h) = (h, w);
+        }
+        let longest = f32::from(self.settings.size) / 16.0;
+        if w >= h {
+            [longest, longest * h / w]
+        } else {
+            [longest * w / h, longest]
+        }
+    }
+
     /// From a block entity's data; `kind` when it says none.
     pub fn read(nbt: &Compound, kind: Kind) -> Display {
         let Some(Tag::Compound(c)) = nbt.get(&KEY.into()) else {
@@ -299,8 +324,11 @@ impl Display {
         };
         let num = |key: &str, default: i32| int(c, key).unwrap_or(default);
         let settings = Settings {
-            width: num("width", d.width.into()).clamp(0, 0xFFFF) as u16,
-            height: num("height", d.height.into()).clamp(0, 0xFFFF) as u16,
+            // Blocks of 0.1.0 kept a width and a height: their longest side.
+            size: int(c, "size")
+                .or_else(|| Some(int(c, "width")?.max(int(c, "height")?)))
+                .unwrap_or(d.size.into())
+                .clamp(0, 0xFFFF) as u16,
             offset: ["ox", "oy", "oz"].map(|k| num(k, 0).clamp(-0x8000, 0x7FFF) as i16),
             rotation: num("rotation", 0).clamp(0, 3) as u8,
             mirror: num("mirror", 0) != 0,
@@ -347,8 +375,7 @@ impl Display {
         };
         put("kind", text(self.kind.id()));
         put("url", text(&s.url));
-        put("width", Tag::Int(s.width.into()));
-        put("height", Tag::Int(s.height.into()));
+        put("size", Tag::Int(s.size.into()));
         for (key, o) in ["ox", "oy", "oz"].into_iter().zip(s.offset) {
             put(key, Tag::Int(o.into()));
         }
@@ -442,8 +469,7 @@ mod tests {
             kind: Kind::Projector,
             settings: Settings {
                 url: "https://example.com/film.mp4".into(),
-                width: 200,
-                height: 113,
+                size: 200,
                 offset: [-8, 32, 3],
                 rotation: 3,
                 mirror: true,
@@ -476,7 +502,7 @@ mod tests {
         let empty = Compound::new();
         let tv = Display::read(&empty, Kind::Tv);
         assert_eq!(tv, Display::new(Kind::Tv));
-        assert_eq!((tv.settings.width, tv.settings.height), (32, 18));
+        assert_eq!(tv.settings.size, 32);
         assert!(tv.settings.lit);
         assert!(
             !Display::new(Kind::Frame).settings.lit,
@@ -494,8 +520,7 @@ mod tests {
     fn what_a_player_sends_is_cut_to_what_a_display_keeps() {
         let wild = Settings {
             url: format!("  https://example.com/{}\n", "a".repeat(2000)),
-            width: 0,
-            height: 9000,
+            size: 9000,
             offset: [i16::MIN, 300, -5],
             rotation: 6,
             mirror: false,
@@ -508,12 +533,50 @@ mod tests {
         };
         let s = wild.clone().tidy(Kind::Tv);
         assert!(s.url.starts_with("https://") && s.url.chars().count() == MAX_URL);
-        assert_eq!((s.width, s.height), (MIN_SIDE, 256));
+        assert_eq!(s.size, 256);
+        let small = Settings {
+            size: 0,
+            ..wild.clone()
+        }
+        .tidy(Kind::Frame);
+        assert_eq!(small.size, MIN_SIDE);
         assert_eq!(s.offset, [-MAX_OFFSET, MAX_OFFSET, -5]);
         assert_eq!((s.rotation, s.volume, s.range), (2, 100, 1));
         assert_eq!((s.brightness, s.distance), (MIN_BRIGHTNESS, MAX_DISTANCE));
         // A projector's picture may be twice as large.
-        assert_eq!(wild.tidy(Kind::Projector).height, 512);
+        assert_eq!(wild.tidy(Kind::Projector).size, 512);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_own_shape() {
+        let mut projector = Display::new(Kind::Projector);
+        assert_eq!(
+            projector.picture(),
+            [4.0, 2.25],
+            "16:9 until the server says"
+        );
+        projector.media.size = [1080, 1920];
+        assert_eq!(projector.picture(), [2.25, 4.0], "a phone's video, upright");
+        projector.settings.rotation = 1;
+        assert_eq!(projector.picture(), [4.0, 2.25], "turned a quarter");
+        // A television keeps its screen.
+        let mut tv = Display::new(Kind::Tv);
+        tv.media.size = [1080, 1920];
+        assert_eq!(tv.picture(), [2.0, 1.125]);
+        let mut frame = Display::new(Kind::Frame);
+        assert_eq!(frame.picture(), [1.0, 1.0]);
+        frame.media.size = [400, 100];
+        frame.settings.size = 64;
+        assert_eq!(frame.picture(), [4.0, 1.0]);
+    }
+
+    #[test]
+    fn a_block_of_0_1_0_keeps_its_longest_side() {
+        let mut old = Compound::new();
+        old.insert("width".into(), Tag::Int(48));
+        old.insert("height".into(), Tag::Int(27));
+        let nbt = Compound::from([(KEY.into(), Tag::Compound(old))]);
+        assert_eq!(Display::read(&nbt, Kind::Tv).settings.size, 48);
     }
 
     #[test]

@@ -17,9 +17,9 @@ use crate::media::{self, Content, Loader, Request, Start, Video, media_id};
 use crate::proto::{self, Action};
 use crate::{slots, voice};
 use mod_api::{
-    BlockClick, BlockEntityTickEvent, BlockEntityTickReply, ClipBlock, ClipFluid, Compound, Hand,
-    Host, Identifier, ItemStack, LevelRef, PayloadBytes, PayloadId, PlayerRef, ServerHost, Tag,
-    Text,
+    BlockClick, BlockEntityTickEvent, BlockEntityTickReply, BlockUpdateFlags, ClipBlock, ClipFluid,
+    Compound, Hand, Host, Identifier, ItemStack, LevelRef, PayloadBytes, PayloadId, PlayerRef,
+    ServerHost, Tag, Text,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -31,6 +31,11 @@ use std::time::{Duration, Instant};
 pub const REMOTE: &str = "frames:remote";
 /// Players this close see a display's video: it plays while one is there.
 const NEAR: f64 = 64.0;
+/// A search's answer, and for whom.
+type Answer = (u128, proto::Found);
+
+/// Searches on YouTube at once, for every player.
+const SEARCHES_AT_ONCE: usize = 4;
 /// How far a remote reaches its display.
 const REMOTE_REACH: f64 = 48.0;
 /// What a still picture's bytes in the server's memory may weigh.
@@ -111,6 +116,9 @@ pub struct Server {
     outbox: VecDeque<(u128, Vec<u8>)>,
     /// What each player was sent, and when: not again too soon.
     sent: HashMap<(u128, u64), Instant>,
+    /// The players whose search runs, and what they get back.
+    searching: HashSet<u128>,
+    found: (Sender<Answer>, Receiver<Answer>),
 }
 
 impl Default for Server {
@@ -133,6 +141,8 @@ impl Default for Server {
             changed: HashMap::new(),
             outbox: VecDeque::new(),
             sent: HashMap::new(),
+            searching: HashSet::new(),
+            found: mpsc::channel(),
         }
     }
 }
@@ -192,6 +202,42 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 fn picture_at(display: &Display, pos: [i32; 3], facing: Facing, mount: Mount) -> [f64; 3] {
     let centre = facing.apply(geometry::place(display, mount).centre);
     [0, 1, 2].map(|i| f64::from(pos[i]) + f64::from(centre[i]))
+}
+
+/// Where the sound of the display at `pos` comes from: a projector's from
+/// the projector, the others' from their picture.
+fn sound_at(display: &Display, pos: [i32; 3], facing: Facing, mount: Mount) -> [f64; 3] {
+    if display.kind == Kind::Projector {
+        pos.map(|n| f64::from(n) + 0.5)
+    } else {
+        picture_at(display, pos, facing, mount)
+    }
+}
+
+/// A projector's lamp: on while it shows something, its lens lit and its
+/// light given off.
+fn light(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], on: bool) {
+    let value = if on { "true" } else { "false" };
+    if level
+        .block_property(&*host, pos, "lit")
+        .is_none_or(|lit| lit == value)
+    {
+        return;
+    }
+    let (facing, _) = facing_at(&*host, level, pos);
+    let name = format!(
+        "{}[facing={},lit={value},top={}]",
+        Kind::Projector.block(),
+        facing.front.name(),
+        facing.top.name()
+    );
+    let Some(state) = host.block_state_id(&name) else {
+        return;
+    };
+    let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+    if let Err(e) = level.set_block(host, pos, state, flags) {
+        log::warn!("frames: lighting the projector at {pos:?}: {e:?}");
+    }
 }
 
 /// The display's link is loaded as it says: what clients see is what it
@@ -309,12 +355,16 @@ impl Server {
             // (from the cache on disk).
             self.load(key.clone(), id, &url);
         }
-        if display.kind == Kind::Projector && turn(pos, 40) {
-            let (facing, _) = facing_at(&*host, level, pos);
-            let reach = reach(&*host, level, pos, facing.front);
-            if reach != display.reach {
-                display.reach = reach;
-                write(host, level, pos, &display);
+        if display.kind == Kind::Projector {
+            let showing = loaded(&display) && display.media.kind != MediaKind::None;
+            light(host, level, pos, showing);
+            if turn(pos, 40) {
+                let (facing, _) = facing_at(&*host, level, pos);
+                let reach = reach(&*host, level, pos, facing.front);
+                if reach != display.reach {
+                    display.reach = reach;
+                    write(host, level, pos, &display);
+                }
             }
         }
         let video = match self.contents.get_mut(&display.media.id) {
@@ -334,7 +384,8 @@ impl Server {
             (Some(video), _) => {
                 self.end(host, level, &key, false);
                 if !self.starting.contains(&key) {
-                    self.begin(&*host, key, &display, video, at);
+                    let from = sound_at(&display, pos, facing, mount);
+                    self.begin(&*host, key, &display, video, from);
                 }
             }
             (None, Some(_)) => self.end(host, level, &key, true),
@@ -426,7 +477,7 @@ impl Server {
             return;
         };
         let s = &display.settings;
-        let size = slots::video_box(s.width, s.height, s.rotation);
+        let size = slots::video_box(display.shape());
         let sound = (display.media.sound && voice::installed(host)).then(|| voice::Sound {
             channel: voice::channel(&key.0, key.1),
             dimension: key.0.clone(),
@@ -638,10 +689,6 @@ impl Server {
                     display.position = 0;
                     display.paused = false;
                     self.end(host, level, &key, false);
-                } else if (old.width, old.height, old.rotation) != (s.width, s.height, s.rotation) {
-                    // Its frames change shape: started again where it was.
-                    display.position = live.unwrap_or(display.position);
-                    self.end(host, level, &key, false);
                 } else {
                     self.place_sound(&*host, level, &key, &display);
                 }
@@ -695,7 +742,7 @@ impl Server {
         if let Some(sound) = self.sessions.get_mut(key).and_then(|s| s.sound.as_mut()) {
             sound.volume = display.settings.volume;
             sound.range = display.settings.range;
-            sound.at = picture_at(display, key.1, facing, mount);
+            sound.at = sound_at(display, key.1, facing, mount);
             voice::update(sound);
         }
     }
@@ -787,6 +834,49 @@ impl Server {
             }
         }
         self.jobs.push((key, Job::Save(settings)));
+    }
+
+    /// Words typed in a menu: the videos YouTube finds, through the voice
+    /// server, sent back once found. One search at a time for each player.
+    pub fn search(&mut self, host: &mut dyn ServerHost, player: PlayerRef, search: proto::Search) {
+        let uuid = player.uuid();
+        let words = search.words.trim().to_owned();
+        if !self.opened.contains_key(&uuid) || words.is_empty() || self.searching.contains(&uuid) {
+            return;
+        }
+        let refused = if !voice::installed(&*host) {
+            Some("Ce serveur ne peut pas chercher sur YouTube.")
+        } else if self.searching.len() >= SEARCHES_AT_ONCE {
+            Some("Trop de recherches en cours, réessaie dans un instant.")
+        } else {
+            None
+        };
+        if let Some(error) = refused {
+            let found = proto::Found {
+                words,
+                error: error.into(),
+                ..proto::Found::default()
+            };
+            send(host, player, proto::FOUND, found.write());
+            return;
+        }
+        self.searching.insert(uuid);
+        let answer = self.found.0.clone();
+        std::thread::spawn(move || {
+            let found = match voice::search(&words) {
+                Ok(tracks) => proto::Found {
+                    words,
+                    tracks,
+                    error: String::new(),
+                },
+                Err(e) => proto::Found {
+                    words,
+                    error: format!("La recherche n'a pas abouti : {e}"),
+                    ..proto::Found::default()
+                },
+            };
+            let _ = answer.send((uuid, found));
+        });
     }
 
     pub fn control(&mut self, host: &dyn ServerHost, player: PlayerRef, control: proto::Control) {
@@ -881,6 +971,12 @@ impl Server {
     /// The end of each server tick: pieces of pictures on their way, and
     /// what is old forgotten.
     pub fn tick(&mut self, host: &mut dyn ServerHost) {
+        while let Ok((uuid, found)) = self.found.1.try_recv() {
+            self.searching.remove(&uuid);
+            if let Some(player) = host.player(uuid) {
+                send(host, player, proto::FOUND, found.write());
+            }
+        }
         let mut budget = PIECES_PER_TICK;
         while let Some((uuid, bytes)) = self.outbox.pop_front() {
             budget = budget.saturating_sub(bytes.len());

@@ -1,100 +1,198 @@
 {
   "variants": {
-    "facing=north,top=north": {
+    "facing=north,lit=false,top=north": {
       "model": "frames:block/projector"
     },
-    "facing=north,top=south": {
+    "facing=north,lit=true,top=north": {
+      "model": "frames:block/projector_on"
+    },
+    "facing=north,lit=false,top=south": {
       "model": "frames:block/projector"
     },
-    "facing=north,top=east": {
+    "facing=north,lit=true,top=south": {
+      "model": "frames:block/projector_on"
+    },
+    "facing=north,lit=false,top=east": {
       "model": "frames:block/projector"
     },
-    "facing=north,top=west": {
+    "facing=north,lit=true,top=east": {
+      "model": "frames:block/projector_on"
+    },
+    "facing=north,lit=false,top=west": {
       "model": "frames:block/projector"
     },
-    "facing=south,top=north": {
+    "facing=north,lit=true,top=west": {
+      "model": "frames:block/projector_on"
+    },
+    "facing=south,lit=false,top=north": {
       "model": "frames:block/projector",
       "y": 180
     },
-    "facing=south,top=south": {
+    "facing=south,lit=true,top=north": {
+      "model": "frames:block/projector_on",
+      "y": 180
+    },
+    "facing=south,lit=false,top=south": {
       "model": "frames:block/projector",
       "y": 180
     },
-    "facing=south,top=east": {
+    "facing=south,lit=true,top=south": {
+      "model": "frames:block/projector_on",
+      "y": 180
+    },
+    "facing=south,lit=false,top=east": {
       "model": "frames:block/projector",
       "y": 180
     },
-    "facing=south,top=west": {
+    "facing=south,lit=true,top=east": {
+      "model": "frames:block/projector_on",
+      "y": 180
+    },
+    "facing=south,lit=false,top=west": {
       "model": "frames:block/projector",
       "y": 180
     },
-    "facing=east,top=north": {
+    "facing=south,lit=true,top=west": {
+      "model": "frames:block/projector_on",
+      "y": 180
+    },
+    "facing=east,lit=false,top=north": {
       "model": "frames:block/projector",
       "y": 90
     },
-    "facing=east,top=south": {
+    "facing=east,lit=true,top=north": {
+      "model": "frames:block/projector_on",
+      "y": 90
+    },
+    "facing=east,lit=false,top=south": {
       "model": "frames:block/projector",
       "y": 90
     },
-    "facing=east,top=east": {
+    "facing=east,lit=true,top=south": {
+      "model": "frames:block/projector_on",
+      "y": 90
+    },
+    "facing=east,lit=false,top=east": {
       "model": "frames:block/projector",
       "y": 90
     },
-    "facing=east,top=west": {
+    "facing=east,lit=true,top=east": {
+      "model": "frames:block/projector_on",
+      "y": 90
+    },
+    "facing=east,lit=false,top=west": {
       "model": "frames:block/projector",
       "y": 90
     },
-    "facing=west,top=north": {
+    "facing=east,lit=true,top=west": {
+      "model": "frames:block/projector_on",
+      "y": 90
+    },
+    "facing=west,lit=false,top=north": {
       "model": "frames:block/projector",
       "y": 270
     },
-    "facing=west,top=south": {
+    "facing=west,lit=true,top=north": {
+      "model": "frames:block/projector_on",
+      "y": 270
+    },
+    "facing=west,lit=false,top=south": {
       "model": "frames:block/projector",
       "y": 270
     },
-    "facing=west,top=east": {
+    "facing=west,lit=true,top=south": {
+      "model": "frames:block/projector_on",
+      "y": 270
+    },
+    "facing=west,lit=false,top=east": {
       "model": "frames:block/projector",
       "y": 270
     },
-    "facing=west,top=west": {
+    "facing=west,lit=true,top=east": {
+      "model": "frames:block/projector_on",
+      "y": 270
+    },
+    "facing=west,lit=false,top=west": {
       "model": "frames:block/projector",
       "y": 270
     },
-    "facing=up,top=north": {
+    "facing=west,lit=true,top=west": {
+      "model": "frames:block/projector_on",
+      "y": 270
+    },
+    "facing=up,lit=false,top=north": {
       "model": "frames:block/projector",
       "x": 270
     },
-    "facing=up,top=south": {
+    "facing=up,lit=true,top=north": {
+      "model": "frames:block/projector_on",
+      "x": 270
+    },
+    "facing=up,lit=false,top=south": {
       "model": "frames:block/projector",
       "x": 270,
       "y": 180
     },
-    "facing=up,top=east": {
+    "facing=up,lit=true,top=south": {
+      "model": "frames:block/projector_on",
+      "x": 270,
+      "y": 180
+    },
+    "facing=up,lit=false,top=east": {
       "model": "frames:block/projector",
       "x": 270,
       "y": 90
     },
-    "facing=up,top=west": {
+    "facing=up,lit=true,top=east": {
+      "model": "frames:block/projector_on",
+      "x": 270,
+      "y": 90
+    },
+    "facing=up,lit=false,top=west": {
       "model": "frames:block/projector",
       "x": 270,
       "y": 270
     },
-    "facing=down,top=north": {
+    "facing=up,lit=true,top=west": {
+      "model": "frames:block/projector_on",
+      "x": 270,
+      "y": 270
+    },
+    "facing=down,lit=false,top=north": {
       "model": "frames:block/projector",
       "x": 90,
       "y": 180
     },
-    "facing=down,top=south": {
+    "facing=down,lit=true,top=north": {
+      "model": "frames:block/projector_on",
+      "x": 90,
+      "y": 180
+    },
+    "facing=down,lit=false,top=south": {
       "model": "frames:block/projector",
       "x": 90
     },
-    "facing=down,top=east": {
+    "facing=down,lit=true,top=south": {
+      "model": "frames:block/projector_on",
+      "x": 90
+    },
+    "facing=down,lit=false,top=east": {
       "model": "frames:block/projector",
       "x": 90,
       "y": 270
     },
-    "facing=down,top=west": {
+    "facing=down,lit=true,top=east": {
+      "model": "frames:block/projector_on",
+      "x": 90,
+      "y": 270
+    },
+    "facing=down,lit=false,top=west": {
       "model": "frames:block/projector",
+      "x": 90,
+      "y": 90
+    },
+    "facing=down,lit=true,top=west": {
+      "model": "frames:block/projector_on",
       "x": 90,
       "y": 90
     }

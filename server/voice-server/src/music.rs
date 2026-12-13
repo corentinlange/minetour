@@ -387,6 +387,7 @@ fn tracks(tools: &Tools, target: &str) -> Result<Vec<Track>, String> {
             "--no-warnings",
             "--print",
             TRACK_LINE,
+            "--",
             target,
         ])
         .stdin(Stdio::null())

@@ -21,6 +21,7 @@ mod editor;
 mod facing;
 mod fetch;
 mod geometry;
+mod light;
 mod media;
 mod picture;
 mod proto;
@@ -38,10 +39,11 @@ use mod_api::{
     ClientTickPreEvent, Compound, Flow, Hooks, Host, HostSide, IPayloadContext, IPayloadHandler,
     InteractionResult, ItemPart, LevelHost, LevelSide, LevelTickPostEvent, LevelTickPreEvent,
     PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent, Registrar,
-    RegistrationContext, RightClickBlockEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
-    ServerStoppingEvent, ServerTickEvent, ServerTickPhase, StateForPlacementEvent, UseItemEvent,
+    RegistrationContext, RenderLevelStage, RenderLevelStageEvent, RightClickBlockEvent,
+    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenRenderPostEvent,
+    ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase,
+    StateForPlacementEvent, UseItemEvent,
 };
 use server::Server;
 use std::sync::atomic::Ordering;
@@ -72,10 +74,24 @@ impl Hooks for Frames {
         r.item_part(remote, RemoteItem);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
-        for id in [proto::SAVE, proto::CONTROL, proto::WANT, proto::WATCH] {
+        let to_server = [
+            proto::SAVE,
+            proto::CONTROL,
+            proto::WANT,
+            proto::WATCH,
+            proto::SEARCH,
+        ];
+        for id in to_server {
             channels.play_to_server(PayloadId(id.into()), Arc::new(ToServer(id)));
         }
-        for id in [proto::OPEN, proto::STATE, proto::PIECE, proto::FRAME] {
+        let to_client = [
+            proto::OPEN,
+            proto::STATE,
+            proto::PIECE,
+            proto::FRAME,
+            proto::FOUND,
+        ];
+        for id in to_client {
             channels.play_to_client(PayloadId(id.into()), Some(Arc::new(ToClient(id))));
         }
     }
@@ -135,6 +151,12 @@ impl Hooks for Frames {
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         client().tick(host);
+    }
+
+    fn render_level_stage(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
+        if event.stage == RenderLevelStage::AfterTranslucentBlocks {
+            client().draw_light(host, &mut *event.draw);
+        }
     }
 
     fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {
@@ -364,6 +386,11 @@ impl IPayloadHandler for ToServer {
                     server.want(player, want);
                 }
             }
+            proto::SEARCH => {
+                if let Some(search) = proto::Search::read(bytes) {
+                    server.search(host, player, search);
+                }
+            }
             _ => {
                 if let Some(watch) = proto::Watch::read(bytes) {
                     server.watch(&*host, player, watch);
@@ -399,6 +426,11 @@ impl IPayloadHandler for ToClient {
             proto::PIECE => {
                 if let Some(piece) = proto::Piece::read(bytes) {
                     client.piece(piece);
+                }
+            }
+            proto::FOUND => {
+                if let Some(found) = proto::Found::read(bytes) {
+                    client.found(found);
                 }
             }
             _ => {

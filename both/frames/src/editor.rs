@@ -1,11 +1,13 @@
 //! The menu a right click on a display opens, and the smaller panel of a
 //! remote. The menu changes the settings, sent when saved; their video
-//! buttons act at once.
+//! buttons act at once. Its field takes a link, or words to look for on
+//! YouTube: the videos found are listed, one clicked is shown.
 
 use crate::display::{
-    Kind, MAX_DISTANCE, MAX_OFFSET, MAX_RANGE, MAX_URL, MIN_BRIGHTNESS, Settings, blocks, step_size,
+    Kind, MAX_DISTANCE, MAX_OFFSET, MAX_RANGE, MAX_URL, MIN_BRIGHTNESS, Settings, blocks, clock,
+    step_size,
 };
-use crate::proto::{self, Action, Control, Open, Save, State};
+use crate::proto::{self, Action, Control, Found, MAX_WORDS, Open, Save, State};
 use crate::server::progress;
 use mod_api::client::widgets::{Button, Outcome, TextField, WidgetId, Widgets};
 use mod_api::{ClientHost, DrawContext, Text};
@@ -16,8 +18,7 @@ pub const ID: &str = "frames";
 /// What a pair of - and + buttons changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
-    Width,
-    Height,
+    Size,
     Offset(usize),
     Brightness,
     Volume,
@@ -30,8 +31,7 @@ impl Field {
     fn step(self, s: &mut Settings, kind: Kind, up: bool) {
         let sign = if up { 1 } else { -1 };
         match self {
-            Field::Width => s.width = step_size(s.width, up, kind),
-            Field::Height => s.height = step_size(s.height, up, kind),
+            Field::Size => s.size = step_size(s.size, up, kind),
             Field::Offset(i) => {
                 s.offset[i] = (s.offset[i] + 2 * sign).clamp(-MAX_OFFSET, MAX_OFFSET);
             }
@@ -51,8 +51,7 @@ impl Field {
 
     fn value(self, s: &Settings) -> String {
         match self {
-            Field::Width => blocks(s.width.into()),
-            Field::Height => blocks(s.height.into()),
+            Field::Size => blocks(s.size.into()),
             Field::Offset(i) => blocks(s.offset[i].into()),
             Field::Brightness => format!("{} %", s.brightness),
             Field::Volume => format!("{} %", s.volume),
@@ -93,11 +92,37 @@ impl Switch {
     }
 }
 
+/// A search on YouTube, from the field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Search {
+    None,
+    /// Sent: its answer is awaited.
+    Waiting(String),
+    /// Its answer, listed in place of the settings.
+    Shown(Found),
+}
+
+/// What the field says when it is empty and not being typed in.
+const HINT: &str = "Lien ou recherche YouTube";
+/// The videos found that are listed.
+const LISTED: usize = 6;
+/// The frame round the field being typed in.
+const FOCUS: u32 = 0xFF4F_A3F7;
+
+/// Words to look for, or a link: a link always has its scheme.
+fn is_link(text: &str) -> bool {
+    text.contains("://")
+}
+
 /// The widgets, as laid out for a GUI of `size`.
 struct Ui {
     size: [f32; 2],
     corner: [f32; 2],
     url: Option<WidgetId>,
+    find: Option<WidgetId>,
+    /// The videos found, each with its link.
+    tracks: Vec<(String, WidgetId)>,
+    back: Option<WidgetId>,
     /// Each value's label, where it is drawn, and its buttons.
     steps: Vec<(Field, &'static str, [f32; 2], WidgetId, WidgetId)>,
     switches: Vec<(Switch, WidgetId)>,
@@ -113,6 +138,7 @@ pub struct Editor {
     state: State,
     widgets: Widgets,
     ui: Option<Ui>,
+    search: Search,
     /// Messages for the server, sent on the next tick.
     pub outbox: Vec<(&'static str, Vec<u8>)>,
     pub done: bool,
@@ -129,6 +155,7 @@ impl Editor {
             open,
             widgets: Widgets::new(),
             ui: None,
+            search: Search::None,
             outbox: Vec::new(),
             done: false,
         }
@@ -142,6 +169,14 @@ impl Editor {
         if state.pos == self.pos() {
             self.state = state;
             self.relabel_controls();
+        }
+    }
+
+    /// The answer to a search: listed, if it is the last one sent.
+    pub fn found(&mut self, found: Found) {
+        if self.search == Search::Waiting(found.words.clone()) {
+            self.search = Search::Shown(found);
+            self.ui = None;
         }
     }
 
@@ -175,6 +210,9 @@ impl Editor {
         let mut steps = Vec::new();
         let mut switches = Vec::new();
         let mut url = None;
+        let mut find = None;
+        let mut tracks = Vec::new();
+        let mut back = None;
         let mut save = None;
         let close;
         if self.open.remote {
@@ -198,6 +236,15 @@ impl Editor {
                 button([76.0, 56.0, 64.0, 20.0], "Volume +".into()),
             ));
             close = button([144.0, 56.0, 68.0, 20.0], "Fermer".into());
+        } else if let Search::Shown(found) = &self.search {
+            for (i, track) in found.tracks.iter().take(LISTED).enumerate() {
+                let title: String = track.title.chars().take(60).collect();
+                let label = format!("{title} · {}", clock(track.seconds * 1000));
+                let rect = [8.0, 46.0 + i as f32 * 24.0, width - 16.0, 20.0];
+                tracks.push((track.url.clone(), button(rect, label)));
+            }
+            back = Some(button([8.0, 196.0, 160.0, 20.0], "Retour".into()));
+            close = button([172.0, 196.0, 160.0, 20.0], "Annuler".into());
         } else {
             let row = [
                 (Action::Toggle, 62.0),
@@ -218,16 +265,15 @@ impl Editor {
                 let plus = button([left + wide + 52.0, top, 16.0, 20.0], "+".into());
                 steps.push((field, label, [x + left, y + top + 6.0], minus, plus));
             };
-            at(0.0, 0.0, Field::Width, "Largeur", 70.0);
-            at(166.0, 0.0, Field::Height, "Hauteur", 70.0);
+            at(0.0, 0.0, Field::Size, "Taille", 70.0);
+            at(166.0, 0.0, Field::Brightness, "Luminosité", 70.0);
             at(0.0, 1.0, Field::Offset(0), "Décalage x", 12.0 + 58.0);
             at(150.0, 1.0, Field::Offset(1), "y", 12.0);
             at(234.0, 1.0, Field::Offset(2), "z", 12.0);
-            at(0.0, 2.0, Field::Brightness, "Luminosité", 70.0);
-            at(166.0, 2.0, Field::Volume, "Volume", 70.0);
-            at(0.0, 3.0, Field::Range, "Portée son", 70.0);
+            at(0.0, 2.0, Field::Volume, "Volume", 70.0);
+            at(166.0, 2.0, Field::Range, "Portée son", 70.0);
             if self.open.kind == Kind::Projector {
-                at(166.0, 3.0, Field::Distance, "Distance", 70.0);
+                at(0.0, 3.0, Field::Distance, "Distance", 70.0);
             }
             let row = [Switch::Rotation, Switch::Mirror, Switch::Loop, Switch::Lit];
             for (i, switch) in row.into_iter().enumerate() {
@@ -236,11 +282,19 @@ impl Editor {
             }
             save = Some(button([8.0, 196.0, 160.0, 20.0], "Enregistrer".into()));
             close = button([172.0, 196.0, 160.0, 20.0], "Annuler".into());
-            let mut field = TextField::new([x + 8.0, y + 20.0, width - 16.0, 20.0], MAX_URL);
+        }
+        if !self.open.remote {
+            let waiting = matches!(self.search, Search::Waiting(_));
+            let label = if waiting { "…" } else { "Chercher" };
+            let id = button([width - 78.0, 20.0, 70.0, 20.0], label.into());
+            if let Some(b) = w.button_mut(id) {
+                b.active = !waiting;
+            }
+            find = Some(id);
+            let mut field = TextField::new([x + 8.0, y + 20.0, width - 90.0, 20.0], MAX_URL);
             field.set_value(&self.settings.url);
-            let hint = "Lien d'une image ou d'une vidéo (YouTube, .mp4, .gif…)";
-            field.suggestion = Some(hint.into());
-            field.message = hint.into();
+            field.message =
+                "Lien d'une image ou d'une vidéo, ou mots à chercher sur YouTube".into();
             url = Some(w.add_text_field(field));
         }
         self.widgets = w;
@@ -248,6 +302,9 @@ impl Editor {
             size: screen,
             corner: [x, y],
             url,
+            find,
+            tracks,
+            back,
             steps,
             switches,
             controls,
@@ -285,7 +342,16 @@ impl Editor {
     pub fn draw(&mut self, host: &dyn ClientHost, draw: &mut dyn DrawContext, mouse: [f32; 2]) {
         let screen = draw.size();
         if self.ui.as_ref().is_none_or(|ui| ui.size != screen) {
+            // Built again, the field keeps the keys if it had them.
+            let typing = self
+                .ui
+                .as_ref()
+                .is_some_and(|ui| ui.url.is_some() && self.widgets.focused() == ui.url);
             self.build(screen);
+            if typing {
+                let url = self.ui.as_ref().and_then(|ui| ui.url);
+                self.widgets.set_focus(host, url);
+            }
         }
         let Some(ui) = &self.ui else {
             return;
@@ -313,6 +379,31 @@ impl Editor {
             at
         };
         draw.text(&line, at, 0xFFB8_C0CC, false);
+        if let Search::Shown(found) = &self.search {
+            let said = if !found.error.is_empty() {
+                Some(found.error.as_str())
+            } else if found.tracks.is_empty() {
+                Some("Aucune vidéo trouvée.")
+            } else {
+                None
+            };
+            if let Some(said) = said {
+                draw.text(said, [x + 8.0, y + 52.0], 0xFFFF_8A80, false);
+            }
+        }
+        // The field being typed in is framed, and says nothing more than
+        // what is typed: its hint shows only while it is empty and idle.
+        if let Some(url) = ui.url {
+            let typing = self.widgets.focused() == Some(url);
+            if let Some(field) = self.widgets.text_field_mut(url) {
+                let idle = field.value().is_empty() && !typing;
+                field.suggestion = idle.then(|| HINT.into());
+                if typing {
+                    let [fx, fy, fw, fh] = field.rect;
+                    draw.fill([fx - 1.0, fy - 1.0, fw + 2.0, fh + 2.0], FOCUS);
+                }
+            }
+        }
         for (field, label, [lx, ly], minus, _) in &ui.steps {
             draw.text(label, [*lx, *ly], 0xFFE0_E4EA, false);
             if let Some(b) = self.widgets.button(*minus) {
@@ -329,6 +420,7 @@ impl Editor {
     pub fn outcome(&mut self, outcome: Outcome) -> bool {
         match outcome {
             Outcome::Pressed(id) => self.pressed(id),
+            // Enter: words are looked for, a link is saved.
             Outcome::Submitted(_) => self.finish(true),
             _ => {}
         }
@@ -352,6 +444,17 @@ impl Editor {
             }
         } else if let Some(&(action, _)) = ui.controls.iter().find(|c| c.1 == id) {
             self.control(action);
+        } else if let Some((url, _)) = ui.tracks.iter().find(|t| t.1 == id) {
+            // A video found: shown at once, as the phone plays it.
+            self.settings.url = url.clone();
+            self.search = Search::None;
+            self.ui = None;
+            self.finish(true);
+        } else if Some(id) == ui.find {
+            self.look_for();
+        } else if Some(id) == ui.back {
+            self.search = Search::None;
+            self.ui = None;
         } else if Some(id) == ui.save {
             self.finish(true);
         } else if id == ui.close {
@@ -377,8 +480,29 @@ impl Editor {
         self.relabel_controls();
     }
 
+    /// The words in the field, looked for on YouTube.
+    fn look_for(&mut self) {
+        self.sync();
+        let words: String = self.settings.url.trim().chars().take(MAX_WORDS).collect();
+        if words.is_empty() || is_link(&words) || matches!(self.search, Search::Waiting(_)) {
+            return;
+        }
+        let search = proto::Search {
+            words: words.clone(),
+        };
+        self.outbox.push((proto::SEARCH, search.write()));
+        self.search = Search::Waiting(words);
+        self.ui = None;
+    }
+
     fn finish(&mut self, save: bool) {
         self.sync();
+        // Words are not a link: looked for rather than saved.
+        let typed = self.settings.url.trim();
+        if save && !self.open.remote && !typed.is_empty() && !is_link(typed) {
+            self.look_for();
+            return;
+        }
         if save && !self.open.remote {
             let save = Save {
                 pos: self.pos(),
@@ -430,7 +554,7 @@ mod tests {
                 if up { s.4 } else { s.3 }
             }
         };
-        press(&mut e, step(Field::Width, true));
+        press(&mut e, step(Field::Size, true));
         press(&mut e, step(Field::Offset(1), false));
         press(&mut e, step(Field::Volume, true));
         press(&mut e, |ui| ui.switches[0].1);
@@ -450,7 +574,7 @@ mod tests {
         assert_eq!(save.pos, [4, 5, 6]);
         let s = save.settings;
         assert_eq!(s.url, "https://example.com/film.mp4");
-        assert_eq!((s.width, s.height), (36, 18));
+        assert_eq!(s.size, 36);
         assert_eq!(s.offset, [0, -2, 0]);
         assert_eq!((s.volume, s.rotation, s.looped), (60, 1, true));
     }
@@ -509,9 +633,79 @@ mod tests {
     }
 
     #[test]
+    fn words_are_looked_for_and_a_video_found_is_shown() {
+        let mut e = Editor::new(open(Kind::Tv, false));
+        e.build([480.0, 270.0]);
+        let url = e.ui.as_ref().unwrap().url.unwrap();
+        e.widgets
+            .text_field_mut(url)
+            .unwrap()
+            .set_value("lofi girl");
+        // Enter on words: a search, the menu stays.
+        e.outcome(Outcome::Submitted(url));
+        assert!(!e.done);
+        let (id, bytes) = e.outbox.pop().unwrap();
+        assert_eq!(id, proto::SEARCH);
+        assert_eq!(proto::Search::read(&bytes).unwrap().words, "lofi girl");
+        // An older answer is not listed.
+        let track = |n: u64| proto::Track {
+            title: format!("Vidéo {n}"),
+            url: format!("https://www.youtube.com/watch?v={n}"),
+            seconds: 65,
+        };
+        let answer = |words: &str| Found {
+            words: words.into(),
+            tracks: (1..=8).map(track).collect(),
+            error: String::new(),
+        };
+        e.found(answer("lofi"));
+        assert_eq!(
+            e.search,
+            Search::Waiting("lofi girl".into()),
+            "still waiting"
+        );
+        e.found(answer("lofi girl"));
+        e.build([480.0, 270.0]);
+        let ui = e.ui.as_ref().unwrap();
+        assert_eq!(ui.tracks.len(), LISTED);
+        assert!(ui.steps.is_empty() && ui.save.is_none());
+        let second = ui.tracks[1].1;
+        assert_eq!(
+            e.widgets.button(second).unwrap().label,
+            Text::literal("Vidéo 2 · 1:05")
+        );
+        // Clicked: saved with that video, as the phone plays it.
+        e.pressed(second);
+        assert!(e.done);
+        let (id, bytes) = e.outbox.pop().unwrap();
+        assert_eq!(id, proto::SAVE);
+        assert_eq!(
+            Save::read(&bytes).unwrap().settings.url,
+            "https://www.youtube.com/watch?v=2"
+        );
+    }
+
+    #[test]
+    fn a_link_is_saved_not_looked_for() {
+        let mut e = Editor::new(open(Kind::Frame, false));
+        e.build([480.0, 270.0]);
+        let ui = e.ui.as_ref().unwrap();
+        let (url, find) = (ui.url.unwrap(), ui.find.unwrap());
+        e.widgets
+            .text_field_mut(url)
+            .unwrap()
+            .set_value("https://example.com/chat.png");
+        e.pressed(find);
+        assert!(e.outbox.is_empty(), "a link is not looked for");
+        e.outcome(Outcome::Submitted(url));
+        assert!(e.done);
+        assert_eq!(e.outbox[0].0, proto::SAVE);
+    }
+
+    #[test]
     fn values_read_as_the_menu_shows_them() {
         let mut s = Kind::Projector.defaults();
-        assert_eq!(Field::Width.value(&s), "4");
+        assert_eq!(Field::Size.value(&s), "4");
         assert_eq!(Field::Distance.value(&s), "auto");
         Field::Distance.step(&mut s, Kind::Projector, true);
         assert_eq!(Field::Distance.value(&s), "1");

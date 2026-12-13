@@ -1,0 +1,6 @@
+{
+  "parent": "frames:block/projector",
+  "textures": {
+    "front": "frames:block/projector_front_on"
+  }
+}

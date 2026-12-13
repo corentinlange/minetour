@@ -137,16 +137,12 @@ pub fn assign<K: Copy + Eq + Hash + Ord>(
     given
 }
 
-/// The size of a video's frames on a screen `width` by `height` (in
-/// sixteenths of a block): the screen's shape, 384 x 216 at most (as many
-/// pixels as that), in even numbers. The picture turned a quarter keeps
-/// the screen's shape too: what turns is the frame, on the client.
-pub fn video_box(width: u16, height: u16, rotation: u8) -> [u32; 2] {
-    let (w, h) = if rotation % 2 == 1 {
-        (f64::from(height.max(1)), f64::from(width.max(1)))
-    } else {
-        (f64::from(width.max(1)), f64::from(height.max(1)))
-    };
+/// The size of the frames of a video of `shape` (its own width and
+/// height, in any unit): that shape, as many pixels as 384 x 216 at most,
+/// no side past 384, in even numbers. A video shown turned keeps it: the
+/// client turns the frame.
+pub fn video_box(shape: [u16; 2]) -> [u32; 2] {
+    let [w, h] = shape.map(|n| f64::from(n.max(1)));
     const MAX_SIDE: f64 = 384.0;
     const MAX_PIXELS: f64 = 384.0 * 216.0;
     let ratio = (w / h).clamp(1.0 / 8.0, 8.0);
@@ -303,18 +299,17 @@ mod tests {
     }
 
     #[test]
-    fn a_video_takes_the_screen_s_shape() {
-        assert_eq!(video_box(32, 18, 0), [384, 216]);
-        assert_eq!(video_box(16, 16, 0), [288, 288]);
-        assert_eq!(video_box(18, 32, 0), [216, 384]);
-        assert_eq!(video_box(32, 18, 1), [216, 384], "turned a quarter");
-        let [w, h] = video_box(512, 4, 0);
+    fn a_video_keeps_its_own_shape() {
+        assert_eq!(video_box([1920, 1080]), [384, 216]);
+        assert_eq!(video_box([16, 16]), [288, 288]);
+        assert_eq!(video_box([1080, 1920]), [216, 384]);
+        let [w, h] = video_box([512, 4]);
         assert_eq!(w, 384);
         assert!(h >= 2 && h % 2 == 0);
         assert_eq!(video_sizes([384, 216]), [[384, 216], [192, 108]]);
         // Each size fits its slots.
-        for (width, height) in [(32, 18), (16, 16), (18, 32), (64, 9)] {
-            let sizes = video_sizes(video_box(width, height, 0));
+        for shape in [[32, 18], [16, 16], [18, 32], [64, 9]] {
+            let sizes = video_sizes(video_box(shape));
             let fits =
                 |s: [u32; 2], class: Class| s[0] <= class.size()[0] && s[1] <= class.size()[1];
             assert!(fits(sizes[0], Class::Large) && fits(sizes[1], Class::Small));

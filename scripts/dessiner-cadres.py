@@ -6,6 +6,7 @@
     block/tv_case           a television's case: dark plastic
     block/tv_stand          its stand and its wall bracket: dark metal
     block/projector_front   a projector's front: its lens
+    block/projector_front_on  the same, lit: the lens glows
     block/projector_side    its sides: a light case with vents
     block/projector_top     its top and bottom
     block/white             plain white, tinted where a display is drawn
@@ -38,6 +39,8 @@ VENT = (64, 66, 70, 255)
 LENS_RING = (40, 42, 48, 255)
 LENS = (70, 110, 160, 255)
 LENS_SHINE = (170, 205, 240, 255)
+GLOW = (255, 250, 222, 255)
+GLOW_EDGE = (246, 216, 140, 255)
 SKY = (120, 180, 230, 255)
 SUN = (250, 220, 90, 255)
 HILL = (80, 150, 70, 255)
@@ -123,6 +126,16 @@ front[5][6] = LENS_SHINE
 front[5][7] = LENS_SHINE
 front[6][5] = LENS_SHINE
 
+# Lit: the lens glows, whiter at its centre.
+front_on = [row[:] for row in front]
+for y in range(SIZE):
+    for x in range(SIZE):
+        d = (x - 7.5) ** 2 + (y - 7.5) ** 2
+        if d <= 12:
+            front_on[y][x] = GLOW
+        elif d <= 30:
+            front_on[y][x] = GLOW_EDGE
+
 # Its sides: vents in a row.
 side = projector_case()
 for x in range(3, 13, 2):
@@ -167,6 +180,7 @@ for folder, name, pixels in [
     ("block", "tv_case", case),
     ("block", "tv_stand", stand),
     ("block", "projector_front", front),
+    ("block", "projector_front_on", front_on),
     ("block", "projector_side", side),
     ("block", "projector_top", top),
     ("block", "white", blank(WHITE)),

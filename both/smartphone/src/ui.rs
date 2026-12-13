@@ -2615,7 +2615,8 @@ fn field_height(field: &Field, width: f32, rows: usize) -> f32 {
 }
 
 /// A text field, as many lines as `at` holds: the hint, greyed, while it
-/// is empty; framed in blue with a blinking caret while it has the keys.
+/// is empty and idle; framed in blue with a blinking caret, and no hint,
+/// while it has the keys.
 /// A click gives it the keys.
 fn text_field(b: &mut Builder, at: Rect, field: &Field, hint: &str, blink: bool) {
     let [x, y, w, h] = at;
@@ -2633,7 +2634,7 @@ fn text_field(b: &mut Builder, at: Rect, field: &Field, hint: &str, blink: bool)
     let (line, col) = field::caret_at(&lines, field.caret());
     // The lines up to the caret's.
     let first = (line + 1).saturating_sub(rows);
-    if field.is_empty() {
+    if field.is_empty() && !field.active {
         b.text([x + 3.0, y + 2.0, w - 6.0, 9.0], hint, HINT, false);
     }
     for (row, &(start, end)) in lines.iter().skip(first).take(rows).enumerate() {
@@ -3273,6 +3274,19 @@ mod tests {
         assert_eq!(shown, ["Écrire un message"]);
         assert!(b.0.iter().all(|w| !matches!(w.paint, Paint::Caret { .. })));
         assert_eq!(click_at(&b.0, [50.0, 6.0]), Some(Click::Field));
+        // Clicked, still empty: the hint goes, the caret shows.
+        let mut field = Field::default();
+        field.activate();
+        let mut b = Builder::default();
+        text_field(
+            &mut b,
+            [0.0, 0.0, 100.0, 13.0],
+            &field,
+            "Écrire un message",
+            true,
+        );
+        assert!(texts(&b.0).is_empty());
+        assert!(b.0.iter().any(|w| matches!(w.paint, Paint::Caret { .. })));
         // Clicked: framed in blue, the caret after what is typed.
         let mut field = Field::filled("bonjour toi");
         field.activate();

@@ -20,9 +20,17 @@ pub const CONTROL: &str = "frames:control";
 pub const WANT: &str = "frames:want";
 /// Client to server: the videos it shows, and in which size ([`Watch`]).
 pub const WATCH: &str = "frames:watch";
+/// Client to server: look for videos on YouTube ([`Search`]).
+pub const SEARCH: &str = "frames:search";
+/// Server to client: the videos found ([`Found`]).
+pub const FOUND: &str = "frames:found";
 
 /// The displays a client says it shows, at most.
 pub const MAX_WATCHED: usize = 16;
+/// The longest search, in characters.
+pub const MAX_WORDS: usize = 200;
+/// The most videos a search answers with.
+pub const MAX_FOUND: usize = 10;
 
 /// Where a display's video is, and what it says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,6 +92,29 @@ pub struct Want {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Watch {
     pub displays: Vec<([i32; 3], u8)>,
+}
+
+/// Words to look for on YouTube.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Search {
+    pub words: String,
+}
+
+/// A video found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Track {
+    pub title: String,
+    pub url: String,
+    pub seconds: u64,
+}
+
+/// The answer to a search: the videos found for `words`, or why there are
+/// none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub words: String,
+    pub tracks: Vec<Track>,
+    pub error: String,
 }
 
 /// A piece of the still picture `media`, packed ([`crate::picture::pack`]).
@@ -253,6 +284,62 @@ impl Watch {
     }
 }
 
+impl Search {
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.str(&self.words);
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Search> {
+        let mut r = Reader(bytes);
+        let words = r.str()?;
+        if words.chars().count() > MAX_WORDS {
+            return None;
+        }
+        r.end(Search { words })
+    }
+}
+
+impl Found {
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.str(&self.words);
+        w.str(&self.error);
+        let list = &self.tracks[..self.tracks.len().min(MAX_FOUND)];
+        w.0.push(list.len() as u8);
+        for track in list {
+            w.str(&track.title);
+            w.str(&track.url);
+            w.u64(track.seconds);
+        }
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Found> {
+        let mut r = Reader(bytes);
+        let words = r.str()?;
+        let error = r.str()?;
+        let count = usize::from(r.u8()?);
+        if count > MAX_FOUND {
+            return None;
+        }
+        let mut tracks = Vec::with_capacity(count);
+        for _ in 0..count {
+            tracks.push(Track {
+                title: r.str()?,
+                url: r.str()?,
+                seconds: r.u64()?,
+            });
+        }
+        r.end(Found {
+            words,
+            tracks,
+            error,
+        })
+    }
+}
+
 impl Piece {
     pub fn write(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -333,8 +420,7 @@ impl Writer {
 
     fn settings(&mut self, s: &Settings) {
         self.str(&s.url);
-        self.u16(s.width);
-        self.u16(s.height);
+        self.u16(s.size);
         for o in s.offset {
             self.i16(o);
         }
@@ -407,8 +493,7 @@ impl Reader<'_> {
         }
         Some(Settings {
             url,
-            width: self.u16()?,
-            height: self.u16()?,
+            size: self.u16()?,
             offset: [self.i16()?, self.i16()?, self.i16()?],
             rotation: self.u8()?,
             mirror: self.bool()?,
@@ -498,6 +583,20 @@ mod tests {
             bytes: vec![1, 2, 3],
         };
         assert_eq!(Frame::read(&frame.write()), Some(frame));
+        let search = Search {
+            words: "never gonna give you up".into(),
+        };
+        assert_eq!(Search::read(&search.write()), Some(search));
+        let found = Found {
+            words: "lofi".into(),
+            tracks: vec![Track {
+                title: "Lofi · 1 h".into(),
+                url: "https://www.youtube.com/watch?v=abc".into(),
+                seconds: 3600,
+            }],
+            error: String::new(),
+        };
+        assert_eq!(Found::read(&found.write()), Some(found));
     }
 
     #[test]
@@ -518,6 +617,10 @@ mod tests {
         );
         assert_eq!(Control::read(&[[0; 12].as_slice(), &[9]].concat()), None);
         assert_eq!(Watch::read(&[17]), None, "too many");
+        let long = Search {
+            words: "a".repeat(MAX_WORDS + 1),
+        };
+        assert_eq!(Search::read(&long.write()), None);
         let piece = Piece {
             media: 1,
             index: 3,

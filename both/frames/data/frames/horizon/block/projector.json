@@ -27,11 +27,24 @@
         "east",
         "west"
       ]
+    },
+    "lit": {
+      "type": "boolean"
     }
+  },
+  "state_light": {
+    "properties": [
+      "lit"
+    ],
+    "values": {
+      "true": 10
+    },
+    "default": 0
   },
   "default_state": {
     "facing": "north",
-    "top": "north"
+    "top": "north",
+    "lit": "false"
   },
   "item": true
 }

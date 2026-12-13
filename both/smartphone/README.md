@@ -99,7 +99,7 @@ A phone for every player, GTA style. Installed on the server and on each player'
   which dimension they are in. Positions come twice a second, only for accepted pairs.
 - **Text fields** (a message, the music's search, a caption) work alike: a click in one gives it the
   keys (a blue frame and a blinking caret), a click elsewhere or Escape lets them go, and its text
-  stays. Empty, it shows what to write, greyed. The arrows left and right, Home and End move the
+  stays. Empty and without the keys, it shows what to write, greyed; clicked, that goes. The arrows left and right, Home and End move the
   caret, Backspace and Delete erase; Enter sends.
 - **Musique**: a field for a YouTube link or words to look for, the results (title, length),
   each to listen to or to watch (the red button), what plays with how far it is, Pause, Stop and

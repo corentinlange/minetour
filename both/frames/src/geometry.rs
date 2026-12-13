@@ -50,7 +50,7 @@ fn add(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
 /// Where `display`'s picture is.
 pub fn place(display: &Display, mount: Mount) -> Placement {
     let s = &display.settings;
-    let size = [f32::from(s.width) / 16.0, f32::from(s.height) / 16.0];
+    let size = display.picture();
     let (centre, right, normal) = match display.kind {
         Kind::Frame => (
             [0.5, 0.5, FRAME_DEPTH + 0.002],
@@ -157,7 +157,8 @@ mod tests {
         assert!(near(p.centre, [0.5, 0.5, FRAME_DEPTH + 0.002]));
         assert_eq!(p.size, [1.0, 1.0]);
         frame.settings.offset = [8, -16, 2];
-        frame.settings.width = 48;
+        frame.settings.size = 48;
+        frame.media.size = [300, 100];
         let p = place(&frame, Mount::Stand);
         assert!(near(p.centre, [1.0, -0.5, FRAME_DEPTH + 0.002 + 0.125]));
         assert_eq!(p.size, [3.0, 1.0]);
