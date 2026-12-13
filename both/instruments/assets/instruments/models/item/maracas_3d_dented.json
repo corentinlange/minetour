@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/maracas_3d",
+  "textures": {
+    "0": "instruments:item/maracas_3d_dented",
+    "particle": "instruments:item/maracas_3d_dented"
+  }
+}

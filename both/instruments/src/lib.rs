@@ -26,6 +26,7 @@ mod instrument;
 mod looks;
 mod panel;
 mod people;
+mod percussion;
 mod play;
 mod poses;
 mod proto;
@@ -38,7 +39,8 @@ mod teuf;
 mod tunefile;
 mod tunes;
 
-pub use instrument::{Instrument, Rarity, Wear};
+pub use instrument::{ACCESSORY_HITS, Instrument, Rarity, Wear};
+pub use percussion::{Accessory, Slot, accessories};
 pub use stats::PlayerStats;
 
 /// A band playing, for other mods: its tune, its teuf (0 to 100) and its
@@ -52,6 +54,7 @@ pub struct BandTeuf {
 }
 
 use client::Client;
+use mod_api::{AnvilUpdateEvent, GrindstonePlaceEvent, GrindstoneTakeEvent};
 use mod_api::{
     ArmPoseTransformEvent, ClientDisconnectingEvent, ClientHost, ClientSetupEvent,
     ClientTickPreEvent, Command, CommandArgumentValue, CommandEvent, CommandSource,
@@ -85,7 +88,8 @@ fn client() -> MutexGuard<'static, Client> {
 
 /// An instrument as an item, for other mods (the phone's shop): `kind` one
 /// of `trumpet`, `trombone`, `bass_drum`, `snare_drum`, `euphonium`,
-/// `sousaphone`, `alto_sax`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
+/// `sousaphone`, `alto_sax`, or a hand percussion: `tambourine`, `maracas`,
+/// `triangle`, `claves`, `guiro`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
 /// 0 (new), 1 ("poqué") or 2 ("très poqué"), never out of order.
 pub fn instrument_stack(
     host: &dyn ServerHost,
@@ -178,6 +182,7 @@ impl Hooks for Instruments {
             }
         }
         server::set_items(items);
+        percussion::register(r);
         looks::register(r);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
@@ -348,6 +353,27 @@ impl Hooks for Instruments {
 
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
         server().left(event.player);
+    }
+
+    /// A drum and an accessory at the anvil: the accessory mounted.
+    fn anvil_update(&self, _: HostSide, event: &mut AnvilUpdateEvent<'_>) -> Flow {
+        percussion::anvil(event.update);
+        Flow::Continue
+    }
+
+    /// A drum alone in the grindstone: its last accessory comes off.
+    fn grindstone_place(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut GrindstonePlaceEvent<'_>,
+    ) -> Flow {
+        percussion::grindstone_place(event.place);
+        Flow::Continue
+    }
+
+    fn grindstone_take(&self, _: &mut dyn ServerHost, event: &mut GrindstoneTakeEvent<'_>) -> Flow {
+        percussion::grindstone_take(event.take);
+        Flow::Continue
     }
 
     /// A hit with an instrument: a bonk, and none at all with one out of
@@ -598,10 +624,12 @@ impl Hooks for Instruments {
 
     fn standalone_models(&self, _: &RegistrationContext, event: &mut StandaloneModelsEvent<'_>) {
         looks::standalone_models(event.models);
+        percussion::standalone_models(event.models);
     }
 
     fn model_baking_completed(&self, host: &mut dyn ClientHost, _: &mut ModelBakingCompletedEvent) {
         looks::baked(&*host);
+        percussion::baked(&*host);
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {

@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:guiro_uncommon",
+  "addition": "minecraft:diamond",
+  "result": {
+    "id": "instruments:guiro_rare"
+  }
+}

@@ -157,6 +157,12 @@ impl Server {
         if wear == Wear::Broken || !plays_or_rolls(instrument, sound) {
             return;
         }
+        // An accessory's hit, only from a drum that carries it.
+        if let Sound::Extra(n) = sound
+            && !crate::percussion::held_has(&*host, player, n)
+        {
+            return;
+        }
         let entity = player.entity().id();
         if on {
             let second = self.now / 20;
@@ -329,6 +335,10 @@ impl Server {
                 };
                 self.audience.in_tune(*player, beat, session.start);
                 for due in session::due(session, member, now - 1, now) {
+                    // An accessory's hit without the accessory isn't played.
+                    if !member.quality.sounds(due.note.sound) {
+                        continue;
+                    }
                     let luck = play::seed(&[
                         u64::from(session.id),
                         u64::from(member.entity),
@@ -476,7 +486,7 @@ impl Server {
 
     fn send_known(&self, host: &mut dyn ServerHost, player: PlayerRef) {
         let r = &self.repertoire;
-        let known: Vec<[u8; 7]> = self
+        let known: Vec<[u8; Instrument::COUNT]> = self
             .tunes
             .iter()
             .map(|tune| {
@@ -578,6 +588,11 @@ impl Server {
             return;
         };
         let on = instrument.on_it();
+        if music.part(instrument).is_empty() {
+            let line = format!("« {} » : rien à jouer {on}.", music.name);
+            action_bar(host, player, &line);
+            return;
+        }
         if !self.repertoire.knows(player.uuid(), &music.id, instrument) {
             let line = format!("Tu ne connais pas « {} » {on}.", music.name);
             action_bar(host, player, &line);
@@ -678,7 +693,11 @@ impl Server {
         }
         let mut given = 0;
         for tune in &tunes {
-            for instrument in &instruments {
+            // With "tout", only the instruments the tune has a part for.
+            let parts = instruments
+                .iter()
+                .filter(|i| instruments.len() == 1 || !tune.part(**i).is_empty());
+            for instrument in parts {
                 if let Some(stack) = score_stack(&*host, tune, *instrument)
                     && player.give_stack(host, stack).is_ok()
                 {
@@ -714,7 +733,7 @@ impl Server {
     }
 
     pub fn choose(&mut self, host: &mut dyn ServerHost, player: PlayerRef, instrument: Instrument) {
-        if self.starters.contains(&player.uuid()) {
+        if self.starters.contains(&player.uuid()) || !instrument.in_band() {
             return;
         }
         let Some(stack) = instrument_stack(&*host, instrument, Rarity::Normal, STARTER_WEAR) else {
@@ -802,10 +821,9 @@ pub fn describe(stack: &ItemStack) -> Option<(Instrument, Quality, Wear)> {
     Some((instrument, quality, wear))
 }
 
-/// The accessories mounted on a drum, a bit for each of `ACCESSORY_HITS`:
-/// none yet.
-pub fn accessories(_stack: &ItemStack) -> u16 {
-    0
+/// The accessories mounted on a drum, a bit for each of `ACCESSORY_HITS`.
+pub fn accessories(stack: &ItemStack) -> u16 {
+    crate::percussion::hits_mask(stack)
 }
 
 /// The server's own tunes from `dir`, after the built-in ones; the files
@@ -977,10 +995,11 @@ fn plays_or_rolls(instrument: Instrument, sound: Sound) -> bool {
 
 /// What mends `instrument` at the anvil, in French.
 pub fn material(instrument: Instrument) -> &'static str {
-    if instrument.is_drum() {
-        "du cuir"
-    } else {
-        "des lingots de cuivre"
+    match instrument {
+        Instrument::Triangle => "des lingots de fer",
+        Instrument::Maracas | Instrument::Claves | Instrument::Guiro => "des planches",
+        _ if instrument.is_drum() => "du cuir",
+        _ => "des lingots de cuivre",
     }
 }
 

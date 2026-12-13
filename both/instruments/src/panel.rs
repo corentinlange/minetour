@@ -6,10 +6,12 @@ use crate::client::{
     Client, PANEL_KEY, TUNES_KEY, action_bar, held, held_stack, key_name, note_name, playable, send,
 };
 use crate::instrument::{Instrument, Mode, NOTE_NAMES, Scale, Wear};
+use crate::percussion::{Accessory, Slot, accessories, opened_by};
 use crate::proto;
-use crate::server::{accessories, enchantment_level, identify, scale_of};
+use crate::server::{enchantment_level, identify, scale_of};
 use crate::session::Session;
 use crate::teuf;
+use crate::tunes::Tune;
 use mod_api::{ClientHost, Corner, Corners, DrawContext};
 
 const BACK: u32 = 0xc010_0c08;
@@ -101,7 +103,8 @@ pub fn draw_tunes(
         let Some(tune) = c.tunes.get(n) else {
             continue;
         };
-        let known = c.knows(n, instrument);
+        let has_part = !tune.part(instrument).is_empty();
+        let known = has_part && c.knows(n, instrument);
         draw.fill(
             *row,
             if known && inside(*row, mouse) {
@@ -115,7 +118,11 @@ pub fn draw_tunes(
         if known {
             button(draw, write_button(*row), "Écrire", mouse, false);
         } else {
-            let said = reading_said(c, n, instrument);
+            let said = if has_part {
+                reading_said(c, n, instrument)
+            } else {
+                "rien à jouer".to_owned()
+            };
             let x = row[0] + row[2] - draw.text_width(&said) - 6.0;
             draw.text(&said, [x, row[1] + 5.0], GREY, false);
         }
@@ -138,9 +145,15 @@ pub fn tunes_click(c: &mut Client, host: &mut dyn ClientHost, size: [f32; 2], mo
     let Some(n) = rows.iter().position(|r| inside(*r, mouse)) else {
         return;
     };
-    let Some(name) = c.tunes.get(n).map(|t| t.name.clone()) else {
+    let Some(tune) = c.tunes.get(n) else {
         return;
     };
+    let name = tune.name.clone();
+    if tune.part(instrument).is_empty() {
+        let line = format!("« {name} » : rien à jouer {}.", instrument.on_it());
+        action_bar(host, &line);
+        return;
+    }
     if !c.knows(n, instrument) {
         let how = if c.reading {
             "apprends-le sur sa partition, ou déchiffre-le avec une fanfare"
@@ -295,19 +308,20 @@ pub fn draw_panel(
         for (n, hit) in instrument.hits().iter().enumerate() {
             line(draw, &format!("{} : {}", n + 1, hit.name()), TEXT);
         }
-        line(draw, "Accessoires :", TITLE);
-        let mounted: Vec<&str> = crate::instrument::ACCESSORY_HITS
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| accessories(&stack) & (1 << n) != 0)
-            .map(|(_, a)| *a)
-            .collect();
-        let said = if mounted.is_empty() {
-            "aucun".to_owned()
-        } else {
-            mounted.join(", ")
-        };
-        line(draw, &said, GREY);
+        if instrument.takes_accessories() {
+            line(draw, "Accessoires (Alt + 1 à 5) :", TITLE);
+            for (n, slot) in accessories(&stack).into_iter().enumerate() {
+                let (said, color) = match slot {
+                    Slot::Mounted(Accessory::HiHat) => {
+                        ("Charleston (Maj : ouvert)".to_owned(), TEXT)
+                    }
+                    Slot::Mounted(a) => (a.name().to_owned(), TEXT),
+                    Slot::Free => ("libre".to_owned(), GREY),
+                    Slot::Locked => (format!("fermé, {}", opened_by(n + 1)), GREY),
+                };
+                line(draw, &format!("{} : {said}", n + 1), color);
+            }
+        }
     } else {
         let (low, high) = playable(instrument, quality.octave);
         let octaves = if quality.octave > 0 {
@@ -380,24 +394,26 @@ pub fn draw_panel(
         y += LINE;
     };
     line(draw, &format!("Morceaux {} :", instrument.on_it()), TITLE);
-    let shown = c.tunes.len().min(8);
-    for n in 0..shown {
-        let Some(tune) = c.tunes.get(n) else {
-            continue;
-        };
-        let (said, color) = if c.knows(n, instrument) {
+    // Only the tunes with a part for it: the others it sits out.
+    let parts: Vec<(usize, &Tune)> = c
+        .tunes
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.part(instrument).is_empty())
+        .map(|(n, t)| (n, &**t))
+        .collect();
+    for (n, tune) in parts.iter().take(8) {
+        let (said, color) = if c.knows(*n, instrument) {
             ("connu".to_owned(), TEXT)
         } else {
-            (reading_said(c, n, instrument), GREY)
+            (reading_said(c, *n, instrument), GREY)
         };
         line(draw, &format!("{} — {said}", tune.name), color);
     }
-    if c.tunes.len() > shown {
-        line(
-            draw,
-            &format!("… et {} autres", c.tunes.len() - shown),
-            GREY,
-        );
+    if parts.is_empty() {
+        line(draw, "aucun pour l'instant", GREY);
+    } else if parts.len() > 8 {
+        line(draw, &format!("… et {} autres", parts.len() - 8), GREY);
     }
     y += 4.0;
     let mut line = |draw: &mut dyn DrawContext, text: &str, color: u32| {
@@ -451,7 +467,15 @@ pub fn draw_panel(
     };
     line(draw, "Touches :", TITLE);
     if instrument.is_drum() {
-        line(draw, "1 à 7 : frappes, clic droit : rejouer", GREY);
+        let hits = instrument.hits().len();
+        line(
+            draw,
+            &format!("1 à {hits} : frappes, clic droit : rejouer"),
+            GREY,
+        );
+        if instrument.takes_accessories() {
+            line(draw, "Alt + 1 à 5 : accessoires", GREY);
+        }
     } else {
         line(draw, "1 à 8 : notes, Alt : dièse", GREY);
         line(draw, "↑ ↓ : octave, Maj : la plus loin", GREY);

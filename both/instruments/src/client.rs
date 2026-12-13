@@ -104,11 +104,11 @@ pub struct Client {
     pub(crate) tunes: Tunes,
     /// For each tune, a byte per instrument: `proto::KNOWN_BYTE` when the
     /// player knows it, else the times they read it through.
-    pub(crate) known: Vec<[u8; 7]>,
+    pub(crate) known: Vec<[u8; Instrument::COUNT]>,
     pub(crate) reading_times: u8,
     pub(crate) reading: bool,
     /// The player's stats, for the panel, once the server sent them.
-    pub(crate) mine: Option<[Mine; 7]>,
+    pub(crate) mine: Option<[Mine; Instrument::COUNT]>,
     /// The teuf the bar shows, following the band's.
     pub(crate) teuf: f64,
 }
@@ -133,10 +133,15 @@ impl Client {
             if let Some(instrument) = holding {
                 self.locked_said = false;
                 self.last = None;
-                let help = if instrument.is_drum() {
-                    "1 à 7 : frappes"
+                let help = if instrument.takes_accessories() {
+                    format!(
+                        "1 à {} : frappes, Alt + 1 à 5 : accessoires",
+                        instrument.hits().len()
+                    )
+                } else if instrument.is_drum() {
+                    format!("1 à {} : frappes", instrument.hits().len())
                 } else {
-                    "1 à 8 : notes, ↑ ↓ Maj : octaves, Alt : dièse"
+                    "1 à 8 : notes, ↑ ↓ Maj : octaves, Alt : dièse".to_owned()
                 };
                 let line = format!(
                     "{} — {help}, clic droit : rejouer, {} : morceaux, {} : l'instrument",
@@ -206,6 +211,10 @@ impl Client {
                         ),
                         other => other,
                     };
+                    // An accessory's hit, only from a drum that carries it.
+                    if !member.quality.sounds(sound) {
+                        continue;
+                    }
                     starts.push((
                         member.entity,
                         session.id,
@@ -361,6 +370,22 @@ impl Client {
         let scale = held_stack(&*host).map(|s| scale_of(&s)).unwrap_or_default();
         let what = match number {
             None => self.last.or_else(|| first_sound(instrument, scale)),
+            // Alt + 1 to 5 on a drum: its accessories, the hi-hat open with Shift.
+            Some(n) if instrument.takes_accessories() && host.is_down(ID, SHARP_KEY) => {
+                let shift = host
+                    .local_player()
+                    .and_then(|p| p.entity().is_shift_key_down(&*host))
+                    .unwrap_or(false);
+                let hit = held_stack(&*host).map(|s| crate::percussion::slot_hit(&s, n, shift));
+                match hit {
+                    Some(Ok(sound)) => Some(sound),
+                    Some(Err(line)) => {
+                        action_bar(host, &line);
+                        return true;
+                    }
+                    None => None,
+                }
+            }
             Some(n) if instrument.is_drum() => instrument.hits().get(n - 1).map(|h| Sound::Hit(*h)),
             Some(n) if n <= 8 => {
                 let sharp = host.is_down(ID, SHARP_KEY);
@@ -379,7 +404,7 @@ impl Client {
                 host,
                 &format!(
                     "Hors d'usage : répare-{} à l'enclume avec {}.",
-                    if instrument.feminine() { "la" } else { "le" },
+                    instrument.pronoun(),
                     material(instrument)
                 ),
             );
@@ -843,6 +868,7 @@ pub fn tooltip(host: &dyn ClientHost, stack: &ItemStack, lines: &mut Vec<(Text, 
         score_tooltip(host, instrument, &id, lines);
         return;
     }
+    crate::percussion::tooltip(stack, lines);
     let Some((_, rarity)) = crate::server::identify(stack) else {
         return;
     };

@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:maracas",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:maracas_uncommon"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/tambourine_tambourine",
+  "textures": {
+    "0": "instruments:item/tambourine_3d_dented",
+    "particle": "instruments:item/tambourine_3d_dented"
+  }
+}

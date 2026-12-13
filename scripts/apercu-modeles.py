@@ -8,6 +8,7 @@ playing). See both/instruments/MODELES.md.
 
     python3 scripts/apercu-modeles.py INSTRUMENT [...] [--sortie DIR]
     python3 scripts/apercu-modeles.py --planche [--sortie DIR]
+    python3 scripts/apercu-modeles.py --percussions [--sortie DIR]
 
 Writes DIR/INSTRUMENT.png (default DIR: both/instruments/target/apercu): the
 model alone in its three wears; held at rest, and played, on a player, from
@@ -15,7 +16,9 @@ the front, the side and behind, and close; a note, a note of the other hand,
 the lowest note, looking up and down, the head turned; in the off hand; in
 the first person held, played, at notes, and in the off hand. Each view also
 alone in DIR/INSTRUMENT/ (a place for an instrument's own scratch files too).
---planche writes DIR/planche.png: the seven side by side.
+--planche writes DIR/planche.png: the twelve side by side. --percussions
+writes DIR/percussions.png: the drums' accessories, the snare and bass drums
+with five each, and the hand percussions played.
 """
 import json
 import math
@@ -28,8 +31,14 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "both" / "instruments" / "assets" / "instruments"
 POSES = ROOT / "both" / "instruments" / "src" / "poses"
 OUT = ROOT / "both" / "instruments" / "target" / "apercu"
-INSTRUMENTS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "snare_drum", "bass_drum"]
-DRUMS = {"snare_drum", "bass_drum"}
+INSTRUMENTS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "snare_drum", "bass_drum",
+               "tambourine", "maracas", "triangle", "claves", "guiro"]
+HAND = ["tambourine", "maracas", "triangle", "claves", "guiro"]
+DRUMS = {"snare_drum", "bass_drum", *HAND}
+# The drums' accessories (src/percussion.rs), and those drawn on each drum
+# in these views, slot by slot.
+ACCESSORIES = ["cloche", "crash", "ride", "charleston", "splash", "woodblock", "tambourin", "agogo"]
+KIT = {}
 SIGNALS = ("beat", "beat_right", "beat_left", "held", "slide", "valve1", "valve2", "valve3", "sway", "playing")
 WEARS = ("", "_dented", "_very_dented")
 # Where a played instrument hangs, in the model's texels (+y down, -z the front):
@@ -460,6 +469,17 @@ def arm_at_rest(pose, arm, spec):
     return part_pose(SHOULDERS[arm], rad(spec.get("modelled_at", pose["arms"][side]["rest"])))
 
 
+def mounted(name, frame):
+    """The accessories on the drum `name` (KIT), from its model's corner
+    `frame`, as percussion::draw_mounted puts them on its `mounts`."""
+    quads = []
+    for accessory, mount in zip(KIT.get(name, []), pose_of(name).get("mounts", [])):
+        r = [math.radians(v) for v in mount.get("rotation", [0, 0, 0])]
+        m = mul(frame, T(*(v / 16 for v in mount["at"])), RX(r[0]), RY(r[1]), RZ(r[2]), T(-0.5, -0.5, -0.5))
+        quads += transformed(Model(f"instruments:item/accessory_{accessory}").quads(), m)
+    return quads
+
+
 def parts_of(name, wear):
     pose = pose_of(name)
     return [(spec, Model(f"instruments:item/{name}_{p}{WEARS[wear]}").quads()) for p, spec in pose.get("parts", {}).items()]
@@ -567,6 +587,7 @@ def in_hand(name, frames, wear, sig, left=False):
     centre = mul(arm, RX(math.radians(-90)), RY(math.pi), T((-1 if left else 1) / 16, 2 / 16, -10 / 16),
                  display(pose["display"]["third_person"], left))
     quads = transformed(item_model(name, "none", wear=wear).quads(), mul(centre, T(-0.5, -0.5, -0.5)))
+    quads += mounted(name, mul(centre, T(-0.5, -0.5, -0.5)))
     for spec, q in parts_of(name, wear):
         if spec.get("follows") != "body":
             quads += transformed(q, mul(centre, T(-0.5, -0.5, -0.5), part_motion(spec, sig)))
@@ -598,6 +619,7 @@ def worn(name, frames, wear, sig, head):
         bone = mul(frames["base"], part_pose(PARTS["body"][0], (0, 0, 0)))
     centre = mul(bone, to_centre)
     quads = transformed(item_model(name, "none", wear=wear).quads(), mul(centre, T(-0.5, -0.5, -0.5)))
+    quads += mounted(name, mul(centre, T(-0.5, -0.5, -0.5)))
     for spec, q in parts_of(name, wear):
         follows = spec.get("follows", "instrument")
         if follows == "head":
@@ -862,7 +884,7 @@ def sheet(rows):
 
 def view_alone(name, wear, yaw, size=(220, 220)):
     model = item_model(name, "none", wear=wear)
-    quads = transformed(model.quads(), T(-0.5, -0.5, -0.5))
+    quads = transformed(model.quads(), T(-0.5, -0.5, -0.5)) + mounted(name, T(-0.5, -0.5, -0.5))
     pose = pose_of(name)
     w = ("", "_dented", "_very_dented")[wear]
     for p in pose.get("parts", {}):
@@ -915,6 +937,7 @@ def first_person(name, sig, wear=0, left=False):
     beat = 0 if name in DRUMS else sig["beat"]
     centre = mul(T(0, -0.01 * beat, 0.02 * beat), T(-0.56 if left else 0.56, -0.52, -0.72), display(mix, left))
     quads = transformed(item_model(name, "none", wear=wear).quads(), mul(centre, T(-0.5, -0.5, -0.5)))
+    quads += mounted(name, mul(centre, T(-0.5, -0.5, -0.5)))
     to_centre = anchored(pose) if pose["anchor"] != "hand" else I()
     arms = arm_angles(pose, sig, (0, 0)) if pose["anchor"] != "hand" else {}
     for spec, q in parts_of(name, wear):
@@ -995,6 +1018,37 @@ def board():
     ]
 
 
+def view_accessory(accessory, size=(140, 140)):
+    quads = transformed(Model(f"instruments:item/accessory_{accessory}").quads(), T(-0.5, -0.5, -0.5))
+    c = Canvas(*size, bg=(139, 139, 139, 255))
+    c.draw(quads, fit(quads, 205, 30, size))
+    return c
+
+
+def percussion_board():
+    """The accessories alone, the snare and bass drums with five each, the
+    hand percussions played and in the first person."""
+    KIT.update(snare_drum=["cloche", "crash", "charleston", "splash", "woodblock"],
+               bass_drum=["agogo", "ride", "crash", "tambourin", "cloche"])
+    size = dict(size=(200, 380), scale=95)
+    pose = signals(pose_of("maracas"), beat=1, side=0)
+    rows = [[(a, view_accessory(a)) for a in ACCESSORIES]]
+    for drum in ("snare_drum", "bass_drum"):
+        rows.append([(drum.replace("_", " ") + ", 5 accessories", view_alone(drum, 0, 225)),
+                     ("held", view_player(resting_scene(drum), -35, **size)),
+                     ("playing", view_player(playing_scene(drum), -35, **size)),
+                     ("side", view_player(playing_scene(drum), -90, **size)),
+                     ("close", view_player(playing_scene(drum), -35, close=True)),
+                     ("first person", view_first_person(drum, signals(pose_of(drum))))])
+    rows.append([(n, view_player(playing_scene(n), -35, **size)) for n in HAND]
+                + [("maracas, note", view_player(playing_scene("maracas", sig=pose), -35, **size))])
+    rows.append([(n + ", close", view_player(playing_scene(n), -20, close=True)) for n in HAND]
+                + [(n + ", held", view_player(resting_scene(n), -35, close=True)) for n in ("triangle",)])
+    rows.append([(n + ", first person", view_first_person(n, signals(pose_of(n)), size=(300, 170))) for n in HAND])
+    KIT.clear()
+    return rows
+
+
 def write_views(out, name, rows):
     """The sheet, OUT/NAME.png, and each view alone in OUT/NAME/."""
     write_png(out / f"{name}.png", sheet(rows))
@@ -1024,6 +1078,9 @@ def main():
     if "--planche" in args:
         args.remove("--planche")
         write_views(out, "planche", board())
+    if "--percussions" in args:
+        args.remove("--percussions")
+        write_views(out, "percussions", percussion_board())
     for name in args:
         if name not in INSTRUMENTS:
             sys.exit(f"unknown instrument {name!r}: one of {', '.join(INSTRUMENTS)}")

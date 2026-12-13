@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:tambourine_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:tambourine_legendary"
+  }
+}

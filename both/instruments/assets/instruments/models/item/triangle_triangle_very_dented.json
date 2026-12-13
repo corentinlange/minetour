@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/triangle_triangle",
+  "textures": {
+    "0": "instruments:item/triangle_3d_very_dented",
+    "particle": "instruments:item/triangle_3d_very_dented"
+  }
+}

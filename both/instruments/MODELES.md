@@ -46,7 +46,7 @@ You write **`scripts/modeles/<x>.py`**. Then:
 ```sh
 python3 scripts/modeles-instruments.py <x>      # writes the files below
 python3 scripts/apercu-modeles.py <x>           # target/apercu/<x>.png, and each view in <x>/
-python3 scripts/apercu-modeles.py --planche     # all seven side by side: planche.png
+python3 scripts/apercu-modeles.py --planche     # all twelve side by side: planche.png
 cd both/instruments && cargo test               # the pose is read by the mod (include_str!)
 ```
 
@@ -169,6 +169,21 @@ and `DISPLAY_PLAYING` (`third_person`, `first_person`, `first_person_playing`).
   (the sousaphone's mouthpiece hangs ahead of the chest, and comes to the lips as one plays).
 - **`notes_from`**: one point, or one for each hand (right, left) for the drums, in the model's
   texels: on the bell's mouth or the drum's head. The particle goes up by itself.
+- **`mounts`** (snare and bass drum only): the five places of the accessories, slot 1 first,
+  each `{"at": [x, y, z], "rotation": [x, y, z]}`: the point, in the drum's texels, where an
+  accessory's model has its (8, 8, 8), and its turns in degrees (x, then y, then z).
+  `src/percussion.rs` draws the accessories there, after the drum, wherever the drum is drawn.
+
+### Hand percussions and accessories
+
+The hand percussions (`tambourine.py`, `maracas.py`, `triangle.py`, `claves.py`, `guiro.py`,
+helpers in `tenu.py`) have no body: every box is a part that follows an arm, modelled with that
+arm at its playing angles (`modelled_at`), so that each piece stays in its hand. They are worn
+whenever held, the arms low at rest and raised in front of the chest while played.
+
+The accessories (`accessoires.py`) are one model each, `models/item/accessory_<id>.json`, with
+their own texture, standing upright on a short rod from their clamp at (8, 8, 8). They are
+written with the twelve instruments when `modeles-instruments.py` runs without a name.
 
 ## The preview
 
@@ -180,8 +195,10 @@ and played, from the front, the side and behind; close views from the front, the
 a note, the next note (other hand), the lowest note, looking up and down 30°, the head turned;
 very worn; the first person at rest, played, a note on each hand, the lowest note and in the off
 hand. A note shows a red cube where its particle comes out. The sheet is `<x>.png`, each view
-also in `<x>/NN-view.png`. `--planche` puts the seven side by side, played, from the side, and
-held. Pure Python, no packages; a few seconds.
+also in `<x>/NN-view.png`. `--planche` puts the twelve side by side, played, from the side, and
+held. `--percussions` draws the accessories alone, the snare and bass drums with five each (alone,
+held, played, from the side, close and in the first person), and the hand percussions played,
+close and in the first person. Pure Python, no packages; a few seconds.
 
 ## Limits
 

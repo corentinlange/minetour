@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/guiro_scraper",
+  "textures": {
+    "0": "instruments:item/guiro_3d_dented",
+    "particle": "instruments:item/guiro_3d_dented"
+  }
+}

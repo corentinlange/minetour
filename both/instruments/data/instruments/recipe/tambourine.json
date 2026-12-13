@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "NPN",
+    "PLP",
+    "NPN"
+  ],
+  "key": {
+    "L": "minecraft:leather",
+    "P": "#minecraft:planks",
+    "N": "minecraft:iron_nugget"
+  },
+  "result": {
+    "id": "instruments:tambourine"
+  }
+}

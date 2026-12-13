@@ -1,0 +1,37 @@
+{
+  "template": "minecraft:iron_sword",
+  "max_stack_size": 1,
+  "rarity": "rare",
+  "components": {
+    "minecraft:item_name": {
+      "translate": "item.instruments.claves",
+      "color": "aqua"
+    },
+    "minecraft:max_damage": 700,
+    "minecraft:attribute_modifiers": [
+      {
+        "type": "minecraft:attack_damage",
+        "id": "minecraft:base_attack_damage",
+        "amount": 2.5,
+        "operation": "add_value",
+        "slot": "mainhand"
+      },
+      {
+        "type": "minecraft:attack_speed",
+        "id": "minecraft:base_attack_speed",
+        "amount": -1.4,
+        "operation": "add_value",
+        "slot": "mainhand"
+      }
+    ],
+    "minecraft:weapon": {
+      "item_damage_per_attack": 1
+    },
+    "minecraft:repairable": {
+      "items": "#minecraft:planks"
+    },
+    "minecraft:enchantable": {
+      "value": 16
+    }
+  }
+}

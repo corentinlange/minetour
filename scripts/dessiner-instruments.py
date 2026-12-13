@@ -3,9 +3,10 @@
 both/instruments/assets/instruments/textures/item/*.png.
 
 Each instrument comes new, dented ("poqué") and very dented ("très poqué"),
-and there are the bottle cap, the beer, and the scores: the sheet (blank,
-and written), its wax seal in greys (the game tints it in the tune's
-colour) and a small picture of each instrument to put on it. Written by hand, without libraries: every
+and there are the drums' accessories, the bottle cap, the beer, and the
+scores: the sheet (blank, and written), its wax seal in greys (the game
+tints it in the tune's colour) and a small picture of each instrument to
+put on it. Written by hand, without libraries: every
 pixel is a material and a shade from 0 (the outline) to 4 (the shine), lit
 from the top left. Run it again after changing a drawing.
 
@@ -312,6 +313,83 @@ def bass_drum():
     return c
 
 
+# ---- The hand percussions ----
+
+
+def tambourine():
+    """A tambourine a little from above: its wooden frame, the skin, and
+    the jingles in their slots round the side."""
+    c = Canvas()
+    cx, cy, rx, ry = 16, 14.5, 13, 9
+    for depth in range(5, 0, -1):
+        c.ellipse(cx, cy + depth, rx, ry, "wood", base=1.8)
+    c.ellipse(cx, cy, rx, ry, "wood", base=2.8)
+    c.ellipse(cx, cy, rx - 1.6, ry - 1.4, "head", base=3.0, gain=0.8)
+    for k in range(5):
+        a = math.pi * (0.12 + 0.76 * k / 4)
+        x, y = cx + (rx - 0.5) * math.cos(a), cy + ry * math.sin(a) + 2.6
+        c.ellipse(x, y, 1.9, 1.4, "hole", level=1)
+        c.ellipse(x, y, 1.3, 1.0, "silver", base=3.0)
+    c.outline()
+    return c
+
+
+def maracas():
+    """Two painted maracas crossed, their wooden handles down."""
+    c = Canvas()
+    for (hx, hy), (bx, by), mat in (((24, 30), (19.5, 11), "green"), ((9, 30), (12, 12.5), "red")):
+        c.tube([(hx, hy), (bx, by)], 1.2, "wood")
+        c.ellipse(bx, by - 1, 6.2, 7.2, mat, base=2.4)
+        # A white band round the gourd.
+        for x in range(int(bx - 6), int(bx + 7)):
+            y = int(by + 1.5 + 1.2 * math.sin((x - bx) / 2))
+            if c.mat[y][x] == mat:
+                c.put(x, y, "white", 3)
+    c.outline()
+    return c
+
+
+def triangle():
+    """A triangle hung from its cord, open at a corner, and its beater."""
+    c = Canvas()
+    c.tube([(15.2, 2), (15.2, 8)], 0.5, "tape")
+    c.tube([(16.6, 9), (27, 28), (5, 28), (13.6, 10.4)], 1.1, "silver")
+    c.tube([(31, 17), (27.5, 13.5)], 0.9, "black")
+    c.tube([(27.5, 13.5), (20, 6)], 0.55, "silver")
+    c.outline()
+    return c
+
+
+def claves():
+    """Two rosewood claves, one across the other."""
+    c = Canvas()
+    for a, b in (((5, 27), (25, 7)), ((7, 9), (27, 25))):
+        c.tube([a, b], 2.4, "wood", base=1.9)
+        c.ellipse(*b, 2.2, 2.2, "wood", base=3.2)
+    c.outline()
+    return c
+
+
+def guiro():
+    """A ridged gourd along the diagonal, two holes in its back, and its scraper."""
+    c = Canvas()
+    o = (16, 15.5)
+    p = lambda a, b: along(o, a, b)
+    c.tube([p(-12, 0), p(-7, 0), p(5, 0), p(11, 0)], [2.4, 5.2, 5.6, 3.0], "wood", base=2.4)
+    for y in range(SIZE):
+        for x in range(SIZE):
+            if c.mat[y][x] != "wood":
+                continue
+            a = ((x + 0.5 - o[0]) - (y + 0.5 - o[1])) * 0.7071
+            if -9 < a < 9 and round(a * 1.4) % 2 == 0:
+                c.lvl[y][x] = max(1, c.lvl[y][x] - 1)
+    for a in (-4, 3):
+        c.ellipse(*p(a, -2.5), 1.1, 1.1, "hole", level=1)
+    c.tube([(5, 30), (20, 22)], 0.7, "wood", base=3.2)
+    c.outline()
+    return c
+
+
 INSTRUMENTS = {
     "trumpet": trumpet,
     "trombone": trombone,
@@ -320,6 +398,120 @@ INSTRUMENTS = {
     "alto_sax": alto_sax,
     "snare_drum": snare_drum,
     "bass_drum": bass_drum,
+    "tambourine": tambourine,
+    "maracas": maracas,
+    "triangle": triangle,
+    "claves": claves,
+    "guiro": guiro,
+}
+
+
+# ---- The drums' accessories ----
+
+
+def cymbal(c, cx, cy, rx, ry, base=2.4):
+    """A cymbal a little from above: the disc, its bell, a lathe ring."""
+    c.ellipse(cx, cy, rx, ry, "brass", base=base)
+    c.ellipse(cx, cy, rx * 0.62, ry * 0.62, "brass", base=base + 0.4, gain=1.2)
+    c.ellipse(cx, cy - 0.5, rx * 0.22, ry * 0.4, "brass", base=3.2)
+
+
+def stand(c, x, top, bottom):
+    c.tube([(x, top), (x, bottom)], 0.7, "silver")
+    c.box(int(x) - 2, bottom - 2, int(x) + 3, bottom, "black", 2)
+
+
+def cowbell():
+    """A black cowbell, its mouth down, on its clamp."""
+    c = Canvas()
+    c.box(13, 3, 19, 7, "silver", 3)
+    c.tube([(16, 8), (16, 25)], [3.6, 7.2], "black", base=2.4)
+    c.ellipse(16, 25.5, 7.4, 2.4, "silver", base=2.6)
+    c.ellipse(16, 25.5, 6.2, 1.5, "hole", hollow=True)
+    c.outline()
+    return c
+
+
+def crash_cymbal():
+    c = Canvas()
+    stand(c, 16, 14, 31)
+    cymbal(c, 16, 12, 14, 6)
+    c.outline()
+    return c
+
+
+def ride_cymbal():
+    c = Canvas()
+    stand(c, 16, 16, 31)
+    cymbal(c, 16, 13, 15.5, 7, base=2.0)
+    c.outline()
+    return c
+
+
+def hi_hat():
+    """Two cymbals face to face on their rod."""
+    c = Canvas()
+    stand(c, 16, 6, 31)
+    cymbal(c, 16, 16, 12, 4.5)
+    cymbal(c, 16, 11, 12, 4.5, base=2.8)
+    c.tube([(16, 3), (16, 11)], 0.6, "silver")
+    c.outline()
+    return c
+
+
+def splash_cymbal():
+    c = Canvas()
+    stand(c, 16, 16, 31)
+    cymbal(c, 16, 14, 9.5, 4.5, base=2.7)
+    c.outline()
+    return c
+
+
+def woodblock():
+    """A block of wood with its slot."""
+    c = Canvas()
+    for depth in range(4, 0, -1):
+        c.box(4 + depth, 10 + depth, 26 + depth, 22 + depth, "wood", 1)
+    c.box(4, 10, 26, 22, "wood", 3)
+    c.box(4, 10, 26, 11, "wood", 4)
+    c.box(7, 15, 23, 17, "hole", 1)
+    c.outline()
+    return c
+
+
+def jingle_ring():
+    """A half ring of black plastic and its jingles."""
+    c = Canvas()
+    ring = [(16 + 12 * math.cos(t / 10 * math.pi), 9 + 13 * math.sin(t / 10 * math.pi)) for t in range(11)]
+    c.tube(ring, 1.6, "black")
+    for t in (1.5, 3.5, 5, 6.5, 8.5):
+        a = t / 10 * math.pi
+        c.ellipse(16 + 12 * math.cos(a), 9 + 13 * math.sin(a), 2.0, 1.5, "silver", base=3.0)
+    c.outline()
+    return c
+
+
+def agogo():
+    """Two bells, a big and a small, on one bent rod."""
+    c = Canvas()
+    c.tube([(9, 4), (9, 2), (23, 2), (23, 6)], 0.8, "silver")
+    c.tube([(9, 5), (9, 28)], [1.5, 5.5], "silver", base=2.2)
+    c.ellipse(9, 28, 5.5, 1.6, "hole", hollow=True)
+    c.tube([(23, 7), (23, 24)], [1.4, 4.4], "silver", base=2.6)
+    c.ellipse(23, 24, 4.4, 1.3, "hole", hollow=True)
+    c.outline()
+    return c
+
+
+ACCESSORIES = {
+    "cowbell": cowbell,
+    "crash_cymbal": crash_cymbal,
+    "ride_cymbal": ride_cymbal,
+    "hi_hat": hi_hat,
+    "splash_cymbal": splash_cymbal,
+    "woodblock": woodblock,
+    "jingle_ring": jingle_ring,
+    "agogo": agogo,
 }
 
 
@@ -565,6 +757,11 @@ def main():
             rows = canvas.rgba()
             (OUT / f"{name}{suffix}.png").write_bytes(png(rows))
             sheet.append(rows)
+    extras = []
+    for name, draw in ACCESSORIES.items():
+        rows = draw().rgba()
+        (OUT / f"{name}.png").write_bytes(png(rows))
+        extras.append(rows)
     cap = bottle_cap().rgba()
     (OUT / "bottle_cap.png").write_bytes(png(cap))
     bottle = beer().rgba()
@@ -584,7 +781,7 @@ def main():
         out = Path(sys.argv[sys.argv.index("--apercu") + 1])
         out.mkdir(parents=True, exist_ok=True)
         empty = [[(0, 0, 0, 0)] * SIZE for _ in range(SIZE)]
-        sheet += [cap, bottle, empty]
+        sheet += extras + [cap, bottle, empty]
         (out / "instruments-planche.png").write_bytes(png(enlarged(sheet, 3, 8)))
         # The scores, their seal tinted red, each instrument on one.
         red = (176, 48, 42)

@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:triangle",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:triangle_uncommon"
+  }
+}

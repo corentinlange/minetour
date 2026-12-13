@@ -25,7 +25,7 @@ name = "My Tune"            # shown to the players, at most 40 characters
 looping = false             # true: it starts over until the players stop
 tempo = [[1, 180]]          # [bar, quarter notes a minute] from bar 1 on, 40 to 300
 meter = [[1, 16]]           # [bar, steps (sixteenths) in a bar] from bar 1 on, 1 to 64
-[parts]                     # a part absent or "" rests (its players can still join)
+[parts]                     # a part absent or "" rests: that instrument is silent
 trumpet = """
 | Bb4:2 C5 D5:4 -:8 | @f F5:4~ F5:4 -:8 |
 """
@@ -35,6 +35,11 @@ euphonium = "..."
 sousaphone = "..."
 snare_drum = "..."
 bass_drum = "..."
+tambourine = "..."          # the hand percussions too
+maracas = "..."
+triangle = "..."
+claves = "..."
+guiro = "..."
 ```
 
 All of `format`, `id`, `name`, `looping`, `tempo` and `meter` are needed; an unknown key, or one
@@ -54,10 +59,22 @@ The notation of `src/tunes.rs`, a token at a time between spaces or new lines:
   of 8 steps. A tie can cross a bar line, not a rest nor the end.
 - Drums: bass drum `B` forte, `b` piano, `m` muted, `c` cymbal, `X` forte and cymbal; snare drum
   `S` stroke, `A` accent, `g` ghost, `R` rimshot, `k` rim click, `f` flam, `z` roll.
-- `+cloche:2`: on a drum, a hit on an accessory: `cloche`, `crash`, `ride`, `charleston`,
-  `charleston_ouvert`, `splash`, `woodblock`, `tambourin`, `agogo` (`ACCESSORY_HITS` in
-  `src/instrument.rs`). A player whose drum hasn't got the accessory doesn't play it. An unknown id
-  is refused.
+- Hand percussions (`HAND_TOKENS` in `src/percussion.rs`), each its own letters:
+
+  | Part | Hits |
+  | --- | --- |
+  | `tambourine` | `T` strike, `t` tap, `s` shake, `r` roll |
+  | `maracas` | `M` down, `m` up, `d` double, `r` roll |
+  | `triangle` | `O` open, `o` soft, `x` muted, `r` roll |
+  | `claves` | `C` strike, `c` soft, `H` high |
+  | `guiro` | `L` long, `s` short, `F` fast, `g` scratch |
+
+  A letter of another instrument (`S` on the guiro) is refused.
+- `+cloche:2`: on the snare or the bass drum, a hit on an accessory: `cloche`, `crash`, `ride`,
+  `charleston`, `charleston_ouvert`, `splash`, `woodblock`, `tambourin`, `agogo` (`ACCESSORY_HITS`
+  in `src/instrument.rs`). It sounds only from a drum that has the accessory mounted: the server
+  sends what each drum carries with the band, so every player hears the same. An unknown id, or an
+  accessory on another instrument, is refused.
 - `@pp`, `@p`, `@mp`, `@mf`, `@f`, `@ff`: how loud the notes after it are, until the next one
   (`@mf` until then). Kept with the notes; the sound doesn't use them yet.
 - `|`: a bar line. Every bar is between two: the part starts and ends with one. Each bar must add

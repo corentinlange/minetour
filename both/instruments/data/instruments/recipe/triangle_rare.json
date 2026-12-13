@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:triangle_uncommon",
+  "addition": "minecraft:diamond",
+  "result": {
+    "id": "instruments:triangle_rare"
+  }
+}

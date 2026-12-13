@@ -20,6 +20,7 @@ fn pan(instrument: Instrument) -> f64 {
         Instrument::AltoSax => -0.25,
         Instrument::SnareDrum => -0.7,
         Instrument::BassDrum => 0.7,
+        _ => 0.35,
     }
 }
 

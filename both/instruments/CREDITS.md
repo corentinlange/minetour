@@ -47,7 +47,19 @@ Base URL of the files: `https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650a
 | [Idiophones/Struck Idiophones/Anvil](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Anvil) | `Anvil_Hit2_v3_rr1_Mid.wav`, `Anvil_Hit3_v3_rr1_Mid.wav` |
 | [Idiophones/Struck Idiophones/Brake Drum](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Brake%20Drum) | `BrakeDrum1_Hammer_v3_rr1_Mid.wav`, `BrakeDrum2_Hammer1_v2_rr1_Mid.wav` |
 | [Idiophones/Struck Idiophones/Clash Cymbals 1](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Clash%20Cymbals%201) | `cymbal_crash1_mf2.wav` |
-| [Idiophones/Struck Idiophones/Slapstick](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Slapstick) | `slapstick_rr2.wav`, `slapstick_rr3.wav` |
+| [Idiophones/Struck Idiophones/Slapstick](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Slapstick) | `slapstick_rr1.wav`, `slapstick_rr2.wav`, `slapstick_rr3.wav` |
+| [Idiophones/Struck Idiophones/Agogo Bells](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Agogo%20Bells) | `Agogo_High_v3_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Claves](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Claves) | `Claves1_Hit_v1_rr1_Mid.wav`, `Claves1_Hit_v3_rr1_Mid.wav`, `Claves2_Hit_v3_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Clash Cymbals 2](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Clash%20Cymbals%202) | `cymbal_crash2_mp1.wav` |
+| [Idiophones/Struck Idiophones/Cowbells](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Cowbells) | `Cowbell1_Normal_v3_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Guiro](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Guiro) | `Guiro_Slow_rr2_Mid.wav`, `Guiro_Hit_rr1_Mid.wav`, `Guiro_Hit_rr2_Mid.wav`, `Guiro_Fast_rr1_Mid.wav`, `Guiro_Med_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Hi-Hat Cymbal](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Hi-Hat%20Cymbal) | `HiHat_HitC_v3_rr1_Mid.wav`, `HiHat_HitO_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Shaker, Small](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Shaker%2C%20Small) | `Mid_ShakerHighFaster_{Down,Up}_rr1.wav`, `Mid_ShakerDouble_Down_rr1.wav`, `Mid_Shaker_Roll_Fast_rr1.wav`, `Mid_Shaker_Slap_rr1.wav` |
+| [Idiophones/Struck Idiophones/Suspended Cymbal 1](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Suspended%20Cymbal%201) | `susCymb1_hit_stick_f1.wav` |
+| [Idiophones/Struck Idiophones/Suspended Cymbal 2](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Suspended%20Cymbal%202) | `susCymb2_hit_stick_mp1.wav` |
+| [Idiophones/Struck Idiophones/Tambourine 1](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Tambourine%201) | `Tamb1_Hit_v1_rr1_Mid.wav`, `Tamb1_Hit_v2_rr1_Mid.wav`, `Tamb1_Shake_rr1_Mid.wav`, `Tamb1_Roll_v2_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Triangles](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Triangles) | `Triangle1_Hit_v1_rr1_Mid.wav`, `Triangle1_Hit_v2_rr1_Mid.wav`, `Triangle1_Hit_v2_rr2_Mid.wav`, `Triangle1_HitM_v1_rr2_Mid.wav`, `Triangle1_Roll_rr1_Mid.wav` |
+| [Idiophones/Struck Idiophones/Woodblock](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Woodblock) | `wood_click_f_rr1.wav`, `wood_click_ff.wav` |
 
 Note names: both libraries name the brass and saxophone files one octave below
 the pitch they sound (measured: the trumpet's `C3` sounds C4, MIDI 60). Below,
@@ -96,6 +108,26 @@ Drum hits:
 | snare_drum | ghost | `snare3_p_1` |
 | snare_drum | rimshot | `snare3_rimshot_ff_1` |
 | snare_drum | click | `snare3_click_1` (rim click) |
+
+The accessories mounted on the snare and bass drums (`kit/`, by their ids in
+`src/percussion.rs`), and the hand percussions, all from VCSL:
+
+| Instrument | Hit | Source |
+| --- | --- | --- |
+| kit | cloche | `Cowbell1_Normal_v3_rr1_Mid`, 0.8 s |
+| kit | crash | `susCymb1_hit_stick_f1`, 2 s |
+| kit | ride | `susCymb2_hit_stick_mp1`, 1.6 s |
+| kit | charleston | `HiHat_HitC_v3_rr1_Mid` (closed hi-hat), 0.4 s |
+| kit | charleston_ouvert | `HiHat_HitO_rr1_Mid` (open hi-hat), 1 s |
+| kit | splash | **derived**: no CC0 splash cymbal recording; clash cymbals `cymbal_crash2_mp1`, high-passed at 900 Hz and cut to 0.9 s |
+| kit | woodblock | `wood_click_f_rr1` |
+| kit | tambourin | `Tamb1_Hit_v2_rr1_Mid` |
+| kit | agogo | `Agogo_High_v3_rr1_Mid` |
+| tambourine | hit, soft, shake, roll | `Tamb1_Hit_v2`, `Tamb1_Hit_v1`, `Tamb1_Shake_rr1`, `Tamb1_Roll_v2` |
+| maracas | down, up, double, roll | small shaker `Mid_ShakerHighFaster_Down_rr1`, `…_Up_rr1`, `Mid_ShakerDouble_Down_rr1`, `Mid_Shaker_Roll_Fast_rr1` |
+| triangle | open, soft, muted, roll | `Triangle1_Hit_v2_rr1`, `Triangle1_Hit_v1_rr1`, `Triangle1_HitM_v1_rr2`, `Triangle1_Roll_rr1` |
+| claves | hit, soft, high | `Claves1_Hit_v3`, `Claves1_Hit_v1`, `Claves2_Hit_v3` |
+| guiro | long, short, fast, scratch | `Guiro_Slow_rr2`, `Guiro_Hit_rr1`, `Guiro_Fast_rr1`, `Guiro_Med_rr1` |
 
 ## Processing
 
@@ -146,12 +178,15 @@ time, 12 ms pre-delay).
   trombone staccato; euphonium: brake drum and horn staccato; sousaphone: anvil
   and tuba staccato; alto saxophone: brake drum and tenor saxophone staccato);
   bass drum: muted bass drum hit and slapstick; snare drum: rimshot and
-  slapstick.
+  slapstick; tambourine: tambourine hit and slapstick; maracas: shaker slap
+  and a woodblock click pitched down; triangle: triangle hit and brake drum;
+  claves: claves hit and slapstick; guiro: guiro hit and slapstick.
 
 ## Size
 
-287 files, about 4.7 MiB: 46 roots × 5 grades of 2 to 2.5 s notes (about
-19 KiB each), 45 drum files, 5 cracks and 7 bonks. Mono and Vorbis quality 3
+457 files, about 6.7 MiB: 46 roots × 5 grades of 2 to 2.5 s notes (about
+19 KiB each), 45 drum files, 45 accessory files, 95 hand percussion files,
+5 cracks and 12 bonks. Mono and Vorbis quality 3
 keep it small; the grades cost five times the notes, which is most of the size.
 
 | | g0 | g1 | g2 | g3 | g4 | extra | total |
@@ -163,5 +198,11 @@ keep it small; the grades cost five times the notes, which is most of the size.
 | alto_sax | 151 | 147 | 150 | 184 | 201 | 7 | 841 KiB |
 | bass_drum | 46 | 46 | 48 | 53 | 62 | | 255 KiB |
 | snare_drum | 34 | 35 | 35 | 40 | 54 | | 198 KiB |
-| bonk | | | | | | 54 | 54 KiB |
-| **total** | | | | | | | **4853 KiB** |
+| kit | 87 | 91 | 95 | 106 | 130 | | 509 KiB |
+| tambourine | 39 | 40 | 41 | 45 | 57 | | 223 KiB |
+| maracas | 27 | 28 | 29 | 35 | 45 | | 164 KiB |
+| triangle | 52 | 54 | 58 | 68 | 77 | | 309 KiB |
+| claves | 19 | 19 | 19 | 23 | 30 | | 110 KiB |
+| guiro | 35 | 37 | 39 | 47 | 57 | | 215 KiB |
+| bonk | | | | | | 94 | 94 KiB |
+| **total** | | | | | | | **about 6900 KiB** |

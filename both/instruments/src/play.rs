@@ -2,7 +2,7 @@
 //! goes wrong. Every client works it out alone from the same numbers (who
 //! plays, the note's number, the instrument's quality), so all of them hear
 //! the same wrong notes without the server sending each one.
-use crate::instrument::{Hit, Instrument, Quality, Sound};
+use crate::instrument::{ACCESSORY_HITS, Hit, Instrument, Quality, Sound};
 
 /// A sample to play.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,9 +84,6 @@ pub fn voices(instrument: Instrument, quality: Quality, sound: Sound, seed: u64)
                 held: true,
             }]
         }
-        // An accessory's hit, played only on a drum that has it
-        // (`quality.accessories`): no sounds for them yet.
-        Sound::Extra(_) => Vec::new(),
         Sound::Hit(hit) => {
             if !instrument.plays(sound) && !matches!(hit, Hit::Stroke | Hit::Ghost) {
                 return Vec::new();
@@ -96,8 +93,9 @@ pub fn voices(instrument: Instrument, quality: Quality, sound: Sound, seed: u64)
                 match (instrument, unit(seed, 1) < 0.5) {
                     (Instrument::BassDrum, true) => Hit::Piano,
                     (Instrument::BassDrum, false) => Hit::Muted,
-                    (_, true) => Hit::Ghost,
-                    (_, false) => Hit::Click,
+                    (Instrument::SnareDrum, true) => Hit::Ghost,
+                    (Instrument::SnareDrum, false) => Hit::Click,
+                    _ => crate::percussion::missed(instrument),
                 }
             } else {
                 hit
@@ -116,6 +114,25 @@ pub fn voices(instrument: Instrument, quality: Quality, sound: Sound, seed: u64)
                 Hit::Roll => vec![drum("hit", 0.8, 0)],
                 _ => vec![drum(hit.sample(), 1.0, 0)],
             }
+        }
+        // An accessory, only on a drum that carries it (`quality.accessories`,
+        // the same for every client). A miss is a glancing hit, soft and a
+        // tick late.
+        Sound::Extra(n) => {
+            let Some(id) = ACCESSORY_HITS.get(usize::from(n)) else {
+                return Vec::new();
+            };
+            if !instrument.plays(sound) || !quality.sounds(sound) {
+                return Vec::new();
+            }
+            let (volume, delay) = if wrong { (0.35, 1) } else { (1.0, 0) };
+            vec![Voice {
+                event: format!("instruments:kit.g{}.{id}", quality.tier),
+                pitch: semitones(cents / 200.0),
+                volume,
+                delay,
+                held: false,
+            }]
         }
     }
 }
@@ -212,6 +229,17 @@ mod tests {
         let flam = voices(Instrument::SnareDrum, best, Sound::Hit(Hit::Flam), 1);
         assert_eq!(flam[1].delay, 1);
         assert!(voices(Instrument::BassDrum, best, Sound::Hit(Hit::Rimshot), 1).is_empty());
+        // The accessories, on the drums that carry them only.
+        let kit = Quality {
+            accessories: 1,
+            ..best
+        };
+        let cowbell = voices(Instrument::SnareDrum, kit, Sound::Extra(0), 1);
+        assert_eq!(cowbell[0].event, "instruments:kit.g4.cloche");
+        assert!(voices(Instrument::SnareDrum, best, Sound::Extra(0), 1).is_empty());
+        assert!(voices(Instrument::SnareDrum, kit, Sound::Extra(1), 1).is_empty());
+        assert!(voices(Instrument::Trumpet, kit, Sound::Extra(0), 1).is_empty());
+        assert!(voices(Instrument::Maracas, kit, Sound::Extra(0), 1).is_empty());
         let worst = Quality::of(Rarity::Normal, 0, 0, Wear::VeryDented);
         for instrument in Instrument::ALL {
             let (low, high) = instrument.range();
@@ -242,14 +270,14 @@ mod tests {
                     detune: 0.0,
                     wrong: 0.5,
                     octave: 0,
-                    accessories: 0,
+                    accessories: u16::MAX,
                 };
                 let (low, high) = instrument.range();
                 let sounds: Vec<Sound> = if instrument.is_drum() {
-                    Hit::ALL
-                        .into_iter()
-                        .filter(|h| instrument.plays(Sound::Hit(*h)))
-                        .map(Sound::Hit)
+                    let hits = Hit::ALL.into_iter().map(Sound::Hit);
+                    let extras = (0..ACCESSORY_HITS.len() as u8).map(Sound::Extra);
+                    hits.chain(extras)
+                        .filter(|s| instrument.plays(*s))
                         .collect()
                 } else {
                     (low..=high).map(Sound::Note).collect()

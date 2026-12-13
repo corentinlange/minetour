@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:triangle_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:triangle_legendary"
+  }
+}

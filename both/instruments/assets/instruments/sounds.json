@@ -2439,6 +2439,1126 @@
     ],
     "subtitle": "subtitles.instruments.snare_drum"
   },
+  "kit.g0.cloche": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/cloche"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.crash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/crash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.ride": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/ride"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.charleston": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/charleston"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.charleston_ouvert": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/charleston_ouvert"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.splash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/splash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.woodblock": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/woodblock"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.tambourin": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/tambourin"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g0.agogo": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g0/agogo"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.cloche": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/cloche"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.crash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/crash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.ride": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/ride"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.charleston": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/charleston"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.charleston_ouvert": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/charleston_ouvert"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.splash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/splash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.woodblock": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/woodblock"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.tambourin": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/tambourin"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g1.agogo": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g1/agogo"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.cloche": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/cloche"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.crash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/crash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.ride": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/ride"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.charleston": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/charleston"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.charleston_ouvert": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/charleston_ouvert"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.splash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/splash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.woodblock": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/woodblock"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.tambourin": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/tambourin"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g2.agogo": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g2/agogo"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.cloche": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/cloche"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.crash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/crash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.ride": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/ride"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.charleston": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/charleston"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.charleston_ouvert": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/charleston_ouvert"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.splash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/splash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.woodblock": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/woodblock"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.tambourin": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/tambourin"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g3.agogo": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g3/agogo"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.cloche": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/cloche"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.crash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/crash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.ride": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/ride"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.charleston": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/charleston"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.charleston_ouvert": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/charleston_ouvert"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.splash": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/splash"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.woodblock": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/woodblock"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.tambourin": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/tambourin"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "kit.g4.agogo": {
+    "sounds": [
+      {
+        "name": "instruments:kit/g4/agogo"
+      }
+    ],
+    "subtitle": "subtitles.instruments.kit"
+  },
+  "tambourine.g0.hit": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g0/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g0.soft": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g0/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g0.shake": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g0/shake"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g0.roll": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g0/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g1.hit": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g1/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g1.soft": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g1/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g1.shake": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g1/shake"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g1.roll": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g1/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g2.hit": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g2/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g2.soft": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g2/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g2.shake": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g2/shake"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g2.roll": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g2/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g3.hit": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g3/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g3.soft": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g3/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g3.shake": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g3/shake"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g3.roll": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g3/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g4.hit": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g4/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g4.soft": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g4/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g4.shake": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g4/shake"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "tambourine.g4.roll": {
+    "sounds": [
+      {
+        "name": "instruments:tambourine/g4/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.tambourine"
+  },
+  "maracas.g0.down": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g0/down"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g0.up": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g0/up"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g0.double": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g0/double"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g0.roll": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g0/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g1.down": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g1/down"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g1.up": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g1/up"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g1.double": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g1/double"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g1.roll": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g1/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g2.down": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g2/down"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g2.up": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g2/up"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g2.double": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g2/double"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g2.roll": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g2/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g3.down": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g3/down"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g3.up": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g3/up"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g3.double": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g3/double"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g3.roll": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g3/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g4.down": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g4/down"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g4.up": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g4/up"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g4.double": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g4/double"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "maracas.g4.roll": {
+    "sounds": [
+      {
+        "name": "instruments:maracas/g4/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.maracas"
+  },
+  "triangle.g0.open": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g0/open"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g0.soft": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g0/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g0.muted": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g0/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g0.roll": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g0/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g1.open": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g1/open"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g1.soft": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g1/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g1.muted": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g1/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g1.roll": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g1/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g2.open": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g2/open"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g2.soft": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g2/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g2.muted": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g2/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g2.roll": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g2/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g3.open": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g3/open"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g3.soft": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g3/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g3.muted": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g3/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g3.roll": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g3/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g4.open": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g4/open"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g4.soft": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g4/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g4.muted": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g4/muted"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "triangle.g4.roll": {
+    "sounds": [
+      {
+        "name": "instruments:triangle/g4/roll"
+      }
+    ],
+    "subtitle": "subtitles.instruments.triangle"
+  },
+  "claves.g0.hit": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g0/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g0.soft": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g0/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g0.high": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g0/high"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g1.hit": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g1/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g1.soft": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g1/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g1.high": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g1/high"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g2.hit": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g2/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g2.soft": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g2/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g2.high": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g2/high"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g3.hit": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g3/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g3.soft": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g3/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g3.high": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g3/high"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g4.hit": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g4/hit"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g4.soft": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g4/soft"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "claves.g4.high": {
+    "sounds": [
+      {
+        "name": "instruments:claves/g4/high"
+      }
+    ],
+    "subtitle": "subtitles.instruments.claves"
+  },
+  "guiro.g0.long": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g0/long"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g0.short": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g0/short"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g0.fast": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g0/fast"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g0.scratch": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g0/scratch"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g1.long": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g1/long"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g1.short": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g1/short"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g1.fast": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g1/fast"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g1.scratch": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g1/scratch"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g2.long": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g2/long"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g2.short": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g2/short"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g2.fast": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g2/fast"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g2.scratch": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g2/scratch"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g3.long": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g3/long"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g3.short": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g3/short"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g3.fast": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g3/fast"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g3.scratch": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g3/scratch"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g4.long": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g4/long"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g4.short": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g4/short"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g4.fast": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g4/fast"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
+  "guiro.g4.scratch": {
+    "sounds": [
+      {
+        "name": "instruments:guiro/g4/scratch"
+      }
+    ],
+    "subtitle": "subtitles.instruments.guiro"
+  },
   "bonk.trumpet": {
     "sounds": [
       {
@@ -2491,6 +3611,46 @@
     "sounds": [
       {
         "name": "instruments:bonk/snare_drum"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.tambourine": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/tambourine"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.maracas": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/maracas"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.triangle": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/triangle"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.claves": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/claves"
+      }
+    ],
+    "subtitle": "subtitles.instruments.bonk"
+  },
+  "bonk.guiro": {
+    "sounds": [
+      {
+        "name": "instruments:bonk/guiro"
       }
     ],
     "subtitle": "subtitles.instruments.bonk"

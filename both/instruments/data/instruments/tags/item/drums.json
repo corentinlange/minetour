@@ -1,0 +1,14 @@
+{
+  "values": [
+    "instruments:snare_drum",
+    "instruments:snare_drum_uncommon",
+    "instruments:snare_drum_rare",
+    "instruments:snare_drum_epic",
+    "instruments:snare_drum_legendary",
+    "instruments:bass_drum",
+    "instruments:bass_drum_uncommon",
+    "instruments:bass_drum_rare",
+    "instruments:bass_drum_epic",
+    "instruments:bass_drum_legendary"
+  ]
+}

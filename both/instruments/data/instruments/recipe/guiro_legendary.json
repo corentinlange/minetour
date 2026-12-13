@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:guiro_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:guiro_legendary"
+  }
+}

@@ -170,7 +170,8 @@ PITCHED = {
 NOTE_LENGTH = 2.0
 NOTE_FADE = 0.35
 
-# hit: (source, RMS level over the first 0.3 s, length in seconds, fade out)
+# hit: (source, RMS level over the first 0.3 s, length in seconds, fade out
+# [, filters])
 DRUMS = {
     "bass_drum": {
         "forte": (vsco_drum("drums/bass/bdrum_ff_1.wav"), -19, 1.2, 0.4),
@@ -184,6 +185,49 @@ DRUMS = {
         "ghost": (vsco_drum("drums/snare/drum3_marching/snare3_p_1.wav"), -31, 1.2, 0.15),
         "rimshot": (vsco_drum("drums/snare/drum3_marching/snare3_rimshot_ff_1.wav"), -22.5, 1.2, 0.15),
         "click": (vsco_drum("drums/snare/drum3_marching/snare3_click_1.wav"), -28, 1.2, 0.1),
+    },
+    # The accessories mounted on the drums (src/percussion.rs), by their ids.
+    "kit": {
+        "cloche": (vcsl_struck("Cowbells/Cowbell1_Normal_v3_rr1_Mid.wav"), -22, 0.8, 0.3),
+        "crash": (vcsl_struck("Suspended Cymbal 1/susCymb1_hit_stick_f1.wav"), -24, 2.0, 0.7),
+        "ride": (vcsl_struck("Suspended Cymbal 2/susCymb2_hit_stick_mp1.wav"), -25, 1.6, 0.6),
+        "charleston": (vcsl_struck("Hi-Hat Cymbal/HiHat_HitC_v3_rr1_Mid.wav"), -24, 0.4, 0.15),
+        "charleston_ouvert": (vcsl_struck("Hi-Hat Cymbal/HiHat_HitO_rr1_Mid.wav"), -24, 1.0, 0.4),
+        # A clash cymbal, thinned and cut short.
+        "splash": (vcsl_struck("Clash Cymbals 2/cymbal_crash2_mp1.wav"), -25, 0.9, 0.5, "highpass=f=900"),
+        "woodblock": (vcsl_struck("Woodblock/wood_click_f_rr1.wav"), -22, 0.4, 0.1),
+        "tambourin": (vcsl_struck("Tambourine 1/Tamb1_Hit_v2_rr1_Mid.wav"), -24, 0.6, 0.2),
+        "agogo": (vcsl_struck("Agogo Bells/Agogo_High_v3_rr1_Mid.wav"), -24, 0.8, 0.3),
+    },
+    # The hand percussions.
+    "tambourine": {
+        "hit": (vcsl_struck("Tambourine 1/Tamb1_Hit_v2_rr1_Mid.wav"), -23, 0.7, 0.2),
+        "soft": (vcsl_struck("Tambourine 1/Tamb1_Hit_v1_rr1_Mid.wav"), -29, 0.6, 0.2),
+        "shake": (vcsl_struck("Tambourine 1/Tamb1_Shake_rr1_Mid.wav"), -24, 0.6, 0.2),
+        "roll": (vcsl_struck("Tambourine 1/Tamb1_Roll_v2_rr1_Mid.wav"), -24, 1.5, 0.4),
+    },
+    "maracas": {
+        "down": (vcsl_struck("Shaker, Small/Mid_ShakerHighFaster_Down_rr1.wav"), -24, 0.4, 0.1),
+        "up": (vcsl_struck("Shaker, Small/Mid_ShakerHighFaster_Up_rr1.wav"), -27, 0.4, 0.1),
+        "double": (vcsl_struck("Shaker, Small/Mid_ShakerDouble_Down_rr1.wav"), -24, 0.5, 0.1),
+        "roll": (vcsl_struck("Shaker, Small/Mid_Shaker_Roll_Fast_rr1.wav"), -25, 1.2, 0.3),
+    },
+    "triangle": {
+        "open": (vcsl_struck("Triangles/Triangle1_Hit_v2_rr1_Mid.wav"), -26, 2.0, 0.7),
+        "soft": (vcsl_struck("Triangles/Triangle1_Hit_v1_rr1_Mid.wav"), -31, 1.6, 0.6),
+        "muted": (vcsl_struck("Triangles/Triangle1_HitM_v1_rr2_Mid.wav"), -27, 0.4, 0.1),
+        "roll": (vcsl_struck("Triangles/Triangle1_Roll_rr1_Mid.wav"), -27, 2.0, 0.6),
+    },
+    "claves": {
+        "hit": (vcsl_struck("Claves/Claves1_Hit_v3_rr1_Mid.wav"), -26, 0.4, 0.1),
+        "soft": (vcsl_struck("Claves/Claves1_Hit_v1_rr1_Mid.wav"), -31, 0.4, 0.1),
+        "high": (vcsl_struck("Claves/Claves2_Hit_v3_rr1_Mid.wav"), -24, 0.4, 0.1),
+    },
+    "guiro": {
+        "long": (vcsl_struck("Guiro/Guiro_Slow_rr2_Mid.wav"), -25, 1.0, 0.2),
+        "short": (vcsl_struck("Guiro/Guiro_Hit_rr1_Mid.wav"), -24, 0.4, 0.1),
+        "fast": (vcsl_struck("Guiro/Guiro_Fast_rr1_Mid.wav"), -24, 0.6, 0.15),
+        "scratch": (vcsl_struck("Guiro/Guiro_Med_rr1_Mid.wav"), -24, 0.8, 0.2),
     },
 }
 
@@ -216,6 +260,26 @@ BONKS = {
     "snare_drum": [
         (vsco_drum("drums/snare/drum3_marching/snare3_rimshot_ff_1.wav"), -20, 1, ""),
         (vcsl_struck("Slapstick/slapstick_rr3.wav"), -20, 1, ""),
+    ],
+    "tambourine": [
+        (vcsl_struck("Tambourine 1/Tamb1_Hit_v2_rr1_Mid.wav"), -18, 1, ""),
+        (vcsl_struck("Slapstick/slapstick_rr2.wav"), -21, 1, ""),
+    ],
+    "maracas": [
+        (vcsl_struck("Shaker, Small/Mid_Shaker_Slap_rr1.wav"), -18, 1, ""),
+        (vcsl_struck("Woodblock/wood_click_ff.wav"), -21, 0.7, ""),
+    ],
+    "triangle": [
+        (vcsl_struck("Triangles/Triangle1_Hit_v2_rr2_Mid.wav"), -19, 0.9, ""),
+        (vcsl_struck("Brake Drum/BrakeDrum1_Hammer_v3_rr1_Mid.wav"), -19, 1.2, "lowpass=f=4000"),
+    ],
+    "claves": [
+        (vcsl_struck("Claves/Claves2_Hit_v3_rr1_Mid.wav"), -18, 0.8, ""),
+        (vcsl_struck("Slapstick/slapstick_rr1.wav"), -21, 1, ""),
+    ],
+    "guiro": [
+        (vcsl_struck("Guiro/Guiro_Hit_rr2_Mid.wav"), -18, 1, ""),
+        (vcsl_struck("Slapstick/slapstick_rr3.wav"), -21, 0.8, ""),
     ],
 }
 BONK_LENGTH = 0.55
@@ -423,9 +487,9 @@ def build_note(instrument, root, grade):
 
 
 def build_hit(instrument, hit, grade):
-    source, level, length, fade = DRUMS[instrument][hit]
+    source, level, length, fade, *filters = DRUMS[instrument][hit]
     src = SOURCES[source]
-    chain, length = source_chain(src, 0.3, length, level, "", fade)
+    chain, length = source_chain(src, 0.3, length, level, "".join(filters), fade)
     graph = graded(chain, length, fade, level, grade, instrument in LOW_INSTRUMENTS, grade, noise=False)
     sound = render(graph, src, GRADES[grade]["reverb"])
     write_ogg(sound, SOUNDS / instrument / f"g{grade}" / f"{hit}.ogg", level, 0.3)

@@ -129,6 +129,96 @@
             }
           ]
         }
+      },
+      {
+        "when": "tambourine",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_tambourine",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "maracas",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_maracas",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "triangle",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_triangle",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "claves",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_claves",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "guiro",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_guiro",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
       }
     ],
     "fallback": {

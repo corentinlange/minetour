@@ -186,6 +186,11 @@ DISPLAY = {
 DISPLAY_PLAYING = {
     "firstperson_righthand": {"rotation": [30, 180, 0], "translation": [-9, 2, -6], "scale": [1, 1, 1]},
 }
+# Where the accessories are clamped on top of the shell (src/percussion.rs),
+# slot 1 to 5 from the player's right to their left.
+MOUNTS = [{"at": [x, Y + 6.5, z], "rotation": [0, 0, 0]}
+          for x, z in ((4.8, 16.5), (6.4, 12.8), (8, 17.5), (9.6, 12.8), (11.2, 16.5))]
+
 # Worn on the chest whenever held. The arms hold the mallets by the heads;
 # a hit turns an arm (and its mallet with it) toward the drum: the right on
 # the right head, the left on the left.
@@ -206,4 +211,5 @@ POSE = {
         "mallet_right": {"follows": "right_arm", "modelled_at": ARM},
         "mallet_left": {"follows": "left_arm", "modelled_at": [ARM[0], -ARM[1], 0]},
     },
+    "mounts": MOUNTS,
 }

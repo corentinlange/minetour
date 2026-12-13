@@ -1,5 +1,6 @@
-//! The seven instruments, their five qualities and their wear: ranges,
-//! samples, item ids and what a played note sounds like.
+//! The instruments (the band's seven and five hand percussions), their
+//! five qualities and their wear: ranges, samples, item ids and what a
+//! played note sounds like.
 
 /// An instrument of the band.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -11,6 +12,12 @@ pub enum Instrument {
     Euphonium,
     Sousaphone,
     AltoSax,
+    // The hand percussions, anyone's: they play hits, as the drums.
+    Tambourine,
+    Maracas,
+    Triangle,
+    Claves,
+    Guiro,
 }
 
 /// What a drum can play: the keys 1 to 7 hold them in this order.
@@ -40,6 +47,26 @@ pub enum Hit {
     Flam,
     /// Snare drum: strokes every tick for as long as it lasts.
     Roll,
+    // The hand percussions' hits, in their keys' order.
+    TambourineStrike,
+    TambourineTap,
+    TambourineShake,
+    TambourineRoll,
+    MaracasDown,
+    MaracasUp,
+    MaracasDouble,
+    MaracasRoll,
+    TriangleOpen,
+    TriangleSoft,
+    TriangleMuted,
+    TriangleRoll,
+    ClavesStrike,
+    ClavesSoft,
+    ClavesHigh,
+    GuiroLong,
+    GuiroShort,
+    GuiroFast,
+    GuiroScratch,
 }
 
 impl Hit {
@@ -58,10 +85,26 @@ impl Hit {
             Hit::Click => "sur le cercle",
             Hit::Flam => "fla",
             Hit::Roll => "roulement",
+            Hit::TambourineStrike | Hit::ClavesStrike => "frappe",
+            Hit::TambourineTap => "effleuré",
+            Hit::TambourineShake => "secoué",
+            Hit::TambourineRoll | Hit::MaracasRoll | Hit::TriangleRoll => "roulement",
+            Hit::MaracasDown => "bas",
+            Hit::MaracasUp => "haut",
+            Hit::MaracasDouble => "double",
+            Hit::TriangleOpen => "ouvert",
+            Hit::TriangleSoft => "doux",
+            Hit::TriangleMuted => "étouffé",
+            Hit::ClavesSoft => "douce",
+            Hit::ClavesHigh => "aiguë",
+            Hit::GuiroLong => "long",
+            Hit::GuiroShort => "court",
+            Hit::GuiroFast => "rapide",
+            Hit::GuiroScratch => "gratté",
         }
     }
 
-    pub const ALL: [Hit; 12] = [
+    pub const ALL: [Hit; 31] = [
         Hit::Forte,
         Hit::Piano,
         Hit::Muted,
@@ -74,6 +117,25 @@ impl Hit {
         Hit::Click,
         Hit::Flam,
         Hit::Roll,
+        Hit::TambourineStrike,
+        Hit::TambourineTap,
+        Hit::TambourineShake,
+        Hit::TambourineRoll,
+        Hit::MaracasDown,
+        Hit::MaracasUp,
+        Hit::MaracasDouble,
+        Hit::MaracasRoll,
+        Hit::TriangleOpen,
+        Hit::TriangleSoft,
+        Hit::TriangleMuted,
+        Hit::TriangleRoll,
+        Hit::ClavesStrike,
+        Hit::ClavesSoft,
+        Hit::ClavesHigh,
+        Hit::GuiroLong,
+        Hit::GuiroShort,
+        Hit::GuiroFast,
+        Hit::GuiroScratch,
     ];
 
     pub fn index(self) -> u8 {
@@ -97,6 +159,20 @@ impl Hit {
             Hit::Ghost => "ghost",
             Hit::Rimshot => "rimshot",
             Hit::Click => "click",
+            Hit::TambourineStrike | Hit::ClavesStrike => "hit",
+            Hit::TambourineTap | Hit::TriangleSoft | Hit::ClavesSoft => "soft",
+            Hit::TambourineShake => "shake",
+            Hit::TambourineRoll | Hit::MaracasRoll | Hit::TriangleRoll => "roll",
+            Hit::MaracasDown => "down",
+            Hit::MaracasUp => "up",
+            Hit::MaracasDouble => "double",
+            Hit::TriangleOpen => "open",
+            Hit::TriangleMuted => "muted",
+            Hit::ClavesHigh => "high",
+            Hit::GuiroLong => "long",
+            Hit::GuiroShort => "short",
+            Hit::GuiroFast => "fast",
+            Hit::GuiroScratch => "scratch",
         }
     }
 }
@@ -149,7 +225,7 @@ impl Sound {
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 7] = [
+    pub const ALL: [Instrument; 12] = [
         Instrument::Trumpet,
         Instrument::Trombone,
         Instrument::Euphonium,
@@ -157,7 +233,21 @@ impl Instrument {
         Instrument::AltoSax,
         Instrument::SnareDrum,
         Instrument::BassDrum,
+        Instrument::Tambourine,
+        Instrument::Maracas,
+        Instrument::Triangle,
+        Instrument::Claves,
+        Instrument::Guiro,
     ];
+
+    /// How many instruments there are, the band's and the hand percussions.
+    pub const COUNT: usize = Instrument::ALL.len();
+
+    /// One of the band's seven (a new player's first instrument is one), not
+    /// a hand percussion.
+    pub fn in_band(self) -> bool {
+        self.index() < 7
+    }
 
     /// Its id, in item ids, sound events and textures.
     pub fn id(self) -> &'static str {
@@ -169,6 +259,11 @@ impl Instrument {
             Instrument::Euphonium => "euphonium",
             Instrument::Sousaphone => "sousaphone",
             Instrument::AltoSax => "alto_sax",
+            Instrument::Tambourine => "tambourine",
+            Instrument::Maracas => "maracas",
+            Instrument::Triangle => "triangle",
+            Instrument::Claves => "claves",
+            Instrument::Guiro => "guiro",
         }
     }
 
@@ -194,14 +289,21 @@ impl Instrument {
             Instrument::Euphonium => "Euphonium",
             Instrument::Sousaphone => "Soubassophone",
             Instrument::AltoSax => "Saxophone alto",
+            Instrument::Tambourine => "Tambourin",
+            Instrument::Maracas => "Maracas",
+            Instrument::Triangle => "Triangle",
+            Instrument::Claves => "Claves",
+            Instrument::Guiro => "Guiro",
         }
     }
 
-    /// "à la trompette", "au trombone": playing it.
+    /// "à la trompette", "au trombone", "aux maracas": playing it.
     pub fn on_it(self) -> String {
         let name = self.name().to_lowercase();
         if self == Instrument::Euphonium {
             format!("à l'{name}")
+        } else if self.pronoun() == "les" {
+            format!("aux {name}")
         } else if self.feminine() {
             format!("à la {name}")
         } else {
@@ -213,8 +315,21 @@ impl Instrument {
     pub fn feminine(self) -> bool {
         matches!(
             self,
-            Instrument::Trumpet | Instrument::BassDrum | Instrument::SnareDrum
+            Instrument::Trumpet
+                | Instrument::BassDrum
+                | Instrument::SnareDrum
+                | Instrument::Maracas
+                | Instrument::Claves
         )
+    }
+
+    /// "le" or "la", "les" for the maracas and the claves.
+    pub fn pronoun(self) -> &'static str {
+        match self {
+            Instrument::Maracas | Instrument::Claves => "les",
+            _ if self.feminine() => "la",
+            _ => "le",
+        }
     }
 
     /// How it plays and how it hits, in one line, in French.
@@ -229,10 +344,29 @@ impl Instrument {
             Instrument::AltoSax => "Mélodie et riffs. Rapide, ses coups critiques font plus mal.",
             Instrument::SnareDrum => "Le rythme serré, roulements. Petits coups très rapides.",
             Instrument::BassDrum => "Les temps forts et la cymbale. Coup lent qui envoie valser.",
+            Instrument::Tambourine => "Frappé, secoué, roulé. Léger au combat.",
+            Instrument::Maracas => "Le grain du rythme. Deux petits coups secs.",
+            Instrument::Triangle => "Un tintement qui perce la fanfare. Pique vite.",
+            Instrument::Claves => "Deux bâtons qui claquent le rythme. Rapides.",
+            Instrument::Guiro => "Le râpé des rythmes latins. Coup sec.",
         }
     }
 
+    /// A percussion: it plays hits, not notes. The snare drum, the bass drum
+    /// and the hand percussions.
     pub fn is_drum(self) -> bool {
+        !matches!(
+            self,
+            Instrument::Trumpet
+                | Instrument::Trombone
+                | Instrument::Euphonium
+                | Instrument::Sousaphone
+                | Instrument::AltoSax
+        )
+    }
+
+    /// The snare drum and the bass drum, which carry accessories (`percussion`).
+    pub fn takes_accessories(self) -> bool {
         matches!(self, Instrument::BassDrum | Instrument::SnareDrum)
     }
 
@@ -244,7 +378,7 @@ impl Instrument {
             Instrument::Euphonium => (34, 83),  // Bb1 to B5
             Instrument::Sousaphone => (22, 71), // Bb0 to B4
             Instrument::AltoSax => (46, 95),    // Bb2 to B6
-            Instrument::BassDrum | Instrument::SnareDrum => (0, 0),
+            _ => (0, 0),
         }
     }
 
@@ -257,7 +391,7 @@ impl Instrument {
             Instrument::Euphonium => &[34, 39, 41, 46, 50, 53, 57, 60, 63, 65, 74, 77],
             Instrument::Sousaphone => &[29, 34, 39, 41, 46, 50, 53, 58, 62],
             Instrument::AltoSax => &[46, 50, 54, 58, 62, 66, 70, 74, 78, 88],
-            Instrument::BassDrum | Instrument::SnareDrum => &[],
+            _ => &[],
         }
     }
 
@@ -269,7 +403,7 @@ impl Instrument {
             Instrument::Euphonium => 53,
             Instrument::Sousaphone => 41,
             Instrument::AltoSax => 62,
-            Instrument::BassDrum | Instrument::SnareDrum => 60,
+            _ => 60,
         }
     }
 
@@ -279,7 +413,7 @@ impl Instrument {
         match self {
             Instrument::Trumpet | Instrument::AltoSax => 58, // Bb3
             Instrument::Trombone | Instrument::Euphonium | Instrument::Sousaphone => 46, // Bb2
-            Instrument::BassDrum | Instrument::SnareDrum => 0,
+            _ => 0,
         }
     }
 
@@ -292,7 +426,7 @@ impl Instrument {
             | Instrument::Trombone
             | Instrument::Euphonium => 2,
             Instrument::Sousaphone => -2,
-            Instrument::BassDrum | Instrument::SnareDrum => 0,
+            _ => 0,
         }
     }
 
@@ -343,7 +477,7 @@ impl Instrument {
         key.clamp(0, 127) as u8
     }
 
-    /// The hits keys 1 to 7 play on a drum; the use key plays the first.
+    /// The hits keys 1 to 7 play on a percussion; the use key plays the first.
     pub fn hits(self) -> &'static [Hit] {
         match self {
             Instrument::BassDrum => &[Hit::Forte, Hit::Piano, Hit::Muted, Hit::Cymbal, Hit::Crash],
@@ -355,6 +489,31 @@ impl Instrument {
                 Hit::Click,
                 Hit::Flam,
                 Hit::Roll,
+            ],
+            Instrument::Tambourine => &[
+                Hit::TambourineStrike,
+                Hit::TambourineTap,
+                Hit::TambourineShake,
+                Hit::TambourineRoll,
+            ],
+            Instrument::Maracas => &[
+                Hit::MaracasDown,
+                Hit::MaracasUp,
+                Hit::MaracasDouble,
+                Hit::MaracasRoll,
+            ],
+            Instrument::Triangle => &[
+                Hit::TriangleOpen,
+                Hit::TriangleSoft,
+                Hit::TriangleMuted,
+                Hit::TriangleRoll,
+            ],
+            Instrument::Claves => &[Hit::ClavesStrike, Hit::ClavesSoft, Hit::ClavesHigh],
+            Instrument::Guiro => &[
+                Hit::GuiroLong,
+                Hit::GuiroShort,
+                Hit::GuiroFast,
+                Hit::GuiroScratch,
             ],
             _ => &[],
         }
@@ -368,7 +527,7 @@ impl Instrument {
                 !self.is_drum() && (low..=high).contains(&key)
             }
             Sound::Hit(hit) => self.hits().contains(&hit),
-            Sound::Extra(n) => self.is_drum() && usize::from(n) < ACCESSORY_HITS.len(),
+            Sound::Extra(n) => self.takes_accessories() && usize::from(n) < ACCESSORY_HITS.len(),
         }
     }
 
@@ -694,6 +853,15 @@ impl Quality {
             wrong: wrong.clamp(0.0, 1.0),
             octave: 0,
             accessories: 0,
+        }
+    }
+
+    /// Whether it sounds `sound`: an accessory's hit only from a drum that
+    /// carries the accessory.
+    pub fn sounds(self, sound: Sound) -> bool {
+        match sound {
+            Sound::Extra(n) => n < 16 && self.accessories & (1 << n) != 0,
+            _ => true,
         }
     }
 

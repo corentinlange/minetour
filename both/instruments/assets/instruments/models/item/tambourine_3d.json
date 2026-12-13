@@ -1,0 +1,19 @@
+{
+  "textures": {
+    "0": "instruments:item/tambourine_3d",
+    "particle": "instruments:item/tambourine_3d"
+  },
+  "elements": [],
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [0, 0, 0],
+      "translation": [0, 4, -10],
+      "scale": [0.7, 0.7, 0.7]
+    },
+    "firstperson_righthand": {
+      "rotation": [10, 180, 0],
+      "translation": [-9, 9, 5],
+      "scale": [1, 1, 1]
+    }
+  }
+}

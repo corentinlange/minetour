@@ -254,7 +254,7 @@ pub fn read_tune(bytes: &[u8]) -> Option<(usize, Tune)> {
         at = at.checked_add(r.varint()?)?;
         bars.push(at);
     }
-    let mut parts: [Vec<tunes::Note>; 7] = Default::default();
+    let mut parts: [Vec<tunes::Note>; Instrument::COUNT] = Default::default();
     for (part, instrument) in parts.iter_mut().zip(Instrument::ALL) {
         let count = r.varint()? as usize;
         if count > tunes::MAX_NOTES {
@@ -292,9 +292,13 @@ pub fn read_tune(bytes: &[u8]) -> Option<(usize, Tune)> {
 /// A byte for a tune on an instrument: known, or the times read through.
 pub const KNOWN_BYTE: u8 = 255;
 
-/// `[reading_times, reading allowed]`, then for each tune its seven bytes,
-/// `Instrument::ALL`'s order.
-pub fn write_known(reading_times: u32, reading: bool, tunes: &[[u8; 7]]) -> Vec<u8> {
+/// `[reading_times, reading allowed]`, then for each tune a byte per
+/// instrument, `Instrument::ALL`'s order.
+pub fn write_known(
+    reading_times: u32,
+    reading: bool,
+    tunes: &[[u8; Instrument::COUNT]],
+) -> Vec<u8> {
     let mut out = vec![reading_times.min(254) as u8, u8::from(reading)];
     for t in tunes {
         out.extend_from_slice(t);
@@ -302,11 +306,11 @@ pub fn write_known(reading_times: u32, reading: bool, tunes: &[[u8; 7]]) -> Vec<
     out
 }
 
-pub fn read_known(bytes: &[u8]) -> Option<(u8, bool, Vec<[u8; 7]>)> {
+pub fn read_known(bytes: &[u8]) -> Option<(u8, bool, Vec<[u8; Instrument::COUNT]>)> {
     let [times, reading, rest @ ..] = bytes else {
         return None;
     };
-    let (chunks, left) = rest.as_chunks::<7>();
+    let (chunks, left) = rest.as_chunks::<{ Instrument::COUNT }>();
     left.is_empty()
         .then(|| (*times, *reading != 0, chunks.to_vec()))
 }
@@ -321,7 +325,7 @@ pub struct Mine {
     pub best_teuf: u8,
 }
 
-pub fn write_mine(all: &[Mine; 7]) -> Vec<u8> {
+pub fn write_mine(all: &[Mine; Instrument::COUNT]) -> Vec<u8> {
     let mut out = Vec::new();
     for m in all {
         out.extend_from_slice(&m.seconds.to_le_bytes());
@@ -331,12 +335,12 @@ pub fn write_mine(all: &[Mine; 7]) -> Vec<u8> {
     out
 }
 
-pub fn read_mine(bytes: &[u8]) -> Option<[Mine; 7]> {
+pub fn read_mine(bytes: &[u8]) -> Option<[Mine; Instrument::COUNT]> {
     let chunks = bytes.as_chunks::<9>();
-    if chunks.0.len() != 7 || !chunks.1.is_empty() {
+    if chunks.0.len() != Instrument::COUNT || !chunks.1.is_empty() {
         return None;
     }
-    let mut all = [Mine::default(); 7];
+    let mut all = [Mine::default(); Instrument::COUNT];
     for (m, c) in all.iter_mut().zip(chunks.0) {
         *m = Mine {
             seconds: u32::from_le_bytes(c[0..4].try_into().ok()?),
@@ -401,13 +405,12 @@ mod tests {
             seconds: 70,
             notes: 400,
             best_teuf: 81,
-        }; 7];
+        }; Instrument::COUNT];
         assert_eq!(read_mine(&write_mine(&mine)), Some(mine));
-        let known = write_known(3, true, &[[255, 0, 1, 2, 0, 0, 0]]);
-        assert_eq!(
-            read_known(&known),
-            Some((3, true, vec![[255, 0, 1, 2, 0, 0, 0]]))
-        );
+        let mut tune = [0; Instrument::COUNT];
+        tune[..4].copy_from_slice(&[255, 0, 1, 2]);
+        let known = write_known(3, true, &[tune]);
+        assert_eq!(read_known(&known), Some((3, true, vec![tune])));
     }
 
     #[test]

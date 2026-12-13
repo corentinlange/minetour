@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:claves",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:claves_uncommon"
+  }
+}

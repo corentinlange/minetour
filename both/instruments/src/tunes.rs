@@ -7,11 +7,13 @@
 //! middle C is `C4`), `-` for a rest, or a drum hit: on the bass drum `B`
 //! (forte), `b` (piano), `m` (muted), `c` (cymbal), `X` (forte and cymbal);
 //! on the snare drum `S` (stroke), `A` (accent), `g` (ghost), `R` (rimshot),
-//! `k` (rim click), `f` (flam), `z` (roll). A note ending in `~` is tied to
-//! the next one, of the same pitch: it carries on without being played
-//! again. On a drum, `+cloche` and the other `ACCESSORY_HITS` are hits on
-//! an accessory, played by the drums that have it. `@pp`, `@p`, `@mp`, `@mf`, `@f` and `@ff` set how loud the notes
-//! after them are written (`@mf` until one says otherwise).
+//! `k` (rim click), `f` (flam), `z` (roll); the hand percussions' letters
+//! are `percussion::HAND_TOKENS`. A note ending in `~` is tied to the next
+//! one, of the same pitch: it carries on without being played again. On
+//! the snare and the bass drum, `+cloche` and the other `ACCESSORY_HITS`
+//! are hits on an accessory, played by the drums that have it. `@pp`, `@p`,
+//! `@mp`, `@mf`, `@f` and `@ff` set how loud the notes after them are
+//! written (`@mf` until one says otherwise).
 //!
 //! The tunes built in are below; a server adds its own (`tunefile`). Only
 //! the server compiles: the clients get the notes on their ticks, so that
@@ -94,7 +96,7 @@ pub struct Tune {
     /// The first beat's length in ticks, for the dancers.
     pub beat: u32,
     /// The parts, in `Instrument::ALL`'s order; empty for one that rests.
-    pub parts: [Vec<Note>; 7],
+    pub parts: [Vec<Note>; Instrument::COUNT],
 }
 
 impl Tune {
@@ -124,8 +126,8 @@ pub struct Source {
     /// From which bar, how many steps (sixteenth notes) in a bar.
     pub meter: Vec<(u32, u32)>,
     /// Each instrument's part, in `Instrument::ALL`'s order; empty for one
-    /// that rests.
-    pub parts: [String; 7],
+    /// that rests, as the hand percussions do in the tunes built in.
+    pub parts: [String; Instrument::COUNT],
 }
 
 /// A tune built in, in the older way: one tempo, one meter, and the bars
@@ -136,6 +138,7 @@ struct BuiltIn {
     tempo: u32,
     bar: u32,
     looping: bool,
+    /// The band's seven parts; the hand percussions rest.
     parts: [&'static str; 7],
 }
 
@@ -282,7 +285,9 @@ static BUILT: LazyLock<Vec<Arc<Tune>>> = LazyLock::new(|| {
                 looping: b.looping,
                 tempo: vec![(1, b.tempo)],
                 meter: vec![(1, b.bar)],
-                parts: b.parts.map(|p| format!("| {p} |")),
+                parts: std::array::from_fn(|n| {
+                    b.parts.get(n).map_or(String::new(), |p| format!("| {p} |"))
+                }),
             };
             compile(&source)
                 .map_err(|e| log::error!("instruments: {}: {e}", b.name))
@@ -385,7 +390,7 @@ pub fn compile(source: &Source) -> Result<Tune, String> {
     check_map("tempo", &source.tempo, TEMPOS)?;
     check_map("meter", &source.meter, METERS)?;
     let meter = |bar: u32| at_bar(&source.meter, bar);
-    let mut parts: [Vec<Written>; 7] = Default::default();
+    let mut parts: [Vec<Written>; Instrument::COUNT] = Default::default();
     let mut bars: Option<(u32, &str)> = None;
     for (n, instrument) in Instrument::ALL.into_iter().enumerate() {
         let text = &source.parts[n];
@@ -633,6 +638,8 @@ fn read_part(
             }
         } else if tied {
             return Err(here(format!("{token}: a rest after a tie")));
+        } else if ties {
+            return Err(here(format!("{token}: a tied rest")));
         }
         tied = ties;
         at += length;
@@ -649,7 +656,9 @@ fn read_part(
 fn read_sound(what: &str, instrument: Instrument) -> Option<Sound> {
     if let Some(id) = what.strip_prefix('+') {
         let n = ACCESSORY_HITS.iter().position(|a| *a == id)?;
-        return instrument.is_drum().then_some(Sound::Extra(n as u8));
+        return instrument
+            .takes_accessories()
+            .then_some(Sound::Extra(n as u8));
     }
     if instrument.is_drum() {
         let hit = match (instrument, what) {
@@ -665,7 +674,7 @@ fn read_sound(what: &str, instrument: Instrument) -> Option<Sound> {
             (Instrument::SnareDrum, "k") => Hit::Click,
             (Instrument::SnareDrum, "f") => Hit::Flam,
             (Instrument::SnareDrum, "z") => Hit::Roll,
-            _ => return None,
+            _ => crate::percussion::hand_hit(instrument, what)?,
         };
         return Some(Sound::Hit(hit));
     }
@@ -725,6 +734,10 @@ mod tests {
             }
             for instrument in Instrument::ALL {
                 let part = tune.part(instrument);
+                if !instrument.in_band() {
+                    assert!(part.is_empty(), "{} {instrument:?}", tune.name);
+                    continue;
+                }
                 assert!(!part.is_empty(), "{} {instrument:?}", tune.name);
                 assert!(part.windows(2).all(|w| w[0].at + w[0].length <= w[1].at));
                 assert!(
@@ -771,6 +784,7 @@ mod tests {
         assert!(trombone("| C4:16").is_err());
         assert!(trombone("| C4:8~ D4:8 |").is_err());
         assert!(trombone("| C4:8 C4:8~ |").is_err());
+        assert!(trombone("| C4:8 -:4~ C4:4 |").is_err());
         assert!(trombone("| @fff C4:16 |").is_err());
         // Bar lines one after the other are one.
         let lines = trombone("| C4:16 |\n| C4:16 | |").unwrap();
@@ -791,6 +805,15 @@ mod tests {
         );
         assert!(compile(&source(&[(Instrument::BassDrum, "| +gong:16 |")])).is_err());
         assert!(compile(&source(&[(Instrument::Trumpet, "| +cloche:16 |")])).is_err());
+        assert!(compile(&source(&[(Instrument::Maracas, "| +cloche:16 |")])).is_err());
+        // The hand percussions' letters, each on its own instrument.
+        let guiro = compile(&source(&[(Instrument::Guiro, "| L:8 s:4 F:4 |")])).unwrap();
+        assert_eq!(
+            guiro.part(Instrument::Guiro)[2].sound,
+            Sound::Hit(Hit::GuiroFast)
+        );
+        assert!(compile(&source(&[(Instrument::Guiro, "| S:16 |")])).is_err());
+        assert!(compile(&source(&[(Instrument::Claves, "| r:16 |")])).is_err());
         // Parts of different lengths, none at all.
         let uneven = source(&[
             (Instrument::Trumpet, "| C5:16 |"),

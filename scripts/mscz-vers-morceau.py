@@ -19,7 +19,11 @@ What it does to the score:
   range by whole octaves;
 - drums: each General MIDI key becomes a hit (--frappe 51=c to change
   one); the kicks and the cymbals go to the bass drum, the rest to the
-  snare drum;
+  snare drum; with --accessoires, the drum set's cymbals, hi-hats, cowbell,
+  wood blocks, tambourine and agogo become hits on the drums' accessories
+  (+ride, +crash, +charleston...) beside the drums' own hits;
+- the tambourine, maracas, triangle, claves and guiro parts go to the hand
+  percussions, each note one of their hits;
 - dynamics become @pp to @ff, tempos and time signatures the tempo and
   meter lists, from the bar where they change.
 A report says what was changed or lost, part by part.
@@ -45,14 +49,40 @@ RANGES = {
     "sousaphone": (22, 71),
     "snare_drum": None,
     "bass_drum": None,
+    "tambourine": None,
+    "maracas": None,
+    "triangle": None,
+    "claves": None,
+    "guiro": None,
 }
 BASS_HITS = "BbmcX"
 SNARE_HITS = "SAgRkfz"
+HAND = ["tambourine", "maracas", "triangle", "claves", "guiro"]
+# Each percussion's hits, its letters as tunes.rs and percussion.rs read
+# them (HAND_TOKENS), the strongest first: it wins when two fall on a step.
+HITS = {
+    "bass_drum": ["X", "B", "b", "m", "c"],
+    "snare_drum": ["z", "A", "f", "R", "S", "g", "k"],
+    "tambourine": ["r", "T", "s", "t"],
+    "maracas": ["r", "d", "M", "m"],
+    "triangle": ["r", "O", "o", "x"],
+    "claves": ["C", "H", "c"],
+    "guiro": ["L", "F", "s", "g"],
+}
+# The accessories' hits, on the snare and the bass drum only
+# (ACCESSORY_HITS in both/instruments/src/instrument.rs).
+ACCESSORY_HITS = ["cloche", "crash", "ride", "charleston", "charleston_ouvert",
+                  "splash", "woodblock", "tambourin", "agogo"]
 DYNAMICS = ["pp", "p", "mp", "mf", "f", "ff"]
 
 # Words in a part's instrument id, else in its names, and the instrument it
 # goes to: the first match wins.
 NAMES = [
+    ("tambourine", ["tambourine", "tambourin", "pandeiro"]),
+    ("maracas", ["maracas", "shaker"]),
+    ("triangle", ["triangle"]),
+    ("claves", ["claves"]),
+    ("guiro", ["guiro", "güiro"]),
     ("bass_drum", ["bass drum", "bass-drum", "bassdrum", "grosse caisse", "g.c."]),
     ("snare_drum", ["snare", "caisse claire", "drum", "batterie", "percussion"]),
     ("sousaphone", ["sousaphone", "souba", "tuba", "helicon", "contrebasse"]),
@@ -72,9 +102,26 @@ DRUM_HITS = {
     46: "c", 49: "c", 52: "c", 55: "c", 57: "c",
     41: "S", 43: "S", 45: "S", 47: "S", 48: "S", 50: "S",
 }
-# Which hit wins when two fall on the same step.
-SNARE_FIRST = "zAfRSgk"
-BASS_FIRST = "XBbmc"
+# --accessoires: the drum set's keys that become accessory hits, and the
+# drum they go to.
+KIT_ACCESSORIES = {
+    42: "charleston", 44: "charleston", 46: "charleston_ouvert",
+    49: "crash", 52: "crash", 57: "crash", 55: "splash",
+    51: "ride", 53: "ride", 59: "ride",
+    56: "cloche", 54: "tambourin", 67: "agogo", 68: "agogo", 76: "woodblock", 77: "woodblock",
+}
+ON_BASS_DRUM = {"crash", "splash"}
+# The hand percussions' General MIDI keys and their hits; any other key is
+# the first one. A ghost note is the soft hit, a tremolo the roll.
+HAND_KEYS = {
+    "tambourine": {54: "T"},
+    "maracas": {70: "M"},
+    "triangle": {81: "O", 80: "x"},
+    "claves": {75: "C"},
+    "guiro": {74: "L", 73: "s"},
+}
+HAND_SOFT = {"tambourine": "t", "maracas": "m", "triangle": "o", "claves": "c", "guiro": "g"}
+HAND_ROLL = {"tambourine": "r", "maracas": "r", "triangle": "r", "guiro": "F"}
 
 DURATIONS = {
     "long": Fraction(4), "breve": Fraction(2), "whole": Fraction(1),
@@ -494,7 +541,10 @@ def drum_hits(source, timeline, hits_for, reports):
                     hit = "z" if roll else "f" if flam else "A" if accent else "g" if ghost else "S"
                 elif hit == "B" and ghost:
                     hit = "b"
-                drum = "bass_drum" if hit in BASS_HITS else "snare_drum"
+                if hit.startswith("+"):
+                    drum = "bass_drum" if hit[1:] in ON_BASS_DRUM else "snare_drum"
+                else:
+                    drum = "bass_drum" if hit in BASS_HITS else "snare_drum"
                 out[drum].append((s, e, hit))
                 reports[drum][f"« {source.name} » key {key} -> {hit}"] += 1
                 if finer(at, length):
@@ -503,18 +553,45 @@ def drum_hits(source, timeline, hits_for, reports):
     return out
 
 
+def hand_hits(source, timeline, report):
+    """A hand percussion part's hits, in steps, each a (start, end, letter)."""
+    keys = HAND_KEYS[source.instrument]
+    out = []
+    for measure, start in timeline:
+        for at, length, chord in sorted(source.chords.get(measure, []), key=lambda c: c[0]):
+            if length == 0:
+                report["grace notes left out"] += 1
+                continue
+            s = start + to_step(at)
+            e = max(start + to_step(at + length), s + 1)
+            roll = any(t.findtext("subtype", "").startswith(("r", "buzz")) for t in chord.findall("Tremolo"))
+            for n in chord.findall("Note"):
+                key = int(n.findtext("pitch"))
+                hit = keys.get(key, next(iter(keys.values())))
+                if roll and source.instrument in HAND_ROLL:
+                    hit = HAND_ROLL[source.instrument]
+                elif n.findtext("ghost") == "1":
+                    hit = HAND_SOFT[source.instrument]
+                out.append((s, e, hit))
+                report[f"« {source.name} » key {key} -> {hit}"] += 1
+            if finer(at, length):
+                report["hits rounded to the sixteenth"] += 1
+    return out
+
+
 def merge_hits(hits, drum, report):
-    """One hit per step: a kick and a cymbal together make a crash (X), else
-    the strongest wins."""
+    """One hit per step: on the bass drum a kick and a cymbal (or a crash
+    accessory) together make a crash (X), else the strongest wins, the
+    drum's own hits before its accessories'."""
     by_step = {}
     for s, e, hit in hits:
         by_step.setdefault(s, []).append((hit, e))
-    first = BASS_FIRST if drum == "bass_drum" else SNARE_FIRST
+    first = HITS[drum] + ["+" + a for a in ACCESSORY_HITS]
     notes = []
     for s in sorted(by_step):
         found = by_step[s]
         letters = {h for h, _ in found}
-        if drum == "bass_drum" and "c" in letters and letters & set("Bbm"):
+        if drum == "bass_drum" and letters & {"c", "+crash"} and letters & set("Bbm"):
             letters = {"X"}
         hit = min(letters, key=first.index)
         if len(found) > 1:
@@ -628,7 +705,8 @@ def toml_string(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("sousaphone",), hits=()):
+def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("sousaphone",), hits=(),
+            accessories=False):
     """Returns (toml text, report lines)."""
     score = load_score(path)
     bars = read_bars(score)
@@ -650,11 +728,14 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
     extra_hits = {}
     for h in hits:
         key, _, letter = h.partition("=")
-        if letter not in BASS_HITS + SNARE_HITS + "-":
+        if letter != "-" and letter not in HITS["bass_drum"] + HITS["snare_drum"]:
             raise SystemExit(f"--frappe {h}: the hit is one of {BASS_HITS + SNARE_HITS}, or -")
         extra_hits[int(key)] = None if letter == "-" else letter
 
     def hits_for(source, key):
+        if accessories and source.drums and source.instrument != "bass_drum" \
+                and key in KIT_ACCESSORIES and key not in extra_hits:
+            return "+" + KIT_ACCESSORIES[key]
         hit = extra_hits[key] if key in extra_hits else DRUM_HITS.get(key, "S" if source.drums else None)
         if source.instrument == "bass_drum" and hit is not None and hit not in BASS_HITS:
             hit = "B"  # a bass drum part plays its own drum
@@ -712,13 +793,16 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
         lines.append(f"part {s.number} « {s.name} » ({' / '.join(n for n in s.names if n)}) -> {to}")
 
     parts = {}
-    drum_hits_by = {"snare_drum": [], "bass_drum": []}
-    drum_dynamics = {"snare_drum": [], "bass_drum": []}
+    drum_hits_by = {i: [] for i in RANGES if is_drum(i)}
+    drum_dynamics = {i: [] for i in RANGES if is_drum(i)}
     reports = {i: Counter() for i in RANGES}
     for s in sources:
         if not s.instrument:
             continue
-        if s.drums or is_drum(s.instrument):
+        if s.instrument in HAND:
+            drum_hits_by[s.instrument] += hand_hits(s, timeline, reports[s.instrument])
+            drum_dynamics[s.instrument].append((True, s))
+        elif s.drums or is_drum(s.instrument):
             found = drum_hits(s, timeline, hits_for, reports)
             for drum, hs in found.items():
                 drum_hits_by[drum] += hs
@@ -726,6 +810,8 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
                     drum_dynamics[drum].append((s.instrument == drum, s))
 
     for instrument in RANGES:
+        if instrument in HAND and instrument not in by_instrument:
+            continue  # no part for it: it isn't written at all
         report = reports[instrument]
         if is_drum(instrument):
             notes = merge_hits(drum_hits_by[instrument], instrument, report)
@@ -818,7 +904,12 @@ def read_part(source, instrument, meter):
     length = 4
     tied = False
     dynamic = "mf"
+    # Nothing since the last bar line: "| |" is one bar line.
+    empty = True
     for token in tokens[1:]:
+        if token == "|" and empty:
+            continue
+        empty = token == "|"
         if token == "|":
             want = steps_of(meter, bar + 1)
             if at - bar_start != want:
@@ -848,7 +939,10 @@ def read_part(source, instrument, meter):
                 raise ValueError(f"bar {bar + 1}: {token}: a tied rest")
         else:
             if is_drum(instrument):
-                if what not in (BASS_HITS if instrument == "bass_drum" else SNARE_HITS):
+                if what.startswith("+"):
+                    if instrument not in ("snare_drum", "bass_drum") or what[1:] not in ACCESSORY_HITS:
+                        raise ValueError(f"bar {bar + 1}: {token}: not an accessory of the {instrument}")
+                elif what not in HITS[instrument]:
                     raise ValueError(f"bar {bar + 1}: {token}: not a hit of the {instrument}")
                 sound = what
             else:
@@ -975,6 +1069,8 @@ def main():
                    help="instruments keeping a chord's lowest note (comma-separated)")
     p.add_argument("--frappe", action="append", default=[], metavar="TOUCHE=FRAPPE",
                    help="General MIDI drum key and the hit it becomes (51=c), - to leave it out")
+    p.add_argument("--accessoires", action="store_true",
+                   help="the drum set's cymbals, hi-hats and the like as accessory hits (+ride, +crash...)")
     p.add_argument("--verifier", metavar="FICHIER", help="checks a tune file and stops")
     args = p.parse_args()
 
@@ -988,7 +1084,8 @@ def main():
     if not args.partition:
         p.error("a score, or --verifier")
     text, report = convert(args.partition, args.id, args.nom, args.boucle, args.pupitre,
-                           [x.strip() for x in args.grave.split(",") if x.strip()], args.frappe)
+                           [x.strip() for x in args.grave.split(",") if x.strip()], args.frappe,
+                           args.accessoires)
     if args.sortie:
         Path(args.sortie).write_text(text)
         problems, _ = check(args.sortie)

@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:guiro",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:guiro_uncommon"
+  }
+}

@@ -260,6 +260,12 @@ DISPLAY_PLAYING = {
     "firstperson_righthand": {"rotation": [12, 185, -6], "translation": [-11.5, 10, 0], "scale": [1, 1, 1]},
 }
 
+# Where the accessories are clamped on the top hoop (src/percussion.rs),
+# slot 1 to 5 from the player's right round the front to their left.
+MOUNTS = [{"at": [round(v, 2) for v in on_drum((3.6 * math.sin(math.radians(a)), -0.2,
+                                                3.6 * math.cos(math.radians(a))))],
+           "rotation": [0, 0, 0]} for a in (-110, -55, 0, 55, 110)]
+
 # The sling follows the body: drawn while it is worn, not in the first
 # person or in the off hand.
 POSE = {
@@ -278,4 +284,5 @@ POSE = {
         "stick_right": {"follows": "right_arm"},
         "stick_left": {"follows": "left_arm"},
     },
+    "mounts": MOUNTS,
 }

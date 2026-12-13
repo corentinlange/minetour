@@ -1,8 +1,9 @@
 """Writes the instruments mod's data and item models (both/instruments):
-its 35 instrument items (7 instruments, 5 qualities), the bottle cap, the
-beer and the scores (blank, and written: one item whose custom model data
-says the instrument and the tune), their recipes, tags, enchantments and creative tab, the
-audience's entity types and the names.
+its 60 instrument items (the band's 7 instruments and 5 hand percussions,
+5 qualities each), the drums' 8 accessories, the bottle cap, the beer and
+the scores (blank, and written: one item whose custom model data says the
+instrument and the tune), their recipes, tags, enchantments and creative
+tab, the audience's entity types and the names.
 
 The instruments are melee weapons: each one's damage, speed and quirks are
 in STATS below, the qualities' in RARITIES. None beats a netherite sword or
@@ -27,6 +28,11 @@ STATS = {
     "alto_sax": dict(damage=4.0, speed=1.8),
     "snare_drum": dict(damage=3.0, speed=2.2),
     "bass_drum": dict(damage=7.0, speed=0.8, knockback=1.0, walk=-0.05, shield=2.0),
+    "tambourine": dict(damage=2.5, speed=2.0),
+    "maracas": dict(damage=2.0, speed=2.6),
+    "triangle": dict(damage=2.5, speed=2.4),
+    "claves": dict(damage=2.5, speed=2.5),
+    "guiro": dict(damage=3.0, speed=1.9),
 }
 
 # Item id suffix, vanilla rarity, name colour, durability, and what the
@@ -56,6 +62,17 @@ NETHERITE_AXE = (10.0, 1.0)
 
 BRASS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax"]
 DRUMS = ["snare_drum", "bass_drum"]
+HAND = ["tambourine", "maracas", "triangle", "claves", "guiro"]
+# What mends each at the anvil, besides a second one.
+MENDS = {
+    **{i: "minecraft:copper_ingot" for i in BRASS},
+    **{i: "minecraft:leather" for i in DRUMS},
+    "tambourine": "minecraft:leather",
+    "maracas": "#minecraft:planks",
+    "triangle": "minecraft:iron_ingot",
+    "claves": "#minecraft:planks",
+    "guiro": "#minecraft:planks",
+}
 
 # Crafting the Normal quality: copper is the brass, gold the bell's rim.
 RECIPES = {
@@ -66,6 +83,12 @@ RECIPES = {
     "alto_sax": (["N G", " C ", "CC "], {"N": "minecraft:iron_nugget"}),
     "snare_drum": (["S S", "LLL", "PNP"], {"S": "minecraft:stick", "N": "minecraft:iron_nugget"}),
     "bass_drum": (["LLL", "P P", "LLL"], {}),
+    # The hand percussions: wood, leather, iron and a few seeds.
+    "tambourine": (["NPN", "PLP", "NPN"], {"N": "minecraft:iron_nugget"}),
+    "maracas": (["P P", "W W", "S S"], {"S": "minecraft:stick", "W": "minecraft:wheat_seeds"}),
+    "triangle": ([" N ", "I I", "III"], {"N": "minecraft:iron_nugget", "I": "minecraft:iron_ingot"}),
+    "claves": (["S S", "S S"], {"S": "minecraft:stick"}),
+    "guiro": (["PNP", "PNP", " S "], {"N": "minecraft:iron_nugget", "S": "minecraft:stick"}),
 }
 KEYS = {
     "C": "minecraft:copper_ingot",
@@ -73,6 +96,26 @@ KEYS = {
     "L": "minecraft:leather",
     "P": "#minecraft:planks",
 }
+ACCESSORY_KEYS = {
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot",
+    "N": "minecraft:iron_nugget",
+    "P": "#minecraft:planks",
+    "S": "minecraft:stick",
+}
+
+# The drums' accessories (src/percussion.rs): item, its id on the drum, its
+# names, its recipe. Mounted at the anvil, taken off at the grindstone.
+ACCESSORIES = [
+    ("cowbell", "cloche", ("Cloche", "Cowbell"), ["N", "I", "I"]),
+    ("crash_cymbal", "crash", ("Cymbale crash", "Crash Cymbal"), ["CCC", " N "]),
+    ("ride_cymbal", "ride", ("Cymbale ride", "Ride Cymbal"), ["CCC", "CCC", " N "]),
+    ("hi_hat", "charleston", ("Charleston", "Hi-Hat"), ["CCC", " I ", "CCC"]),
+    ("splash_cymbal", "splash", ("Cymbale splash", "Splash Cymbal"), ["CC", "N "]),
+    ("woodblock", "woodblock", ("Wood-block", "Woodblock"), ["PSP", "PPP"]),
+    ("jingle_ring", "tambourin", ("Tambourin de batterie", "Jingle Ring"), [" N ", "N N", " N "]),
+    ("agogo", "agogo", ("Agogo", "Agogo Bells"), ["I I", "ISI"]),
+]
 
 
 # The names, French and English.
@@ -84,6 +127,11 @@ NAMES = {
     "alto_sax": ("Saxophone alto", "Alto Saxophone"),
     "snare_drum": ("Caisse claire", "Snare Drum"),
     "bass_drum": ("Grosse caisse", "Bass Drum"),
+    "tambourine": ("Tambourin", "Tambourine"),
+    "maracas": ("Maracas", "Maracas"),
+    "triangle": ("Triangle", "Triangle"),
+    "claves": ("Claves", "Claves"),
+    "guiro": ("Guiro", "Guiro"),
 }
 LANG = {
     "item.instruments.bottle_cap": ("Capsule de bière", "Bottle Cap"),
@@ -91,6 +139,7 @@ LANG = {
     "enchantment.instruments.lustre": ("Lustré", "Lustre"),
     "enchantment.instruments.justesse": ("Justesse", "Accuracy"),
     "enchantment.instruments.octave": ("Octave", "Octave"),
+    "enchantment.instruments.panoplie": ("Panoplie", "Kit"),
     "key.instruments.sharp": ("Jouer un demi-ton plus haut (dièse)", "Play a semitone up (sharp)"),
     "key.instruments.octave_down": ("Jouer une octave plus bas", "Play an octave down"),
     "key.instruments.octave_up": ("Jouer une octave plus haut", "Play an octave up"),
@@ -110,6 +159,12 @@ SUBTITLES = {
     "alto_sax": ("Saxophone qui joue", "Saxophone plays"),
     "snare_drum": ("Caisse claire qui roule", "Snare drum plays"),
     "bass_drum": ("Grosse caisse qui tape", "Bass drum booms"),
+    "tambourine": ("Tambourin qui sonne", "Tambourine jingles"),
+    "maracas": ("Maracas qui crépitent", "Maracas shake"),
+    "triangle": ("Triangle qui tinte", "Triangle rings"),
+    "claves": ("Claves qui claquent", "Claves click"),
+    "guiro": ("Guiro qui râpe", "Guiro scrapes"),
+    "kit": ("Accessoire de tambour qui sonne", "Drum accessory rings"),
 }
 
 
@@ -151,7 +206,7 @@ def item(instrument, level):
     weapon = {"item_damage_per_attack": 1}
     if "shield" in stats:
         weapon["disable_blocking_for_seconds"] = stats["shield"]
-    material = "minecraft:leather" if instrument in DRUMS else "minecraft:copper_ingot"
+    material = MENDS[instrument]
     return {
         "template": "minecraft:iron_sword",
         "max_stack_size": 1,
@@ -264,6 +319,25 @@ def main():
         "result": {"id": "instruments:beer", "count": 3},
     })
 
+    # The accessories: plain items, the drums' parts.
+    for item_id, _, _, pattern in ACCESSORIES:
+        write(DATA / "instruments/horizon/item" / f"{item_id}.json", {
+            "template": "minecraft:iron_ingot",
+            "max_stack_size": 16,
+            "components": {"minecraft:item_name": {"translate": f"item.instruments.{item_id}"}},
+        })
+        write(ASSETS / "items" / f"{item_id}.json", {"model": model_ref(item_id)})
+        write(ASSETS / "models/item" / f"{item_id}.json", model(item_id, "minecraft:item/generated"))
+        used = {k: v for k, v in ACCESSORY_KEYS.items() if any(k in row for row in pattern)}
+        write(DATA / "instruments/recipe" / f"{item_id}.json", {
+            "type": "minecraft:crafting_shaped",
+            "category": "misc",
+            "pattern": pattern,
+            "key": used,
+            "result": {"id": f"instruments:{item_id}"},
+        })
+    accessories = [f"instruments:{item_id}" for item_id, *_ in ACCESSORIES]
+
     # The scores: a blank one (paper and ink), and the written one, which
     # the mod makes (its tune and instrument in its custom model data). Its
     # picture: the sheet, the seal in the tune's colour, the instrument.
@@ -320,7 +394,11 @@ def main():
     write(DATA / "instruments/horizon/creative_tab/instruments.json", {
         "title": "itemGroup.instruments.instruments",
         "icon": "instruments:trumpet",
-        "items": ids + ["instruments:bottle_cap", "instruments:beer", "instruments:blank_score"],
+        "items": ids + accessories + [
+            "instruments:bottle_cap",
+            "instruments:beer",
+            "instruments:blank_score",
+        ],
     })
 
     # The audience: people, drawn by the mod, of the wandering trader's class.
@@ -340,30 +418,37 @@ def main():
     for instrument, names in NAMES.items():
         for suffix, *_ in RARITIES:
             lang[f"item.instruments.{instrument}{suffix}"] = names
-        lang[f"subtitles.instruments.{instrument}"] = SUBTITLES[instrument]
+    for item_id, _, names, _ in ACCESSORIES:
+        lang[f"item.instruments.{item_id}"] = names
+    for sound, subtitle in SUBTITLES.items():
+        lang[f"subtitles.instruments.{sound}"] = subtitle
     write(ASSETS / "lang/fr_fr.json", {k: v[0] for k, v in sorted(lang.items())})
     write(ASSETS / "lang/en_us.json", {k: v[1] for k, v in sorted(lang.items())})
 
-    # Three enchantments of their own, and none of vanilla's: Lustré (a
-    # better tone), Justesse (fewer wrong notes) and Octave (an octave more
-    # to play at each level; not the drums'). The mod reads them.
+    # Four enchantments of their own, and none of vanilla's: Lustré (a
+    # better tone), Justesse (fewer wrong notes), Octave (an octave more to
+    # play at each level; the brass and the sax only) and Panoplie (one more
+    # slot for an accessory at each level; the snare and bass drums only).
+    # The mod reads them.
     write(DATA / "instruments/tags/item/melodic.json",
-          {"values": [f"instruments:{i}{s}" for i in NAMES if "drum" not in i for s, *_ in RARITIES]})
-    for name, weight, items in (("lustre", 5, "instruments"), ("justesse", 5, "instruments"),
-                                ("octave", 5, "melodic")):
+          {"values": [f"instruments:{i}{s}" for i in BRASS for s, *_ in RARITIES]})
+    write(DATA / "instruments/tags/item/drums.json",
+          {"values": [f"instruments:{i}{s}" for i in DRUMS for s, *_ in RARITIES]})
+    for name, weight, items, levels in (("lustre", 5, "instruments", 3), ("justesse", 5, "instruments", 3),
+                                        ("octave", 5, "melodic", 3), ("panoplie", 5, "drums", 4)):
         write(DATA / "instruments/enchantment" / f"{name}.json", {
             "anvil_cost": 2,
             "description": {"translate": f"enchantment.instruments.{name}"},
             "effects": {},
             "max_cost": {"base": 40, "per_level_above_first": 10},
-            "max_level": 3,
+            "max_level": levels,
             "min_cost": {"base": 8, "per_level_above_first": 10},
             "primary_items": f"#instruments:{items}",
             "slots": ["mainhand"],
             "supported_items": f"#instruments:{items}",
             "weight": weight,
         })
-    enchantments = ["instruments:lustre", "instruments:justesse", "instruments:octave"]
+    enchantments = ["instruments:lustre", "instruments:justesse", "instruments:octave", "instruments:panoplie"]
     for tag in ("in_enchanting_table", "non_treasure", "tradeable", "on_random_loot"):
         write(DATA / "minecraft/tags/enchantment" / f"{tag}.json", {"values": enchantments})
 

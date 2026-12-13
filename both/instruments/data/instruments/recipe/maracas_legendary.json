@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:maracas_epic",
+  "addition": "minecraft:nether_star",
+  "result": {
+    "id": "instruments:maracas_legendary"
+  }
+}

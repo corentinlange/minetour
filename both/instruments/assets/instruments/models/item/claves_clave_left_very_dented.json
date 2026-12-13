@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/claves_clave_left",
+  "textures": {
+    "0": "instruments:item/claves_3d_very_dented",
+    "particle": "instruments:item/claves_3d_very_dented"
+  }
+}

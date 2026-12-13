@@ -5,7 +5,7 @@ both/instruments/MODELES.md.
 
     python3 scripts/modeles-instruments.py [INSTRUMENT ...]
 
-Without a name, all seven.
+Without a name, all twelve, and the drums' accessories.
 """
 import importlib
 import sys
@@ -15,7 +15,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "modeles"))
 import commun  # noqa: E402
 
-INSTRUMENTS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "snare_drum", "bass_drum"]
+INSTRUMENTS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "snare_drum", "bass_drum",
+               "tambourine", "maracas", "triangle", "claves", "guiro"]
 
 
 def main():
@@ -24,6 +25,8 @@ def main():
         if name not in INSTRUMENTS:
             sys.exit(f"unknown instrument {name!r}: one of {', '.join(INSTRUMENTS)}")
         commun.write(importlib.import_module(name))
+    if not sys.argv[1:]:
+        importlib.import_module("accessoires").write()
     write_rust_poses()
 
 

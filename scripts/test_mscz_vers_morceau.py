@@ -65,6 +65,11 @@ DRUMS = [
 ] + [measure(WHOLE_REST)] * 3 + [measure(rest("half") + rest("quarter"))]
 BASS = [measure(chord("quarter", 35) + rest("quarter") + rest("half"))] + [measure(WHOLE_REST)] * 3 + [
     measure(rest("half") + rest("quarter"))]
+# A tambourine: struck, a ghost note, a roll.
+TAMBOURINE = [
+    measure(chord("quarter", 54) + chord("quarter", 54).replace("<pitch>54</pitch>", "<pitch>54</pitch><ghost>1</ghost>")
+            + chord("half", 54, extra="<Tremolo><subtype>r16</subtype></Tremolo>")),
+] + [measure(WHOLE_REST)] * 3 + [measure(rest("half") + rest("quarter"))]
 
 
 def part(staff, track, long_name, extra=""):
@@ -78,8 +83,9 @@ SCORE = (
     + part(1, "Bb Trumpet", "Trompette", "<transposeChromatic>-2</transposeChromatic>")
     + part(2, "Drumset", "Batterie", "<useDrumset>1</useDrumset>")
     + part(3, "Bass Drum", "Grosse caisse", "<useDrumset>1</useDrumset>")
+    + part(4, "Tambourine", "Tambourin", "<useDrumset>1</useDrumset>")
     + "".join(f'<Staff id="{n}">{"".join(ms)}</Staff>'
-              for n, ms in ((1, TRUMPET), (2, DRUMS), (3, BASS)))
+              for n, ms in ((1, TRUMPET), (2, DRUMS), (3, BASS), (4, TAMBOURINE)))
     + "</Score></museScore>"
 )
 
@@ -132,6 +138,19 @@ class Convert(unittest.TestCase):
         self.assertEqual(bass[0], "X:4 -:12")
         self.assertEqual(snare[5], "-:12")
 
+    def test_hand_percussions(self):
+        tambourine = bars_of(self.tune["parts"]["tambourine"])
+        self.assertEqual(tambourine[0], "T:4 t r:8")
+        # No part for the others: they aren't written.
+        self.assertNotIn("maracas", self.tune["parts"])
+
+    def test_cymbals_as_accessories(self):
+        text, _ = morceau.convert(Path(self.dir.name) / "essai.mscx", accessories=True)
+        parts = tomllib.loads(text)["parts"]
+        # The hi-hat on the snare drum; the crash on the kick still makes X.
+        self.assertEqual(bars_of(parts["snare_drum"])[0], "S:2 +charleston A:4 -:8")
+        self.assertEqual(bars_of(parts["bass_drum"])[0], "X:4 -:12")
+
     def test_the_result_checks(self):
         self.assertEqual(morceau.check(self.out)[0], [])
 
@@ -177,6 +196,9 @@ class Check(unittest.TestCase):
     def test_good(self):
         self.assertEqual(self.problems('trumpet = "| Bb4:2 C5~ | C5:2 @p -:2 |"\nbass_drum = "| X:4 | B:2 c |"'), [])
         self.assertEqual(self.problems('trumpet = "| C5:4 | C5:2 C5 C5 C5 |"', "[[1, 4], [2, 8]]"), [])
+        # Bar lines one after the other are one, as the mod reads them.
+        self.assertEqual(self.problems('trumpet = "| C5:4 | | C5:4 |"'), [])
+        self.assertEqual(self.problems('snare_drum = "| S:2 +charleston_ouvert |"\nguiro = "| L:2 g |"'), [])
 
     def test_bad(self):
         for part, why in [
@@ -184,8 +206,13 @@ class Check(unittest.TestCase):
             ('trumpet = "Bb4:4 |"', "starts and ends with |"),
             ('trumpet = "| C5:2~ D5:2 |"', "tied to another note"),
             ('trumpet = "| C2:4 |"', "out of the trumpet's range"),
-            ('trumpet = "| C5:4 | |"', "bar 2 has 0 steps"),
+            ('trumpet = "| C5:4 | @f |"', "bar 2 has 0 steps"),
             ('snare_drum = "| B:4 |"', "not a hit"),
+            ('snare_drum = "| :4 |"', "not a hit"),
+            ('guiro = "| S:4 |"', "not a hit of the guiro"),
+            ('snare_drum = "| +gong:4 |"', "not an accessory"),
+            ('maracas = "| +cloche:4 |"', "not an accessory of the maracas"),
+            ('trumpet = "| +cloche:4 |"', "bad note"),
             ('trumpet = "| @fff C5:4 |"', "unknown dynamic"),
             ('trumpet = "| C5:2000 |"', "1 to 1024 steps"),
             ('trumpet = "| C5:4~ |"', "ends on a tie"),
@@ -203,6 +230,23 @@ class Check(unittest.TestCase):
                 continue  # the drums
             snake = re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
             self.assertEqual(morceau.RANGES[snake], (int(low), int(high)), name)
+
+    def test_hits_are_the_mods(self):
+        src = HERE.parent / "both/instruments/src"
+        tunes = (src / "tunes.rs").read_text()
+        for name, letter in re.findall(r'\(Instrument::(\w+), "(\w)"\) => Hit::', tunes):
+            snake = re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
+            self.assertIn(letter, morceau.HITS[snake], name)
+        hand = (src / "percussion.rs").read_text()
+        tokens = re.findall(r'\(Instrument::(\w+), "(\w)", Hit::', hand)
+        self.assertEqual(len(tokens), 19)
+        for name, letter in tokens:
+            self.assertIn(letter, morceau.HITS[name.lower()], name)
+        self.assertEqual(sum(len(morceau.HITS[i]) for i in morceau.HAND), len(tokens))
+        accessories = (src / "instrument.rs").read_text()
+        accessories = accessories[accessories.index("pub const ACCESSORY_HITS"):]
+        accessories = accessories[:accessories.index("];")]
+        self.assertEqual(re.findall(r'"(\w+)"', accessories), morceau.ACCESSORY_HITS)
 
 
 if __name__ == "__main__":

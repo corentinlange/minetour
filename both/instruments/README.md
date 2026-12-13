@@ -1,7 +1,8 @@
 # Instruments
 
 A brass band's instruments to play together: trumpet, trombone, euphonium, sousaphone, alto sax,
-snare drum and bass drum. Everyone around hears them from where the player stands; started near
+snare drum and bass drum, and five hand percussions for anyone to join in (tambourine, maracas,
+triangle, claves, guiro). Everyone around hears them from where the player stands; started near
 someone already playing, a tune joins theirs, in time, each instrument playing its own part.
 They are melee weapons too, wear out ("poqué") as they hit, and come in five qualities.
 Installed on the server and on each player's game (`side = "both"`).
@@ -10,10 +11,12 @@ Installed on the server and on each player's game (`side = "both"`).
 
 With an instrument in the main hand:
 
-| Key | Brass and sax | Drums |
+| Key | Brass and sax | Drums and percussions |
 | --- | --- | --- |
-| 1 to 8 | the notes of the instrument's scale (B♭ major unless chosen) | the drum's hits (below) |
+| 1 to 8 | the notes of the instrument's scale (B♭ major unless chosen) | the instrument's hits (below) |
 | Left Alt, held | the same notes a semitone up (♯) | |
+| Left Alt, held, + 1 to 5 | | snare and bass drum: the accessory in that slot (below) |
+| Left Alt + Shift, held, + 1 to 5 | | the hi-hat open |
 | Down / Up arrow, held, + 1 to 8 | the scale an octave down / up (with Octave) | |
 | Shift (sneak), held, + 1 to 8 | the scale in the instrument's farthest octave (Octave III) | |
 | Right click | the last note again (hold it to hold the note) | the last hit again |
@@ -39,8 +42,9 @@ custom data): it goes with the instrument. B♭ major by default. Alt still play
 the octaves are the same (from the scale's tonic nearest the instrument's B♭, the arrows and Shift
 moving it within what Octave unlocks). The tunes don't follow it: they play what is written.
 
-For a drum, the hits on each key, and its accessories (none yet). Then the tunes known on that
-instrument and how far each one not known yet was read, the player's stats with it (time played,
+For a drum or a hand percussion, the hits on each key; for the snare and the bass drum, their
+five accessory slots (the accessory mounted, free, or closed and the Panoplie level that opens
+it). Then the tunes with a part for that instrument, known or how far each one was read, the player's stats with it (time played,
 notes, best teuf: the server sends them when the panel opens), the band they play in (tune, bar,
 players, teuf) and the keys.
 
@@ -50,6 +54,54 @@ to check they show; again to stop.
 
 Bass drum: 1 forte, 2 piano, 3 étouffé, 4 cymbale, 5 coup et cymbale. Snare drum: 1 coup,
 2 accent, 3 fantôme, 4 rimshot, 5 cercle, 6 fla, 7 roulement (for as long as the key is held).
+
+## Percussion
+
+### Accessories on the drums
+
+The snare drum and the bass drum are bases: either takes any of eight accessories, crafted on
+their own (`src/percussion.rs`). Each plays on Left Alt + the number of its slot.
+
+| Accessory | Item | Its hit in a tune |
+| --- | --- | --- |
+| Cloche | `instruments:cowbell` | `+cloche` |
+| Cymbale crash | `instruments:crash_cymbal` | `+crash` |
+| Cymbale ride | `instruments:ride_cymbal` | `+ride` |
+| Charleston | `instruments:hi_hat` | `+charleston` (closed), `+charleston_ouvert` (open, Alt + Shift) |
+| Cymbale splash | `instruments:splash_cymbal` | `+splash` |
+| Wood-block | `instruments:woodblock` | `+woodblock` |
+| Tambourin de batterie | `instruments:jingle_ring` | `+tambourin` |
+| Agogo | `instruments:agogo` | `+agogo` |
+
+- **Mounting**: at the anvil, the drum on the left and the accessory on the right, for one level;
+  it goes into the first free slot. The same accessory can't be on a drum twice.
+- **Slots**: a drum has five, one open; the **Panoplie** enchantment (I to IV) opens one more a
+  level, five with Panoplie IV. Alt + a slot's number says when it is empty or which level opens it.
+- **Taking one off**: the drum alone in the grindstone gives back its last accessory (it stays in
+  the grindstone, the drum comes out without it, enchantments kept). To grind away a drum's
+  enchantments, take its accessories off first.
+- They show on the drum: held, worn and in the first person, each on its place round the
+  snare drum's top hoop or on top of the bass drum. The tooltip lists them and the free slots.
+- An accessory hit played by hand goes through the server, which checks that the drum in the
+  player's hand carries it. In a tune, a `+<id>` hit only sounds from a drum that carries it.
+- Lustré, Justesse, the quality and the wear count for the accessories as for the drum's own
+  hits: their samples' grade, and the wrong hits (a glancing hit, softer and a tick late).
+
+### Hand percussions
+
+Anyone can play them, beside the band; they're not offered as a first instrument. Hits on 1 to 4
+(3 for the claves), and their letters in a tune's part:
+
+| Instrument | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Tambourin (`tambourine`) | frappe `T` | effleuré `t` | secoué `s` | roulement `r` |
+| Maracas (`maracas`) | bas `M` | haut `m` | double `d` | roulement `r` |
+| Triangle (`triangle`) | ouvert `O` | doux `o` | étouffé `x` | roulement `r` |
+| Claves (`claves`) | frappe `C` | douce `c` | aiguë `H` | |
+| Guiro (`guiro`) | long `L` | court `s` | rapide `F` | gratté `g` |
+
+The five tunes built in have no part for them: they rest, and the menu says "rien à jouer". A
+server's tune can give them one (`MORCEAUX.md`). A miss is the instrument's softest hit.
 
 ### Octaves
 
@@ -80,8 +132,8 @@ drums.
 
 ## Tunes
 
-Five tunes are built in, each with a part for every instrument (`src/tunes.rs`, in a small text
-notation):
+Five tunes are built in, each with a part for each of the band's seven instruments (`src/tunes.rs`,
+in a small text notation):
 
 1. **Appel**: a fanfare call, three bars, once.
 2. **Charge**: the traditional bugle charge, two bars, once.
@@ -118,7 +170,8 @@ A player plays only the tunes they know, instrument by instrument. Everyone know
 
 Scores are written: a blank score (paper and an ink sac) in the inventory, the instrument in hand,
 "Écrire" beside a tune known in the menu; the instrument isn't used up. `/instruments partition
-<player> <tune|tout> <instrument|tout>` (operators) gives some. The server checks every time: who
+<player> <tune|tout> <instrument|tout>` (operators) gives some (with `tout`, for the instruments
+the tune has a part for). The server checks every time: who
 knows what is in `instruments/repertoire.json` in its folder, by UUID (written at once when
 someone learns, the reading's progress once a minute).
 
@@ -178,11 +231,13 @@ enchantments and wear (no template): Normal + gold block → Peu commun, + diamo
 
 ### Enchantments
 
-Three of the mod's own, at the enchanting table, from books or at the anvil, and none of vanilla's:
+Four of the mod's own, at the enchanting table, from books or at the anvil, and none of vanilla's:
 
 - **Lustré** I to III: a better tone; III sounds like the next quality.
 - **Justesse** I to III: 25, 50 or 75 % fewer wrong notes.
-- **Octave** I to III: one more octave to play at each level (above); not on the drums.
+- **Octave** I to III: one more octave to play at each level (above); brass and sax only.
+- **Panoplie** I to IV: one more slot for an accessory at each level; snare and bass drum only
+  (the table gives up to III, the anvil IV).
 
 ## Wear
 
@@ -190,8 +245,8 @@ Hitting with an instrument wears it (playing doesn't). Worn past half it is **Po
 fifths **Très poqué**: dented in its icon and its model, a line in its tooltip, a worse sound (a
 quality's samples lower) and more wrong notes. It never breaks: at its last point it is **Hors
 d'usage**, can't be played and does nothing in a fight, until it is mended at an anvil with copper
-ingots (brass and sax) or leather (drums), or with a second instrument of the same kind; the quality
-and the name stay.
+ingots (brass and sax), leather (drums, tambourine), iron ingots (triangle) or planks (maracas,
+claves, guiro), or with a second instrument of the same kind; the quality and the name stay.
 
 ## Fighting
 
@@ -204,6 +259,11 @@ and the name stay.
 | Saxophone alto | 4 | 1.8 | critical hits do ×1.8 instead of ×1.5 |
 | Caisse claire | 3 | 2.2 | |
 | Grosse caisse | 7 | 0.8 | big knockback, stops a shield for 2 s, its carrier walks 5 % slower |
+| Tambourin | 2.5 | 2 | |
+| Maracas | 2 | 2.6 | |
+| Triangle | 2.5 | 2.4 | |
+| Claves | 2.5 | 2.5 | |
+| Guiro | 3 | 1.9 | |
 
 Each quality above Normal adds 0.5 damage and 0.05 blows a second, and lasts longer (250, 400, 700,
 1100 and 1700 blows). None does more damage a second than a netherite sword, nor hits harder than
@@ -211,13 +271,24 @@ a netherite axe (`scripts/donnees-instruments.py` checks it). Every blow bonks.
 
 ## Recipes
 
-C copper ingot, G gold ingot, N iron nugget, B copper block, L leather, P planks, S stick:
+C copper ingot, G gold ingot, N iron nugget, B copper block, L leather, P planks, S stick,
+I iron ingot, W wheat seeds:
 
 ```
 Trompette   Trombone   Euphonium   Soubassophone   Saxophone   Caisse claire   Grosse caisse
 N . .       C C C      . G .       C C G           N . G       S . S           L L L
 C C C       C . .      C C C       C . C           . C .       L L L           P . P
 . . G       C C G      C B C       B C C           C C .       P N P           L L L
+
+Tambourin   Maracas    Triangle    Claves          Guiro
+N P N       P . P      . N .       S . S           P N P
+P L P       W . W      I . I       S . S           P N P
+N P N       S . S      I I I                       . S .
+
+Cloche   Crash    Ride     Charleston   Splash   Wood-block   Tambourin de batterie   Agogo
+N        C C C    C C C    C C C        C C      P S P        . N .                   I . I
+I        . N .    C C C    . I .        N .      P P P        N . N                   I S I
+I                 . N .    C C C                              . N .
 ```
 
 **Bière** (beer): 3 wheat, a sugar, a water bucket and 3 glass bottles make 3; found now and then
@@ -278,8 +349,8 @@ server's start: a restart forgets it).
 
 ## The first instrument
 
-A player's first time on the server, a screen asks them to choose their instrument among the seven,
-each with a line about it. They get it at Normal quality and very worn ("très poqué", still
+A player's first time on the server, a screen asks them to choose their instrument among the
+band's seven, each with a line about it. They get it at Normal quality and very worn ("très poqué", still
 playable): theirs to mend and improve. Closing the screen without choosing asks again at the next
 join; `/instruments starter` opens it again. Each player gets one once; the server keeps who did,
 by UUID, in `instruments/starters.txt` in its folder. `/instruments starter reset <player>`
@@ -310,7 +381,8 @@ most. Other programs read that file; its fields stay as they are, new ones only 
 ## For other mods
 
 ```rust
-// kind: trumpet, trombone, bass_drum, snare_drum, euphonium, sousaphone, alto_sax;
+// kind: trumpet, trombone, bass_drum, snare_drum, euphonium, sousaphone, alto_sax,
+// tambourine, maracas, triangle, claves, guiro;
 // rarity: 0 (Normal) to 4 (Légendaire); wear: 0 new, 1 poqué, 2 très poqué.
 pub fn instrument_stack(host: &dyn ServerHost, kind: &str, rarity: u8, wear: u8) -> Option<ItemStack>;
 pub fn instrument_kinds() -> Vec<&'static str>;
@@ -324,15 +396,20 @@ pub fn player_stats(host: &dyn ServerHost) -> Vec<PlayerStats>;
 pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf>;
 // On a client: the teuf of the band it hears closest to `at` (32 blocks at most).
 pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u8>;
+// A snare or bass drum's five slots, in order: Mounted(Accessory), Free or Locked
+// (needs Panoplie); empty for anything else.
+pub fn accessories(stack: &ItemStack) -> Vec<Slot>;
+// The accessories' hits in a tune (`+cloche`...), by their number in Sound::Extra.
+pub const ACCESSORY_HITS: [&str; 9];
 ```
 
 ## Files
 
 - `assets/instruments/sounds/`: the samples, built by `scripts/sons-instruments.py` from CC0
-  recordings (sources and processing in `CREDITS.md`). About 4.7 MiB: for each brass instrument
+  recordings (sources and processing in `CREDITS.md`). About 6.7 MiB: for each brass instrument
   and the sax, 8 to 10 recorded notes (a note plays the nearest one, pitched by at most 5
-  semitones) in 5 qualities, short mono Vorbis; the drums' hits; a cracked note per instrument and
-  a bonk each.
+  semitones) in 5 qualities, short mono Vorbis; the drums', the accessories' (`kit/`) and the hand
+  percussions' hits; a cracked note per instrument and a bonk each.
 - `scripts/rendre-instruments.py`: renders a score to WAV and OGG with those samples, as the game
   plays them. `INSTRUMENTS_SCORES=dir cargo test -- --ignored write_scores` writes the tunes as
   such scores (and one tune at each quality in turn).
@@ -341,7 +418,8 @@ pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u8>;
   numbers are at its top).
 - The 3D models in the hands and their poses while played (`src/poses/`, `src/looks.rs`): written by
   `scripts/modeles-instruments.py`, one module per instrument in `scripts/modeles/`, drawn
-  without the game by `scripts/apercu-modeles.py`. See `MODELES.md`.
+  without the game by `scripts/apercu-modeles.py` (`--percussions`: the accessories on both
+  drums and the hand percussions). See `MODELES.md`.
 
 ```sh
 scripts/sdk.sh both/instruments

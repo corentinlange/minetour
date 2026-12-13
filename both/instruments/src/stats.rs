@@ -38,11 +38,11 @@ pub struct PlayerStats {
 struct Entry {
     name: String,
     /// Ticks played, by instrument (`Instrument::ALL`'s order).
-    ticks: [u64; 7],
+    ticks: [u64; Instrument::COUNT],
     /// Notes played, by instrument.
-    notes: [u64; 7],
+    notes: [u64; Instrument::COUNT],
     /// The best teuf played in, by instrument.
-    best: [u8; 7],
+    best: [u8; Instrument::COUNT],
     beers: u64,
 }
 
@@ -117,8 +117,8 @@ impl Stats {
     }
 
     /// `uuid`'s stats on each instrument, for their panel.
-    pub fn mine(&self, uuid: u128) -> [Mine; 7] {
-        let mut all = [Mine::default(); 7];
+    pub fn mine(&self, uuid: u128) -> [Mine; Instrument::COUNT] {
+        let mut all = [Mine::default(); Instrument::COUNT];
         if let Some(entry) = self.players.get(&uuid) {
             for (n, m) in all.iter_mut().enumerate() {
                 *m = Mine {
@@ -281,14 +281,15 @@ fn write(players: &HashMap<u128, Entry>, tunes: &BTreeMap<String, Record>, now: 
                 .iter()
                 .map(|(id, seconds)| (id.to_string(), json!(seconds)))
                 .collect();
-            let by_instrument = |values: [u64; 7]| -> serde_json::Map<String, Value> {
-                Instrument::ALL
-                    .iter()
-                    .zip(values)
-                    .filter(|(_, v)| *v > 0)
-                    .map(|(i, v)| (i.id().to_string(), json!(v)))
-                    .collect()
-            };
+            let by_instrument =
+                |values: [u64; Instrument::COUNT]| -> serde_json::Map<String, Value> {
+                    Instrument::ALL
+                        .iter()
+                        .zip(values)
+                        .filter(|(_, v)| *v > 0)
+                        .map(|(i, v)| (i.id().to_string(), json!(v)))
+                        .collect()
+                };
             let entry = &players[uuid];
             json!({
                 "uuid": uuid_text(*uuid),

@@ -965,6 +965,7 @@ pub fn hand(render: &HandRender<'_>, draw: &mut dyn BlockEntityDrawContext) -> b
     apply_place(draw, &display.display(left));
     draw.item(stack, ItemDisplayContext::None, None, 0);
     draw.translate([-0.5; 3]);
+    crate::percussion::draw_mounted(draw, instrument, stack);
     draw.set_glint(enchanted(stack));
     let arms = look.arm_angles(&signals, [0.0; 2]);
     for (n, model) in models {
@@ -1081,6 +1082,8 @@ impl EntityRenderLayer for Layer {
             draw.push();
             if to_instrument(draw, look, h, parts) {
                 draw.item(&h.stack, ItemDisplayContext::None, None, entity.id as i32);
+                draw.translate([-0.5; 3]);
+                crate::percussion::draw_mounted(draw, h.instrument, &h.stack);
             }
             draw.pop();
             draw.set_glint(enchanted(&h.stack));
