@@ -40,8 +40,7 @@ impl Model {
 
     /// The parts of `drawn` posed by `bones`, the outer layers of `outer`
     /// with them, textured from `skin`, ready for `model_part(.., SHEET, ..)`;
-    /// `sheet` is where `SHEET` lies. The parts hang from the waist (head,
-    /// body, arms) or the root (the waist, legs), as `bones` turns them.
+    /// `sheet` is where `SHEET` lies.
     pub fn posed(
         &self,
         bones: &[BonePose; 8],
@@ -52,21 +51,8 @@ impl Model {
         sheet: AtlasRegion,
     ) -> ModelPart {
         let limbs = if slim { &self.slim } else { &self.wide };
-        let joint = |bone: Bone, parent: Bone| {
-            let mut pose = bones[bone as usize];
-            // The head keeps looking where it did when the waist turns.
-            if bone == Bone::Head {
-                let waist = bones[Bone::Torso as usize].rotation;
-                pose.rotation = std::array::from_fn(|i| pose.rotation[i] - waist[i]);
-            }
-            let at = rest(bone, slim);
-            let from = rest(parent, slim);
-            let [x, y, z] = std::array::from_fn(|i| at[i] + pose.offset[i] - from[i]);
-            let [xr, yr, zr] = pose.rotation;
-            PartPose::offset_and_rotation(x, y, z, xr, yr, zr)
-        };
-        let mut upper = Vec::new();
-        let mut lower = Vec::new();
+        let poses = part_poses(bones, slim);
+        let mut parts = Vec::new();
         for (i, bone) in Bone::PARTS.into_iter().enumerate() {
             if !drawn[i] {
                 continue;
@@ -86,17 +72,91 @@ impl Model {
                     p
                 })
                 .collect();
-            let legs = matches!(bone, Bone::RightLeg | Bone::LeftLeg);
-            let parent = if legs { Bone::Root } else { Bone::Torso };
-            let part = ModelPart::new(polygons, Vec::new(), joint(bone, parent));
-            let name = format!("{bone:?}");
-            if legs { &mut lower } else { &mut upper }.push((name, part));
+            let part = ModelPart::new(polygons, Vec::new(), poses[i]);
+            parts.push((NAMES[i].to_owned(), part));
         }
-        let waist = ModelPart::new(Vec::new(), upper, joint(Bone::Torso, Bone::Root));
-        lower.push(("Torso".to_owned(), waist));
-        let root = ModelPart::new(Vec::new(), lower, joint(Bone::Root, Bone::Head));
-        ModelPart::new(Vec::new(), vec![("Root".to_owned(), root)], PartPose::ZERO)
+        ModelPart::new(Vec::new(), parts, PartPose::ZERO)
     }
+}
+
+/// The parts' names, as the game's player model has them.
+pub const NAMES: [&str; 6] = [
+    "head",
+    "body",
+    "right_arm",
+    "left_arm",
+    "right_leg",
+    "left_leg",
+];
+
+type Matrix = [[f32; 3]; 3];
+
+/// `ModelPart`'s turn: about z, then y, then x.
+fn turn([x, y, z]: [f32; 3]) -> Matrix {
+    let (sx, cx) = x.sin_cos();
+    let (sy, cy) = y.sin_cos();
+    let (sz, cz) = z.sin_cos();
+    let rx = [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]];
+    let ry = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
+    let rz = [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]];
+    mul(rz, mul(ry, rx))
+}
+
+fn mul(a: Matrix, b: Matrix) -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+fn apply(m: Matrix, v: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| (0..3).map(|k| m[i][k] * v[k]).sum())
+}
+
+/// The angles `turn` takes to give `m`.
+fn angles(m: Matrix) -> [f32; 3] {
+    let y = (-m[2][0]).clamp(-1.0, 1.0).asin();
+    if y.cos() > 1e-4 {
+        [m[2][1].atan2(m[2][2]), y, m[1][0].atan2(m[0][0])]
+    } else {
+        [0.0, y, (-m[0][1]).atan2(m[1][1])]
+    }
+}
+
+/// Each part's pose in the model, in `Bone::PARTS`' order, the waist's and
+/// the root's turns folded in: legs hang from the root, the rest from the
+/// waist, and the head keeps looking where it did when the waist turns.
+pub fn part_poses(bones: &[BonePose; 8], slim: bool) -> [PartPose; 6] {
+    let place = |bone: Bone| {
+        let at = rest(bone, slim);
+        std::array::from_fn(|i| at[i] + bones[bone as usize].offset[i])
+    };
+    let joint = |at: [f32; 3], turned: Matrix, bone: Bone, from: [f32; 3]| {
+        let local: [f32; 3] = std::array::from_fn(|i| place(bone)[i] - from[i]);
+        let moved = apply(turned, local);
+        std::array::from_fn::<f32, 3, _>(|i| at[i] + moved[i])
+    };
+    let root = bones[Bone::Root as usize];
+    let root_at = place(Bone::Root);
+    let root_turn = turn(root.rotation);
+    let waist_at = joint(root_at, root_turn, Bone::Torso, rest(Bone::Root, slim));
+    let waist_turn = mul(root_turn, turn(bones[Bone::Torso as usize].rotation));
+    Bone::PARTS.map(|bone| {
+        let own = turn(bones[bone as usize].rotation);
+        let (at, turned) = match bone {
+            Bone::RightLeg | Bone::LeftLeg => (
+                joint(root_at, root_turn, bone, rest(Bone::Root, slim)),
+                mul(root_turn, own),
+            ),
+            Bone::Head => (
+                joint(waist_at, waist_turn, bone, rest(Bone::Torso, slim)),
+                mul(root_turn, own),
+            ),
+            _ => (
+                joint(waist_at, waist_turn, bone, rest(Bone::Torso, slim)),
+                mul(waist_turn, own),
+            ),
+        };
+        let [xr, yr, zr] = angles(turned);
+        PartPose::offset_and_rotation(at[0], at[1], at[2], xr, yr, zr)
+    })
 }
 
 /// A part's box and its outer layer's, as the game's player model has them.
@@ -315,16 +375,47 @@ mod tests {
     fn the_game_pose_is_read_from_rest() {
         let bones = vanilla(None, false);
         assert_eq!(bones[Bone::RightArm as usize], BonePose::default());
-        let model = Model::new();
-        let skin = region(0.0, 0.0, 1.0);
-        let mut moved = bones;
-        moved[Bone::Torso as usize].rotation[0] = 0.5;
-        let root = model.posed(&moved, [true; 6], [true; 6], false, skin, skin);
-        let (_, root) = root.children().next().unwrap();
-        let waist = root.children().find(|(n, _)| *n == "Torso").unwrap().1;
-        // The waist hangs at the hips, 12 texels over the feet.
-        assert_eq!((waist.y, waist.x_rot), (-12.0, 0.5));
-        let arm = waist.children().find(|(n, _)| *n == "RightArm").unwrap().1;
-        assert_eq!([arm.x, arm.y], [-5.0, -10.0]);
+        let poses = part_poses(&bones, false);
+        assert_eq!([poses[2].x, poses[2].y, poses[2].z], [-5.0, 2.0, 0.0]);
+        assert_eq!(poses[4].y, 12.0);
+    }
+
+    #[test]
+    fn the_waist_carries_the_arms_and_not_the_look() {
+        let mut bones = [BonePose::default(); 8];
+        bones[Bone::Torso as usize].rotation[0] = 0.5;
+        bones[Bone::Head as usize].rotation = [0.2, 0.3, 0.0];
+        let poses = part_poses(&bones, false);
+        let arm = poses[2];
+        // Ten texels over the hips, leaning forward (-z) with the waist.
+        assert!((arm.y - (12.0 - 10.0 * 0.5f32.cos())).abs() < 1e-4);
+        assert!((arm.z + 10.0 * 0.5f32.sin()).abs() < 1e-4);
+        assert!((arm.x_rot - 0.5).abs() < 1e-5);
+        let head = poses[0];
+        assert!((head.x_rot - 0.2).abs() < 1e-5 && (head.y_rot - 0.3).abs() < 1e-5);
+        assert!(head.z < -5.0);
+    }
+
+    #[test]
+    fn angles_come_back_from_a_turn() {
+        for a in [[0.3, -0.4, 0.5], [-1.2, 0.9, 2.0], [0.0, 0.0, -3.0]] {
+            let back = angles(turn(a));
+            let again = turn(back);
+            let want = turn(a);
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert!((again[i][j] - want[i][j]).abs() < 1e-4, "{a:?} {back:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_root_turn_turns_every_part() {
+        let mut bones = [BonePose::default(); 8];
+        bones[Bone::Root as usize].rotation[1] = std::f32::consts::PI;
+        let poses = part_poses(&bones, false);
+        // The right arm comes round to the left.
+        assert!((poses[2].x - 5.0).abs() < 1e-4);
     }
 }

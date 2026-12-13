@@ -165,6 +165,9 @@ first start).
   or fire), one at a time: **passers-by** walk past without stopping, **watchers** stop 3 to 6
   blocks away and look at the players for 20 to 60 s, **dancers** stay and dance (bobbing, arms
   up, swinging or turning round) on the beat of the tune played, or at 120 a minute to free play.
+  With the `animations` mod installed (optional), they walk with bending knees and elbows and
+  each dances one of its eight dances instead, a little off the others' beat, some the other way
+  round, still on the tune's beat; the cap they toss still flies from their right hand.
 - The better the show, the more of them, the more often, and the more who stay. Its interest,
   0 to 1, is the product of its size (1 − e^(−players / 3): 28 % alone, 74 % for four), its
   instruments (1 − mean chance of a wrong note / 0.2, at least 0.15: quality, Justesse and wear

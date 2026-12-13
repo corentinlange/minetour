@@ -39,16 +39,16 @@ pub use stats::PlayerStats;
 
 use client::Client;
 use mod_api::{
-    ArmPoseTransformEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
-    CommandArgumentValue, CommandEvent, CommandSource, CriticalHitEvent, DamageItemEvent,
-    DataLoadContext, EntityInteractEvent, EntityJoinLevelEvent, EntityRenderLayer,
-    EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks,
-    HostSide, IPayloadContext, IPayloadHandler, Identifier, InteractionResult, ItemPart, ItemStack,
-    ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelRandomHost,
-    LevelTickPostEvent, LivingDropsEvent, LivingEntityUseItemFinishEvent,
-    LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent,
-    ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
-    PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
+    ArmPoseTransformEvent, ClientDisconnectingEvent, ClientHost, ClientSetupEvent,
+    ClientTickPreEvent, Command, CommandArgumentValue, CommandEvent, CommandSource,
+    CriticalHitEvent, DamageItemEvent, DataLoadContext, EntityInteractEvent, EntityJoinLevelEvent,
+    EntityRenderLayer, EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent,
+    HighlightTipEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, Identifier,
+    InteractionResult, ItemPart, ItemStack, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration,
+    LayerTarget, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
+    LivingEntityUseItemFinishEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
+    LootTableLoadEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
     RegisterCommandsEvent, RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar,
     RegistrationContext, RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent,
     ScreenClosingEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
@@ -423,6 +423,13 @@ impl Hooks for Instruments {
         };
         let _ = host.show_action_bar(mod_api::Text::literal(line));
         Flow::Cancel
+    }
+
+    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+        // The audience bends and dances the animations library's dances.
+        mod_api::if_installed!(host, animations, {
+            people::animate();
+        });
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {

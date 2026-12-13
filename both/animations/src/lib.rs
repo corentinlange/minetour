@@ -7,16 +7,20 @@
 //! - clips (`add_clips`, `play`, `stop`): Blockbench animations the server
 //!   starts on a player, played in time on every client around.
 //!
+//! The dances (`dance`) are clips a mod's people dance in time with music.
+//!
 //! Each client draws the parts the animations move itself, with the
 //! player's skin (`model`); a part that wears armour or holds something is
 //! left to the game, which draws those where it posed it.
 mod clip;
+mod dance;
 mod locomotion;
 mod model;
 mod motion;
 mod play;
 mod pose;
 
+pub use dance::{DANCE_BEAT, DANCES, own_dance};
 pub use pose::{Bone, BonePose, Bones, Layer, State, add_layer, rest, stride};
 
 use clip::Clip;
@@ -24,10 +28,10 @@ use mod_api::{
     AtlasRegion, ClientDisconnectingEvent, ClientHost, ClientSetupEvent, ClientTickPreEvent,
     Command, CommandArgumentValue, CommandSource, EntityRef, EntityRenderState, EquipmentSlot,
     Flow, GameMode, GetArmPoseEvent, Hand, Hooks, HumanoidPart, IPayloadContext, IPayloadHandler,
-    Identifier, LivingRef, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent,
-    PlayerRef, PlayerSkin, RegisterCommandsEvent, Registrar, RegistrationContext,
-    RenderPlayerPostEvent, RenderPlayerPreEvent, RunModCommandEvent, ServerAboutToStartEvent,
-    ServerHost, ServerTickEvent, ServerTickPhase, Text,
+    Identifier, LivingRef, ModelPart, PartPose, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedOutEvent, PlayerRef, PlayerSkin, RegisterCommandsEvent, Registrar,
+    RegistrationContext, RenderPlayerPostEvent, RenderPlayerPreEvent, RunModCommandEvent,
+    ServerAboutToStartEvent, ServerHost, ServerTickEvent, ServerTickPhase, Text,
 };
 use motion::Motion;
 use play::Play;
@@ -38,6 +42,10 @@ use std::time::{Duration, Instant};
 
 /// A clip's priority among the layers: over them all, as an emote is.
 pub const CLIP_PRIORITY: i32 = 100;
+/// A dance an operator starts: over a mod's own.
+const FORCED_PRIORITY: i32 = 60;
+/// An operator's dance reaches the people this far around.
+const DANCE_RANGE: f64 = 16.0;
 
 /// Players this far away are told.
 const RANGE: f64 = 64.0;
@@ -60,16 +68,36 @@ fn clips() -> MutexGuard<'static, Vec<Clip>> {
 
 /// Adds the animations of a Blockbench file (Bedrock animation JSON, as
 /// exported for Player Animation Library), named `<namespace>:<name>`, in
-/// place of the ones `namespace` had. Call it on both sides: the server
+/// place of those of the same names. Call it on both sides: the server
 /// times the clips, the clients draw them. Answers how many were read.
 pub fn add_clips(namespace: &str, json: &str) -> Result<usize, String> {
     let read = clip::read(namespace, json)?;
     let count = read.len();
     let mut clips = clips();
-    let prefix = format!("{namespace}:");
-    clips.retain(|c| !c.name.starts_with(&prefix));
+    clips.retain(|c| !read.iter().any(|r| r.name == c.name));
     clips.extend(read);
     Ok(count)
+}
+
+/// The bones of clip `name` at `seconds` into it (looped, or held at its
+/// ends), for a layer that plays a clip its own way.
+pub fn clip_pose(name: &str, seconds: f32, mirror: bool) -> Option<Bones> {
+    let clips = clips();
+    let clip = clips.iter().find(|c| c.name == name)?;
+    Some(clip.pose(clip.time(seconds), mirror))
+}
+
+/// `beats` into the music, the bones of dance `name` (one of `DANCES`), or
+/// of the person's own (`own_dance`, with its lag and side), the head still
+/// looking where it does.
+pub fn dance_pose(name: Option<&str>, state: &State, beats: f32) -> Option<Bones> {
+    let (own, lag, mirror) = own_dance(state.entity);
+    let mut bones = clip_pose(name.unwrap_or(own), (beats + lag) * DANCE_BEAT, mirror)?;
+    let mut head = bones.get(Bone::Head).unwrap_or_default();
+    head.rotation[0] += state.look[1];
+    head.rotation[1] += state.look[0];
+    bones.set(Bone::Head, head);
+    Some(bones)
 }
 
 fn has_clip(name: &str) -> bool {
@@ -77,9 +105,14 @@ fn has_clip(name: &str) -> bool {
 }
 
 fn own_clips() {
-    let json = include_str!("../assets/animations/player_animations/marche.json");
-    if let Err(e) = add_clips("animations", json) {
-        log::error!("animations: {e}");
+    let files = [
+        include_str!("../assets/animations/player_animations/marche.json"),
+        include_str!("../assets/animations/player_animations/danses.json"),
+    ];
+    for json in files {
+        if let Err(e) = add_clips("animations", json) {
+            log::error!("animations: {e}");
+        }
     }
 }
 
@@ -132,6 +165,8 @@ struct Server {
     plays: HashMap<u32, (PlayerRef, Play)>,
     /// The players last said to be hidden.
     hidden: Vec<u32>,
+    /// The dance an operator started on the people around them.
+    forced: Option<(PlayerRef, dance::Forced)>,
 }
 
 static SERVER: LazyLock<Mutex<Server>> = LazyLock::new(Default::default);
@@ -161,12 +196,61 @@ fn send(host: &mut dyn ServerHost, player: PlayerRef, id: &str, bytes: Vec<u8>) 
     let _ = host.send_payload_to_players(&near, &PayloadId(id.into()), PayloadBytes(bytes));
 }
 
+/// Makes the people (not players) within `DANCE_RANGE` of `op` dance `name`
+/// (`*`: each their own) at `bpm`, or stop with an empty name; answers how
+/// many there are.
+fn force_dance(host: &mut dyn ServerHost, op: PlayerRef, name: &str, bpm: u16) -> usize {
+    let previous = server().forced.take();
+    let (Some(level), Some(at)) = (op.level(&*host), op.entity().position(&*host)) else {
+        return 0;
+    };
+    let entities = if name.is_empty() {
+        previous.map(|(_, f)| f.entities).unwrap_or_default()
+    } else {
+        let players: HashSet<u32> = host
+            .players()
+            .server_players()
+            .iter()
+            .map(|p| p.entity().id())
+            .collect();
+        let r = DANCE_RANGE;
+        let near = level.entities_in(
+            &*host,
+            [at[0] - r, at[1] - r, at[2] - r],
+            [at[0] + r, at[1] + r, at[2] + r],
+        );
+        near.unwrap_or_default()
+            .iter()
+            .map(|e| e.id())
+            .filter(|id| !players.contains(id))
+            .collect()
+    };
+    let forced = dance::Forced {
+        name: name.to_owned(),
+        start: level.game_time(&*host).unwrap_or(0),
+        bpm,
+        entities,
+    };
+    send(host, op, dance::DANCE, dance::write(&forced));
+    let count = forced.entities.len();
+    if !name.is_empty() {
+        server().forced = Some((op, forced));
+    }
+    count
+}
+
 fn server_tick(host: &mut dyn ServerHost) {
     let tick = {
         let mut server = server();
         server.tick += 1;
         server.tick
     };
+    let forced = server().forced.clone();
+    if let Some((op, forced)) = forced
+        && tick.is_multiple_of(REPEAT)
+    {
+        send(host, op, dance::DANCE, dance::write(&forced));
+    }
     let plays: Vec<(PlayerRef, Play)> = server().plays.values().cloned().collect();
     for (player, play) in plays {
         let now = player.level(&*host).and_then(|l| l.game_time(&*host));
@@ -219,6 +303,8 @@ struct Client {
     fades: HashMap<(u32, &'static str), (f32, Instant)>,
     left_handed: HashMap<u32, bool>,
     shown: HashMap<u32, Shown>,
+    /// What an operator made a person dance, and when it was last heard.
+    forced: HashMap<u32, (dance::Forced, Instant)>,
 }
 
 struct Heard {
@@ -318,6 +404,8 @@ impl Client {
             !ended && h.at.elapsed().as_secs_f32() < FORGET
         });
         drop(clips);
+        self.forced
+            .retain(|_, (_, heard)| heard.elapsed().as_secs_f32() < FORGET);
         self.motion.retain(|_, m| m.seen.elapsed() < UNSEEN);
         for (id, motion) in &mut self.motion {
             motion.tick(host.entity(*id).and_then(|e| e.position(host)));
@@ -388,8 +476,44 @@ pub fn person_pose(state: &EntityRenderState) -> Option<[BonePose; 8]> {
         holding: [false; 2],
         look: [living.y_rot.to_radians(), living.x_rot.to_radians()],
     };
-    let (bones, _) = pose::mix([BonePose::default(); 8], layered(&state));
+    let mut laid = layered(&state);
+    let forced = {
+        let client = client();
+        let forced = client.forced.get(&state.entity).map(|(f, _)| f.clone());
+        forced.zip(client.now())
+    };
+    if let Some((forced, now)) = forced {
+        let beats = (now - forced.start as f32) / 20.0 * f32::from(forced.bpm) / 60.0;
+        let name = (forced.name != "*").then_some(forced.name.as_str());
+        if let Some(pose) = dance_pose(name, &state, beats) {
+            laid.push(Laid {
+                priority: FORCED_PRIORITY,
+                bones: &Bone::ALL,
+                pose,
+                weight: client().fade(state.entity, dance::DANCE, 1.0),
+                head_adds: false,
+            });
+        }
+    }
+    let (bones, _) = pose::mix([BonePose::default(); 8], laid);
     Some(bones)
+}
+
+/// Where each of the six parts of a person posed by `bones` stands (as
+/// `person_pose` gives them), in the model's frame, the waist's and the
+/// root's turns folded in: for a renderer that draws its own model, or
+/// hangs what a person carries on its parts. In `Bone::PARTS`' order.
+pub fn part_poses(bones: &[BonePose; 8]) -> [PartPose; 6] {
+    model::part_poses(bones, false)
+}
+
+/// A person's model posed by `bones`, its arms and legs bending, on a 64x64
+/// skin laid out as a player's (wide arms): draw it with the person's
+/// sprite in the model frame (`model_part`). Its parts are named as the
+/// game's (`head`, `body`, `right_arm`...).
+pub fn person_model(bones: &[BonePose; 8]) -> ModelPart {
+    let whole = AtlasRegion::new([0.0, 0.0, 1.0, 1.0], [64, 64]);
+    MODEL.posed(bones, [true; 6], [true; 6], false, whole, whole)
 }
 
 /// The height of `entity`'s box against its width: lying (swimming,
@@ -436,7 +560,7 @@ impl Hooks for Animations {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
-        for id in [play::PLAY, play::STOP, play::HIDDEN] {
+        for id in [play::PLAY, play::STOP, play::HIDDEN, dance::DANCE] {
             channels.play_to_client(PayloadId(id.into()), Some(Arc::new(ToClient(id))));
         }
     }
@@ -451,6 +575,13 @@ impl Hooks for Animations {
         event.commands.push(Command::op("animer", 2));
         event.commands.push(Command::op("animer stop", 2));
         event.commands.push(Command::op("animer <nom:word>", 2));
+        event.commands.push(Command::op("animer pnj stop", 2));
+        event
+            .commands
+            .push(Command::op("animer pnj <danse:word>", 2));
+        event
+            .commands
+            .push(Command::op("animer pnj <danse:word> <bpm:integer>", 2));
     }
 
     fn run_mod_command(
@@ -465,6 +596,12 @@ impl Hooks for Animations {
             return Flow::Cancel;
         };
         let player = *player;
+        let second = event.command.literals.get(1).map(String::as_str);
+        if second == Some("pnj") {
+            let answer = people_dance(host, player, event);
+            let _ = player.tell(host, Text::literal(&answer));
+            return Flow::Cancel;
+        }
         let answer = match event.command.argument("nom") {
             _ if event.command.literals.get(1).map(String::as_str) == Some("stop") => {
                 stop(host, player);
@@ -498,7 +635,15 @@ impl Hooks for Animations {
     }
 
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
-        server().plays.retain(|_, (p, _)| p.uuid() != event.player);
+        let mut server = server();
+        server.plays.retain(|_, (p, _)| p.uuid() != event.player);
+        if server
+            .forced
+            .as_ref()
+            .is_some_and(|(op, _)| op.uuid() == event.player)
+        {
+            server.forced = None;
+        }
     }
 
     // ---- Client ----
@@ -663,6 +808,41 @@ impl Hooks for Animations {
     }
 }
 
+/// `/animer pnj …`: the operator's answer, in French.
+fn people_dance(
+    host: &mut dyn ServerHost,
+    op: PlayerRef,
+    event: &RunModCommandEvent<'_>,
+) -> String {
+    if event.command.literals.get(2).map(String::as_str) == Some("stop") {
+        force_dance(host, op, "", 0);
+        return "Danses arrêtées.".into();
+    }
+    let Some(CommandArgumentValue::String(asked)) = event.command.argument("danse") else {
+        return "Danse manquante.".into();
+    };
+    let bpm = match event.command.argument("bpm") {
+        Some(CommandArgumentValue::Integer(bpm)) => (*bpm).clamp(40, 240) as u16,
+        _ => 120,
+    };
+    let name = match asked.as_str() {
+        "toutes" => "*".to_owned(),
+        n if n.contains(':') => n.to_owned(),
+        n => format!("animations:{n}"),
+    };
+    if name != "*" && !has_clip(&name) {
+        let names: Vec<&str> = DANCES
+            .iter()
+            .map(|d| d.trim_start_matches("animations:"))
+            .collect();
+        return format!("Danse inconnue. Danses : {}, toutes.", names.join(", "));
+    }
+    let count = force_dance(host, op, &name, bpm);
+    format!(
+        "{asked} à {bpm} BPM pour {count} entités autour (seuls les personnages des mods dansent)."
+    )
+}
+
 /// What the server sends.
 struct ToClient(&'static str);
 
@@ -675,6 +855,19 @@ impl IPayloadHandler for ToClient {
         let bytes = &payload.0;
         let mut client = client();
         let now = Instant::now();
+        if self.0 == dance::DANCE {
+            let Some(forced) = dance::read(bytes) else {
+                return Ok(());
+            };
+            for id in &forced.entities {
+                if forced.name.is_empty() {
+                    client.forced.remove(id);
+                } else {
+                    client.forced.insert(*id, (forced.clone(), now));
+                }
+            }
+            return Ok(());
+        }
         if self.0 == play::HIDDEN {
             client.hidden = play::read_ids(bytes).into_iter().collect();
             return Ok(());
@@ -715,8 +908,8 @@ mod tests {
     use super::*;
     use mod_api::serde_json::{Value, json};
 
-    /// Writes the model posed through a walk and a run cycle, as the game
-    /// would draw it, to look at outside the game:
+    /// Writes the model posed through a walk and a run cycle and each dance,
+    /// as the game would draw it, to look at outside the game:
     /// `ANIMATIONS_SHEET=cycles.json cargo test -- --ignored cycles`.
     #[test]
     #[ignore]
@@ -770,6 +963,26 @@ mod tests {
                 .collect();
             out.insert(name.into(), frames.into());
         }
+        own_clips();
+        for dance in DANCES {
+            let frames: Vec<Value> = (0..8)
+                .map(|i| {
+                    // Each beat: once its move is made, or on it.
+                    let beats = i as f32 + if i % 4 < 2 { 0.4 } else { 0.0 };
+                    let pose = clip_pose(dance, beats * DANCE_BEAT, false).unwrap();
+                    let laid = vec![Laid {
+                        priority: 0,
+                        bones: &Bone::ALL,
+                        pose,
+                        weight: 1.0,
+                        head_adds: true,
+                    }];
+                    let (bones, _) = pose::mix([BonePose::default(); 8], laid);
+                    part("root", &person_model(&bones))
+                })
+                .collect();
+            out.insert(dance.into(), frames.into());
+        }
         let path = std::env::var("ANIMATIONS_SHEET").unwrap_or("cycles.json".into());
         std::fs::write(path, Value::Object(out).to_string()).unwrap();
     }
@@ -777,7 +990,10 @@ mod tests {
     #[test]
     fn the_shipped_animations_read() {
         own_clips();
-        for name in ["animations:marche", "animations:salut"] {
+        for name in ["animations:marche", "animations:salut"]
+            .iter()
+            .chain(&DANCES)
+        {
             assert!(has_clip(name), "{name}");
         }
     }

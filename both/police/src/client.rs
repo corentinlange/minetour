@@ -3,6 +3,10 @@
 //! walking and turning their heads as a player does, and what they carry
 //! (`gear.png`): the officers' baton that swings when they strike, the
 //! courier's bag, the band's instruments and shakos.
+//!
+//! With the animations mod installed, they walk as players do there (knees
+//! and elbows bending), what they carry hanging on the parts as before, and
+//! the musicians march on the spot while they play.
 use mod_api::{
     BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, EntityRenderer,
     LayerDefinition, MeshDefinition, ModelPart, PartPose,
@@ -10,6 +14,8 @@ use mod_api::{
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Mutex;
+#[cfg(feature = "animations")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a blow's swing lasts: a mob's six ticks.
@@ -18,13 +24,65 @@ const SWING_TIME: Duration = Duration::from_millis(300);
 /// When each officer (by entity id) last swung, as the server told.
 static SWINGS: Mutex<Option<HashMap<u32, Instant>>> = Mutex::new(None);
 
-/// The server says officer `id` strikes now.
+/// A musician who played a note this recently is playing.
+#[cfg(feature = "animations")]
+const PLAYING: Duration = Duration::from_secs(1);
+
+/// The server says officer `id` strikes now (or musician `id` plays a note).
 pub fn swung(id: u32) {
     let now = Instant::now();
     let mut swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
     let swings = swings.get_or_insert_with(HashMap::new);
-    swings.retain(|_, at| now.duration_since(*at) < SWING_TIME);
+    swings.retain(|_, at| now.duration_since(*at) < Duration::from_secs(2));
     swings.insert(id, now);
+}
+
+/// Whether the animations mod poses these people.
+#[cfg(feature = "animations")]
+static ANIMATED: AtomicBool = AtomicBool::new(false);
+
+/// The musicians drawn lately, by entity id.
+#[cfg(feature = "animations")]
+static MUSICIANS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "animations")]
+pub fn animate() {
+    ANIMATED.store(true, Ordering::Relaxed);
+    use animations::Bone;
+    animations::add_layer(animations::Layer {
+        id: "police:march",
+        priority: 50,
+        bones: &[Bone::RightLeg, Bone::LeftLeg, Bone::Torso, Bone::Root],
+        pose: march,
+    });
+}
+
+/// A musician marching on the spot while it plays: the band's tune has a
+/// beat every ten ticks (120 a minute), and the band came all at once, so
+/// counting from their age keeps them in step.
+#[cfg(feature = "animations")]
+fn march(s: &animations::State, out: &mut animations::Bones) -> f32 {
+    let musician = MUSICIANS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&s.entity);
+    let playing = SWINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|swings| swings.get(&s.entity))
+        .is_some_and(|at| at.elapsed() < PLAYING);
+    if !musician || !playing || s.speed > 0.05 {
+        return 0.0;
+    }
+    let beats = s.ticks / (2 * crate::tune::TICKS_PER_EIGHTH) as f32;
+    match animations::dance_pose(Some("animations:fanfare"), s, beats) {
+        Some(bones) => {
+            *out = bones;
+            1.0
+        }
+        None => 0.0,
+    }
 }
 
 /// How far officer `id` is through a swing, 0 to 1; None when it isn't swinging.
@@ -338,6 +396,12 @@ impl EntityRenderer for Person {
         let Some(living) = entity.living else {
             return Ok(());
         };
+        #[cfg(feature = "animations")]
+        if ANIMATED.load(Ordering::Relaxed)
+            && let Some(bones) = animations::person_pose(entity)
+        {
+            return self.draw_animated(entity, living, bones, draw);
+        }
         let mut model = self.model.clone();
         let mut gear = self.gear.clone();
         let pose = pose(
@@ -369,6 +433,84 @@ impl EntityRenderer for Person {
         };
         if !draw.model_part(&model, &self.sprite, tint) {
             // The type then draws as its template does, until resources reload.
+            return Err(format!("no sprite {}", self.sprite));
+        }
+        if !draw.model_part(&gear, GEAR, tint) {
+            return Err(format!("no sprite {GEAR}"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "animations")]
+impl Person {
+    /// Posed by the animations library, but for an arm that holds something
+    /// (or strikes, or hands over): that one keeps the mod's own pose,
+    /// straight, for what hangs from it.
+    fn draw_animated(
+        &self,
+        entity: &EntityRenderState,
+        living: mod_api::LivingRenderState,
+        mut bones: [animations::BonePose; 8],
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        use animations::{Bone, BonePose};
+        if matches!(self.hold, Hold::Horn | Hold::Drum) {
+            let mut musicians = MUSICIANS.lock().unwrap_or_else(|e| e.into_inner());
+            if !musicians.contains(&entity.id) {
+                musicians.push(entity.id);
+                let len = musicians.len();
+                // A band at a time is plenty to remember.
+                musicians.drain(..len.saturating_sub(32));
+            }
+        }
+        let attack = swing_of(entity.id).unwrap_or(0.0);
+        let own = pose(
+            living.walk_animation_pos,
+            living.walk_animation_speed,
+            entity.age,
+            living.y_rot,
+            living.x_rot,
+            self.hold,
+            attack,
+        );
+        let striking = attack > 0.0;
+        let (right, left) = match self.hold {
+            Hold::Baton => (true, striking),
+            Hold::Horn | Hold::Drum => (true, true),
+            Hold::Nothing => (striking, striking),
+        };
+        let [x, y, z] = own.right_arm;
+        if right {
+            bones[Bone::RightArm as usize] = BonePose::turned(x, y, z);
+        }
+        let [x, y, z] = own.left_arm;
+        if left {
+            bones[Bone::LeftArm as usize] = BonePose::turned(x, y, z);
+        }
+        if striking {
+            bones[Bone::Body as usize].rotation[1] = own.body;
+        }
+        let model = animations::person_model(&bones);
+        let mut gear = self.gear.clone();
+        let poses = animations::part_poses(&bones);
+        for (name, pose) in ["head", "body", "right_arm"].into_iter().zip([0, 1, 2]) {
+            if let Some(part) = gear.get_child_mut(name) {
+                let p = poses[pose];
+                (part.x, part.y, part.z) = (p.x, p.y, p.z);
+                (part.x_rot, part.y_rot, part.z_rot) = (p.x_rot, p.y_rot, p.z_rot);
+            }
+        }
+        draw.rotate_about([0.0, 1.0, 0.0], 180.0 - living.body_rot, [0.0; 3]);
+        let scale = living.scale * 0.9375;
+        draw.scale([-scale, -scale, scale]);
+        draw.translate([0.0, -1.501, 0.0]);
+        let tint = if living.has_red_overlay {
+            0xFF_9999
+        } else {
+            0xFF_FFFF
+        };
+        if !draw.model_part(&model, &self.sprite, tint) {
             return Err(format!("no sprite {}", self.sprite));
         }
         if !draw.model_part(&gear, GEAR, tint) {

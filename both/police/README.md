@@ -79,3 +79,11 @@ around (payload `police:swing`) so their clients swing the baton arm. The courie
 are the same kind of mob; what they carry (`gear.png`) is a second set of boxes on the same model
 parts. The band's tune is in `src/tune.rs`: each musician plays their part with `play_sound` at
 their own position, and the same payload moves their arms on their notes.
+
+With the `animations` mod installed (optional dependency), the client draws them with its model
+instead: they walk with bending knees and elbows (`animations::person_pose` and `person_model`),
+an arm that holds something keeping the mod's own pose, and what they carry hanging on the parts
+where they now stand (`part_poses`). While they play, the musicians march on the spot, knees high,
+to the tune's beat (its `fanfare` dance on their legs and hips: a beat every ten ticks, counted
+from their age, the band having come all at once). An operator's `/animer pnj <dance>` makes them
+dance too.

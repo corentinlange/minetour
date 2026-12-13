@@ -1,12 +1,16 @@
 id = "instruments"
 name = "Instruments"
-version = "0.1.6"
+version = "0.1.7"
 description = "A brass band's instruments: trumpet, trombone, euphonium, sousaphone, alto sax, bass drum and snare drum. Play notes and band tunes, in time with the players around; five qualities, wear, and a good bonk on the head."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
 side = "both"
 capabilities = ["registries"]
+
+[dependencies]
+# The audience walks and dances the animations mod's way when it is installed.
+animations = { version = "^0.2", optional = true }
 
 [native]
 game = "26.3"

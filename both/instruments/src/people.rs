@@ -2,13 +2,18 @@
 //! `assets/instruments/textures/entity/listener_<n>.png`, walking as a
 //! player does, dancing to the band's beat, and the arm thrown when it
 //! tosses a cap. (The model is the police mod's way of drawing people.)
+//!
+//! With the animations mod installed, it walks as players do there and each
+//! dances one of its dances, in time with the band.
 use mod_api::{
     BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, EntityRenderer,
-    LayerDefinition, MeshDefinition, ModelPart, PartPose,
+    LayerDefinition, LivingRenderState, MeshDefinition, ModelPart, PartPose,
 };
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Mutex;
+#[cfg(feature = "animations")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a toss's swing lasts.
@@ -69,6 +74,36 @@ pub fn tossed(bytes: &[u8]) -> bool {
         }
     });
     rest.is_empty()
+}
+
+/// Whether the animations mod poses the audience.
+#[cfg(feature = "animations")]
+static ANIMATED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "animations")]
+pub fn animate() {
+    ANIMATED.store(true, Ordering::Relaxed);
+    animations::add_layer(animations::Layer {
+        id: "instruments:dance",
+        priority: 50,
+        bones: &animations::Bone::ALL,
+        pose: dance,
+    });
+}
+
+/// A listener's own dance, in time with the band it listens to.
+#[cfg(feature = "animations")]
+fn dance(s: &animations::State, out: &mut animations::Bones) -> f32 {
+    let Some(beats) = beats(s.entity) else {
+        return 0.0;
+    };
+    match animations::dance_pose(None, s, beats as f32) {
+        Some(bones) => {
+            *out = bones;
+            1.0
+        }
+        None => 0.0,
+    }
 }
 
 /// How many beats dancer `id` is into the music, if it dances.
@@ -285,6 +320,18 @@ impl EntityRenderer for Listener {
         let Some(living) = entity.living else {
             return Ok(());
         };
+        #[cfg(feature = "animations")]
+        if ANIMATED.load(Ordering::Relaxed)
+            && let Some(mut bones) = animations::person_pose(entity)
+        {
+            if let Some(toss) = toss_of(entity.id) {
+                let lift = (toss * PI).sin() as f32;
+                let arm = animations::BonePose::turned(-0.6 - 1.6 * lift, -0.2, 0.0);
+                bones[animations::Bone::RightArm as usize] = arm;
+            }
+            let model = animations::person_model(&bones);
+            return self.draw(&model, living, 0.0, 0.0, draw);
+        }
         let mut model = self.model.clone();
         let pose = pose(
             f64::from(living.walk_animation_pos),
@@ -295,15 +342,25 @@ impl EntityRenderer for Listener {
             toss_of(entity.id).unwrap_or(0.0),
         );
         apply(&mut model, &pose);
-        // `LivingEntityRenderer.submit`: turned with the body, then the
-        // model's own frame (+y down, facing -z), a player's 15/16 scale.
-        draw.rotate_about(
-            [0.0, 1.0, 0.0],
-            180.0 - living.body_rot - pose.spin as f32,
-            [0.0; 3],
-        );
+        self.draw(&model, living, pose.spin as f32, pose.dip as f32, draw)
+    }
+}
+
+impl Listener {
+    /// `LivingEntityRenderer.submit`: turned with the body (and `spin`
+    /// degrees more), dipped `dip` blocks, then the model's own frame (+y
+    /// down, facing -z), a player's 15/16 scale.
+    fn draw(
+        &self,
+        model: &ModelPart,
+        living: LivingRenderState,
+        spin: f32,
+        dip: f32,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        draw.rotate_about([0.0, 1.0, 0.0], 180.0 - living.body_rot - spin, [0.0; 3]);
         let scale = living.scale * 0.9375;
-        draw.translate([0.0, -pose.dip as f32, 0.0]);
+        draw.translate([0.0, -dip, 0.0]);
         draw.scale([-scale, -scale, scale]);
         draw.translate([0.0, -1.501, 0.0]);
         let tint = if living.has_red_overlay {
@@ -311,7 +368,7 @@ impl EntityRenderer for Listener {
         } else {
             0xFF_FFFF
         };
-        if !draw.model_part(&model, &self.sprite, tint) {
+        if !draw.model_part(model, &self.sprite, tint) {
             return Err(format!("no sprite {}", self.sprite));
         }
         Ok(())

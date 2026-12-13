@@ -16,8 +16,17 @@ Installed on the server and on each player's game (`side = "both"`).
   the whole body in.
 - Sneaking: the game's crouch, with shorter steps and bent knees.
 - A jump: one leg up and bent, the arms out a little, more while falling.
-- Operators can try the clips: `/animer` lists them, `/animer <name>` plays one on themselves,
-  `/animer stop` stops it. `marche` and `salut` ship as examples.
+- Eight dances, for the people of other mods (the instruments' audience dances them to the band)
+  and, later, for players: `balancement` (swaying from foot to foot), `claquements` (claps over
+  the head, stepping side to side), `sauts` (jumps on the beat, fists up), `chasses` (side steps
+  there and back), `disco` (one arm pointing up and down across, the other on the hip), `robot`
+  (stiff poses, snapped from one to the next), `vagues` (both arms up, swaying) and `fanfare`
+  (marching on the spot, knees high, an imaginary horn). All of them bounce on the beat, bend
+  knees and elbows and move hips and shoulders. Original moves: none copies a known dance or
+  another game's emote.
+- Operators can try them: `/animer` lists the clips, `/animer <name>` plays one on themselves
+  (a dance at 120 BPM), `/animer stop` stops it. `/animer pnj <dance> [bpm]` makes the mods' people
+  within 16 blocks dance (`toutes`: each their own), `/animer pnj stop` stops them.
 
 ### What stays the game's
 
@@ -50,7 +59,8 @@ Two kinds of animation stack on the game's pose, every frame, for every player d
   poses the bones it likes. Walking and running (`src/locomotion.rs`) is one, added through this
   same API.
 - **Clips**: Blockbench animations (Bedrock animation JSON, as exported for Player Animation
-  Library) the server starts on a player and every client around plays in time.
+  Library) the server starts on a player and every client around plays in time, or a layer
+  plays its own way (`clip_pose`): that's how a mod's people dance.
 
 Layers stack by priority, the highest last; each one only sets the bones it lists. A layer's
 weight (0 to 1) eases in and out over about a tenth of a second. Clips play over every layer
@@ -69,7 +79,9 @@ negative x turn takes an arm or a leg forward, a positive one leans the torso fo
 
 ### API
 
-Version 0.1 (`animations = "^0.1"`): additions bump the minor version, changes the major one.
+Version 0.2 (`animations = "^0.2"`): additions bump the minor version, changes the major one.
+0.2 added `clip_pose`, the dances, `part_poses` and `person_model`; clips of a namespace now
+replace only those of the same name.
 
 | | |
 |---|---|
@@ -77,7 +89,12 @@ Version 0.1 (`animations = "^0.1"`): additions bump the minor version, changes t
 | `State` | what a layer knows: `entity`, `player`, `ticks`, `speed` (blocks a tick: 0.22 walking, 0.28 sprinting), `accel`, `turn`, `step` (the walk's phase, a turn every `stride(speed)` blocks), `on_ground`, `air`, `rise`, `crouching`, `riding`, `holding` (right, left), `look` |
 | `add_clips(namespace, json) -> Result<usize, String>` | both sides: the clips of a Blockbench file, named `namespace:name` |
 | `play(host, player, name, mirror)`, `stop(host, player)` | server: starts and stops a clip on a player for everyone within 64 blocks |
-| `person_pose(&EntityRenderState) -> Option<[BonePose; 8]>` | client: the layers' bones for a mod's own person, for its renderer |
+| `clip_pose(name, seconds, mirror) -> Option<Bones>` | both: a clip's bones at a time, looped or held |
+| `DANCES`, `DANCE_BEAT`, `own_dance(entity)` | the dances' names, a beat in clip seconds (0.5: they're written at 120 BPM), and the dance, lag (within a tenth of a beat) and side a person picks from its id |
+| `dance_pose(name, &State, beats) -> Option<Bones>` | client: a dance (or the person's own with `None`) `beats` into the music, the head still looking where it does |
+| `person_pose(&EntityRenderState) -> Option<[BonePose; 8]>` | client: the layers' bones for a mod's own person, for its renderer; an operator's `/animer pnj` dance on top |
+| `person_model(&[BonePose; 8]) -> ModelPart` | client: a person's model posed by them, arms and legs bending, on a 64x64 player skin: draw it with the person's sprite |
+| `part_poses(&[BonePose; 8]) -> [PartPose; 6]` | client: where each part stands, waist and root folded in: to hang what a person carries, or pose a model of one's own |
 | `Bone`, `BonePose`, `Bones`, `rest`, `stride`, `CLIP_PRIORITY` | the types above |
 
 ### Adding an animation from another mod
@@ -155,15 +172,42 @@ Bones: `head`, `torso` (the body part), `right_arm`, `left_arm`, `right_leg`, `l
 (the whole player) and `waist` (ours: the upper body about the hips). Molang isn't read: a file
 that uses it is refused with the reason.
 
+In those files, rotations are in degrees: x positive takes an arm or a leg forward and up, z
+positive takes a hanging right arm out (a raised one in), the left one the other way; `waist`
+x negative leans forward. Positions are in pixels, y up. `bend` negative folds a knee back,
+positive an elbow forward. The dances (`danses.json`) are loops of eight beats at 120 BPM with a
+key every quarter beat: open them in Blockbench to touch them up.
+
 ### For the mods to come
 
 - Instruments: a layer at 50 on the arms and torso keeps the walk on the legs. An arm holding the
   instrument stays the game's (see above), so the holding pose remains the mod's `get_arm_pose`
   until Horizon lets the library pose the game's own parts.
 - Vehicles: the seated pose at the wheel, as above (riding players are otherwise the game's).
-- Police and passers-by: their renderer asks `person_pose` each frame and turns its parts by it.
+- Police and the instruments' audience: done (see their READMEs). Their renderer asks
+  `person_pose` each frame and draws `person_model`; what they carry hangs on `part_poses`; an arm
+  that holds something keeps the mod's own pose, straight. A layer of theirs makes them dance:
+
+  ```rust
+  #[cfg(feature = "animations")]
+  fn dance(s: &animations::State, out: &mut animations::Bones) -> f32 {
+      let Some(beats) = beats_into_the_music(s.entity) else {
+          return 0.0;
+      };
+      match animations::dance_pose(None, s, beats) {
+          Some(bones) => {
+              *out = bones;
+              1.0
+          }
+          None => 0.0,
+      }
+  }
+  ```
+
 - Dice: a throwing clip played when the cup is thrown.
-- Emotes and dances: clips, played by a command or a menu of the mod that offers them.
+- Emotes: a wheel that plays the dances (and other clips) on the player, with `play`.
+- Music: people who dance when a speaker or a phone plays music near them need the phone mod to
+  tell the server what plays where, and how fast if it knows.
 
 ## Inspiration and licences
 

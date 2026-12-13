@@ -25,12 +25,13 @@ mod visitors;
 
 use config::Config;
 use mod_api::{
-    Command, CommandArgumentValue, CommandSource, EntityInteractEvent, EntityJoinLevelEvent, Flow,
-    Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionResult, LevelRandomHost,
-    LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, RegisterCommandsEvent,
-    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
-    ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase, Text,
+    ClientHost, ClientSetupEvent, Command, CommandArgumentValue, CommandSource,
+    EntityInteractEvent, EntityJoinLevelEvent, Flow, Hooks, HostSide, IPayloadContext,
+    IPayloadHandler, InteractionResult, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
+    LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError,
+    PayloadId, RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
+    ServerTickPhase, Text,
 };
 use server::Police;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -110,6 +111,13 @@ impl Hooks for PoliceMod {
                 .renderers
                 .register(kind.to_string(), Arc::new(musician));
         }
+    }
+
+    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+        // People bend and walk the animations library's way, the band marches.
+        mod_api::if_installed!(host, animations, {
+            client::animate();
+        });
     }
 
     fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
