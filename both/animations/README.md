@@ -209,6 +209,30 @@ key every quarter beat: open them in Blockbench to touch them up.
 - Music: people who dance when a speaker or a phone plays music near them need the phone mod to
   tell the server what plays where, and how fast if it knows.
 
+## Previewing
+
+To judge an animation without starting the game:
+
+```sh
+scripts/animations-gifs.sh OUT
+```
+
+From the repository's root, with cargo and python3 (and ffmpeg, if there, for an MP4 of each
+scene). An ignored test (`src/preview.rs`) plays each scene through the mod's own code, as a client
+sees another player (walking at 4.3 blocks a second, running at 5.6, sneaking, jumping, standing,
+the dances at 120 BPM), and writes the poses of each frame, 30 a second, to `OUT/poses.json`.
+`scripts/animations-gifs.py` then draws, with a plain skin of its own:
+
+- `OUT/<scene>.gif`: the scene from three-quarters front and from the side, on a floor of
+  half-block squares that follows the player, the feet leaving a print where they touch it;
+- `OUT/danses.gif`: the eight dances side by side, the beat lit above each;
+- `OUT/animations.html`: a page that plays them all, to turn around, zoom, pause, step frame by
+  frame, slow down and show each part's axes, on a computer or a phone.
+
+It also prints, for each scene, how fast a foot on the floor slides, how far the arms go into the
+body or the head, the largest turn between two frames and at the loop, and, for a dance, where it
+is lowest against the beat.
+
 ## Inspiration and licences
 
 The look follows [Smooth Player Animations](https://modrinth.com/mod/smoothplayeranimations)

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animations</title>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #e8e8ec; color: #1e1e28; }
+  #view { display: block; width: 100vw; height: 70vh; touch-action: none; background: #c4d2e2; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; }
+  button, select { font: inherit; padding: 6px 10px; }
+  input[type=range] { flex: 1; min-width: 160px; }
+  #info { font-variant-numeric: tabular-nums; }
+  #beats span { display: inline-block; width: 12px; height: 12px; margin-right: 3px; background: #bebec4; }
+  #beats span.on { background: #1e1e28; }
+  #beats span.hit { background: #e65a28; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="bar">
+  <select id="scene"></select>
+  <button id="play">Pause</button>
+  <button id="back">&lt;</button>
+  <button id="next">&gt;</button>
+  <select id="speed">
+    <option value="0.1">x0.1</option><option value="0.25">x0.25</option><option value="0.5">x0.5</option>
+    <option value="1" selected>x1</option><option value="2">x2</option>
+  </select>
+  <label><input type="checkbox" id="axes"> axes</label>
+  <label><input type="checkbox" id="follow" checked> suivre</label>
+</div>
+<div class="bar">
+  <input type="range" id="time" min="0" value="0">
+  <span id="info"></span>
+  <span id="beats"></span>
+</div>
+<div class="bar">
+  <button data-yaw="-35" data-pitch="16">3/4</button>
+  <button data-yaw="-90" data-pitch="6">profil</button>
+  <button data-yaw="0" data-pitch="6">face</button>
+  <button data-yaw="180" data-pitch="6">dos</button>
+  <span>Glisser pour tourner, molette ou deux doigts pour zoomer. Axes : x rouge, y vert, z bleu (repère du modèle).</span>
+</div>
+<script>
+"use strict";
+const POSES = /*POSES*/null;
+
+// The player's model, as both/animations/src/model.rs builds it (texels, from each pivot).
+const PARTS = ["head", "body", "right_arm", "left_arm", "right_leg", "left_leg"];
+const BOXES = {
+  head: [[-4, -8, -4], [8, 8, 8]], body: [[-4, 0, -2], [8, 12, 4]],
+  right_arm: [[-3, -2, -2], [4, 12, 4]], left_arm: [[-1, -2, -2], [4, 12, 4]],
+  right_leg: [[-2, 0, -2], [4, 12, 4]], left_leg: [[-2, 0, -2], [4, 12, 4]],
+};
+const JOINTS = { right_arm: 4, left_arm: 4, right_leg: 6, left_leg: 6 };
+const BANDS = {
+  head: [[-8, -6, "hair"], [-6, 0, "skin"]], body: [[0, 12, "shirt"]],
+  right_arm: [[-2, 2, "shirt"], [2, 10, "skin"]], left_arm: [[-2, 2, "sleeve"], [2, 10, "skin"]],
+  right_leg: [[0, 9, "pants"], [9, 12, "shoes"]], left_leg: [[0, 9, "trousers"], [9, 12, "shoes"]],
+};
+const COLORS = {
+  skin: [196, 146, 108], hair: [70, 46, 28], shirt: [38, 150, 150], sleeve: [26, 112, 124],
+  pants: [60, 72, 168], trousers: [40, 46, 116], shoes: [80, 80, 84], white: [250, 250, 250],
+  eye: [60, 70, 170], mouth: [120, 66, 50],
+};
+const FACE = [[-3, -2, -4, -3, "white"], [-2, -1, -4, -3, "eye"], [1, 2, -4, -3, "eye"],
+              [2, 3, -4, -3, "white"], [-1, 1, -2, -1, "mouth"]];
+const SCALE = 0.9375;
+
+function turn([x, y, z]) {
+  const [sx, cx, sy, cy, sz, cz] = [Math.sin(x), Math.cos(x), Math.sin(y), Math.cos(y), Math.sin(z), Math.cos(z)];
+  return [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+          [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+          [-sy, cy * sx, cy * cx]];
+}
+const apply = (m, v) => m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+
+// A part posed: a point of its box to the world (blocks, +y up), bent as model.rs bends it.
+function part(name, pose, at) {
+  const [corner, size] = BOXES[name];
+  const top = corner[1], bottom = corner[1] + size[1], j = JOINTS[name];
+  const m = turn(pose.slice(3, 6)), bend = pose[6];
+  function bent(x, y, z) {
+    if (j === undefined || y < j - 1e-3) return [x, y, z];
+    if (y > j + 1e-3 && y < bottom - 1e-3) {
+      const a = bent(x, j, z), b = bent(x, bottom, z), k = (y - j) / (bottom - j);
+      return a.map((v, i) => v + (b[i] - v) * k);
+    }
+    const angle = y > j + 1e-3 ? bend : bend / 2, s = Math.sin(angle), c = Math.cos(angle);
+    return [x, j + (y - j) * c - z * s, (y - j) * s + z * c];
+  }
+  function world(x, y, z) {
+    const p = apply(m, bent(x, y, z));
+    return [at[0] + SCALE * (pose[0] + p[0]) / 16, at[1] - SCALE * ((pose[1] + p[1]) / 16 - 1.501),
+            at[2] - SCALE * (pose[2] + p[2]) / 16];
+  }
+  function quads() {
+    const [[x0, , z0], [w, , d]] = BOXES[name], x1 = x0 + w, z1 = z0 + d;
+    const cuts = [...new Set(BANDS[name].flatMap(b => [b[0], b[1]]).concat(j === undefined ? [] : [j]))].sort((a, b) => a - b);
+    const out = [];
+    for (let n = 0; n + 1 < cuts.length; n++) {
+      const a = cuts[n], b = cuts[n + 1];
+      const c = BANDS[name].find(band => band[0] <= a && b <= band[1])[2];
+      const p = (i, jj, k) => world([x0, x1][i], [a, b][jj], [z0, z1][k]);
+      const back = name === "head" ? "hair" : c;
+      out.push([[p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0)], c],
+               [[p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], back],
+               [[p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)], c],
+               [[p(1, 0, 0), p(1, 0, 1), p(1, 1, 1), p(1, 1, 0)], c]);
+      if (a === top) out.push([[p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)], BANDS[name][0][2]]);
+      if (b === bottom) out.push([[p(0, 1, 0), p(1, 1, 0), p(1, 1, 1), p(0, 1, 1)], c]);
+      const center = [0, 1, 2].map(i => [p(0, 0, 0), p(1, 1, 1)].reduce((s, v) => s + v[i], 0) / 2);
+      for (const q of out.slice(-6)) if (!q[2]) q[2] = center;
+    }
+    if (name === "head") {
+      const center = world(0, -4, 0);
+      for (const [fx0, fx1, fy0, fy1, c] of FACE)
+        out.push([[world(fx0, fy0, -4.05), world(fx1, fy0, -4.05), world(fx1, fy1, -4.05), world(fx0, fy1, -4.05)], c, center]);
+    }
+    return out;
+  }
+  // The part's own axes at its pivot, in the world: the model's x, y, z.
+  function axes(length) {
+    const o = world(0, 0, 0);
+    return [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(e => {
+      const p = apply(m, e.map(v => v * length));
+      return [o, [o[0] + SCALE * p[0] / 16, o[1] - SCALE * p[1] / 16, o[2] - SCALE * p[2] / 16]];
+    });
+  }
+  return { quads, axes };
+}
+
+// ---- WebGL ----
+const canvas = document.getElementById("view");
+const gl = canvas.getContext("webgl", { antialias: true });
+if (!gl) document.body.insertAdjacentHTML("afterbegin", "<p>WebGL n'est pas disponible dans ce navigateur.</p>");
+const program = (() => {
+  const shader = (kind, src) => { const s = gl.createShader(kind); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER,
+    "attribute vec3 pos; attribute vec3 color; uniform mat4 m; varying vec3 c;" +
+    "void main() { gl_Position = m * vec4(pos, 1.0); c = color; }"));
+  gl.attachShader(p, shader(gl.FRAGMENT_SHADER,
+    "precision mediump float; varying vec3 c; void main() { gl_FragColor = vec4(c, 1.0); }"));
+  gl.linkProgram(p);
+  return p;
+})();
+const buffer = gl.createBuffer();
+const L0 = norm([0.2, 1, -0.7]), L1 = norm([-0.2, 1, 0.7]);
+function norm(v) { const n = Math.hypot(...v) || 1; return v.map(c => c / n); }
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function draw(data, mode, matrix, depth) {
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STREAM_DRAW);
+  for (const [name, offset] of [["pos", 0], ["color", 12]]) {
+    const at = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 24, offset);
+  }
+  gl.uniformMatrix4fv(gl.getUniformLocation(program, "m"), false, matrix);
+  if (depth) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+  gl.drawArrays(mode, 0, data.length / 6);
+}
+
+function pushQuad(out, q, rgb) {
+  for (const i of [0, 1, 2, 0, 2, 3]) out.push(...q[i], ...rgb);
+}
+
+// ---- Camera ----
+const view = { yaw: -35, pitch: 16, distance: 4.5 };
+function matrix(target) {
+  const a = view.yaw * Math.PI / 180, b = view.pitch * Math.PI / 180;
+  const right = [Math.cos(a), 0, -Math.sin(a)], back = [Math.sin(a), 0, Math.cos(a)];
+  const up = [-back[0] * Math.sin(b), Math.cos(b), -back[2] * Math.sin(b)];
+  const eyeDir = [back[0] * Math.cos(b), Math.sin(b), back[2] * Math.cos(b)];
+  const eye = target.map((v, i) => v + eyeDir[i] * view.distance);
+  const aspect = canvas.width / canvas.height, f = 1 / Math.tan(35 * Math.PI / 360), near = 0.05, far = 100;
+  const t = i => -dot([right, up, eyeDir][i], eye);
+  // Column-major: view, then perspective.
+  const v = [right[0], up[0], eyeDir[0], 0, right[1], up[1], eyeDir[1], 0, right[2], up[2], eyeDir[2], 0, t(0), t(1), t(2), 1];
+  const p = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+  const out = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += p[k * 4 + r] * v[c * 4 + k];
+  return { m: out, eyeDir };
+}
+
+// ---- Playing ----
+const ui = id => document.getElementById(id);
+let scene = POSES.scenes[0], time = 0, playing = true, last = performance.now();
+for (const [i, s] of POSES.scenes.entries()) ui("scene").add(new Option(s.name, i));
+function choose(i) {
+  scene = POSES.scenes[i]; time = 0;
+  ui("time").max = scene.frames.length - 1;
+  ui("beats").innerHTML = scene.dance ? "<span></span>".repeat(8) : "";
+}
+ui("scene").onchange = e => choose(+e.target.value);
+ui("play").onclick = () => { playing = !playing; ui("play").textContent = playing ? "Pause" : "Lire"; };
+const step = n => { playing = false; ui("play").textContent = "Lire"; time = (Math.floor(time) + n + scene.frames.length) % scene.frames.length; };
+ui("back").onclick = () => step(-1);
+ui("next").onclick = () => step(1);
+ui("time").oninput = e => { time = +e.target.value; };
+for (const b of document.querySelectorAll("[data-yaw]")) b.onclick = () => { view.yaw = +b.dataset.yaw; view.pitch = +b.dataset.pitch; };
+choose(0);
+
+// Turning with a finger or the mouse, zooming with two fingers or the wheel.
+const pointers = new Map();
+let pinch = null;
+canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); });
+canvas.addEventListener("pointermove", e => {
+  if (!pointers.has(e.pointerId)) return;
+  const [x, y] = pointers.get(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 1) {
+    view.yaw -= (e.clientX - x) * 0.4;
+    view.pitch = Math.max(-10, Math.min(85, view.pitch + (e.clientY - y) * 0.4));
+  } else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch) view.distance = Math.max(1, Math.min(20, view.distance * pinch / d));
+    pinch = d;
+  }
+});
+const up = e => { pointers.delete(e.pointerId); pinch = null; };
+canvas.addEventListener("pointerup", up);
+canvas.addEventListener("pointercancel", up);
+canvas.addEventListener("wheel", e => { e.preventDefault(); view.distance = Math.max(1, Math.min(20, view.distance * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+
+function frame(now) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const speed = +ui("speed").value;
+  if (playing) time = (time + (now - last) / 1000 * POSES.fps * speed) % scene.frames.length;
+  last = now;
+  const f = scene.frames[Math.floor(time)];
+  ui("time").value = Math.floor(time);
+  ui("info").textContent = `image ${Math.floor(time) + 1}/${scene.frames.length}  ${f.t.toFixed(2)} s` +
+    (f.beat !== undefined ? `  temps ${(f.beat % 8 + 1).toFixed(2)}` : "");
+  if (f.beat !== undefined) [...ui("beats").children].forEach((s, i) => {
+    s.className = Math.floor(f.beat) % 8 === i ? (f.beat % 1 < 0.2 ? "on hit" : "on") : "";
+  });
+  const target = ui("follow").checked ? [f.at[0], 0.9, f.at[2]] : [0, 0.9, 0];
+  const { m, eyeDir } = matrix(target);
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.77, 0.82, 0.89, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  // The floor: half-block squares around the player.
+  const floor = [], cx = Math.floor(f.at[0]), cz = Math.floor(f.at[2]);
+  for (let i = -8; i < 8; i++) for (let j = -8; j < 8; j++) {
+    const x = cx + i / 2, z = cz + j / 2;
+    const odd = (Math.floor(x * 2) + Math.floor(z * 2)) & 1;
+    pushQuad(floor, [[x, 0, z], [x + 0.5, 0, z], [x + 0.5, 0, z + 0.5], [x, 0, z + 0.5]], odd ? [0.5, 0.67, 0.38] : [0.43, 0.59, 0.33]);
+  }
+  draw(floor, gl.TRIANGLES, m, false);
+
+  const body = [], lines = [];
+  for (const [i, name] of PARTS.entries()) {
+    const p = part(name, f.p[i], f.at);
+    for (const [q, color, center] of p.quads()) {
+      let n = norm(cross(sub(q[1], q[0]), sub(q[3], q[0])));
+      const mid = [0, 1, 2].map(k => (q[0][k] + q[1][k] + q[2][k] + q[3][k]) / 4);
+      if (dot(n, sub(mid, center)) < 0) n = n.map(v => -v);
+      const light = Math.min(1, 0.4 + 0.6 * Math.min(1, Math.max(0, dot(n, L0)) + Math.max(0, dot(n, L1))));
+      pushQuad(body, q, COLORS[color].map(c => c * light / 255));
+    }
+    if (ui("axes").checked) p.axes(6).forEach((l, k) => lines.push(...l[0], ...[[1, 0, 0], [0, 0.7, 0], [0, 0, 1]][k], ...l[1], ...[[1, 0, 0], [0, 0.7, 0], [0, 0, 1]][k]));
+  }
+  draw(body, gl.TRIANGLES, m, true);
+  if (lines.length) draw(lines, gl.LINES, m, false);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

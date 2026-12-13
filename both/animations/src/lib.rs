@@ -19,6 +19,8 @@ mod model;
 mod motion;
 mod play;
 mod pose;
+#[cfg(test)]
+mod preview;
 
 pub use dance::{DANCE_BEAT, DANCES, own_dance};
 pub use pose::{Bone, BonePose, Bones, Layer, State, add_layer, rest, stride};
