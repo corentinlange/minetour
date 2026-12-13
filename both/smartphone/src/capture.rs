@@ -266,7 +266,7 @@ pub fn selfie(eye: [f64; 3], yaw: f32, pitch: f32, body_yaw: f32, left: bool) ->
 }
 
 /// The yaw and pitch looking along `to`.
-fn facing(to: [f64; 3]) -> (f32, f32) {
+pub fn facing(to: [f64; 3]) -> (f32, f32) {
     let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2])
         .sqrt()
         .max(1e-6);

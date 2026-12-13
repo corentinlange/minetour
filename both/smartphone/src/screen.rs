@@ -1,19 +1,25 @@
 //! The screen of the phone in the hand. In the first person it shows the
-//! app the player left it on (the compass to whom they follow, the call,
-//! the music, a conversation), or the lock screen with the time and what
-//! came in. Seen from outside, a phone held shows a lit screen with the
+//! phone's own screen, as it draws over the game when it is out: the same
+//! pages from the same widgets (`ui::build`), open or put away, where it
+//! was left. Its pictures and flat shapes are painted into a texture
+//! (`Canvas`), its words drawn over it in the game's font, its item icons
+//! as items. Seen from outside, a phone held shows a lit screen with the
 //! time.
 use crate::client::Client;
 use crate::png::Image;
+use crate::ui::{Paint, Rect, Widget};
 use mod_api::{
     BlockEntityDrawContext, EntityRenderLayer, EntityRenderState, HandRender, HumanoidPart,
     ItemDisplayContext, ItemStack, PartPose, PosedParts, Text,
 };
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::{Arc, Mutex};
 
-/// A white texture, tinted for each flat colour on the screen.
+/// A white texture, tinted for each flat colour drawn in the world.
 pub const WHITE: &str = "smartphone:screen/white";
+/// The phone's screen as the hand shows it.
+pub const HAND: &str = "smartphone:screen/hand";
 
 pub fn white() -> Image {
     Image {
@@ -23,164 +29,402 @@ pub fn white() -> Image {
     }
 }
 
-/// The screen in its own units: 96 across, from the top left, y down.
-const WIDE: f32 = 96.0;
-const HIGH: f32 = WIDE * 11.0 / 5.0;
 /// The glass on the phone's model, in its pixels: left, bottom, right,
 /// top, and its front.
 const GLASS: [f32; 5] = [5.5, 2.5, 10.5, 13.5, 8.6];
-/// How far in front of the glass each layer is drawn, in screen units.
-const BACK: f32 = 0.3;
-const SHAPES: f32 = 0.6;
-const WORDS: f32 = 1.0;
+/// How far in front of the glass each layer is, in the model's pixels:
+/// apart enough that none flickers against another.
+const PICTURE_Z: f32 = 0.08;
+const ICON_Z: f32 = 0.14;
+const SHADOW_Z: f32 = 0.2;
+const WORD_Z: f32 = 0.26;
 /// Lit by itself: full block and sky light.
 const BRIGHT: u32 = 0xF0F0;
 
 /// The phone in the first person, from the arm: to the side of its hand,
-/// lower than the game holds items, turned a little to the eyes and small
-/// enough for all its screen to be seen (model pixels, degrees, scale).
-const HAND_AT: [f32; 3] = [-2.0, 4.5, -1.0];
+/// lower than the game holds items and small enough for all its screen to
+/// be seen (model pixels, degrees, scale).
+const HAND_AT: [f32; 3] = [-2.0, 5.5, -1.0];
 const HAND_TURN: f32 = -15.0;
-const HAND_SCALE: f32 = 0.7;
+const HAND_SCALE: f32 = 0.8;
+/// How far the screen faces up, at most, in degrees: the game shades a
+/// face by where it faces, and one facing this far up is not darkened.
+const FACE_UP: f32 = 40.0;
 
-const DARK: u32 = 0x10_1216;
-const GREY: u32 = 0xB8_BCC8;
-const WHITE_TEXT: u32 = 0xFF_FFFF;
-const YELLOW: u32 = 0xFF_D54F;
-const GREEN: u32 = 0x2E_7D32;
-const RED: u32 = 0xE5_3935;
-
-/// What the screen shows, read from the phone each frame.
+/// The phone's screen for the hand: the texture's size, and what is drawn
+/// over it, in its pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Screen {
-    /// The world's time, `14:05`, and its day; empty when unknown.
-    pub time: String,
-    pub day: String,
-    /// Where the player looks, in degrees as the game counts them.
-    pub yaw: f32,
-    /// A call going while the screen shows something else.
-    pub call_bar: Option<String>,
-    pub view: View,
+pub struct Shown {
+    pub size: [u32; 2],
+    pub words: Vec<Word>,
+    pub icons: Vec<Icon>,
+}
+
+/// Words drawn over the screen; a caret's place when `colour` is 0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub text: String,
+    pub rect: Rect,
+    pub colour: u32,
+    pub centred: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum View {
-    Lock {
-        /// The notifications on the HUD, newest first: who, and what.
-        notices: Vec<(String, String)>,
-        unread: bool,
-    },
-    Ringing {
-        name: String,
-    },
-    Call {
-        name: String,
-        time: String,
-        /// The other's video: its texture and size.
-        video: Option<(String, [f32; 2])>,
-    },
-    Compass {
-        targets: Vec<Target>,
-    },
-    Music {
-        title: String,
-        at: u32,
-        of: u32,
-        paused: bool,
-    },
-    Chat {
-        with: String,
-        /// Mine or not, and the text; oldest first.
-        lines: Vec<(bool, String)>,
-    },
+pub struct Icon {
+    pub item: String,
+    pub damage: Option<u32>,
+    pub at: [f32; 2],
 }
 
-impl Default for View {
-    fn default() -> Self {
-        View::Lock {
-            notices: Vec::new(),
-            unread: false,
-        }
+// ---- The pictures the phone shows ----
+
+/// A copy of each texture the phone shows, to paint the hand's screen.
+static PICTURES: Mutex<Option<HashMap<String, Arc<Image>>>> = Mutex::new(None);
+
+/// `picture` was uploaded as texture `name`.
+pub fn keep(name: &str, picture: &Image) {
+    if name.starts_with("smartphone:screen/") || name.starts_with("smartphone:frame/") {
+        return;
+    }
+    let mut pictures = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    let pictures = pictures.get_or_insert_with(HashMap::new);
+    pictures.insert(name.to_owned(), Arc::new(picture.clone()));
+}
+
+pub fn forget(name: &str) {
+    let mut pictures = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pictures) = pictures.as_mut() {
+        pictures.remove(name);
     }
 }
 
-/// Someone the player sees on the map.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Target {
-    pub name: String,
-    /// The way to them; None in another dimension, named in `elsewhere`.
-    pub way: Option<Way>,
-    pub elsewhere: String,
+fn picture(name: &str) -> Option<Arc<Image>> {
+    let pictures = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    pictures.as_ref()?.get(name).cloned()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Way {
-    /// The yaw that looks towards them, in degrees.
-    pub towards: f32,
-    pub blocks: u32,
-    /// How much higher they are, in blocks.
-    pub rise: i32,
+// ---- Painting the screen ----
+
+/// The texture's height for a screen `width` pixels wide: the glass's shape.
+pub fn glass_height(width: u32) -> u32 {
+    let [left, bottom, right, top, _] = GLASS;
+    (width as f32 * (top - bottom) / (right - left)).round() as u32
 }
 
-/// `seconds` as `2:05`, or `1:02:05` past the hour.
-pub fn duration(seconds: u32) -> String {
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
-/// How far to turn from `yaw` to face `towards`, clockwise, -180 to 180.
-pub fn turn(towards: f32, yaw: f32) -> f32 {
-    let t = (towards - yaw).rem_euclid(360.0);
-    if t > 180.0 { t - 360.0 } else { t }
-}
-
-/// `text` cut into lines no wider than `width`, as `measure` counts it; a
-/// word too long for a line is cut too.
-pub fn wrap(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let tried = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if measure(&tried) <= width {
-            line = tried;
-            continue;
-        }
-        if !line.is_empty() {
-            lines.push(std::mem::take(&mut line));
-        }
-        for c in word.chars() {
-            line.push(c);
-            if measure(&line) > width && line.chars().count() > 1 {
-                line.pop();
-                lines.push(std::mem::take(&mut line));
-                line.push(c);
+/// The phone's screen `screen` (in the widgets' pixels) as the hand shows
+/// it: its picture, and what goes over it. The picture is the glass's
+/// shape, the screen in its middle, black above and below.
+pub fn lay_out(widgets: &[Widget], screen: Rect) -> (Image, Shown) {
+    let width = screen[2].round().max(1.0) as u32;
+    let height = glass_height(width);
+    let down = ((height as f32 - screen[3]) / 2.0).floor();
+    let to_glass = |r: Rect| [r[0] - screen[0], r[1] - screen[1] + down, r[2], r[3]];
+    let whole = [0.0, down, screen[2], screen[3]];
+    let mut canvas = Canvas::new(width, height);
+    canvas.clip = whole;
+    let mut shown = Shown {
+        size: [width, height],
+        ..Shown::default()
+    };
+    for widget in widgets {
+        let rect = to_glass(widget.rect);
+        match &widget.paint {
+            Paint::Fill(0) => {}
+            Paint::Fill(colour) => {
+                canvas.fill(rect, *colour);
+                if colour >> 24 == 0xFF {
+                    shown.cover(rect, canvas.clip);
+                }
+            }
+            Paint::Gradient(top, bottom) => {
+                canvas.gradient(rect, *top, *bottom);
+                if top >> 24 == 0xFF && bottom >> 24 == 0xFF {
+                    shown.cover(rect, canvas.clip);
+                }
+            }
+            Paint::Text {
+                text,
+                color,
+                centred,
+            } => {
+                // Cut by the clip: whole lines only.
+                let line = if *centred {
+                    rect[1] + ((rect[3] - 8.0) / 2.0).floor()
+                } else {
+                    rect[1]
+                };
+                let clip = canvas.clip;
+                if line >= clip[1] - 1.0 && line + 8.0 <= clip[1] + clip[3] + 1.0 {
+                    shown.words.push(Word {
+                        text: text.clone(),
+                        rect,
+                        colour: *color | 0x0100_0000,
+                        centred: *centred,
+                    });
+                }
+            }
+            Paint::Sprite { name, .. } => {
+                if let Some(image) = picture(name) {
+                    canvas.picture(rect, &image);
+                    shown.cover(rect, canvas.clip);
+                }
+            }
+            Paint::Item(item) => shown.icon(item, None, rect, canvas.clip),
+            Paint::Stack { item, damage } => shown.icon(item, Some(*damage), rect, canvas.clip),
+            Paint::Arrow { degrees, colour } => {
+                let centre = [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0];
+                let size = rect[2].min(rect[3]) / 2.0;
+                canvas.quad(arrow(centre, size, *degrees), 0xFF00_0000);
+                canvas.quad(arrow(centre, size - 1.5, *degrees), *colour);
+            }
+            Paint::Ring(colour) | Paint::Disc(colour) => {
+                let centre = [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0];
+                let outer = rect[2].min(rect[3]) / 2.0;
+                let inner = match widget.paint {
+                    Paint::Ring(_) => outer - 2.0,
+                    _ => 0.0,
+                };
+                for piece in ring(centre, inner, outer) {
+                    canvas.quad(piece, *colour);
+                }
+            }
+            Paint::Clip => canvas.clip = intersect(whole, rect),
+            Paint::Unclip => canvas.clip = whole,
+            Paint::Caret { before } => {
+                // Its place along the line is known once drawn, in the font.
+                shown.words.push(Word {
+                    text: before.clone(),
+                    rect,
+                    colour: 0,
+                    centred: false,
+                });
             }
         }
     }
-    if !line.is_empty() {
-        lines.push(line);
+    (canvas.image, shown)
+}
+
+impl Shown {
+    /// An opaque shape painted over `rect`: the words and icons drawn
+    /// before under it are hidden, as on the phone.
+    fn cover(&mut self, rect: Rect, clip: Rect) {
+        let rect = intersect(rect, clip);
+        let under = |at: [f32; 2]| inside(rect, at);
+        self.words.retain(|w| {
+            let centre = [w.rect[0] + w.rect[2] / 2.0, w.rect[1] + w.rect[3] / 2.0];
+            w.colour == 0 || !under(centre)
+        });
+        self.icons
+            .retain(|i| !under([i.at[0] + 8.0, i.at[1] + 8.0]));
     }
-    lines
+
+    fn icon(&mut self, item: &str, damage: Option<u32>, rect: Rect, clip: Rect) {
+        if inside(clip, [rect[0] + 8.0, rect[1] + 8.0]) {
+            self.icons.push(Icon {
+                item: item.to_owned(),
+                damage,
+                at: [rect[0], rect[1]],
+            });
+        }
+    }
+}
+
+fn inside(rect: Rect, at: [f32; 2]) -> bool {
+    at[0] >= rect[0] && at[0] < rect[0] + rect[2] && at[1] >= rect[1] && at[1] < rect[1] + rect[3]
+}
+
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
+/// The phone's arrow: a point and a notch, `size` from the middle, turned
+/// `degrees` clockwise from up. Its corners in order round it.
+pub fn arrow(centre: [f32; 2], size: f32, degrees: f32) -> [[f32; 2]; 4] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let point = |x: f32, y: f32| {
+        let (x, y) = (x * size, y * size);
+        [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos]
+    };
+    [
+        point(0.0, -1.0),
+        point(0.75, 0.7),
+        point(0.0, 0.3),
+        point(-0.75, 0.7),
+    ]
+}
+
+/// A ring between radii `inner` and `outer` (a disc from 0) as pieces of
+/// four corners.
+pub fn ring(centre: [f32; 2], inner: f32, outer: f32) -> Vec<[[f32; 2]; 4]> {
+    let steps = 32;
+    let at = |i: usize, r: f32| {
+        let t = i as f32 / steps as f32 * 2.0 * PI;
+        [centre[0] + r * t.sin(), centre[1] - r * t.cos()]
+    };
+    (0..steps)
+        .map(|i| {
+            [
+                at(i, inner),
+                at(i, outer),
+                at(i + 1, outer),
+                at(i + 1, inner),
+            ]
+        })
+        .collect()
+}
+
+/// Pixels painted with alpha, as the GUI blends them, cut to `clip`.
+struct Canvas {
+    image: Image,
+    clip: Rect,
+}
+
+impl Canvas {
+    fn new(width: u32, height: u32) -> Canvas {
+        // Opaque black.
+        let rgba = [0, 0, 0, 255].repeat((width * height) as usize);
+        Canvas {
+            image: Image {
+                width,
+                height,
+                rgba,
+            },
+            clip: [0.0, 0.0, width as f32, height as f32],
+        }
+    }
+
+    /// The whole pixels of `rect` inside the clip and the picture.
+    fn span(&self, rect: Rect) -> Option<[u32; 4]> {
+        let r = intersect(rect, self.clip);
+        let (w, h) = (self.image.width as f32, self.image.height as f32);
+        let x0 = r[0].round().clamp(0.0, w) as u32;
+        let y0 = r[1].round().clamp(0.0, h) as u32;
+        let x1 = (r[0] + r[2]).round().clamp(0.0, w) as u32;
+        let y1 = (r[1] + r[3]).round().clamp(0.0, h) as u32;
+        (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
+    }
+
+    fn blend(&mut self, x: u32, y: u32, argb: u32) {
+        let a = argb >> 24;
+        if a == 0 {
+            return;
+        }
+        let i = ((y * self.image.width + x) * 4) as usize;
+        let pixel = &mut self.image.rgba[i..i + 3];
+        for (c, shift) in pixel.iter_mut().zip([16, 8, 0]) {
+            let src = (argb >> shift) & 0xFF;
+            *c = ((src * a + u32::from(*c) * (255 - a)) / 255) as u8;
+        }
+    }
+
+    fn fill(&mut self, rect: Rect, argb: u32) {
+        let Some([x0, y0, x1, y1]) = self.span(rect) else {
+            return;
+        };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                self.blend(x, y, argb);
+            }
+        }
+    }
+
+    fn gradient(&mut self, rect: Rect, top: u32, bottom: u32) {
+        let Some([x0, y0, x1, y1]) = self.span(rect) else {
+            return;
+        };
+        for y in y0..y1 {
+            let k = ((y as f32 + 0.5 - rect[1]) / rect[3].max(1.0)).clamp(0.0, 1.0);
+            let mix = |shift: u32| {
+                let (a, b) = ((top >> shift) & 0xFF, (bottom >> shift) & 0xFF);
+                ((a as f32 + (b as f32 - a as f32) * k).round() as u32) << shift
+            };
+            let argb = mix(24) | mix(16) | mix(8) | mix(0);
+            for x in x0..x1 {
+                self.blend(x, y, argb);
+            }
+        }
+    }
+
+    /// `picture` stretched over `rect`.
+    fn picture(&mut self, rect: Rect, picture: &Image) {
+        let Some([x0, y0, x1, y1]) = self.span(rect) else {
+            return;
+        };
+        let (pw, ph) = (picture.width, picture.height);
+        if pw == 0 || ph == 0 || picture.rgba.len() < (pw * ph * 4) as usize {
+            return;
+        }
+        for y in y0..y1 {
+            let v = ((y as f32 + 0.5 - rect[1]) / rect[3] * ph as f32) as u32;
+            for x in x0..x1 {
+                let u = ((x as f32 + 0.5 - rect[0]) / rect[2] * pw as f32) as u32;
+                let i = ((v.min(ph - 1) * pw + u.min(pw - 1)) * 4) as usize;
+                let p = &picture.rgba[i..i + 4];
+                let argb = u32::from(p[3]) << 24
+                    | u32::from(p[0]) << 16
+                    | u32::from(p[1]) << 8
+                    | u32::from(p[2]);
+                self.blend(x, y, argb);
+            }
+        }
+    }
+
+    /// A shape of four corners in order round it, as two triangles.
+    fn quad(&mut self, corners: [[f32; 2]; 4], argb: u32) {
+        let [a, b, c, d] = corners;
+        self.triangle([a, b, c], argb);
+        self.triangle([a, c, d], argb);
+    }
+
+    fn triangle(&mut self, [a, b, c]: [[f32; 2]; 3], argb: u32) {
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let xs = [a[0], b[0], c[0]];
+        let ys = [a[1], b[1], c[1]];
+        let low = |v: [f32; 3]| v.into_iter().fold(f32::MAX, f32::min);
+        let high = |v: [f32; 3]| v.into_iter().fold(f32::MIN, f32::max);
+        let bounds = [
+            low(xs).floor(),
+            low(ys).floor(),
+            high(xs).ceil() - low(xs).floor(),
+            high(ys).ceil() - low(ys).floor(),
+        ];
+        let Some([x0, y0, x1, y1]) = self.span(bounds) else {
+            return;
+        };
+        let edge = |p: [f32; 2], q: [f32; 2], at: [f32; 2]| {
+            ((q[0] - p[0]) * (at[1] - p[1]) - (q[1] - p[1]) * (at[0] - p[0])) / area
+        };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let at = [x as f32 + 0.5, y as f32 + 0.5];
+                if edge(a, b, at) >= 0.0 && edge(b, c, at) >= 0.0 && edge(c, a, at) >= 0.0 {
+                    self.blend(x, y, argb);
+                }
+            }
+        }
+    }
 }
 
 // ---- In the hand ----
 
 /// Draws the phone in the first-person hand (`render_hand`), on the left
-/// or the right, with its screen.
+/// or the right, with its screen (`shown`, over the texture [`HAND`]) and
+/// its item icons. The phone tilts up as the player looks ahead, so that
+/// its screen faces up enough never to be shaded.
 pub fn in_hand(
     render: &HandRender<'_>,
     stack: &ItemStack,
     left: bool,
     draw: &mut dyn BlockEntityDrawContext,
-    shown: &Screen,
+    shown: Option<&Shown>,
+    icons: &[(ItemStack, [f32; 2])],
 ) {
     let side = if left { -1.0 } else { 1.0 };
     let attack = render.swing;
@@ -199,15 +443,95 @@ pub fn in_hand(
     let [x, y, z] = HAND_AT;
     draw.translate([side * x / 16.0, y / 16.0, z / 16.0]);
     rotate(draw, 1, side * HAND_TURN);
+    // Looking down this far, the screen already faces up.
+    let tilt = (FACE_UP - render.interpolated_pitch).clamp(0.0, 60.0);
+    rotate(draw, 0, -tilt);
     draw.scale([HAND_SCALE; 3]);
     draw.item(stack, ItemDisplayContext::None, None, 0);
     draw.translate([-0.5; 3]);
-    on_glass(draw, |paint| paint.screen(shown));
+    if let Some(shown) = shown {
+        glass(draw, shown, icons);
+    }
     draw.pop();
 }
 
-/// Seen from outside: the players' phones held in a hand show a lit
-/// screen with the time.
+/// The screen on the glass: its texture, the icons, the words, each a
+/// little in front of the one before.
+fn glass(draw: &mut dyn BlockEntityDrawContext, shown: &Shown, icons: &[(ItemStack, [f32; 2])]) {
+    let [left, bottom, right, top, front] = GLASS;
+    // One of the texture's pixels, in the model's pixels.
+    let pixel = (right - left) / shown.size[0].max(1) as f32;
+    let light = draw.light();
+    draw.set_light(BRIGHT);
+    let z = (front + PICTURE_Z) / 16.0;
+    let corners = [
+        [left / 16.0, top / 16.0, z],
+        [left / 16.0, bottom / 16.0, z],
+        [right / 16.0, bottom / 16.0, z],
+        [right / 16.0, top / 16.0, z],
+    ];
+    draw.quad(HAND, corners, [0.0, 0.0, 16.0, 16.0], 0xFF_FFFF);
+    // From here on, in the texture's pixels: x right, y up, from its top.
+    draw.push();
+    draw.translate([left / 16.0, top / 16.0, front / 16.0]);
+    draw.scale([pixel / 16.0; 3]);
+    let lift = |l: f32| l / pixel;
+    for (stack, [x, y]) in icons {
+        draw.push();
+        draw.translate([x + 8.0, -(y + 8.0), lift(ICON_Z)]);
+        draw.scale([16.0, 16.0, 0.01]);
+        draw.item(stack, ItemDisplayContext::Gui, None, 0);
+        draw.pop();
+    }
+    let measure = |draw: &dyn BlockEntityDrawContext, text: &str| {
+        draw.text_width(&Text::literal(text)).unwrap_or(0.0)
+    };
+    for word in &shown.words {
+        let [x, y, w, h] = word.rect;
+        if word.colour == 0 {
+            // A caret, after these words.
+            let after = x + measure(draw, &word.text);
+            let z = lift(WORD_Z);
+            let corners = [
+                [after, 1.0 - y, z],
+                [after, -(y + h), z],
+                [after + 1.0, -(y + h), z],
+                [after + 1.0, 1.0 - y, z],
+            ];
+            draw.quad(WHITE, corners, [0.0, 0.0, 16.0, 16.0], 0xFF_FFFF);
+            continue;
+        }
+        let (x, y) = if word.centred {
+            let width = measure(draw, &word.text);
+            (
+                x + ((w - width) / 2.0).floor(),
+                y + ((h - 8.0) / 2.0).floor(),
+            )
+        } else {
+            (x, y)
+        };
+        let text = Text::literal(&word.text);
+        let rgb = word.colour & 0xFF_FFFF;
+        // The GUI's shadow: a quarter as bright, a pixel down and right.
+        let shadow = (rgb & 0xFC_FCFC) >> 2;
+        for (at, colour, l) in [
+            ([x + 1.0, y + 1.0], shadow, SHADOW_Z),
+            ([x, y], rgb, WORD_Z),
+        ] {
+            draw.push();
+            draw.translate([at[0], -at[1], lift(l)]);
+            draw.scale([1.0, -1.0, 1.0]);
+            let _ = draw.text(&text, [0.0, 0.0], colour, true, None);
+            draw.pop();
+        }
+    }
+    draw.pop();
+    draw.set_light(light);
+}
+
+// ---- Seen from outside ----
+
+/// The players' phones held in a hand show a lit screen with the time.
 pub struct Layer(pub Arc<Mutex<Client>>);
 
 impl EntityRenderLayer for Layer {
@@ -248,11 +572,37 @@ impl EntityRenderLayer for Layer {
             draw.translate([0.0, 3.0 / 16.0, 1.0 / 16.0]);
             draw.scale([0.55; 3]);
             draw.translate([-0.5; 3]);
-            on_glass(draw, |paint| paint.outside(&time));
+            lit_screen(draw, &time);
             draw.pop();
         }
         Ok(())
     }
+}
+
+/// Someone else's phone: night blue, and the time.
+fn lit_screen(draw: &mut dyn BlockEntityDrawContext, time: &str) {
+    let [left, bottom, right, top, front] = GLASS;
+    let light = draw.light();
+    draw.set_light(BRIGHT);
+    let z = (front + PICTURE_Z) / 16.0;
+    let corners = [
+        [left / 16.0, top / 16.0, z],
+        [left / 16.0, bottom / 16.0, z],
+        [right / 16.0, bottom / 16.0, z],
+        [right / 16.0, top / 16.0, z],
+    ];
+    draw.quad(WHITE, corners, [0.0, 0.0, 16.0, 16.0], 0x23_3366);
+    // The time, across the top of the glass.
+    let wide = 30.0;
+    let pixel = (right - left) / wide;
+    draw.push();
+    draw.translate([left / 16.0, (top - 2.0) / 16.0, (front + WORD_Z) / 16.0]);
+    draw.scale([pixel / 16.0, -pixel / 16.0, pixel / 16.0]);
+    let text = Text::literal(time);
+    let width = draw.text_width(&text).unwrap_or(0.0);
+    let _ = draw.text(&text, [(wide - width) / 2.0, 0.0], 0xFF_FFFF, true, None);
+    draw.pop();
+    draw.set_light(light);
 }
 
 fn rotate(draw: &mut dyn BlockEntityDrawContext, axis: usize, degrees: f32) {
@@ -272,417 +622,78 @@ fn part_pose(draw: &mut dyn BlockEntityDrawContext, pose: &PartPose) {
     draw.scale([pose.x_scale, pose.y_scale, pose.z_scale]);
 }
 
-/// From the phone's model (its pixels over 16) to the screen's units, lit
-/// by itself, for `paint`.
-fn on_glass(draw: &mut dyn BlockEntityDrawContext, paint: impl FnOnce(&mut Paint<'_>)) {
-    let [left, _, right, top, front] = GLASS;
-    let light = draw.light();
-    draw.push();
-    draw.translate([left / 16.0, top / 16.0, front / 16.0]);
-    draw.scale([(right - left) / 16.0 / WIDE; 3]);
-    draw.set_light(BRIGHT);
-    paint(&mut Paint { draw });
-    draw.set_light(light);
-    draw.pop();
-}
-
-/// Draws on the screen, in its units (y down).
-struct Paint<'a> {
-    draw: &'a mut dyn BlockEntityDrawContext,
-}
-
-impl Paint<'_> {
-    fn rect(&mut self, [x, y, w, h]: [f32; 4], rgb: u32, z: f32) {
-        let corners = [
-            [x, -y, z],
-            [x, -y - h, z],
-            [x + w, -y - h, z],
-            [x + w, -y, z],
-        ];
-        self.draw.quad(WHITE, corners, [0.0, 0.0, 16.0, 16.0], rgb);
-    }
-
-    fn triangle(&mut self, points: [[f32; 2]; 3], rgb: u32) {
-        let [a, b, c] = points;
-        // Counterclockwise as seen from the front (y up), as a face's corners.
-        let cross = (b[0] - a[0]) * (a[1] - c[1]) - (a[1] - b[1]) * (c[0] - a[0]);
-        let [b, c] = if cross >= 0.0 { [b, c] } else { [c, b] };
-        let at = |p: [f32; 2]| [p[0], -p[1], SHAPES];
-        let corners = [at(a), at(b), at(c), at(c)];
-        self.draw.quad(WHITE, corners, [0.0, 0.0, 16.0, 16.0], rgb);
-    }
-
-    fn picture(&mut self, texture: &str, at: [f32; 4], size: [f32; 2]) {
-        let [x, y, w, h] = crate::ui::letterbox(at, size);
-        let z = SHAPES;
-        let corners = [
-            [x, -y, z],
-            [x, -y - h, z],
-            [x + w, -y - h, z],
-            [x + w, -y, z],
-        ];
-        self.draw
-            .quad(texture, corners, [0.0, 0.0, 16.0, 16.0], 0xFF_FFFF);
-    }
-
-    fn width(&self, text: &str, size: f32) -> f32 {
-        self.draw.text_width(&Text::literal(text)).unwrap_or(0.0) * size
-    }
-
-    fn text(&mut self, text: &str, [x, y]: [f32; 2], rgb: u32, size: f32) {
-        self.draw.push();
-        self.draw.translate([x, -y, WORDS]);
-        self.draw.scale([size, -size, size]);
-        let _ = self
-            .draw
-            .text(&Text::literal(text), [0.0, 0.0], rgb, true, None);
-        self.draw.pop();
-    }
-
-    fn centred(&mut self, text: &str, y: f32, rgb: u32, size: f32) {
-        let x = ((WIDE - self.width(text, size)) / 2.0).max(2.0);
-        self.text(text, [x, y], rgb, size);
-    }
-
-    /// `text` cut to fit `width`, with an ellipsis.
-    fn fit(&self, text: &str, width: f32, size: f32) -> String {
-        if self.width(text, size) <= width {
-            return text.to_owned();
-        }
-        let mut short = text.to_owned();
-        while !short.is_empty() && self.width(&format!("{short}…"), size) > width {
-            short.pop();
-        }
-        format!("{short}…")
-    }
-
-    fn lines(&self, text: &str, width: f32, size: f32) -> Vec<String> {
-        wrap(text, width, |t| self.width(t, size))
-    }
-
-    /// The top bar: the time, and the call going.
-    fn bar(&mut self, shown: &Screen) {
-        if let Some(call) = &shown.call_bar {
-            self.rect([0.0, 0.0, WIDE, 12.0], GREEN, SHAPES);
-            self.centred(call, 3.0, WHITE_TEXT, 0.75);
-        } else {
-            self.text(&shown.time, [4.0, 3.0], WHITE_TEXT, 0.75);
-        }
-    }
-
-    fn screen(&mut self, shown: &Screen) {
-        self.rect([0.0, 0.0, WIDE, HIGH], DARK, BACK);
-        match &shown.view {
-            View::Lock { notices, unread } => self.lock(shown, notices, *unread),
-            View::Ringing { name } => self.ringing(name),
-            View::Call { name, time, video } => self.call(name, time, video.as_ref()),
-            View::Compass { targets } => self.compass(targets, shown.yaw),
-            View::Music {
-                title,
-                at,
-                of,
-                paused,
-            } => self.music(title, *at, *of, *paused),
-            View::Chat { with, lines } => self.chat(with, lines),
-        }
-        // The lock screen and a ringing call show the time their own way.
-        let own_time = matches!(shown.view, View::Lock { .. } | View::Ringing { .. });
-        if shown.call_bar.is_some() || !own_time {
-            self.bar(shown);
-        }
-    }
-
-    /// A phone in someone else's hand: lit, with the time.
-    fn outside(&mut self, time: &str) {
-        self.wallpaper();
-        self.centred(time, 40.0, WHITE_TEXT, 2.5);
-    }
-
-    fn wallpaper(&mut self) {
-        // Night blue to dark, in bands.
-        let bands = 8;
-        for i in 0..bands {
-            let k = i as f32 / (bands - 1) as f32;
-            let mix = |a: u32, b: u32, shift: u32| {
-                let (a, b) = ((a >> shift) & 0xFF, (b >> shift) & 0xFF);
-                ((a as f32 + (b as f32 - a as f32) * k) as u32) << shift
-            };
-            let (top, bottom) = (0x2A_3B78, 0x0E_1020);
-            let rgb = mix(top, bottom, 16) | mix(top, bottom, 8) | mix(top, bottom, 0);
-            let h = HIGH / bands as f32;
-            self.rect([0.0, h * i as f32, WIDE, h + 0.5], rgb, BACK);
-        }
-    }
-
-    fn lock(&mut self, shown: &Screen, notices: &[(String, String)], unread: bool) {
-        self.wallpaper();
-        self.centred(&shown.time, 28.0, WHITE_TEXT, 3.0);
-        self.centred(&shown.day, 58.0, GREY, 0.75);
-        let mut y = 80.0;
-        let mut cards: Vec<(String, String)> = notices.iter().take(4).cloned().collect();
-        if cards.is_empty() && unread {
-            cards.push(("Nouveau message".into(), "Ouvre le téléphone".into()));
-        }
-        for (title, text) in cards {
-            self.rect([5.0, y, WIDE - 10.0, 26.0], 0x1C_1E24, SHAPES);
-            let title = self.fit(&title, WIDE - 16.0, 0.75);
-            self.text(&title, [8.0, y + 4.0], WHITE_TEXT, 0.75);
-            let text = self.fit(&text, WIDE - 16.0, 0.75);
-            self.text(&text, [8.0, y + 15.0], GREY, 0.75);
-            y += 30.0;
-        }
-    }
-
-    fn ringing(&mut self, name: &str) {
-        self.rect([0.0, 0.0, WIDE, HIGH], 0x1B_3A20, BACK);
-        self.centred("Appel entrant", 40.0, GREY, 0.75);
-        let lines = self.lines(name, WIDE - 8.0, 1.25);
-        for (i, line) in lines.iter().take(2).enumerate() {
-            self.centred(line, 56.0 + 14.0 * i as f32, WHITE_TEXT, 1.25);
-        }
-        // A green button that beats as it rings.
-        let beat = 1.0 + 0.15 * crate::client::pulse();
-        let r = 14.0 * beat;
-        self.disc([WIDE / 2.0, 150.0], r, 0x43_A047);
-        self.centred("Flèche du haut", 175.0, GREY, 0.75);
-        self.centred("pour répondre", 184.0, GREY, 0.75);
-    }
-
-    fn call(&mut self, name: &str, time: &str, video: Option<&(String, [f32; 2])>) {
-        let mut y = 50.0;
-        if let Some((texture, size)) = video {
-            self.rect([0.0, 12.0, WIDE, 130.0], 0x00_0000, SHAPES - 0.1);
-            self.picture(texture, [0.0, 12.0, WIDE, 130.0], *size);
-            y = 150.0;
-        } else {
-            self.disc([WIDE / 2.0, 62.0], 22.0, 0x37_474F);
-            let initial: String = name.chars().take(1).collect();
-            let w = self.width(&initial, 2.0);
-            self.text(&initial, [(WIDE - w) / 2.0, 54.0], WHITE_TEXT, 2.0);
-            y += 46.0;
-        }
-        let name = self.fit(name, WIDE - 6.0, 1.25);
-        self.centred(&name, y, WHITE_TEXT, 1.25);
-        self.centred(time, y + 16.0, GREY, 1.0);
-        self.disc([WIDE / 2.0, HIGH - 20.0], 10.0, RED);
-    }
-
-    fn disc(&mut self, centre: [f32; 2], r: f32, rgb: u32) {
-        let steps = 20;
-        for i in 0..steps {
-            let a = i as f32 / steps as f32 * 2.0 * PI;
-            let b = (i + 1) as f32 / steps as f32 * 2.0 * PI;
-            let p = |t: f32| [centre[0] + r * t.sin(), centre[1] - r * t.cos()];
-            self.triangle([centre, p(a), p(b)], rgb);
-        }
-    }
-
-    /// A ring of `steps` pieces between radii `inner` and `outer`.
-    fn ring(&mut self, centre: [f32; 2], inner: f32, outer: f32, rgb: u32) {
-        let steps = 40;
-        for i in 0..steps {
-            let a = i as f32 / steps as f32 * 2.0 * PI;
-            let b = (i + 1) as f32 / steps as f32 * 2.0 * PI;
-            let p = |t: f32, r: f32| [centre[0] + r * t.sin(), centre[1] - r * t.cos()];
-            self.triangle([p(a, inner), p(a, outer), p(b, outer)], rgb);
-            self.triangle([p(a, inner), p(b, outer), p(b, inner)], rgb);
-        }
-    }
-
-    /// An arrow from `centre`, `length` long, pointing `degrees` clockwise
-    /// from up.
-    fn needle(&mut self, centre: [f32; 2], length: f32, degrees: f32, rgb: u32) {
-        let t = degrees.to_radians();
-        let at = |along: f32, across: f32| {
-            [
-                centre[0] + along * t.sin() + across * t.cos(),
-                centre[1] - along * t.cos() + across * t.sin(),
-            ]
-        };
-        let tip = at(length, 0.0);
-        let back = at(-length * 0.35, 0.0);
-        let wide = length * 0.3;
-        self.triangle([tip, at(0.0, -wide), back], rgb);
-        self.triangle([tip, back, at(0.0, wide)], rgb);
-    }
-
-    fn compass(&mut self, targets: &[Target], yaw: f32) {
-        let Some(first) = targets.first() else {
-            self.centred("Localisation", 30.0, WHITE_TEXT, 1.0);
-            for (i, line) in self
-                .lines(
-                    "Personne ne partage sa position avec toi.",
-                    WIDE - 12.0,
-                    0.75,
-                )
-                .iter()
-                .enumerate()
-            {
-                self.centred(line, 60.0 + 10.0 * i as f32, GREY, 0.75);
-            }
-            return;
-        };
-        let name = self.fit(&first.name, WIDE - 6.0, 1.0);
-        self.centred(&name, 18.0, WHITE_TEXT, 1.0);
-        let centre = [WIDE / 2.0, 72.0];
-        let r = 34.0;
-        self.ring(centre, r - 2.5, r, 0x60_6878);
-        // Straight ahead: a mark at the top.
-        self.triangle(
-            [
-                [centre[0], centre[1] - r - 1.0],
-                [centre[0] - 4.0, centre[1] - r - 7.0],
-                [centre[0] + 4.0, centre[1] - r - 7.0],
-            ],
-            WHITE_TEXT,
-        );
-        // The cardinal points turn as the player does.
-        for (letter, towards, rgb) in [
-            ("N", 180.0, RED),
-            ("E", -90.0, GREY),
-            ("S", 0.0, GREY),
-            ("O", 90.0, GREY),
-        ] {
-            let t = turn(towards, yaw).to_radians();
-            let p = [
-                centre[0] + (r - 9.0) * t.sin(),
-                centre[1] - (r - 9.0) * t.cos(),
-            ];
-            let w = self.width(letter, 0.75);
-            self.text(letter, [p[0] - w / 2.0, p[1] - 3.0], rgb, 0.75);
-        }
-        match first.way {
-            Some(way) if way.blocks < crate::ui::BESIDE => {
-                self.disc(centre, 5.0, YELLOW);
-                self.centred("À côté de toi", 116.0, WHITE_TEXT, 1.0);
-            }
-            Some(way) => {
-                self.needle(centre, 20.0, turn(way.towards, yaw), YELLOW);
-                self.disc(centre, 2.5, DARK);
-                let blocks = if way.blocks == 1 {
-                    "1 bloc".to_owned()
-                } else {
-                    format!("{} blocs", way.blocks)
-                };
-                self.centred(&blocks, 114.0, WHITE_TEXT, 1.5);
-                let rise = match way.rise {
-                    0 => "à ta hauteur".to_owned(),
-                    r if r > 0 => format!("{r} plus haut"),
-                    r => format!("{} plus bas", -r),
-                };
-                self.centred(&rise, 130.0, GREY, 0.75);
-            }
-            None => {
-                self.centred("!", 68.0, YELLOW, 1.5);
-                let lines = self.lines(&first.elsewhere, WIDE - 8.0, 0.75);
-                for (i, line) in lines.iter().take(2).enumerate() {
-                    self.centred(line, 116.0 + 10.0 * i as f32, YELLOW, 0.75);
-                }
-            }
-        }
-        // The others, a line each.
-        let mut y = 148.0;
-        for other in targets.iter().skip(1).take(5) {
-            self.rect([4.0, y - 2.0, WIDE - 8.0, 11.0], 0x1C_1E24, SHAPES - 0.1);
-            let at = [11.0, y + 3.5];
-            let line = match other.way {
-                Some(way) => {
-                    self.needle(at, 4.5, turn(way.towards, yaw), YELLOW);
-                    format!("{} · {}", other.name, way.blocks)
-                }
-                None => format!("{} · {}", other.name, other.elsewhere),
-            };
-            let line = self.fit(&line, WIDE - 26.0, 0.75);
-            self.text(&line, [19.0, y + 1.0], WHITE_TEXT, 0.75);
-            y += 13.0;
-        }
-    }
-
-    fn music(&mut self, title: &str, at: u32, of: u32, paused: bool) {
-        self.centred("Musique", 20.0, GREY, 0.75);
-        // A note, as a cover.
-        self.rect([28.0, 36.0, 40.0, 40.0], 0x6A_1B9A, SHAPES - 0.1);
-        self.centred("♪", 48.0, WHITE_TEXT, 2.0);
-        let lines = self.lines(title, WIDE - 10.0, 1.0);
-        let mut y = 88.0;
-        for line in lines.iter().take(5) {
-            self.centred(line, y, WHITE_TEXT, 1.0);
-            y += 11.0;
-        }
-        let bar = [8.0, 160.0, WIDE - 16.0, 3.0];
-        self.rect(bar, 0x40_4450, SHAPES - 0.1);
-        if of > 0 {
-            let done = (at as f32 / of as f32).clamp(0.0, 1.0);
-            self.rect([bar[0], bar[1], bar[2] * done, bar[3]], WHITE_TEXT, SHAPES);
-        }
-        self.text(&duration(at), [8.0, 168.0], GREY, 0.75);
-        if of > 0 {
-            let end = duration(of);
-            let w = self.width(&end, 0.75);
-            self.text(&end, [WIDE - 8.0 - w, 168.0], GREY, 0.75);
-        }
-        if paused {
-            self.centred("En pause", 186.0, YELLOW, 0.75);
-        }
-    }
-
-    fn chat(&mut self, with: &str, lines: &[(bool, String)]) {
-        self.rect([0.0, 12.0, WIDE, 14.0], 0x1C_1E24, SHAPES - 0.1);
-        let name = self.fit(with, WIDE - 8.0, 1.0);
-        self.centred(&name, 15.0, WHITE_TEXT, 1.0);
-        // From the bottom up, the newest first.
-        let mut bottom = HIGH - 4.0;
-        for (mine, text) in lines.iter().rev() {
-            let rows = self.lines(text, 62.0, 0.75);
-            let rows: Vec<String> = rows.into_iter().take(6).collect();
-            let width = rows.iter().map(|r| self.width(r, 0.75)).fold(0.0, f32::max);
-            let height = rows.len() as f32 * 8.0 + 5.0;
-            let top = bottom - height;
-            if top < 30.0 {
-                break;
-            }
-            let x = if *mine { WIDE - 6.0 - width - 6.0 } else { 4.0 };
-            let colour = if *mine { 0x1E_63C8 } else { 0x3A_3D45 };
-            self.rect([x, top, width + 6.0, height], colour, SHAPES - 0.1);
-            for (i, row) in rows.iter().enumerate() {
-                self.text(row, [x + 3.0, top + 3.0 + 8.0 * i as f32], WHITE_TEXT, 0.75);
-            }
-            bottom = top - 3.0;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn durations_read_as_a_clock() {
-        assert_eq!(duration(0), "0:00");
-        assert_eq!(duration(125), "2:05");
-        assert_eq!(duration(3725), "1:02:05");
+    fn at(image: &Image, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * image.width + x) * 4) as usize;
+        image.rgba[i..i + 4].try_into().unwrap()
+    }
+
+    fn widget(rect: Rect, paint: Paint) -> Widget {
+        Widget {
+            rect,
+            paint,
+            click: None,
+        }
     }
 
     #[test]
-    fn the_needle_turns_the_short_way() {
-        assert_eq!(turn(90.0, 0.0), 90.0);
-        assert_eq!(turn(-170.0, 170.0), 20.0);
-        assert_eq!(turn(170.0, -170.0), -20.0);
-        // Facing what they look for, straight up.
-        assert_eq!(turn(45.0, 405.0), 0.0);
+    fn the_glass_keeps_the_screen_in_its_middle() {
+        let screen = [100.0, 50.0, 50.0, 90.0];
+        let widgets = [widget([100.0, 50.0, 50.0, 90.0], Paint::Fill(0xFFFF_0000))];
+        let (image, shown) = lay_out(&widgets, screen);
+        assert_eq!(shown.size, [50, 110]);
+        assert_eq!([image.width, image.height], [50, 110]);
+        // Black above, the red screen in the middle.
+        assert_eq!(at(&image, 25, 2), [0, 0, 0, 255]);
+        assert_eq!(at(&image, 25, 55), [255, 0, 0, 255]);
     }
 
     #[test]
-    fn long_lines_wrap_and_long_words_break() {
-        let measure = |t: &str| t.chars().count() as f32;
-        assert_eq!(wrap("un deux trois", 7.0, measure), ["un deux", "trois"]);
-        assert_eq!(wrap("abcdefghij", 4.0, measure), ["abcd", "efgh", "ij"]);
-        assert!(wrap("   ", 4.0, measure).is_empty());
+    fn see_through_fills_blend_and_clips_cut() {
+        let screen = [0.0, 0.0, 20.0, 44.0];
+        let widgets = [
+            widget([0.0, 0.0, 20.0, 44.0], Paint::Fill(0xFF00_0000 | 200)),
+            widget([0.0, 0.0, 20.0, 44.0], Paint::Fill(0x80FF_FFFF)),
+            widget([0.0, 0.0, 10.0, 10.0], Paint::Clip),
+            widget([0.0, 0.0, 20.0, 20.0], Paint::Fill(0xFF00_FF00)),
+            widget([0.0, 0.0, 0.0, 0.0], Paint::Unclip),
+        ];
+        let (image, _) = lay_out(&widgets, screen);
+        let mid = at(&image, 15, 20);
+        assert!(mid[0] > 120 && mid[0] < 135 && mid[2] > 220, "{mid:?}");
+        assert_eq!(at(&image, 5, 5), [0, 255, 0, 255]);
+        assert_ne!(at(&image, 15, 5), [0, 255, 0, 255]);
     }
 
     #[test]
-    fn the_glass_is_as_tall_as_the_model_says() {
-        let [l, b, r, t, _] = GLASS;
-        assert!(((t - b) / (r - l) - HIGH / WIDE).abs() < 1e-5);
+    fn words_under_a_later_shape_are_hidden() {
+        let screen = [0.0, 0.0, 40.0, 88.0];
+        let text = |t: &str| Paint::Text {
+            text: t.into(),
+            color: 0xFFFF_FFFF,
+            centred: false,
+        };
+        let widgets = [
+            widget([2.0, 10.0, 30.0, 9.0], text("dessous")),
+            widget([2.0, 40.0, 30.0, 9.0], text("à côté")),
+            widget([0.0, 5.0, 40.0, 20.0], Paint::Fill(0xFF20_2020)),
+            widget([2.0, 12.0, 30.0, 9.0], text("dessus")),
+        ];
+        let (_, shown) = lay_out(&widgets, screen);
+        let words: Vec<&str> = shown.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(words, ["à côté", "dessus"]);
+    }
+
+    #[test]
+    fn an_arrow_is_painted_where_it_points() {
+        let mut canvas = Canvas::new(20, 20);
+        canvas.quad(arrow([10.0, 10.0], 8.0, 0.0), 0xFFFF_FFFF);
+        // The point up, the notch below the middle left empty.
+        assert_eq!(at(&canvas.image, 10, 4), [255, 255, 255, 255]);
+        assert_eq!(at(&canvas.image, 10, 15), [0, 0, 0, 255]);
+        assert_eq!(at(&canvas.image, 7, 10), [255, 255, 255, 255]);
     }
 }

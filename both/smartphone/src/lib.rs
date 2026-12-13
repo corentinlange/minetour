@@ -1,4 +1,4 @@
-//! A phone for every player. The use key with it in hand (or the up arrow)
+//! A phone for every player. The use key with it in hand (or P)
 //! takes it out: a home screen with its apps, a camera that takes real
 //! screenshots (zoom, selfie, fisheye), a gallery, a phone number,
 //! contacts, text and photo messages, group calls, shared positions with
@@ -42,12 +42,13 @@ use mod_api::{
     Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent, EntityRenderLayer,
     EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent, GuiRenderPostEvent, Hand,
     Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt, InteractionKey,
-    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemTossEvent,
-    KeyRegistration, LayerTarget, LevelHost, LootDropsEvent, MainHand, MouseScrollingEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
-    PlayerModel, RegisterCommandsEvent, RegisterEntityLayersEvent, Registrar, RegistrationContext,
-    RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent, ScreenCharTypedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemStack, ItemTossEvent,
+    KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelHost, LootDropsEvent, MainHand,
+    MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
+    PlayerLoggedOutEvent, PlayerModel, RegisterCommandsEvent, RegisterEntityLayersEvent, Registrar,
+    RegistrationContext, RenderFramePreEvent, RenderHandEvent, RenderWornEquipmentEvent,
+    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
     ServerTickPhase, Text,
@@ -70,7 +71,7 @@ struct Smartphone {
 impl Hooks for Smartphone {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         r.register_key_mapping(
-            KeyRegistration::new(client::OPEN_KEY, "key.keyboard.up")
+            KeyRegistration::new(client::OPEN_KEY, client::OPEN_DEFAULT)
                 .label("key.smartphone.open")
                 .category("key.category.smartphone"),
         );
@@ -163,6 +164,23 @@ impl Hooks for Smartphone {
 
     fn player_logged_out(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
         self.server.lock().unwrap().left(host, event.player);
+    }
+
+    /// P is the phone's key and, in the game, the social interactions': the
+    /// phone wins while both are on the same key.
+    fn key_mapping_pre(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut KeyMappingPreEvent<'_>,
+    ) -> Flow {
+        if event.pressed
+            && event.mapping == "key.socialInteractions"
+            && self.client.lock().unwrap().social_key(&*host)
+        {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
     }
 
     fn client_information_updated(
@@ -323,6 +341,12 @@ impl Hooks for Smartphone {
         }
     }
 
+    fn render_frame_pre(&self, host: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
+        let mut client = self.client.lock().unwrap();
+        client.selfie_look(host);
+        client.hand_frame(host);
+    }
+
     fn camera_distance(&self, _: &dyn ClientHost, event: &mut CameraDistanceEvent<'_>) {
         if let Some(distance) = self.client.lock().unwrap().camera_distance() {
             event.distance = distance;
@@ -352,9 +376,32 @@ impl Hooks for Smartphone {
         }
         let (shown, left) = {
             let client = self.client.lock().unwrap();
-            (client.screen(), client.hand_is_left(event.render.hand))
+            (
+                client.hand().cloned(),
+                client.hand_is_left(event.render.hand),
+            )
         };
-        screen::in_hand(event.render, stack, left, event.draw, &shown);
+        // Its item icons, as stacks.
+        let icons: Vec<(ItemStack, [f32; 2])> = shown
+            .iter()
+            .flat_map(|s| &s.icons)
+            .filter_map(|icon| {
+                let key = server::item(host, &icon.item)?;
+                let mut stack = ItemStack::new(key, 1)?;
+                if let Some(damage) = icon.damage {
+                    stack.set_damage(damage);
+                }
+                Some((stack, icon.at))
+            })
+            .collect();
+        screen::in_hand(
+            event.render,
+            stack,
+            left,
+            event.draw,
+            shown.as_ref(),
+            &icons,
+        );
         Flow::Cancel
     }
 

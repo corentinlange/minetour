@@ -267,7 +267,7 @@ impl Server {
             tell(
                 host,
                 player,
-                "Tu as reçu un smartphone ! Clic droit avec, ou flèche du haut, pour le sortir.",
+                "Tu as reçu un smartphone ! Clic droit avec, ou P, pour le sortir.",
             );
         }
         self.presence(host, uuid, true);

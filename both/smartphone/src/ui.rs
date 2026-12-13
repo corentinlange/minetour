@@ -231,6 +231,9 @@ pub enum Paint {
         degrees: f32,
         colour: u32,
     },
+    /// A ring two pixels wide filling `rect`, and a disc.
+    Ring(u32),
+    Disc(u32),
     /// Clicks and drawing outside `rect` are cut until `Unclip`.
     Clip,
     Unclip,
@@ -1433,6 +1436,9 @@ fn locate(b: &mut Builder, content: Rect, view: &View) {
     let room = ((w - 30.0) / CHAR) as usize;
     let fits = |line: f32, height: f32| line + height <= y + h;
     let locate = view.locate;
+    if !locate.seeing.is_empty() && h >= 230.0 {
+        line = compass(b, [x, line, w, h], view) + 4.0;
+    }
     if locate.is_empty() {
         b.text(
             [x, line + 16.0, w, 9.0],
@@ -1528,6 +1534,110 @@ fn locate(b: &mut Builder, content: Rect, view: &View) {
         let text = cut(&format!("En attente : {name}"), room + 4);
         b.text([x + 4.0, line, w - 6.0, 9.0], &text, GREY, false);
         line += 10.0;
+    }
+}
+
+/// A compass to the nearest of those the player sees, at the top of
+/// `area`: the cardinal points turn as they look, the needle points to
+/// them, with how far and how much higher. Where the next line goes.
+fn compass(b: &mut Builder, area: Rect, view: &View) -> f32 {
+    let [x, top, w, _] = area;
+    let yaw = view.here.map_or(0.0, |h| h.yaw);
+    let size = (w - 50.0).clamp(50.0, 96.0).floor();
+    let r = size / 2.0;
+    let centre = [(x + w / 2.0).floor(), top + 8.0 + r];
+    let ring = [centre[0] - r, centre[1] - r, size, size];
+    b.push(ring, Paint::Disc(0xff15_171c), None);
+    b.push(ring, Paint::Ring(0xff60_6878), None);
+    // Straight ahead: a white mark at the top.
+    let mark = [centre[0] - 4.0, top, 8.0, 8.0];
+    b.push(
+        mark,
+        Paint::Arrow {
+            degrees: 180.0,
+            colour: WHITE,
+        },
+        None,
+    );
+    for (letter, towards, colour) in [
+        ("N", 180.0, RED),
+        ("E", -90.0, GREY),
+        ("S", 0.0, GREY),
+        ("O", 90.0, GREY),
+    ] {
+        let t = (towards - yaw).to_radians();
+        let at = [
+            centre[0] + (r - 9.0) * t.sin(),
+            centre[1] - (r - 9.0) * t.cos(),
+        ];
+        b.text([at[0] - 4.0, at[1] - 4.0, 8.0, 8.0], letter, colour, true);
+    }
+    // The nearest in this dimension, else the first one.
+    let seeing = &view.locate.seeing;
+    let ways: Vec<_> = seeing
+        .iter()
+        .map(|s| (s, view.here.and_then(|h| bearing(h, s))))
+        .collect();
+    let nearest = ways
+        .iter()
+        .filter_map(|(s, way)| way.map(|w| (*s, w)))
+        .min_by_key(|(_, (blocks, _))| *blocks);
+    let mut line = centre[1] + r + 4.0;
+    match nearest {
+        Some((spot, (blocks, turn))) => {
+            if blocks < BESIDE {
+                let dot = [centre[0] - 4.0, centre[1] - 4.0, 8.0, 8.0];
+                b.push(dot, Paint::Disc(0xffff_d54f), None);
+            } else {
+                let needle = r * 1.1;
+                let at = [
+                    centre[0] - needle / 2.0,
+                    centre[1] - needle / 2.0,
+                    needle,
+                    needle,
+                ];
+                b.push(
+                    at,
+                    Paint::Arrow {
+                        degrees: turn,
+                        colour: 0xffff_d54f,
+                    },
+                    None,
+                );
+            }
+            let room = (w / CHAR) as usize;
+            b.text([x, line, w, 9.0], &cut(&spot.name, room), WHITE, true);
+            line += 10.0;
+            let rise = view
+                .here
+                .map_or(0, |h| (spot.pos[1] - h.pos[1]).round() as i32);
+            let height = match rise {
+                0 => "à ta hauteur".to_owned(),
+                r if r > 0 => format!("{r} plus haut"),
+                r => format!("{} plus bas", -r),
+            };
+            let far = format!("{} · {height}", blocks_of(blocks));
+            b.text([x, line, w, 9.0], &cut(&far, room), GREY, true);
+        }
+        None => {
+            let spot = &seeing[0];
+            b.text([x, centre[1] - 4.0, w, 9.0], "!", 0xffff_b74d, true);
+            let room = (w / CHAR) as usize;
+            b.text([x, line, w, 9.0], &cut(&spot.name, room), WHITE, true);
+            line += 10.0;
+            let far = cut(&blocks(view.here, spot), room);
+            b.text([x, line, w, 9.0], &far, 0xffff_b74d, true);
+        }
+    }
+    line + 10.0
+}
+
+/// `143 blocs`.
+fn blocks_of(blocks: u32) -> String {
+    if blocks == 1 {
+        "1 bloc".into()
+    } else {
+        format!("{blocks} blocs")
     }
 }
 
