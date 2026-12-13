@@ -20,7 +20,7 @@ driver's keys, draws the vehicles and plays their engines.
 - **The key**, in hand:
   - right click the vehicle: lock or unlock (beeps, lights flash);
   - right click in the air or on a block: lock or unlock the nearest vehicle it opens, within
-    24 blocks; seated at the wheel, start or stop the engine instead;
+    24 blocks; seated at the wheel, start or stop the engine instead (a click on the vehicle too);
   - sneak and right click the vehicle: pick it up (nobody inside). The item keeps its quality,
     colour and key: placed again, it gives no new key.
 - **Getting in**: look at a place through the vehicle and right click it with anything but its
@@ -44,18 +44,32 @@ driver's keys, draws the vehicles and plays their engines.
   on QWERTY, whatever is set in Controls). Forward accelerates, back brakes then reverses,
   **Space** brakes hard, left and right steer (more at low speed, reversed when backing up).
   Released, it coasts to a stop.
+- **Boost**: **left Ctrl** (sprint's key, which does nothing seated, and in the same place on
+  AZERTY and QWERTY), the driver only, engine running: for 1.5 s the vehicle pushes on by
+  itself (unless braking) with 2.5 times its acceleration, up to 1.4 times its top speed
+  (21 blocks/s for the car), then slows back down to it. It charges again in 20 s; a gauge at the
+  bottom right shows it at the wheel (orange: ready, blue: charging, yellow: burning). Flames and
+  smoke come out of the exhaust and everybody around hears it. The server keeps the clock: a
+  boost asked too early is refused (*Boost en charge : encore 12 s.*).
 - **Engine**: **I** (or the key, right click, at the wheel) starts or stops it; the key must be
   in the inventory. Without its engine the vehicle doesn't move. It stops on its own when the
   driver gets out, or in water above the wheels' axles.
 - **Horn**: **H**, the driver only, while driving or standing. Heard by everybody around (as far
   as a note block's sound carries), at most every 0.6 s.
-- Both keys are in the game's **Options > Controls > Key Binds**, category *Véhicules*.
+- The three keys are in the game's **Options > Controls > Key Binds**, category *Véhicules*.
 - **Colour**: right click with a dye, carrying its key. The car starts red, the minibus white.
 - Vehicles can't be hurt or killed by hits, fire, falls or explosions. Players and mobs can't
   walk into one: they are put back out (or onto its roof); hit at speed, they are knocked away.
 - Lights: headlights and tail lights on with the engine, the tail lights brighter when the
   driver brakes (Space, or back while going forward). The wheels turn with the speed, the front
   ones and the steering wheel turn with the steering.
+- The body rides on springs: it squats as it speeds up, dives as it brakes, leans out of a turn
+  and is jolted by a step, then settles.
+- The people inside, as everybody sees them: the driver's hands on the wheel, going round with
+  it; the passengers sitting up, hands on their knees; everyone pushed back, forward or aside as
+  the vehicle speeds up, brakes and turns, the head nodding a little more. Looking aside, only
+  the head turns: arms and legs stay ahead. With the *Animations* mod (optional); without it,
+  only a driver holding something gets their hands on the wheel.
 
 ### Quality
 
@@ -81,8 +95,8 @@ coughs (*Le moteur tousse…*) and you try again.
 
 ## How it works
 
-- A vehicle is an entity type of its own made from the cat's class (`template: "minecraft:cat"`,
-  scaled up with `minecraft:scale`), silent, its AI goals removed, with no gravity and no
+- A vehicle is an entity type of its own made from the cat's class (`template: "minecraft:cat"`;
+  the game's cat has no `minecraft:scale`, so its box stays a cat's), silent, its AI goals removed, with no gravity and no
   collisions of the game's (`noPhysics`). Each tick, after the level's tick, the server works out
   where it goes (`src/physics.rs`) and gives it that velocity, which the game applies the next
   tick, smoothly on every client like any mob.
@@ -97,8 +111,15 @@ coughs (*Le moteur tousse…*) and you try again.
   door it aims at (the first box it goes through), which place a seat is from where it sits
   (the client doesn't know the seats' order), where to get out.
 - `src/quality.rs`: the stars, their odds and the chance to start.
+- `src/boost.rs`: the boost's clock (1.5 s, then 20 s to charge), the server's and the driver's
+  gauge's; `Handling::boosted` and `limit` in `src/physics.rs`.
+- `src/ride.rs`: what each client works out from what it sees of a vehicle tick after tick: the
+  wheels' roll and steering, the body on its springs (`Sway`), and how someone sits (`seated`).
+- `src/people.rs`: who sits where (told by `client.rs` each tick), the animations layer
+  (`vehicles:seated`, priority 50: arms, legs, torso, head) and the game's arm pose for a
+  driver holding something (`vehicles:wheel`).
 - `src/data.rs`: what a vehicle keeps (kind, quality, key, locked, colour, engine, open doors,
-  braking), in an
+  braking, boosting), in an
   attachment saved with the entity and synced to clients, and in the item's `custom_data` when
   picked up; the keys' data; the 16 dyes' colours.
 - `src/server.rs`: placing, picking up, clicks, keys, engines, the horn, driving, getting in and
@@ -111,7 +132,7 @@ coughs (*Le moteur tousse…*) and you try again.
   lights full bright when the engine runs, the wheels turning and the front ones steering, the
   steering wheel, the doors turning about their hinges (or sliding, or lifting).
 - `src/proto.rs`: the two messages to the server: `vehicles:input` (the driver's keys, one byte)
-  and `vehicles:act` (horn, engine, move to place n).
+  and `vehicles:act` (horn, engine, boost, move to place n).
 
 Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, under `src/`):
 
@@ -139,6 +160,8 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | The engine: `play_local_sound` (looping, positioned), `SoundRef::fade`, `set_position` | `host/effects.rs` |
 | Drawing: `register_entity_renderers`, `EntityRenderer::submit`, `BlockEntityDrawContext::model_part`, `rotate_about`, `scale`, `set_light`; models from `MeshDefinition`, `CubeListBuilder::add_box_faces`, `LayerDefinition::bake_root` | `hooks/register_entity_renderers.rs`, `client/entity_renderers.rs`, `host/draw.rs`, `client/model_layers.rs` |
 | Client ticks: `client_tick_post`, `client_disconnecting` | `hooks/client_tick_post.rs`, `hooks/client_services.rs` |
+| The people seated: the animations mod's `add_layer` when installed (`if_installed!` in `client_setup`); else `get_arm_pose` with a pose of `register_arm_pose`, `arm_pose_transform` | `hooks/get_arm_pose.rs`, `hooks/arm_pose_transform.rs`, `parts/arm_poses.rs` |
+| The boost: its flames, `particle_key`, `add_particle`; its gauge, `render_gui_post` (`Corners`); its sound, `LevelRef::play_sound` (vanilla's fire charge and rocket) | `parts/particles.rs`, `host/effects.rs`, `hooks/render_gui_post.rs` |
 | Messages: `payload_handlers`, `send_payload_to_server` | `payload/registrar.rs`, `host/payloads.rs` |
 
 ## Files
@@ -161,12 +184,19 @@ cd both/vehicles && cargo test
 - Players and mobs are put back out of a vehicle by the server each tick, not stopped by it as
   by a block: walking into one jolts back, and standing on its roof jitters a little (the
   client falls a bit each tick and is put back up).
-- Its click and view box is a square as wide as the vehicle (a scaled cat's), plus its seats':
-  the hood of a long vehicle is not clickable from straight ahead. The place is chosen by the
-  look, not by that box.
+- Its click and view box is a cat's, in its middle, plus its seats' (a cat's each, at the
+  places): the hood and the back are not clickable. The place is chosen by the look, not by
+  those boxes.
 - The boot holds nothing yet: a mod's chest menu would have to move every item itself.
 - Being a cat underneath, creepers and phantoms keep away from it.
 - The windows are clear holes; the headlights don't light the ground.
 - A key keeps the colour its vehicle had when it was made; the plate still names its vehicle.
 - The engine's pitch rises in five steps with the speed, not continuously (a playing sound's
   pitch can't change).
+- The body leans and the people sway as each client sees the vehicle move (it can't feel the
+  driver's keys): a tick or two after the driver. The people don't lean with the body.
+- Left Ctrl is sprint's key too: both work, sprint on foot and the boost at the wheel (a mod's
+  key hears its presses beside the game's own).
+- The animations mod shows the lean of the body only on a player without armour, cape or
+  anything in hand; their arms, legs and head move anyway. On the others, the game still turns
+  the chest toward where they look (the arms and legs are turned back ahead).

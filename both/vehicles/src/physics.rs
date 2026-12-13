@@ -6,6 +6,8 @@
 //! The body is a box turned with the vehicle (`Footprint`), tested against
 //! the blocks' boxes on the four axes that can separate them.
 
+use crate::boost;
+
 /// A box in the world: min x, y, z then max x, y, z.
 pub type Aabb = [f64; 6];
 
@@ -35,6 +37,22 @@ pub struct Handling {
     pub step: f64,
     /// How fast it climbs one.
     pub climb: f64,
+}
+
+impl Handling {
+    /// While boosting: a higher top speed, reached sooner.
+    pub fn boosted(&self) -> Handling {
+        Handling {
+            max_speed: self.max_speed * boost::SPEED,
+            accel: self.accel * boost::ACCEL,
+            ..*self
+        }
+    }
+
+    /// The fastest it ever goes, boosting: the server holds it to that.
+    pub fn limit(&self) -> f64 {
+        self.max_speed * boost::SPEED
+    }
 }
 
 /// What the driver holds down.
@@ -555,6 +573,43 @@ mod tests {
         assert!(m.pos[1].abs() < 1e-9 && m.on_ground);
         drive(&mut m, Controls::default(), &blocks, 200);
         assert_eq!(m.speed, 0.0);
+    }
+
+    #[test]
+    fn a_boost_goes_faster_but_never_past_its_limit() {
+        let blocks = world(&[]);
+        let env = Surroundings {
+            blocks: &blocks,
+            others: &[],
+            water: 0.0,
+        };
+        // Kept on the floor: each tick starts back at the same place.
+        let run = |m: &mut Motion, h: &Handling, ticks: u64| {
+            let mut fastest = 0.0f64;
+            for _ in 0..ticks {
+                m.pos = [0.5, 0.0, -20.0];
+                step(m, &BODY, h, GAS, true, &env);
+                fastest = fastest.max(m.speed);
+            }
+            fastest
+        };
+        let boosted = HANDLING.boosted();
+        let mut m = Motion::at([0.5, 0.0, -20.0], 0.0);
+        run(&mut m, &HANDLING, 40);
+        assert!((m.speed - HANDLING.max_speed).abs() < 1e-9);
+        let fastest = run(&mut m, &boosted, 200);
+        assert!(fastest > HANDLING.max_speed * 1.3);
+        assert!(fastest <= HANDLING.limit() + 1e-9);
+        // Once it ends, it slows back down to its usual top speed.
+        run(&mut m, &HANDLING, 60);
+        assert!((m.speed - HANDLING.max_speed).abs() < 1e-9);
+        // Within a boost's length it gains clearly more than without.
+        let (mut a, mut b) = (m, m);
+        a.speed = 0.3;
+        b.speed = 0.3;
+        run(&mut a, &boosted, boost::LENGTH);
+        run(&mut b, &HANDLING, boost::LENGTH);
+        assert!(a.speed > b.speed + 0.2, "{} {}", a.speed, b.speed);
     }
 
     #[test]

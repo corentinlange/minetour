@@ -1,12 +1,16 @@
 id = "vehicles"
 name = "Vehicles"
-version = "0.1.1"
-description = "Cars to drive with friends: a 5-seat car and a 9-seat minibus, off-road, with keys to lock and start them, seats to choose and a horn. Each comes in a quality from one to five stars: the worse it is, the more often its engine won't start."
+version = "0.2.0"
+description = "Cars to drive with friends: a 5-seat car and a 9-seat minibus, off-road, with keys to lock and start them, seats to choose, a horn and a boost that charges again. Each comes in a quality from one to five stars: the worse it is, the more often its engine won't start."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
 side = "both"
 capabilities = ["registries"]
+
+[dependencies]
+# The people seated move the animations mod's way when it is installed.
+animations = { version = "^0.2", optional = true }
 
 [native]
 game = "26.3"

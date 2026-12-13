@@ -32,8 +32,8 @@ pub struct Spec {
     pub feminine: bool,
     pub body: Body,
     pub handling: Handling,
-    /// The places, the driver's first. Its entity type has the same points,
-    /// divided by its `minecraft:scale`, as `passenger_attachments`.
+    /// The places, the driver's first. Its entity type has the same points
+    /// as `passenger_attachments`.
     pub seats: &'static [Seat],
     /// What each place is called.
     pub seat_names: &'static [&'static str],
@@ -73,8 +73,8 @@ const CAR: Spec = Spec {
         climb: 0.3,
     },
     seats: &[
-        [0.46875, 0.5625, 0.1875],
-        [-0.46875, 0.5625, 0.1875],
+        [0.46875, 0.5625, 0.0],
+        [-0.46875, 0.5625, 0.0],
         [0.5, 0.5625, -1.0625],
         [0.0, 0.5625, -1.0625],
         [-0.5, 0.5625, -1.0625],
@@ -232,16 +232,15 @@ mod tests {
     use super::*;
 
     /// The seats in the entity types' JSON are the ones the server reasons
-    /// with, divided by the scale the type sets; that scale makes the cat's
-    /// box (0.6 wide) as wide as the vehicle, to click and see it.
+    /// with, in blocks: the game's cat (the template) has no `minecraft:scale`,
+    /// so its passengers ride at these very points.
     #[test]
     fn entity_types_match_the_specs() {
         for kind in Kind::ALL {
             let spec = kind.spec();
             let path = format!("data/vehicles/horizon/entity_type/{}.json", kind.path());
             let text = std::fs::read_to_string(&path).expect("entity type file");
-            let scale = number_after(&text, "\"minecraft:scale\":");
-            assert!((scale * 0.6 - spec.body.width).abs() < 0.1, "{path}: scale");
+            assert!(!text.contains("minecraft:scale"), "{path}: scale");
             let points = text
                 .split("\"passenger_attachments\":")
                 .nth(1)
@@ -258,19 +257,10 @@ mod tests {
             assert_eq!(numbers.len(), spec.seats.len() * 3, "{path}: seat count");
             for (seat, point) in spec.seats.iter().zip(numbers.chunks(3)) {
                 for i in 0..3 {
-                    assert!(
-                        (seat[i] - point[i] * scale).abs() < 1e-6,
-                        "{path}: {seat:?}"
-                    );
+                    assert!((seat[i] - point[i]).abs() < 1e-9, "{path}: {seat:?}");
                 }
             }
         }
-    }
-
-    fn number_after(text: &str, key: &str) -> f64 {
-        let rest = text.split(key).nth(1).expect(key);
-        let end = rest.find([',', '}', '\n']).unwrap_or(rest.len());
-        rest[..end].trim().parse().expect("number")
     }
 
     /// Every place has a name and a door at its side; the doors are where

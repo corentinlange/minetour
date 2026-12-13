@@ -13,13 +13,16 @@
 //! server drives the vehicles and keeps their keys, locks and engines with
 //! them; each client sends its driver's keys, draws the vehicles and plays
 //! their engines.
+mod boost;
 mod client;
 mod data;
 mod kind;
+mod people;
 mod physics;
 mod proto;
 mod quality;
 mod render;
+mod ride;
 mod seats;
 mod server;
 mod shapes;
@@ -27,14 +30,15 @@ mod shapes;
 use client::Client;
 use kind::{Kind, SEAT};
 use mod_api::{
-    AttackEntityEvent, ClientDisconnectingEvent, ClientHost, ClientTickPostEvent,
-    EntityInteractEvent, EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent,
-    EntityMountEvent, Flow, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionResult,
-    ItemKey, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LevelRandomHost,
-    LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent, PrepareItemCraftEvent,
-    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, SubmitCustomGeometryEvent,
+    ArmPoseTransformEvent, AttackEntityEvent, ClientDisconnectingEvent, ClientHost,
+    ClientSetupEvent, ClientTickPostEvent, EntityInteractEvent, EntityInteractSpecificEvent,
+    EntityJoinLevelEvent, EntityLeaveLevelEvent, EntityMountEvent, Flow, GetArmPoseEvent, Hooks,
+    HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemKey, ItemTooltipEvent,
+    KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
+    LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError,
+    PayloadId, PlayerLoggedOutEvent, PrepareItemCraftEvent, RegisterEntityRenderersEvent,
+    Registrar, RegistrationContext, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent,
+    ServerHost, ServerTickEvent, ServerTickPhase, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -90,6 +94,9 @@ impl Hooks for Vehicles {
         for (id, key) in [
             (client::HORN_KEY, "key.keyboard.h"),
             (client::ENGINE_KEY, "key.keyboard.i"),
+            // Sprint's key: it does nothing seated, and it is in the same
+            // place on every keyboard (the game reads keys as QWERTY ones).
+            (client::BOOST_KEY, "key.keyboard.left.control"),
         ] {
             r.register_key_mapping(
                 KeyRegistration::new(id, key)
@@ -97,6 +104,9 @@ impl Hooks for Vehicles {
                     .category("key.category.vehicles"),
             );
         }
+        people::register(r);
+        let _ = client::FLAME.set(r.particle_key("minecraft:flame"));
+        let _ = client::SMOKE.set(r.particle_key("minecraft:large_smoke"));
         let _ = ITEMS.set(Items {
             car: r.item_key("vehicles:car"),
             minibus: r.item_key("vehicles:minibus"),
@@ -320,6 +330,30 @@ impl Hooks for Vehicles {
         event
             .renderers
             .register(SEAT.to_owned(), Arc::new(render::Nothing));
+    }
+
+    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+        // The people seated move the animations mod's way when it is installed.
+        mod_api::if_installed!(host, animations, {
+            people::animate();
+        });
+    }
+
+    fn get_arm_pose(
+        &self,
+        _: &dyn ClientHost,
+        event: &mut GetArmPoseEvent<'_>,
+    ) -> Option<mod_api::ArmPose> {
+        people::arm_pose(event.entity_id)
+    }
+
+    fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
+        people::arm_angles(event);
+    }
+
+    /// The boost's gauge, at the wheel.
+    fn render_gui_post(&self, _: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
+        client().hud(&mut *event.draw, event.corners);
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {

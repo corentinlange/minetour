@@ -1,6 +1,6 @@
 [package]
 name = "vehicles"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -9,3 +9,8 @@ publish = false
 # The pinned SDK's API crate, fetched into .horizon/sdk/ by `cargo horizon-mod check`.
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 log = "0.4"
+
+# The launcher turns on the feature `animations` when that mod is installed
+# (`if_installed!`); without it the feature is unknown to a plain `cargo check`.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("animations"))'] }

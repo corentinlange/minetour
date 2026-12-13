@@ -1,24 +1,33 @@
 //! The client: the driver's keys sent to the server, the view turned with
-//! the vehicle, the engines heard, the place or door looked at outlined, and
-//! what the renderer needs to draw the vehicles (their colour, lights,
-//! wheels, doors).
+//! the vehicle, the engines heard, the place or door looked at outlined, the
+//! boost's gauge and flames, who sits where, and what the renderer needs to
+//! draw the vehicles (their colour, lights, wheels, doors, springs).
+use crate::boost::Boost;
 use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT};
+use crate::people::{self, Rider};
 use crate::physics::{self, Aabb, Controls};
 use crate::proto::{self, Act};
+use crate::ride::{self, Push, Sway};
 use crate::seats::{self, Aim, Ray};
 use crate::{items, quality};
 use mod_api::{
-    ClientHost, CrosshairTarget, EntityRef, Holder, ItemStack, PayloadBytes, PayloadId, SoundPlay,
-    SoundRef, SoundSource, SoundState, Text, WorldDepth, WorldDrawContext, WorldLine,
-    WorldRenderView, WorldText,
+    ClientHost, Corner, Corners, CrosshairTarget, DrawContext, EntityRef, EquipmentSlot, Hand,
+    Holder, ItemStack, ParticleKey, ParticleOptions, PayloadBytes, PayloadId, SoundPlay, SoundRef,
+    SoundSource, SoundState, Text, WorldDepth, WorldDrawContext, WorldLine, WorldRenderView,
+    WorldText,
 };
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 pub const ID: &str = "vehicles";
 pub const HORN_KEY: &str = "horn";
 pub const ENGINE_KEY: &str = "engine";
+pub const BOOST_KEY: &str = "boost";
+
+/// The flames and smoke of a boost, vanilla's.
+pub static FLAME: OnceLock<ParticleKey> = OnceLock::new();
+pub static SMOKE: OnceLock<ParticleKey> = OnceLock::new();
 
 /// How far vehicles are followed (drawn, heard).
 const NEAR: f64 = 96.0;
@@ -41,6 +50,11 @@ pub struct Look {
     pub wheel_step: f32,
     /// How far the front wheels are turned, in degrees, left above 0.
     pub steer: f32,
+    /// The body on its springs, this tick and the last.
+    pub sway: Sway,
+    pub sway_before: Sway,
+    /// Flames at the exhaust.
+    pub boost: bool,
     /// How open each door is, 0 to 1, this tick and the last.
     pub doors: [f32; DOORS],
     pub doors_before: [f32; DOORS],
@@ -55,6 +69,9 @@ impl Look {
             wheel: 0.0,
             wheel_step: 0.0,
             steer: 0.0,
+            sway: Sway::default(),
+            sway_before: Sway::default(),
+            boost: false,
             doors: [0.0; DOORS],
             doors_before: [0.0; DOORS],
         }
@@ -92,6 +109,12 @@ struct Seen {
     /// Ticks left of the lights flashing, after a lock or an unlock.
     flash: u32,
     engine: Option<(SoundRef, u8)>,
+    /// Its speed along its heading, smoothed, and how fast it rose, a tick
+    /// ago: what its body feels comes from them.
+    speed: f64,
+    rise: f64,
+    /// Its boost as seen from here: when it last boosted.
+    boost: Boost,
 }
 
 /// The place the local player sits in.
@@ -152,14 +175,19 @@ impl Client {
             self.place = place;
             self.sent = None;
         }
-        let Some(place) = place else {
-            self.turned = None;
+        let Some(place) = place.filter(|p| p.index == 0) else {
+            // Keys pressed away from the wheel (Ctrl to sprint) don't wait for it.
+            for key in [HORN_KEY, ENGINE_KEY, BOOST_KEY] {
+                while host.consume_click(ID, key) {}
+            }
+            match place {
+                Some(place) => self.turn_view(host, me, place),
+                None => self.turned = None,
+            }
             return;
         };
         self.turn_view(host, me, place);
-        if place.index == 0 {
-            self.drive(host);
-        }
+        self.drive(host);
     }
 
     /// The vehicles around: their looks for the renderer, their engines.
@@ -171,8 +199,16 @@ impl Client {
         let max = [here[0] + NEAR, here[1] + NEAR, here[2] + NEAR];
         let near = level.entities_in(&*host, min, max).unwrap_or_default();
         let mut found = HashMap::new();
+        // The players, to see who sits in them; the window's own among them.
+        let mut players = vec![me];
         for e in near {
-            let Some(kind) = kind_id(&*host, e).and_then(|k| Kind::from_id(&k)) else {
+            let Some(id) = kind_id(&*host, e) else {
+                continue;
+            };
+            if id == "minecraft:player" && e.id() != me.id() {
+                players.push(e);
+            }
+            let Some(kind) = Kind::from_id(&id) else {
                 continue;
             };
             let (Some(pos), Some(rot)) = (e.position(&*host), e.rotation(&*host)) else {
@@ -194,6 +230,9 @@ impl Client {
                 locked: v.locked,
                 flash: 0,
                 engine: None,
+                speed: 0.0,
+                rise: 0.0,
+                boost: Boost::default(),
             });
             let spec = kind.spec();
             let f = physics::forward(f64::from(rot[0]));
@@ -204,13 +243,25 @@ impl Client {
                 seen.locked = v.locked;
             }
             seen.flash = seen.flash.saturating_sub(1);
-            let step = (speed / spec.wheel_radius).to_degrees() as f32;
-            // The wheels turned the way it turns, as far as it turns for its speed.
-            let wanted = if speed.abs() > 0.02 {
-                (-turn / spec.handling.turn * speed.signum()).clamp(-1.0, 1.0) as f32 * 30.0
-            } else {
-                seen.look.steer
-            };
+            let step = ride::roll(speed, spec.wheel_radius);
+            let steer = ride::steer(turn, speed, spec.handling.turn, seen.look.steer);
+            // What the body feels, from its speed (smoothed: the game
+            // moves it a little unevenly from tick to tick) and its rise.
+            let smooth = (seen.speed + speed) / 2.0;
+            let rise = pos[1] - seen.pos[1];
+            let mut sway = seen.look.sway;
+            sway.step(Push {
+                ahead: (smooth - seen.speed) as f32,
+                out: (turn.to_radians() * smooth) as f32,
+                up: (rise - seen.rise) as f32,
+            });
+            seen.speed = smooth;
+            seen.rise = rise;
+            if v.boost && !seen.look.boost {
+                seen.boost.started(self.ticks);
+            } else if !v.boost && seen.look.boost {
+                seen.boost.ended(self.ticks);
+            }
             // Each door swings open or shut in about five ticks.
             let before = seen.look.doors;
             let mut doors = before;
@@ -224,7 +275,10 @@ impl Client {
                 brake: v.brake,
                 wheel: (seen.look.wheel + step) % 360.0,
                 wheel_step: step,
-                steer: seen.look.steer + (wanted - seen.look.steer) * 0.4,
+                steer,
+                sway,
+                sway_before: seen.look.sway,
+                boost: v.boost,
                 doors,
                 doors_before: before,
             };
@@ -236,6 +290,9 @@ impl Client {
                 + (pos[1] - here[1]).powi(2)
                 + (pos[2] - here[2]).powi(2))
             .sqrt();
+            if v.boost {
+                flames(host, kind, pos, rot[0]);
+            }
             let running = v.engine && distance < HEARD;
             seen.engine = engine_sound(&*host, seen.engine, running, kind, speed, pos);
             found.insert(id, seen);
@@ -247,6 +304,38 @@ impl Client {
         }
         *looks() = Some(found.iter().map(|(id, s)| (*id, s.look)).collect());
         self.seen = found;
+        people::seat(Some(self.seated(&*host, &players)));
+    }
+
+    /// The players sitting in the vehicles seen, and where.
+    fn seated(&self, host: &dyn ClientHost, players: &[EntityRef]) -> HashMap<u32, Rider> {
+        let mut out = HashMap::new();
+        for p in players {
+            let Some(seat) = p.vehicle(host) else {
+                continue;
+            };
+            let Some(vehicle) = seat.vehicle(host) else {
+                continue;
+            };
+            let Some(seen) = self.seen.get(&vehicle.id()) else {
+                continue;
+            };
+            if kind_id(host, seat).as_deref() != Some(SEAT) {
+                continue;
+            }
+            let Some(i) = place_of(host, seat, seen.pos, seen.yaw, seen.kind) else {
+                continue;
+            };
+            let yaw = p.rotation(host).map_or(seen.yaw, |r| r[0]);
+            let rider = Rider {
+                vehicle: vehicle.id(),
+                driver: i == 0,
+                look: physics::wrap(f64::from(yaw - seen.yaw)).to_radians() as f32,
+                bare: bare(host, *p),
+            };
+            out.insert(p.id(), rider);
+        }
+        out
     }
 
     /// The view turns with the vehicle, as in a boat.
@@ -294,6 +383,37 @@ impl Client {
         if host.consume_click(ID, ENGINE_KEY) {
             send(host, proto::ACT, proto::write_act(Act::Engine));
         }
+        if host.consume_click(ID, BOOST_KEY) {
+            send(host, proto::ACT, proto::write_act(Act::Boost));
+        }
+    }
+
+    /// The boost's gauge, at the wheel: full and ready, burning, or charging.
+    pub fn hud(&self, draw: &mut dyn DrawContext, corners: &mut Corners) {
+        let Some(place) = self.place.filter(|p| p.index == 0) else {
+            return;
+        };
+        let Some(seen) = self.seen.get(&place.vehicle) else {
+            return;
+        };
+        let (width, height) = (96.0, 14.0);
+        let (x, y) = corners.place(Corner::BottomRight, width, height);
+        draw.fill([x, y, width, height], 0x7800_0000);
+        draw.text("Boost", [x + 3.0, y + 3.0], 0xffff_ffff, true);
+        let bar = [x + 34.0, y + 5.0, 58.0, 4.0];
+        draw.fill(bar, 0xff30_3030);
+        let (full, color) = if seen.look.boost {
+            (1.0, 0xffff_e060)
+        } else {
+            let charge = seen.boost.charge(self.ticks);
+            let color = if charge >= 1.0 {
+                0xffff_8a1c
+            } else {
+                0xff6a_9bd8
+            };
+            (charge, color)
+        };
+        draw.fill([bar[0], bar[1], bar[2] * full, bar[3]], color);
     }
 
     /// A number key, seated: that place, outlined a moment. True when it
@@ -524,9 +644,10 @@ impl Client {
         );
         if place.index == 0 {
             rest += &format!(
-                " · {} : moteur · {} : klaxon",
+                " · {} : moteur · {} : klaxon · {} : boost",
                 key_name(&*host, ENGINE_KEY),
-                key_name(&*host, HORN_KEY)
+                key_name(&*host, HORN_KEY),
+                key_name(&*host, BOOST_KEY)
             );
         }
         line.children.push(Text::literal(rest));
@@ -540,6 +661,7 @@ impl Client {
             }
         }
         *looks() = None;
+        people::seat(None);
         self.place = None;
         self.aimed = None;
         self.asked = None;
@@ -581,6 +703,50 @@ fn engine_sound(
     let sound = host.play_local_sound(&play, 0)?;
     sound.fade(host, 1.2, 4);
     Some((sound, gear))
+}
+
+/// Flames and smoke out of the exhaust, under the back on the right, blown
+/// back: a tick's worth.
+fn flames(host: &mut dyn ClientHost, kind: Kind, pos: [f64; 3], yaw: f32) {
+    let (Some(flame), Some(smoke)) = (FLAME.get(), SMOKE.get()) else {
+        return;
+    };
+    let body = kind.spec().body;
+    let yaw = f64::from(yaw);
+    let pipe = seats::to_world([-body.width / 4.0, 0.35, -body.length / 2.0 - 0.1], yaw);
+    let at = [pos[0] + pipe[0], pos[1] + pipe[1], pos[2] + pipe[2]];
+    let back = seats::to_world([0.0, 0.02, -0.12], yaw);
+    for (key, n) in [(flame, 2), (smoke, 1)] {
+        for i in 0..n {
+            let spread = 0.03 * f64::from(i);
+            let velocity = [back[0] + spread, back[1], back[2] - spread];
+            host.add_particle(&ParticleOptions::simple(*key), at, velocity);
+        }
+    }
+}
+
+/// Whether a player wears and holds nothing and has no cape: the animations
+/// mod then draws the whole of them, and can turn them all.
+fn bare(host: &dyn ClientHost, player: EntityRef) -> bool {
+    let Some(living) = host.living(player) else {
+        return false;
+    };
+    let slots = [
+        EquipmentSlot::Head,
+        EquipmentSlot::Chest,
+        EquipmentSlot::Legs,
+        EquipmentSlot::Feet,
+    ];
+    let worn = slots
+        .into_iter()
+        .any(|slot| living.equipment(host, slot).is_some());
+    let held = [Hand::Main, Hand::Off]
+        .into_iter()
+        .any(|hand| living.hand_item(host, hand).is_some());
+    let cape = host
+        .player_skin(player)
+        .is_some_and(|skin| skin.cape.is_some());
+    !worn && !held && !cape
 }
 
 /// Outline colours: a free place or a door, a taken place, a locked or
@@ -639,13 +805,26 @@ fn key_name(host: &dyn ClientHost, mapping: &str) -> String {
     key_label(&key)
 }
 
-/// `key.keyboard.h` as `H`, `key.keyboard.left.alt` as `LEFT ALT`.
+/// `key.keyboard.h` as `H`, `key.keyboard.left.control` as `Ctrl gauche`.
 pub fn key_label(key: &str) -> String {
     let name = key
         .strip_prefix("key.keyboard.")
         .or_else(|| key.strip_prefix("key.mouse."))
         .unwrap_or(key);
-    name.replace('.', " ").to_uppercase()
+    let words: Vec<&str> = name.split('.').collect();
+    let (side, key) = match words.as_slice() {
+        ["left", key] => (" gauche", *key),
+        ["right", key] => (" droit", *key),
+        _ => ("", name),
+    };
+    let key = match key {
+        "control" => "Ctrl".to_owned(),
+        "shift" => "Maj".to_owned(),
+        "alt" => "Alt".to_owned(),
+        "space" => "Espace".to_owned(),
+        _ => return name.replace('.', " ").to_uppercase(),
+    };
+    key + side
 }
 
 /// The vehicles' and keys' tooltips.
@@ -692,7 +871,10 @@ mod tests {
     #[test]
     fn key_labels() {
         assert_eq!(key_label("key.keyboard.h"), "H");
-        assert_eq!(key_label("key.keyboard.left.alt"), "LEFT ALT");
+        assert_eq!(key_label("key.keyboard.left.alt"), "Alt gauche");
+        assert_eq!(key_label("key.keyboard.left.control"), "Ctrl gauche");
+        assert_eq!(key_label("key.keyboard.right.shift"), "Maj droit");
+        assert_eq!(key_label("key.keyboard.page.up"), "PAGE UP");
         assert_eq!(key_label("key.mouse.4"), "4");
     }
 }

@@ -1,8 +1,5 @@
 {
   "template": "minecraft:cat",
-  "attributes": {
-    "minecraft:scale": 1.5
-  },
   "sounds": {
     "ambient": "none",
     "hurt": "none",

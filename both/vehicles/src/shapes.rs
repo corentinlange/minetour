@@ -260,7 +260,7 @@ pub const CAR: Shape = Shape {
         },
         Cuboid {
             uv: [64, 127],
-            origin: [3.0, -9.0, -8.0],
+            origin: [3.0, -9.0, -5.0],
             size: [9.0, 2.0, 10.0],
             faces: &[
                 Direction::Down,
@@ -273,7 +273,7 @@ pub const CAR: Shape = Shape {
         },
         Cuboid {
             uv: [102, 127],
-            origin: [3.0, -21.0, 2.0],
+            origin: [3.0, -21.0, 5.0],
             size: [9.0, 12.0, 2.0],
             faces: &[
                 Direction::Down,
@@ -351,7 +351,7 @@ pub const CAR: Shape = Shape {
         },
         Cuboid {
             uv: [114, 141],
-            origin: [-12.0, -9.0, -8.0],
+            origin: [-12.0, -9.0, -5.0],
             size: [9.0, 2.0, 10.0],
             faces: &[
                 Direction::Down,
@@ -364,7 +364,7 @@ pub const CAR: Shape = Shape {
         },
         Cuboid {
             uv: [152, 141],
-            origin: [-12.0, -21.0, 2.0],
+            origin: [-12.0, -21.0, 5.0],
             size: [9.0, 12.0, 2.0],
             faces: &[
                 Direction::Down,

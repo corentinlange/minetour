@@ -21,6 +21,8 @@ pub struct Vehicle {
     /// The driver brakes: the tail lights light up. Saved only because the
     /// attachment reaches the clients the way it is saved.
     pub brake: bool,
+    /// It boosts: flames at the exhaust. Saved for the same reason.
+    pub boost: bool,
 }
 
 /// On each vehicle entity: saved with it, and sent to the players who see it
@@ -70,6 +72,7 @@ impl Vehicle {
             engine: false,
             doors: 0,
             brake: false,
+            boost: false,
         }
     }
 
@@ -83,6 +86,7 @@ impl Vehicle {
             ("engine".into(), Tag::Byte(i8::from(self.engine))),
             ("doors".into(), Tag::Byte(self.doors as i8)),
             ("brake".into(), Tag::Byte(i8::from(self.brake))),
+            ("boost".into(), Tag::Byte(i8::from(self.boost))),
         ])
     }
 
@@ -97,6 +101,8 @@ impl Vehicle {
             // Not there before 0.1.1.
             doors: byte(data, "doors").unwrap_or(0),
             brake: byte(data, "brake").unwrap_or(0) != 0,
+            // Not there before 0.2.0.
+            boost: byte(data, "boost").unwrap_or(0) != 0,
         })
     }
 
@@ -236,6 +242,7 @@ mod tests {
         let mut v = Vehicle::new(Kind::Minibus, 4, u64::MAX - 7);
         v.locked = true;
         v.engine = true;
+        v.boost = true;
         v.color = 11;
         v.set_door(2, true);
         v.set_door(3, true);
@@ -246,7 +253,11 @@ mod tests {
         let mut old = v.to_nbt();
         old.remove(&"doors".into());
         old.remove(&"brake".into());
-        assert_eq!(Vehicle::from_nbt(&old).map(|o| o.doors), Some(0));
+        old.remove(&"boost".into());
+        assert_eq!(
+            Vehicle::from_nbt(&old).map(|o| (o.doors, o.boost)),
+            Some((0, false))
+        );
         assert_eq!((STATE.codec.as_ref().unwrap().decode)(&v.to_nbt()), Ok(v));
         let mut broken = v.to_nbt();
         broken.insert("kind".into(), Tag::String("tank".into()));

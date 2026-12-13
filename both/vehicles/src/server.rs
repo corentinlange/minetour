@@ -5,6 +5,7 @@
 //! A vehicle is a mob of its own type (a cat's class, its AI taken away)
 //! moved by its velocity, which `physics` works out each tick; the places
 //! are invisible mobs riding it in order, which the players ride.
+use crate::boost::{self, Boost};
 use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT, Spec};
 use crate::physics::{self, Controls, Footprint, Motion, Obstacle, Surroundings};
@@ -88,6 +89,7 @@ struct Runtime {
     horn_at: u64,
     /// The starter turning until a tick, and whether the engine catches then.
     starting: Option<(u64, bool)>,
+    boost: Boost,
 }
 
 /// A place someone sits in.
@@ -227,6 +229,7 @@ impl Server {
             ready: false,
             horn_at: 0,
             starting: None,
+            boost: Boost::default(),
         });
         if !rt.ready {
             set_up(host, entity);
@@ -263,9 +266,20 @@ impl Server {
                 bar(host, driver, "Le moteur a pris l'eau : il s'est arrêté.");
             }
         }
-        let controls = driver
+        let mut controls = driver
             .and_then(|p| self.inputs.get(&p.uuid()).copied())
             .unwrap_or_default();
+        // A boost pushes on by itself, unless the driver brakes; it goes
+        // faster than the vehicle ever does, never past its limit.
+        let boosting = v.engine && rt.boost.active(self.now);
+        if boosting && !controls.back && !controls.brake {
+            controls.forward = true;
+        }
+        let handling = if boosting {
+            spec.handling.boosted()
+        } else {
+            spec.handling
+        };
 
         // Where the game moved it last tick is where it starts from.
         rt.motion.pos = pos;
@@ -280,11 +294,14 @@ impl Server {
         let report = physics::step(
             &mut rt.motion,
             &spec.body,
-            &spec.handling,
+            &handling,
             controls,
             v.engine,
             &env,
         );
+        let limit = spec.handling.limit();
+        rt.motion.speed = rt.motion.speed.clamp(-limit, limit);
+        v.boost = boosting;
         let m = rt.motion;
         v.brake = v.engine
             && (controls.brake
@@ -408,6 +425,7 @@ impl Server {
         match act {
             Act::Horn => self.horn(host, place),
             Act::Engine => self.engine(host, player, place),
+            Act::Boost => self.boost(host, player, place),
             Act::Seat(n) => self.move_to(host, player, place, usize::from(n)),
         }
     }
@@ -429,6 +447,40 @@ impl Server {
             3.0,
             1.0,
         );
+    }
+
+    /// The driver's boost, if the engine runs and it is charged.
+    fn boost(&mut self, host: &mut dyn ServerHost, player: PlayerRef, place: Place) {
+        if place.index != 0 {
+            return;
+        }
+        let engine = vehicle_data(host, place.vehicle).is_some_and(|v| v.engine);
+        let now = self.now;
+        let Some(rt) = self.vehicles.get_mut(&place.vehicle.id()) else {
+            return;
+        };
+        if !engine {
+            bar(host, player, "Démarre d'abord le moteur.");
+            return;
+        }
+        if !rt.boost.fire(now) {
+            if !rt.boost.active(now) {
+                let left = (1.0 - rt.boost.charge(now)) * boost::RECHARGE as f32 / 20.0;
+                bar(
+                    host,
+                    player,
+                    &format!("Boost en charge : encore {} s.", left.ceil()),
+                );
+            }
+            return;
+        }
+        let (level, at) = (rt.level, rt.motion.pos);
+        for (id, volume, pitch) in [
+            ("minecraft:item.firecharge.use", 1.0, 0.7),
+            ("minecraft:entity.firework_rocket.launch", 1.5, 0.6),
+        ] {
+            let _ = level.play_sound(host, id, at, SoundSource::Neutral, volume, pitch);
+        }
     }
 
     fn engine(&mut self, host: &mut dyn ServerHost, player: PlayerRef, place: Place) {
@@ -600,6 +652,16 @@ impl Server {
         let sneaking = player.entity().is_shift_key_down(&*host) == Some(true);
         let key = stack.and_then(key_of);
         let dye = stack.and_then(|s| data::dye(&s.item().id(&*host)));
+        // At the wheel, a click goes to a seat or the body in front: its key
+        // starts the engine there, as in the air.
+        let at_wheel = riding(&*host, player.entity())
+            .filter(|p| p.index == 0 && p.vehicle.id() == vehicle.id());
+        if let (Some(k), Some(place)) = (key, at_wheel)
+            && k.key == v.key
+        {
+            self.engine(host, player, place);
+            return;
+        }
         match (key, dye) {
             (Some(k), _) if k.key != v.key => {
                 bar(
@@ -936,6 +998,7 @@ impl Server {
                 ready: true,
                 horn_at: 0,
                 starting: None,
+                boost: Boost::default(),
             },
         );
         if player.is_creative(&*host) != Some(true) {

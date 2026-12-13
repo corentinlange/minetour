@@ -1,9 +1,12 @@
 //! Drawing the vehicles: their boxes (`shapes`, written with their textures
-//! by `scripts/dessiner-vehicules.py`), the body tinted with its colour, the
-//! lights lit with the engine (the tail lights brighter when braking), the
-//! wheels turning and steering, the doors opening. The seats draw nothing.
+//! by `scripts/dessiner-vehicules.py`), the body tinted with its colour and
+//! leaning on its springs above the wheels (`ride::Sway`), the lights lit
+//! with the engine (the tail lights brighter when braking), the wheels
+//! turning and steering, the steering wheel, the doors opening. The seats
+//! draw nothing.
 use crate::client::{self, Look};
 use crate::kind::Kind;
+use crate::ride;
 use crate::shapes::{Cuboid, Opening, Shape};
 use mod_api::{
     BlockEntityDrawContext, CubeListBuilder, EntityRenderState, EntityRenderer, LayerDefinition,
@@ -86,6 +89,15 @@ impl EntityRenderer for VehicleRenderer {
         draw.push();
         draw.rotate_about([0.0, 1.0, 0.0], -entity.yaw, [0.0; 3]);
 
+        // The body on its springs, about the middle of its axles; the
+        // wheels stay on the ground.
+        let sway = look.sway_before.lerp(look.sway, entity.partial);
+        let axles = blocks([0.0, shape.wheels[0].0[1], 0.0]);
+        draw.push();
+        draw.translate([0.0, sway.lift, 0.0]);
+        draw.rotate_about([1.0, 0.0, 0.0], -sway.pitch, axles);
+        draw.rotate_about([0.0, 0.0, 1.0], -sway.roll, axles);
+
         // The model's own frame: y down, its front towards -z.
         draw.push();
         draw.scale([1.0, -1.0, -1.0]);
@@ -138,6 +150,18 @@ impl EntityRenderer for VehicleRenderer {
             draw.pop();
         }
 
+        draw.push();
+        draw.translate(blocks(shape.steering_at));
+        draw.rotate_about(
+            [0.0, 0.0, 1.0],
+            -look.steer * ride::STEERING_RATIO,
+            [0.0; 3],
+        );
+        draw.scale([1.0, -1.0, -1.0]);
+        draw.model_part(&model.steering, shape.texture, 0xFFFFFF);
+        draw.pop();
+        draw.pop();
+
         let spin = look.wheel - look.wheel_step * (1.0 - entity.partial);
         for (at, steers) in shape.wheels {
             draw.push();
@@ -150,13 +174,6 @@ impl EntityRenderer for VehicleRenderer {
             draw.model_part(&model.wheel, shape.texture, 0xFFFFFF);
             draw.pop();
         }
-
-        draw.push();
-        draw.translate(blocks(shape.steering_at));
-        draw.rotate_about([0.0, 0.0, 1.0], -look.steer * 3.0, [0.0; 3]);
-        draw.scale([1.0, -1.0, -1.0]);
-        draw.model_part(&model.steering, shape.texture, 0xFFFFFF);
-        draw.pop();
 
         draw.pop();
         Ok(())
