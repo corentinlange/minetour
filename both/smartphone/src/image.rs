@@ -1,6 +1,5 @@
-//! Making a photo out of a screenshot: the middle of the frame at 16:9,
-//! scaled down by averaging the pixels each new pixel covers, and the
-//! selfie camera's fisheye.
+//! Making a photo out of a screenshot: the middle of the frame with the
+//! photo's shape, scaled down by averaging the pixels each new pixel covers.
 use crate::png::Image;
 
 /// A photo's size.
@@ -50,81 +49,34 @@ pub fn fit(image: &Image, width: u32, height: u32) -> Image {
     }
 }
 
-/// A fisheye lens over `image`, a picture taken with a vertical field of
-/// view of `fov` degrees, of `strength` 0 (none) to 1: what is in the
-/// middle comes closer, straight lines bend round it, and the corners go
-/// dark past what the picture saw, as through a real fisheye.
-///
-/// At full strength the picture is an equidistant fisheye whose left and
-/// right edges are those of the original: the distance from the middle
-/// grows with the angle to the view's axis, not its tangent.
-pub fn fisheye(image: &Image, fov: f32, strength: f32) -> Image {
-    let strength = f64::from(strength.clamp(0.0, 1.0));
-    if strength == 0.0 {
-        return image.clone();
-    }
-    let (w, h) = (f64::from(image.width), f64::from(image.height));
-    let (cx, cy) = (w / 2.0, h / 2.0);
-    // The picture's focal length in pixels, and the angle its edges see.
-    let focal = cy / (f64::from(fov.clamp(10.0, 170.0)) / 2.0).to_radians().tan();
-    let edge = (cx / focal).atan();
-    let fish = cx / edge;
-    let corner = (cx * cx + cy * cy).sqrt();
-    let mut rgba = Vec::with_capacity(image.rgba.len());
-    for y in 0..image.height {
-        for x in 0..image.width {
-            let (dx, dy) = (f64::from(x) + 0.5 - cx, f64::from(y) + 0.5 - cy);
-            let rho = (dx * dx + dy * dy).sqrt().max(1e-9);
-            let angle = (rho / focal).atan() * (1.0 - strength) + rho / fish * strength;
-            let shade = 1.0 - 0.3 * strength * (rho / corner).powi(4);
-            let pixel = if angle < 1.55 {
-                let r = focal * angle.tan() / rho;
-                let (sx, sy) = (cx + dx * r - 0.5, cy + dy * r - 0.5);
-                // Past the picture's edge: black, through a soft rim.
-                let out = (-sx).max(sx - (w - 1.0)).max(-sy).max(sy - (h - 1.0));
-                let rim = (1.0 - out / 3.0).clamp(0.0, 1.0);
-                let p = sample(image, sx as f32, sy as f32);
-                [p[0], p[1], p[2]].map(|c| f64::from(c) * rim * shade)
-            } else {
-                [0.0; 3]
-            };
-            for c in pixel {
-                rgba.push(c.round().clamp(0.0, 255.0) as u8);
-            }
-            rgba.push(255);
-        }
+/// All of `image` in a picture of `width` x `height`, with black bands
+/// where their shapes differ: a portrait photo in a landscape frame.
+pub fn inside(image: &Image, width: u32, height: u32) -> Image {
+    let (w, h) = (
+        u64::from(image.width.max(1)),
+        u64::from(image.height.max(1)),
+    );
+    let (iw, ih) = if w * u64::from(height) > h * u64::from(width) {
+        (u64::from(width), (u64::from(width) * h / w).max(1))
+    } else {
+        ((u64::from(height) * w / h).max(1), u64::from(height))
+    };
+    let picture = fit(image, iw as u32, ih as u32);
+    let mut rgba = [0, 0, 0, 255].repeat(width as usize * height as usize);
+    let (left, top) = (
+        (u64::from(width) - iw) as usize / 2,
+        (u64::from(height) - ih) as usize / 2,
+    );
+    let row = iw as usize * 4;
+    for y in 0..ih as usize {
+        let to = ((top + y) * width as usize + left) * 4;
+        rgba[to..to + row].copy_from_slice(&picture.rgba[y * row..(y + 1) * row]);
     }
     Image {
-        width: image.width,
-        height: image.height,
+        width,
+        height,
         rgba,
     }
-}
-
-/// The colour at `(x, y)`, between the four nearest pixels.
-fn sample(image: &Image, x: f32, y: f32) -> [u8; 4] {
-    let max_x = image.width as f32 - 1.0;
-    let max_y = image.height as f32 - 1.0;
-    let (x, y) = (x.clamp(0.0, max_x), y.clamp(0.0, max_y));
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let at = |px: f32, py: f32| {
-        let p = (py.min(max_y) as usize * image.width as usize + px.min(max_x) as usize) * 4;
-        &image.rgba[p..p + 4]
-    };
-    let (a, b, c, d) = (
-        at(x0, y0),
-        at(x0 + 1.0, y0),
-        at(x0, y0 + 1.0),
-        at(x0 + 1.0, y0 + 1.0),
-    );
-    let mut out = [0u8; 4];
-    for i in 0..4 {
-        let top = f32::from(a[i]) * (1.0 - fx) + f32::from(b[i]) * fx;
-        let bottom = f32::from(c[i]) * (1.0 - fx) + f32::from(d[i]) * fx;
-        out[i] = (top * (1.0 - fy) + bottom * fy).round() as u8;
-    }
-    out
 }
 
 #[cfg(test)]
@@ -170,28 +122,22 @@ mod tests {
     }
 
     #[test]
-    fn the_fisheye_swells_the_middle_and_darkens_the_corners() {
-        // A white cross on black: through the lens it gets wider.
-        let (w, h) = (64u32, 36u32);
-        let mut image = plain(w, h, [0, 0, 0]);
-        for y in 0..h {
-            for x in 30..34 {
-                let p = ((y * w + x) * 4) as usize;
-                image.rgba[p..p + 3].copy_from_slice(&[255, 255, 255]);
-            }
-        }
-        let width = |img: &Image| {
-            let row = (h / 2 * w * 4) as usize;
-            (0..w as usize)
-                .filter(|x| img.rgba[row + x * 4] > 128)
-                .count()
-        };
-        assert_eq!(fisheye(&image, 90.0, 0.0), image);
-        let lens = fisheye(&image, 90.0, 1.0);
-        assert!(width(&lens) > width(&image));
-        // Past what the picture saw, the corners are black.
-        assert_eq!(&lens.rgba[..3], &[0, 0, 0]);
-        assert_eq!((lens.width, lens.height), (w, h));
+    fn a_portrait_photo_shows_whole_between_bands() {
+        let tall = plain(90, 160, [0, 255, 0]);
+        let frame = inside(&tall, 32, 18);
+        assert_eq!((frame.width, frame.height), (32, 18));
+        let at = |x: usize, y: usize| &frame.rgba[(y * 32 + x) * 4..(y * 32 + x) * 4 + 3];
+        // Ten pixels wide in the middle, black on both sides.
+        assert_eq!(at(0, 9), &[0, 0, 0]);
+        assert_eq!(at(31, 9), &[0, 0, 0]);
+        assert_eq!(at(16, 0), &[0, 255, 0]);
+        assert_eq!(at(16, 17), &[0, 255, 0]);
+        assert_eq!((0..32).filter(|&x| at(x, 9)[1] == 255).count(), 10);
+        // A landscape one fills a landscape frame.
+        assert_eq!(
+            inside(&plain(64, 36, [1, 2, 3]), 32, 18),
+            fit(&plain(64, 36, [1, 2, 3]), 32, 18)
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ use crate::instruments;
 use crate::json::Json;
 use crate::locate::{self, Sharing};
 use crate::movie::{self, Movie};
+use crate::pose::{self, Hold};
 use crate::proto::{
     self, Album, Ask, Call, Directory, Line, Locate, Lookup, Music, Notice, NoticeKind, Peer,
     Person, Saved, Spot, Thread, Upload,
@@ -218,6 +219,10 @@ pub struct Server {
     /// The caps' item, once the game knows it: chests are filled where the
     /// item can't be looked up.
     cap: Option<ItemKey>,
+    /// Who is on, and how those with a phone out hold it, with their
+    /// entity id.
+    here: BTreeSet<u128>,
+    holds: HashMap<u128, (u32, Hold)>,
 }
 
 impl Server {
@@ -255,9 +260,48 @@ impl Server {
         }
         self.presence(host, uuid, true);
         self.queue(uuid, proto::CALL, Call::Idle.write());
+        // How the others hold their phones, now.
+        self.here.insert(uuid);
+        let holds: Vec<(u32, Hold)> = self.holds.values().copied().collect();
+        if !holds.is_empty() {
+            self.queue(uuid, proto::POSE, pose::write(&holds));
+        }
+    }
+
+    /// `uuid` holds the phone otherwise: the others are told.
+    fn hold(&mut self, host: &dyn ServerHost, uuid: u128, hold: Hold) {
+        let Some(entity) = host.player(uuid).map(|p| p.entity().id()) else {
+            return;
+        };
+        let before = if hold == Hold::None {
+            self.holds.remove(&uuid)
+        } else {
+            self.holds.insert(uuid, (entity, hold))
+        };
+        if before.map(|b| b.1).unwrap_or_default() == hold {
+            return;
+        }
+        let bytes = pose::write(&[(entity, hold)]);
+        let others: Vec<u128> = self.here.iter().copied().filter(|o| *o != uuid).collect();
+        for other in others {
+            self.queue(other, proto::POSE, bytes.clone());
+        }
     }
 
     pub fn left(&mut self, host: &mut dyn ServerHost, uuid: u128) {
+        if let Some((entity, _)) = self.holds.remove(&uuid) {
+            let bytes = pose::write(&[(entity, Hold::None)]);
+            for other in self
+                .here
+                .iter()
+                .copied()
+                .filter(|o| *o != uuid)
+                .collect::<Vec<_>>()
+            {
+                self.queue(other, proto::POSE, bytes.clone());
+            }
+        }
+        self.here.remove(&uuid);
         let events = self.calls.hang_up(uuid);
         self.call_events(host, events);
         for other in self.sharing.forget(uuid) {
@@ -577,6 +621,10 @@ impl Server {
             }
             Ask::Haggle(id) => {
                 self.haggle(host, player, id);
+                return;
+            }
+            Ask::Pose(hold) => {
+                self.hold(&*host, uuid, hold);
                 return;
             }
             Ask::Poster(clip) => {

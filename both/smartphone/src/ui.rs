@@ -2,6 +2,7 @@
 //! clicked. Built as a plain list from the phone's state, so drawing and
 //! clicking always agree, and it can be tested without a game.
 use crate::clock::{GameTime, Local};
+use crate::field::{self, Field};
 use crate::proto::{
     Album, Call, Dialed, Directory, Locate, Lookup, Music, Person, Shop, Spot, Thread,
 };
@@ -59,6 +60,8 @@ pub enum Page {
     Watch {
         full: bool,
     },
+    /// The photo just taken, to write a caption on before it goes.
+    Caption,
 }
 
 /// What picking someone in the contacts does.
@@ -76,6 +79,15 @@ pub enum Pick {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Click {
+    /// A text field: it takes the keys.
+    Field,
+    /// The photo just taken: the caption's band goes where it is clicked.
+    Shot,
+    /// Sends the photo just taken, with its caption; or takes another.
+    SendShot,
+    Retake,
+    /// The camera turns: portrait or landscape.
+    Rotate,
     Camera,
     Gallery,
     Contacts,
@@ -189,6 +201,10 @@ pub enum Paint {
     /// Clicks and drawing outside `rect` are cut until `Unclip`.
     Clip,
     Unclip,
+    /// A text field's caret, after the text `before` on its line.
+    Caret {
+        before: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -220,8 +236,18 @@ pub struct View<'a> {
     pub lookup: Option<&'a Lookup>,
     /// How the last number that isn't a player's went.
     pub dialed: Option<&'a Dialed>,
-    /// What is being typed: a number or a message.
+    /// The number typed on a keypad.
     pub draft: &'a str,
+    /// The text fields: the message, the music's search, a photo's caption.
+    pub message: &'a Field,
+    pub search: &'a Field,
+    pub caption: &'a Field,
+    /// The caret of the field with the keys shows (it blinks).
+    pub blink: bool,
+    /// The photo just taken, with its caption, when its texture is made:
+    /// its size; and whether it goes to a conversation.
+    pub shot: Option<[f32; 2]>,
+    pub shot_to_chat: bool,
     pub call: &'a Call,
     /// How long the call has lasted, in seconds.
     pub call_secs: u32,
@@ -365,11 +391,15 @@ fn blocks(here: Option<&Here>, spot: &Spot) -> String {
 
 pub const THUMB_TEXTURE: &str = "smartphone:thumb";
 pub const PHOTO_TEXTURE: &str = "smartphone:photo";
+/// The photo just taken, with its caption.
+pub const SHOT_TEXTURE: &str = "smartphone:shot";
 const WHITE: u32 = 0xffff_ffff;
 const GREY: u32 = 0xffb8_bcc8;
 const RED: u32 = 0xffe5_3935;
 const GREEN: u32 = 0xff43_a047;
 const BLUE: u32 = 0xff1e_88e5;
+/// A text field's hint, while it is empty.
+const HINT: u32 = 0xff7c_808c;
 const BUTTON: u32 = 0x40ff_ffff;
 const HEADER: f32 = 18.0;
 /// leboncoin's orange.
@@ -472,6 +502,7 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Shop => shop(&mut b, content, view),
         Page::Ad(id) => ad(&mut b, content, view, *id),
         Page::Watch { .. } => watch(&mut b, content, view),
+        Page::Caption => caption_page(&mut b, content, view),
     }
     b.push(screen, Paint::Unclip, None);
 
@@ -1039,33 +1070,9 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     header(b, content, name);
     let [x, y, w, h] = content;
     // The message being typed, at the bottom.
-    let room = ((w - 12.0) / CHAR) as usize;
-    let typed = format!("{}_", view.draft);
-    let field_lines = wrap(&typed, room);
-    let field_lines = &field_lines[field_lines.len().saturating_sub(3)..];
-    let field_h = 4.0 + 9.0 * field_lines.len() as f32;
+    let field_h = field_height(view.message, w - 6.0, 3);
     let field = [x + 3.0, y + h - field_h - 3.0, w - 6.0, field_h];
-    b.fill(field, 0xc000_0000);
-    if view.draft.is_empty() {
-        let at = [field[0] + 3.0, field[1] + 2.0, field[2], 9.0];
-        b.text(at, "Tape ton message_", GREY, false);
-    }
-    for (i, line) in field_lines.iter().enumerate() {
-        if view.draft.is_empty() {
-            break;
-        }
-        b.text(
-            [
-                field[0] + 3.0,
-                field[1] + 2.0 + 9.0 * i as f32,
-                field[2],
-                9.0,
-            ],
-            line,
-            WHITE,
-            false,
-        );
-    }
+    text_field(b, field, view.message, "Écrire un message", view.blink);
     // Above the field: a photo or a video, taken and sent at once.
     let row = field[1] - 17.0;
     let third = ((w - 12.0) / 3.0).floor();
@@ -1075,8 +1082,7 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
         "Vidéo",
         Click::ChatVideo,
     );
-    if !view.draft.is_empty() {
-        b.click(field, Click::SendText);
+    if !view.message.is_empty() {
         let send = [x + 9.0 + 2.0 * third, row, third, 14.0];
         b.fill(send, BLUE);
         b.text(send, "Envoyer", WHITE, true);
@@ -1246,6 +1252,11 @@ fn call(b: &mut Builder, content: Rect, view: &View) {
             if view.videos.contains_key(&SELF) {
                 let me = [x + w - 3.0 - 48.0, y + 3.0, 48.0, 27.0];
                 video(b, view, me, SELF);
+                b.button(
+                    [me[0], me[1] + me[3] + 2.0, me[2], 12.0],
+                    "Tourner",
+                    Click::Rotate,
+                );
             }
             for peer in people {
                 let row = [x + 3.0, line, w - 6.0, 18.0];
@@ -1726,23 +1737,16 @@ fn music(b: &mut Builder, content: Rect, view: &View) {
     }
     // The field: a link or words to look for.
     let field = [x + 3.0, line, w - 6.0, 13.0];
-    b.fill(field, 0xc000_0000);
-    let typed = if view.draft.is_empty() {
-        "Lien YouTube ou recherche".to_owned()
-    } else {
-        let tail: String = view.draft.chars().rev().take(room - 1).collect();
-        format!("{}_", tail.chars().rev().collect::<String>())
-    };
-    let colour = if view.draft.is_empty() { GREY } else { WHITE };
-    b.text(
-        [field[0] + 3.0, field[1] + 3.0, field[2], 9.0],
-        &typed,
-        colour,
-        false,
+    text_field(
+        b,
+        field,
+        view.search,
+        "Rechercher une vidéo ou un lien",
+        view.blink,
     );
     line += 15.0;
     let third = ((w - 12.0) / 3.0).floor();
-    if !view.draft.is_empty() && !music.busy {
+    if !view.search.is_empty() && !music.busy {
         b.button([x + 3.0, line, third, 14.0], "Chercher", Click::MusicSearch);
         b.button(
             [x + 6.0 + third, line, third, 14.0],
@@ -1938,7 +1942,8 @@ fn poster(b: &mut Builder, view: &View, at: Rect, clip: u32) {
     match view.posters.get(&clip) {
         Some(&size) => {
             let name = poster_texture(clip);
-            b.push(at, Paint::Sprite { name, size }, None);
+            b.fill(at, 0xff00_0000);
+            b.push(letterbox(at, size), Paint::Sprite { name, size }, None);
         }
         None => b.fill(at, 0xff10_1216),
     }
@@ -1949,13 +1954,81 @@ fn video(b: &mut Builder, view: &View, at: Rect, key: u128) {
     match view.videos.get(&key) {
         Some(&size) => {
             let name = video_texture(key);
-            b.push(at, Paint::Sprite { name, size }, None);
+            b.fill(at, 0xff00_0000);
+            b.push(letterbox(at, size), Paint::Sprite { name, size }, None);
         }
         None => {
             b.fill(at, 0xff10_1216);
             b.text(at, "...", GREY, true);
         }
     }
+}
+
+/// The largest rect with the shape of `size` in the middle of `at`: a
+/// picture shown whole, portrait or landscape, with black bands.
+pub fn letterbox(at: Rect, size: [f32; 2]) -> Rect {
+    let [x, y, w, h] = at;
+    let (sw, sh) = (size[0].max(1.0), size[1].max(1.0));
+    let (iw, ih) = if w * sh > h * sw {
+        ((h * sw / sh).round(), h)
+    } else {
+        (w, (w * sh / sw).round())
+    };
+    [
+        x + ((w - iw) / 2.0).floor(),
+        y + ((h - ih) / 2.0).floor(),
+        iw,
+        ih,
+    ]
+}
+
+/// The photo just taken, its caption's field, and what to do with it.
+fn caption_page(b: &mut Builder, content: Rect, view: &View) {
+    header(b, content, "Légende");
+    let [x, y, w, h] = content;
+    let bottom = y + h - 3.0;
+    let buttons = [x + 3.0, bottom - 15.0, w - 6.0, 15.0];
+    let field_h = field_height(view.caption, w - 6.0, 2);
+    let field = [x + 3.0, buttons[1] - field_h - 3.0, w - 6.0, field_h];
+    let hint = field[1] - 11.0;
+    let top = y + HEADER + 3.0;
+    let area = [x + 3.0, top, w - 6.0, (hint - top - 2.0).max(10.0)];
+    match view.shot {
+        Some(size) => {
+            let picture = letterbox(area, size);
+            let paint = Paint::Sprite {
+                name: SHOT_TEXTURE.into(),
+                size,
+            };
+            b.push(picture, paint, Some(Click::Shot));
+        }
+        None => {
+            b.fill(area, 0x6000_0000);
+            b.text(area, "...", GREY, true);
+        }
+    }
+    b.text(
+        [x, hint, w, 9.0],
+        "Glisse le bandeau, ou Haut / Bas",
+        GREY,
+        true,
+    );
+    text_field(b, field, view.caption, "Ajouter une légende", view.blink);
+    let half = ((buttons[2] - 3.0) / 2.0).floor();
+    b.button(
+        [buttons[0], buttons[1], half, 15.0],
+        "Reprendre",
+        Click::Retake,
+    );
+    let send = [buttons[0] + half + 3.0, buttons[1], half, 15.0];
+    b.fill(send, BLUE);
+    let label = if view.shot_to_chat {
+        "Envoyer"
+    } else {
+        "Enregistrer"
+    };
+    b.text(send, label, WHITE, true);
+    b.click(send, Click::SendShot);
 }
 
 /// A play sign: a triangle 8 pixels high, its left at `at`.
@@ -2059,6 +2132,53 @@ fn full_screen(b: &mut Builder, view: &View, id: u32, click: Click) {
         true,
     );
     b.click(all, click);
+}
+
+/// How high a text field `width` wide is for `field`'s text, `rows`
+/// lines at most.
+fn field_height(field: &Field, width: f32, rows: usize) -> f32 {
+    let room = ((width - 6.0) / CHAR).max(1.0) as usize;
+    let lines = field::lines(field.text(), room).len().clamp(1, rows.max(1));
+    4.0 + 9.0 * lines as f32
+}
+
+/// A text field, as many lines as `at` holds: the hint, greyed, while it
+/// is empty; framed in blue with a blinking caret while it has the keys.
+/// A click gives it the keys.
+fn text_field(b: &mut Builder, at: Rect, field: &Field, hint: &str, blink: bool) {
+    let [x, y, w, h] = at;
+    let room = ((w - 6.0) / CHAR).max(1.0) as usize;
+    let rows = (((h - 4.0) / 9.0) as usize).max(1);
+    let (border, inside) = if field.active {
+        (BLUE, 0xf00e_1014)
+    } else {
+        (0xff3a_3d46, 0xc000_0000)
+    };
+    b.fill(at, border);
+    b.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], inside);
+    let chars: Vec<char> = field.text().chars().collect();
+    let lines = field::lines(field.text(), room);
+    let (line, col) = field::caret_at(&lines, field.caret());
+    // The lines up to the caret's.
+    let first = (line + 1).saturating_sub(rows);
+    if field.is_empty() {
+        b.text([x + 3.0, y + 2.0, w - 6.0, 9.0], hint, HINT, false);
+    }
+    for (row, &(start, end)) in lines.iter().skip(first).take(rows).enumerate() {
+        if start == end {
+            continue;
+        }
+        let text: String = chars[start..end].iter().collect();
+        let at = [x + 3.0, y + 2.0 + 9.0 * row as f32, w - 6.0, 9.0];
+        b.text(at, &text, WHITE, false);
+    }
+    if field.active && blink {
+        let start = lines[line].0;
+        let before: String = chars[start..start + col].iter().collect();
+        let at = [x + 3.0, y + 2.0 + 9.0 * (line - first) as f32, 1.0, 9.0];
+        b.push(at, Paint::Caret { before }, None);
+    }
+    b.click(at, Click::Field);
 }
 
 #[derive(Default)]
@@ -2196,6 +2316,12 @@ mod tests {
             lookup: None,
             dialed,
             draft,
+            message: &Field::filled(draft),
+            search: &Field::filled(draft),
+            caption: &Field::default(),
+            blink: true,
+            shot: None,
+            shot_to_chat: false,
             call,
             call_secs: 65,
             locate,
@@ -2241,6 +2367,12 @@ mod tests {
             lookup: None,
             dialed: None,
             draft: "",
+            message: &Field::default(),
+            search: &Field::default(),
+            caption: &Field::default(),
+            blink: true,
+            shot: None,
+            shot_to_chat: false,
             call: &Call::Idle,
             call_secs: 0,
             locate: &locate,
@@ -2645,6 +2777,58 @@ mod tests {
     }
 
     #[test]
+    fn a_field_shows_whether_it_takes_the_keys() {
+        let mut b = Builder::default();
+        let field = Field::default();
+        text_field(
+            &mut b,
+            [0.0, 0.0, 100.0, 13.0],
+            &field,
+            "Écrire un message",
+            true,
+        );
+        let shown = texts(&b.0);
+        assert_eq!(shown, ["Écrire un message"]);
+        assert!(b.0.iter().all(|w| !matches!(w.paint, Paint::Caret { .. })));
+        assert_eq!(click_at(&b.0, [50.0, 6.0]), Some(Click::Field));
+        // Clicked: framed in blue, the caret after what is typed.
+        let mut field = Field::filled("bonjour toi");
+        field.activate();
+        field.key("key.keyboard.left");
+        let mut b = Builder::default();
+        text_field(
+            &mut b,
+            [0.0, 0.0, 100.0, 13.0],
+            &field,
+            "Écrire un message",
+            true,
+        );
+        assert_eq!(b.0[0].paint, Paint::Fill(BLUE));
+        assert_eq!(texts(&b.0), ["bonjour toi"]);
+        let caret = b.0.iter().find_map(|w| match &w.paint {
+            Paint::Caret { before } => Some(before.clone()),
+            _ => None,
+        });
+        assert_eq!(caret.as_deref(), Some("bonjour to"));
+        // Between two blinks, no caret.
+        let mut b = Builder::default();
+        text_field(&mut b, [0.0, 0.0, 100.0, 13.0], &field, "", false);
+        assert!(b.0.iter().all(|w| !matches!(w.paint, Paint::Caret { .. })));
+    }
+
+    #[test]
+    fn a_picture_keeps_its_shape() {
+        assert_eq!(
+            letterbox([0.0, 0.0, 160.0, 90.0], [108.0, 192.0]),
+            [54.0, 0.0, 51.0, 90.0]
+        );
+        assert_eq!(
+            letterbox([10.0, 10.0, 160.0, 90.0], [192.0, 108.0]),
+            [10.0, 10.0, 160.0, 90.0]
+        );
+    }
+
+    #[test]
     fn a_message_is_sent_from_its_field() {
         let album = album(0);
         let dir = directory();
@@ -2721,6 +2905,7 @@ mod tests {
         let shop = Shop::default();
         let talks = HashMap::new();
         let (locate, music) = (Locate::default(), Music::default());
+        let empty = Field::default();
         let view = |page| View {
             album: &album,
             page,
@@ -2735,6 +2920,12 @@ mod tests {
             lookup: None,
             dialed: None,
             draft: "",
+            message: &empty,
+            search: &empty,
+            caption: &empty,
+            blink: true,
+            shot: None,
+            shot_to_chat: false,
             call: &Call::Idle,
             call_secs: 0,
             locate: &locate,

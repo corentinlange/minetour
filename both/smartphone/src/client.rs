@@ -3,10 +3,14 @@
 //! video messages, the map, music and videos, and what shows over the game:
 //! notifications, the call, the recording, the arrows to the players the
 //! player sees.
+use crate::caption::{self, MAX_CAPTION};
 use crate::capture::{self, Aim};
 use crate::clock::GameTime;
+use crate::field::Field;
 use crate::image::{self, PHOTO, THUMB};
+use crate::lens;
 use crate::png::{self, Image};
+use crate::pose::{self, Arm, Hold};
 use crate::proto::{
     self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, Music, Notice, NoticeKind, Saved,
     Shop, Thread, Upload,
@@ -29,6 +33,8 @@ pub const ID: &str = "smartphone";
 pub const OPEN_KEY: &str = "open";
 /// In the camera: the front camera and back.
 pub const SELFIE_KEY: &str = "selfie";
+/// In the camera and while a video message records: portrait or landscape.
+pub const ROTATE_KEY: &str = "rotate";
 /// Thumbnails kept as textures at once: 36 KB each.
 const THUMBS: usize = 48;
 /// PNG files kept in memory.
@@ -50,8 +56,8 @@ const MAX_ZOOM: f32 = 8.0;
 /// The front camera, close to the face, in blocks.
 const SELFIE_DISTANCE: f32 = 0.7;
 /// The fisheye widens the view up to this many degrees, at most
-/// [`MAX_FOV`]: more and the near ground goes see-through. The photo is
-/// then bent into a real fisheye ([`image::fisheye`]).
+/// [`MAX_FOV`]: more and the near ground goes see-through. The picture is
+/// then bent into a real fisheye ([`lens`]), on screen and in the photo.
 const FISHEYE_FOV: f32 = 40.0;
 const MAX_FOV: f32 = 110.0;
 /// Video messages' posters kept as textures.
@@ -109,8 +115,28 @@ pub struct Client {
     /// heard for it.
     talks: HashMap<u32, Vec<ui::Say>>,
     heard: HashMap<u32, (u32, String)>,
-    /// What is being typed: a number or a message.
+    /// The number typed on a keypad.
     draft: String,
+    /// The text fields: the message and whom it is for, the music's search.
+    message: Field,
+    message_to: Option<u128>,
+    search: Field,
+    /// When a field last changed: its caret shows, then blinks.
+    caret_since: Option<Instant>,
+    /// The camera, photos and video alike, takes them upright.
+    portrait: bool,
+    /// The photo just taken, before it goes: its caption, where its band
+    /// is (0 the top, 1 the bottom), and the caption and band its texture
+    /// shows, with the texture's size.
+    shot: Option<Image>,
+    caption: Field,
+    band: f32,
+    shot_shown: Option<(String, f32, [u32; 2])>,
+    /// How the others hold their phones, by entity id, as the server
+    /// tells; how this player does, as last told; each arm as raised now.
+    holds: HashMap<u32, Hold>,
+    hold_told: Hold,
+    arms: HashMap<u32, Arm>,
     call: Call,
     /// When the call was picked up.
     call_start: Option<Instant>,
@@ -483,9 +509,11 @@ impl Client {
             videos: std::mem::take(&mut self.videos),
             posters: std::mem::take(&mut self.posters),
             view_before: self.view_before.take(),
+            shot_shown: self.shot_shown.take(),
             ..Client::default()
         };
         capture::aim(None);
+        lens::set(0.0, [PHOTO.0, PHOTO.1]);
         self.unread.store(false, Ordering::Relaxed);
         // Ids are the server's: another server's photo 3 is another photo.
         self.forget_textures = true;
@@ -555,21 +583,16 @@ impl Client {
                 });
             }
         }
+        while host.consume_click(ID, ROTATE_KEY) {
+            if self.recording.is_some() || self.camera.as_ref().is_some_and(|c| !c.shooting) {
+                self.portrait = !self.portrait;
+            }
+        }
         if std::mem::take(&mut self.after_shot) {
             self.open(host);
             if self.opened.is_some() {
-                // Taken from a conversation: back to it, where it shows
-                // once sent.
-                self.page = Some(match self.send_to {
-                    Some(to) => Page::Chat(to),
-                    None => {
-                        self.show_saved = true;
-                        Page::Gallery {
-                            scroll: 0,
-                            pick: None,
-                        }
-                    }
-                });
+                // The caption, before the photo goes.
+                self.page = Some(Page::Caption);
             }
         }
         self.ring(host);
@@ -610,6 +633,7 @@ impl Client {
             self.sending = None;
         }
         self.film(host);
+        self.raise_arms(host);
         self.send_upload(host);
         self.send_asks(host);
         self.textures(host);
@@ -673,9 +697,10 @@ impl Client {
             }
             return;
         }
+        let size = self.camera_size();
         let aim = match lens {
             Lens::Off => None,
-            _ => aim(host, lens == Lens::Face),
+            _ => aim(host, lens == Lens::Face, size),
         };
         capture::aim(aim);
         if aim.is_none() {
@@ -686,7 +711,7 @@ impl Client {
         if let Some(still) = capture::take()
             && let Some(picture) = capture::to_image(&still)
         {
-            let picture = image::fit(&picture, video::CAMERA.0, video::CAMERA.1);
+            let picture = image::fit(&picture, size[0], size[1]);
             if let Some(frame) = video::encode(&picture, proto::MAX_FRAME) {
                 let purpose = if self.recording.is_some() {
                     proto::FOR_RECORDING
@@ -706,6 +731,71 @@ impl Client {
             self.frame_at = Some(Instant::now());
             capture::request();
         }
+    }
+
+    /// How this player holds the phone: filming with the camera, the arm
+    /// out for a selfie, or reading it.
+    fn my_hold(&self) -> Hold {
+        if let Some(camera) = &self.camera {
+            return if camera.selfie {
+                Hold::Selfie
+            } else {
+                Hold::Filming
+            };
+        }
+        if let Some(recording) = &self.recording {
+            return match recording.lens {
+                Lens::Face => Hold::Selfie,
+                _ => Hold::Filming,
+            };
+        }
+        match self.opened {
+            Some(_) if self.selfie_filming => Hold::Selfie,
+            Some(_) => Hold::Looking,
+            None => Hold::None,
+        }
+    }
+
+    /// Tells the server how this player holds the phone when it changes,
+    /// and raises or lowers each player's arm a step.
+    fn raise_arms(&mut self, host: &dyn ClientHost) {
+        let mine = self.my_hold();
+        if mine != self.hold_told {
+            self.hold_told = mine;
+            self.asks.push_back(Ask::Pose(mine));
+        }
+        let me = host.local_player().map(|p| p.entity().id());
+        let mut entities: HashSet<u32> = self.holds.keys().copied().collect();
+        entities.extend(self.arms.keys().copied());
+        entities.extend(me);
+        for entity in entities {
+            let wanted = if Some(entity) == me {
+                mine
+            } else {
+                self.holds.get(&entity).copied().unwrap_or_default()
+            };
+            let arm = self.arms.entry(entity).or_default();
+            if !arm.tick(wanted) {
+                self.arms.remove(&entity);
+            }
+        }
+    }
+
+    /// Other players' holds, as the server tells them.
+    pub fn holds_received(&mut self, holds: &[(u32, Hold)]) {
+        for &(entity, hold) in holds {
+            if hold == Hold::None {
+                self.holds.remove(&entity);
+            } else {
+                self.holds.insert(entity, hold);
+            }
+        }
+    }
+
+    /// The pose of `entity`'s arm holding the phone.
+    pub fn arm_pose(&self, entity: u32) -> Option<mod_api::ArmPose> {
+        let arm = self.arms.get(&entity)?;
+        pose::pose(arm.hold, arm.step)
     }
 
     /// Ends the video message: sent, or thrown away.
@@ -852,12 +942,13 @@ impl Client {
     }
 
     fn leave_camera(&mut self, host: &mut dyn ClientHost) {
+        lens::set(0.0, [PHOTO.0, PHOTO.1]);
         if let Some(camera) = self.camera.take() {
             host.set_hud_mode(camera.hud);
             host.set_camera_type(camera.view);
         }
         // Left without a photo: nothing goes to the conversation.
-        if self.sending.is_none() {
+        if self.sending.is_none() && self.shot.is_none() {
             self.send_to = None;
         }
     }
@@ -983,6 +1074,22 @@ impl Client {
 
     /// Asks for the photos shown, and makes their textures.
     fn textures(&mut self, host: &mut dyn ClientHost) {
+        // The photo just taken, with its caption as it will go.
+        if let Some(shot) = &self.shot {
+            let size = [shot.width, shot.height];
+            let now = (self.caption.text().to_owned(), self.band, size);
+            if self.shot_shown.as_ref() != Some(&now) {
+                let made = self.shot_shown.as_ref().is_some_and(|s| s.2 == size);
+                if !made && self.shot_shown.is_some() {
+                    free(host, ui::SHOT_TEXTURE);
+                }
+                let picture = caption::burn(shot, &now.0, now.1);
+                self.shot_shown =
+                    upload_texture(host, ui::SHOT_TEXTURE, &picture, made).then_some(now);
+            }
+        } else if self.shot_shown.take().is_some() {
+            free(host, ui::SHOT_TEXTURE);
+        }
         let wanted = self.wanted();
         for &id in &wanted {
             if !self.files.contains_key(&id)
@@ -1004,7 +1111,7 @@ impl Client {
             && self.shown != Some(id)
             && let Some(picture) = self.files.get(&id).and_then(|f| png::read(f))
         {
-            let picture = image::fit(&picture, PHOTO.0, PHOTO.1);
+            let picture = image::inside(&picture, PHOTO.0, PHOTO.1);
             if upload_texture(host, ui::PHOTO_TEXTURE, &picture, self.photo_made) {
                 self.photo_made = true;
                 self.shown = Some(id);
@@ -1032,7 +1139,7 @@ impl Client {
                 self.thumb_set.remove(&old);
                 free(host, &ui::thumb_texture(old));
             }
-            let thumb = image::fit(&picture, THUMB.0, THUMB.1);
+            let thumb = image::inside(&picture, THUMB.0, THUMB.1);
             if upload_texture(host, &ui::thumb_texture(id), &thumb, false) {
                 self.thumbs.push_back(id);
                 self.thumb_set.insert(id);
@@ -1106,17 +1213,57 @@ impl Client {
             action_bar(host, "Attends que la photo précédente soit envoyée...");
             return true;
         }
-        let photo = image::fit(frame, PHOTO.0, PHOTO.1);
-        let fov = if self.fov_seen > 0.0 {
-            self.fov_seen
+        // The fisheye is in the frame, drawn over the game (`lens`); a frame
+        // the pass couldn't draw on gets it here.
+        let bent;
+        let frame = if fisheye > 0.0 && !lens::drawn() {
+            let fov = if self.fov_seen > 0.0 {
+                self.fov_seen
+            } else {
+                70.0
+            };
+            let tan = (f64::from(fov) / 2.0).to_radians().tan();
+            let size = [frame.width, frame.height];
+            bent = lens::Lens::new(size, tan, fisheye, self.photo_size()).apply(frame);
+            &bent
         } else {
-            70.0
+            frame
         };
-        let photo = image::fisheye(&photo, fov, fisheye);
+        let [width, height] = self.photo_size();
+        self.shot = Some(image::fit(frame, width, height));
+        self.caption.clear();
+        self.caption.active = false;
+        self.band = caption::START;
+        // The caption first, on the phone.
+        self.leave_camera(host);
+        self.after_shot = true;
+        true
+    }
+
+    /// The photo just taken goes, with its caption: kept in the gallery,
+    /// and sent to the conversation it was taken from.
+    fn send_shot(&mut self) -> Page {
+        let back = match self.send_to {
+            Some(to) => Page::Chat(to),
+            None => Page::Gallery {
+                scroll: 0,
+                pick: None,
+            },
+        };
+        let Some(shot) = self.shot.take() else {
+            return back;
+        };
+        if self.sending.is_some() {
+            self.shot = Some(shot);
+            self.info("Attends que la photo précédente soit envoyée...");
+            return Page::Caption;
+        }
+        let photo = caption::burn(&shot, self.caption.text(), self.band);
         let file = png::write(&photo);
         if file.len() > proto::MAX_UPLOAD {
-            action_bar(host, "Photo trop lourde, désolé.");
-            return true;
+            self.info("Photo trop lourde, désolé.");
+            self.send_to = None;
+            return back;
         }
         self.next_shot = self.next_shot.wrapping_add(1);
         self.upload = Some(Upload {
@@ -1126,10 +1273,57 @@ impl Client {
             bytes: Vec::new(),
         });
         self.sending = Some((self.next_shot, file));
-        // Back to the gallery, where the photo shows once it is kept.
-        self.leave_camera(host);
-        self.after_shot = true;
+        // Taken from a conversation: back to it, where it shows once sent.
+        self.show_saved = self.send_to.is_none();
+        back
+    }
+
+    /// The photo just taken is thrown away.
+    fn drop_shot(&mut self) {
+        self.shot = None;
+        self.caption.clear();
+    }
+
+    /// A photo's size: 16:9, upright or not.
+    fn photo_size(&self) -> [u32; 2] {
+        if self.portrait {
+            [PHOTO.1, PHOTO.0]
+        } else {
+            [PHOTO.0, PHOTO.1]
+        }
+    }
+
+    /// The size of the camera's frames in calls and video messages.
+    fn camera_size(&self) -> [u32; 2] {
+        if self.portrait {
+            [video::CAMERA.1, video::CAMERA.0]
+        } else {
+            [video::CAMERA.0, video::CAMERA.1]
+        }
+    }
+
+    /// Puts the caption's band where `at` is on the photo, in the phone's
+    /// pixels.
+    fn place_band(&mut self, widgets: &[Widget], at: [f32; 2]) -> bool {
+        let Some(photo) = widgets.iter().find(|w| w.click == Some(Click::Shot)) else {
+            return false;
+        };
+        let [x, y, w, h] = photo.rect;
+        if at[0] < x || at[0] > x + w {
+            return false;
+        }
+        self.band = ((at[1] - y) / h.max(1.0)).clamp(0.0, 1.0);
         true
+    }
+
+    /// The mouse dragged with a button down: the caption's band follows it.
+    pub fn dragged(&mut self, at: [f32; 2]) -> bool {
+        if self.opened.is_none() || self.page != Some(Page::Caption) {
+            return false;
+        }
+        let widgets = self.widgets(Instant::now());
+        let at = [at[0] / self.scale(), at[1] / self.scale()];
+        self.place_band(&widgets, at)
     }
 
     /// The wheel in the camera: zoom with the back camera, fisheye with
@@ -1155,7 +1349,12 @@ impl Client {
     /// The field of view while the camera is out: narrower when zoomed,
     /// wider with the fisheye.
     pub fn fov(&mut self, degrees: f32) -> Option<f32> {
-        let camera = self.camera.as_ref()?;
+        let Some(camera) = self.camera.as_ref() else {
+            lens::set(0.0, [PHOTO.0, PHOTO.1]);
+            return None;
+        };
+        let fisheye = if camera.selfie { camera.fisheye } else { 0.0 };
+        lens::set(fisheye, self.photo_size());
         let fov = if camera.selfie {
             (degrees + FISHEYE_FOV * camera.fisheye).min(MAX_FOV.max(degrees))
         } else {
@@ -1182,7 +1381,15 @@ impl Client {
         }
         let widgets = self.widgets(Instant::now());
         let at = [at[0] / self.scale(), at[1] / self.scale()];
-        if let Some(click) = ui::click_at(&widgets, at) {
+        let click = ui::click_at(&widgets, at);
+        // The caption keeps the keys while its band is moved.
+        if !matches!(click, Some(Click::Field | Click::Shot)) {
+            self.let_go();
+        }
+        if click == Some(Click::Shot) {
+            self.place_band(&widgets, at);
+        }
+        if let Some(click) = click {
             self.act(click);
         }
         true
@@ -1210,55 +1417,100 @@ impl Client {
         if self.opened.is_none() {
             return false;
         }
-        let typing = matches!(
-            self.page,
-            Some(Page::Chat(_) | Page::AddContact | Page::Dialer | Page::Music)
-        );
+        // The caption's band moves up and down, the field taking keys or not.
+        if self.page == Some(Page::Caption) {
+            let step = match key {
+                "key.keyboard.up" => -0.05,
+                "key.keyboard.down" => 0.05,
+                _ => 0.0,
+            };
+            if step != 0.0 {
+                self.band = (self.band + step).clamp(0.0, 1.0);
+                return true;
+            }
+        }
+        if let Some(field) = self.field()
+            && field.active
+        {
+            match key {
+                "key.keyboard.escape" => field.active = false,
+                "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
+                    let click = match self.page {
+                        Some(Page::Chat(_)) => Click::SendText,
+                        Some(Page::Caption) => Click::SendShot,
+                        Some(Page::Music) if is_link(self.search.text()) => Click::MusicPlayTyped,
+                        _ => Click::MusicSearch,
+                    };
+                    self.act(click);
+                }
+                _ => {
+                    field.key(key);
+                }
+            }
+            // Keys that would type stay with the field.
+            self.caret_since = Some(Instant::now());
+            return true;
+        }
+        let keypad = matches!(self.page, Some(Page::AddContact | Page::Dialer));
         match key {
-            "key.keyboard.backspace" if typing && !self.draft.is_empty() => {
+            "key.keyboard.backspace" if keypad && !self.draft.is_empty() => {
                 self.draft.pop();
             }
             "key.keyboard.backspace" => self.back(),
-            "key.keyboard.enter" | "key.keyboard.keypad.enter" if typing => {
-                let click = match self.page {
-                    Some(Page::Chat(_)) => Click::SendText,
-                    Some(Page::Music) if is_link(&self.draft) => Click::MusicPlayTyped,
-                    Some(Page::Music) => Click::MusicSearch,
-                    _ => Click::Confirm,
-                };
-                self.act(click);
+            "key.keyboard.enter" | "key.keyboard.keypad.enter" if keypad => {
+                self.act(Click::Confirm)
             }
             "key.keyboard.left" => self.act(Click::Prev),
             "key.keyboard.right" => self.act(Click::Next),
-            // Keys that would type in the message stay with it.
-            _ => return typing && key != "key.keyboard.escape",
+            _ => return false,
         }
         true
     }
 
-    /// A character typed: into the message, or the number.
+    /// The text field of the page shown, if it has one.
+    fn field(&mut self) -> Option<&mut Field> {
+        match self.page {
+            Some(Page::Chat(_)) => Some(&mut self.message),
+            Some(Page::Music) => Some(&mut self.search),
+            Some(Page::Caption) => Some(&mut self.caption),
+            _ => None,
+        }
+    }
+
+    /// A character typed: into the field that has the keys, or the number.
     pub fn typed(&mut self, c: char) -> bool {
         if self.opened.is_none() {
             return false;
         }
-        match self.page {
-            Some(Page::Chat(_) | Page::Music) => {
-                if !c.is_control() && self.draft.chars().count() < MAX_TEXT {
-                    self.draft.push(c);
-                }
-                true
-            }
-            Some(Page::AddContact | Page::Dialer) => {
-                if let Some(digit) = c.to_digit(10) {
-                    self.act(Click::Digit(digit as u8));
-                }
-                true
-            }
-            _ => false,
+        let most = if self.page == Some(Page::Caption) {
+            MAX_CAPTION
+        } else {
+            MAX_TEXT
+        };
+        if let Some(field) = self.field()
+            && field.typed(c, most)
+        {
+            self.caret_since = Some(Instant::now());
+            return true;
         }
+        if matches!(self.page, Some(Page::AddContact | Page::Dialer)) {
+            if let Some(digit) = c.to_digit(10) {
+                self.act(Click::Digit(digit as u8));
+            }
+            return true;
+        }
+        false
+    }
+
+    /// No field has the keys any more.
+    fn let_go(&mut self) {
+        self.message.active = false;
+        self.search.active = false;
+        self.caption.active = false;
     }
 
     fn back(&mut self) {
+        self.let_go();
         let contacts = Page::Contacts { pick: Pick::Open };
         self.page = match self.page.take() {
             Some(Page::Gallery { pick: Some(_), .. }) => Some(contacts),
@@ -1286,6 +1538,16 @@ impl Client {
             Some(Page::Ad(_)) => Some(Page::Shop),
             Some(Page::Watch { full: true }) => Some(Page::Watch { full: false }),
             Some(Page::Watch { full: false }) => Some(Page::Music),
+            Some(Page::Caption) => {
+                self.drop_shot();
+                match self.send_to.take() {
+                    Some(to) => Some(Page::Chat(to)),
+                    None => Some(Page::Gallery {
+                        scroll: 0,
+                        pick: None,
+                    }),
+                }
+            }
             Some(Page::Home) | None => {
                 self.close = true;
                 Some(Page::Home)
@@ -1330,9 +1592,24 @@ impl Client {
                 self.asks.push_back(Ask::Haggle(id));
                 page
             }
-            (Click::Music, _) => {
-                self.draft.clear();
-                Page::Music
+            (Click::Field, _) => {
+                if let Some(field) = self.field() {
+                    field.activate();
+                    self.caret_since = Some(Instant::now());
+                }
+                return;
+            }
+            (Click::Music, _) => Page::Music,
+            (Click::Shot, _) => page,
+            (Click::SendShot, _) => self.send_shot(),
+            (Click::Retake, _) => {
+                self.drop_shot();
+                self.start_camera = true;
+                return;
+            }
+            (Click::Rotate, _) => {
+                self.portrait = !self.portrait;
+                page
             }
             (Click::AskPosition(who), _) => {
                 self.asks.push_back(Ask::Locate(who));
@@ -1357,7 +1634,7 @@ impl Client {
                 page
             }
             (Click::MusicSearch | Click::MusicPlayTyped, _) => {
-                let query = self.draft.trim().to_owned();
+                let query = self.search.text().trim().to_owned();
                 if !query.is_empty() && !self.music.busy {
                     self.music.busy = true;
                     self.asks.push_back(if click == Click::MusicSearch {
@@ -1382,7 +1659,7 @@ impl Client {
                 page
             }
             (Click::MusicVideoTyped, _) => {
-                let query = self.draft.trim().to_owned();
+                let query = self.search.text().trim().to_owned();
                 if !query.is_empty() && !self.music.busy {
                     self.music.busy = true;
                     self.asks.push_back(Ask::MusicPlayVideo(query));
@@ -1450,7 +1727,11 @@ impl Client {
                 Page::AddContact
             }
             (Click::Chat(with), _) => {
-                self.draft.clear();
+                // A message started for someone else isn't for them.
+                if self.message_to != Some(with) {
+                    self.message.clear();
+                    self.message_to = Some(with);
+                }
                 self.asks.push_back(Ask::Thread(with));
                 Page::Chat(with)
             }
@@ -1497,10 +1778,10 @@ impl Client {
                 self.dial(self.draft.clone())
             }
             (Click::SendText, Page::Chat(to)) => {
-                let text = crate::store::clean_text(&self.draft);
+                let text = crate::store::clean_text(self.message.text());
                 if !text.is_empty() {
                     self.asks.push_back(Ask::Text { to: *to, text });
-                    self.draft.clear();
+                    self.message.clear();
                 }
                 page
             }
@@ -1570,7 +1851,10 @@ impl Client {
             _ => page,
         };
         if next == Page::Call && before != Page::Call {
-            self.before_call = Some(before);
+            self.before_call = Some(before.clone());
+        }
+        if next != before {
+            self.let_go();
         }
         self.page = Some(next);
     }
@@ -1612,7 +1896,10 @@ impl Client {
     fn send_photo(&mut self, photo: u32, to: u128) -> Page {
         self.asks.push_back(Ask::Send { photo, to });
         self.asks.push_back(Ask::Thread(to));
-        self.draft.clear();
+        if self.message_to != Some(to) {
+            self.message.clear();
+            self.message_to = Some(to);
+        }
         Page::Chat(to)
     }
 
@@ -1677,6 +1964,17 @@ impl Client {
             lookup: self.lookup.as_ref(),
             dialed: self.dialed.as_ref(),
             draft: &self.draft,
+            message: &self.message,
+            search: &self.search,
+            caption: &self.caption,
+            shot: self
+                .shot_shown
+                .as_ref()
+                .map(|s| [s.2[0] as f32, s.2[1] as f32]),
+            shot_to_chat: self.send_to.is_some(),
+            blink: self
+                .caret_since
+                .is_none_or(|t| t.elapsed().as_millis() % 1000 < 500),
             call: &self.call,
             call_secs: self.call_secs(),
             locate: &self.locate,
@@ -1736,7 +2034,7 @@ impl Client {
         if let Some(camera) = &self.camera
             && !camera.shooting
         {
-            viewfinder(draw, w, h, camera);
+            viewfinder(draw, w, h, camera, self.photo_size());
         }
         if let Some(flash) = self.flash {
             let t = (now - flash).as_secs_f32() / FLASH.as_secs_f32();
@@ -1764,7 +2062,13 @@ impl Client {
             let at = [w - 6.0 - 128.0, 6.0, 128.0, 72.0];
             rounded(draw, [at[0] - 2.0, at[1] - 2.0, 132.0, 76.0], 0xf01c_1e24);
             let name = ui::video_texture(peer.uuid);
-            draw.sprite(&name, [0.0, 0.0, size[0], size[1]], at, None);
+            draw.fill(at, 0xff00_0000);
+            draw.sprite(
+                &name,
+                [0.0, 0.0, size[0], size[1]],
+                ui::letterbox(at, *size),
+                None,
+            );
             draw.text(&peer.name, [at[0] + 3.0, at[1] + 62.0], 0xffff_ffff, true);
         }
 
@@ -2010,15 +2314,28 @@ fn is_link(text: &str) -> bool {
     text.starts_with("http://") || text.starts_with("https://") || text.starts_with("www.")
 }
 
-fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera) {
+fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera, photo: [u32; 2]) {
     let white = 0xd0ff_ffff;
-    let (mx, my) = ((w * 0.08).floor(), (h * 0.1).floor());
+    // What the photo keeps: the rest of the screen is dimmed.
+    let (half_w, half_h) = lens::crop([f64::from(w), f64::from(h)], photo);
+    let (cw, ch) = ((half_w * 2.0) as f32, (half_h * 2.0) as f32);
+    let (left, top) = (((w - cw) / 2.0).floor(), ((h - ch) / 2.0).floor());
+    let dim = 0xa000_0000;
+    draw.fill([0.0, 0.0, w, top], dim);
+    draw.fill([0.0, top + ch, w, h - top - ch], dim);
+    draw.fill([0.0, top, left, ch], dim);
+    draw.fill([left + cw, top, w - left - cw, ch], dim);
+    let (mx, my) = (left + (cw * 0.06).floor(), top + (ch * 0.06).floor());
+    let (right, bottom) = (
+        left + cw - (cw * 0.06).floor(),
+        top + ch - (ch * 0.06).floor(),
+    );
     let arm = 14.0;
     for (x, y, dx, dy) in [
         (mx, my, 1.0, 1.0),
-        (w - mx, my, -1.0, 1.0),
-        (mx, h - my, 1.0, -1.0),
-        (w - mx, h - my, -1.0, -1.0),
+        (right, my, -1.0, 1.0),
+        (mx, bottom, 1.0, -1.0),
+        (right, bottom, -1.0, -1.0),
     ] {
         let horizontal = if dx > 0.0 { x } else { x - arm };
         let vertical = if dy > 0.0 { y } else { y - arm };
@@ -2046,15 +2363,20 @@ fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera) {
     };
     draw.text(&mode, [mx + 12.0, my + 3.0], white, true);
     let wheel = if camera.selfie { "fisheye" } else { "zoom" };
-    let hint =
-        format!("Clic gauche : photo   Molette : {wheel}   R : selfie   Clic droit : galerie");
-    let width = draw.text_width(&hint);
-    draw.text(
-        &hint,
-        [((w - width) / 2.0).floor(), h - my + 6.0],
-        white,
-        true,
-    );
+    let turn = if photo[0] < photo[1] {
+        "paysage"
+    } else {
+        "portrait"
+    };
+    let hints = [
+        format!("Clic gauche : photo   Molette : {wheel}   R : selfie"),
+        format!("O : {turn}   Clic droit : galerie"),
+    ];
+    for (i, hint) in hints.iter().enumerate() {
+        let width = draw.text_width(hint);
+        let y = (h - 24.0 + 11.0 * i as f32).min(bottom + 6.0 + 11.0 * i as f32);
+        draw.text(hint, [((w - width) / 2.0).floor(), y], white, true);
+    }
 }
 
 /// Draws the phone's widgets at its own scale: fills and text go to the
@@ -2171,6 +2493,10 @@ impl Painter {
                 arrow(draw, centre, size, *degrees, 0xff00_0000);
                 arrow(draw, centre, size - 1.5, *degrees, *colour);
             }
+            Paint::Caret { before } => {
+                let x = rect[0] + draw.text_width(before);
+                self.fill([x, rect[1] - 1.0, 1.0, rect[3] + 1.0], 0xffff_ffff);
+            }
             Paint::Clip => {
                 self.flush(draw);
                 let _ = draw.push_clip(self.at(rect));
@@ -2209,13 +2535,19 @@ fn draw_recording(
         let at = [w - 6.0 - 160.0, 6.0, 160.0, 90.0];
         rounded(draw, [at[0] - 2.0, at[1] - 2.0, 164.0, 94.0], 0xffe5_3935);
         let name = ui::video_texture(ui::SELF);
-        draw.sprite(&name, [0.0, 0.0, size[0], size[1]], at, None);
+        draw.fill(at, 0xff00_0000);
+        draw.sprite(
+            &name,
+            [0.0, 0.0, size[0], size[1]],
+            ui::letterbox(at, *size),
+            None,
+        );
     }
     let lens = match recording.lens {
         Lens::Face => "R : filmer ce que je vois",
         _ => "R : me filmer",
     };
-    let hint = format!("Clic gauche : envoyer   Clic droit : annuler   {lens}");
+    let hint = format!("Clic gauche : envoyer   Clic droit : annuler   {lens}   O : tourner");
     let width = draw.text_width(&hint);
     draw.text(
         &hint,
@@ -2227,7 +2559,7 @@ fn draw_recording(
 
 /// Where the phone's camera is and looks: at the player's eyes, or in
 /// front of their face and turned to it.
-fn aim(host: &dyn ClientHost, face: bool) -> Option<Aim> {
+fn aim(host: &dyn ClientHost, face: bool, size: [u32; 2]) -> Option<Aim> {
     let player = host.local_player()?;
     let entity = player.entity();
     let [x, y, z] = entity.position(host)?;
@@ -2246,7 +2578,7 @@ fn aim(host: &dyn ClientHost, face: bool) -> Option<Aim> {
         yaw,
         pitch,
         fov: CAMERA_FOV,
-        size: [video::CAMERA.0, video::CAMERA.1],
+        size,
     })
 }
 
@@ -2332,6 +2664,99 @@ mod tests {
         client.sending = Some((2, b"png".to_vec()));
         client.saved(Saved { shot: 2, id: 43 });
         assert!(client.asks.iter().all(|a| !matches!(a, Ask::Send { .. })));
+    }
+
+    #[test]
+    fn a_field_writes_only_once_clicked_and_keeps_its_text() {
+        let mut client = Client {
+            page: Some(Page::Chat(BOB)),
+            opened: Some(Instant::now()),
+            ..Client::default()
+        };
+        // Not clicked: typing writes nowhere.
+        assert!(!client.typed('a'));
+        client.act(Click::Field);
+        for c in "salut".chars() {
+            assert!(client.typed(c));
+        }
+        client.key("key.keyboard.left");
+        client.key("key.keyboard.backspace");
+        assert_eq!(client.message.text(), "salt");
+        // Escape lets it go, and the text stays; clicking it again adds to it.
+        assert!(client.key("key.keyboard.escape"));
+        assert!(!client.message.active);
+        client.act(Click::Field);
+        client.typed('!');
+        assert_eq!(client.message.text(), "salt!");
+        client.key("key.keyboard.enter");
+        assert_eq!(
+            client.asks.pop_front(),
+            Some(Ask::Text {
+                to: BOB,
+                text: "salt!".into()
+            })
+        );
+        assert!(client.message.is_empty());
+        // Another page: the field lets go.
+        client.act(Click::Field);
+        client.act(Click::Home);
+        assert!(!client.message.active);
+    }
+
+    #[test]
+    fn a_photo_goes_with_its_caption() {
+        let grey = Image {
+            width: 360,
+            height: 640,
+            rgba: [128, 128, 128, 255].repeat(360 * 640),
+        };
+        let mut client = Client {
+            page: Some(Page::Caption),
+            opened: Some(Instant::now()),
+            send_to: Some(BOB),
+            shot: Some(grey),
+            band: caption::START,
+            ..Client::default()
+        };
+        client.act(Click::Field);
+        for c in "coucou".chars() {
+            client.typed(c);
+        }
+        // Up, to the top of the photo.
+        for _ in 0..30 {
+            client.key("key.keyboard.up");
+        }
+        assert_eq!(client.band, 0.0);
+        client.key("key.keyboard.enter");
+        assert_eq!(client.page, Some(Page::Chat(BOB)));
+        assert!(client.shot.is_none());
+        let (_, file) = client.sending.clone().unwrap();
+        let photo = png::read(&file).unwrap();
+        assert_eq!((photo.width, photo.height), (360, 640));
+        // The band at the top, the photo as it was below.
+        assert_eq!(&photo.rgba[..3], &[51, 51, 51]);
+        assert_eq!(&photo.rgba[photo.rgba.len() - 4..], &[128, 128, 128, 255]);
+        // Its conversation is still where it goes once kept.
+        assert_eq!(client.send_to, Some(BOB));
+    }
+
+    #[test]
+    fn a_photo_thrown_away_goes_nowhere() {
+        let mut client = Client {
+            page: Some(Page::Caption),
+            opened: Some(Instant::now()),
+            send_to: Some(BOB),
+            shot: Some(Image {
+                width: 2,
+                height: 2,
+                rgba: vec![0; 16],
+            }),
+            ..Client::default()
+        };
+        client.back();
+        assert!(client.shot.is_none() && client.sending.is_none());
+        assert_eq!(client.page, Some(Page::Chat(BOB)));
+        assert_eq!(client.send_to, None);
     }
 
     #[test]

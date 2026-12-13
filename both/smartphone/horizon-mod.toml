@@ -1,7 +1,7 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.6.1"
-description = "A phone for every player: photos with zoom, selfie and fisheye, a gallery, contacts, messages with photos and video messages, video calls, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
+version = "0.6.2"
+description = "A phone for every player: photos with zoom, selfie and fisheye, portrait or landscape, with captions, a gallery, contacts, messages with photos and video messages, video calls, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -36,3 +36,12 @@ target = "horizon_mod_render::render::world_view_drawn"
 kind = "HEAD"
 helper = "src/mixins/drawn.rs"
 bindings = [{ name = "view", ty = "&mut WorldViewDrawn<'_>", value = "&mut *view" }]
+
+# The selfie camera's fisheye, drawn over the game's picture while the
+# camera is out (src/lens.rs).
+[[native.mixin]]
+id = "phone_lens"
+target = "horizon_mod_render::render::world_drawn"
+kind = "HEAD"
+helper = "src/mixins/lens.rs"
+bindings = [{ name = "world", ty = "&mut WorldDrawn<'_>", value = "&mut *world" }]

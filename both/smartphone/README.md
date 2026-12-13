@@ -13,14 +13,21 @@ A phone for every player, GTA style. Installed on the server and on each player'
   has nothing to show any more: a call that ended goes back to the page before it. The world behind stays as it is: no grey veil, no blur. The home button under the
   screen (a little house in a light ring) lights up under the mouse.
 - Every player has a phone number, four random digits, unique and kept with the world.
-- **Photo**: the phone goes away, a viewfinder shows and the HUD hides. Left click takes a real
-  screenshot (no file in `screenshots/`) and goes back to the gallery on the new photo; right click
-  goes to the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns
-  to the front camera (the game's front third-person view, close to the face): there the wheel
-  adds a fisheye in 5 % steps, a field of view up to 40 degrees wider on screen (110 at most), and
-  the photo is bent into a real fisheye lens (equidistant: the middle swells, the edges bend, the
-  corners go dark past what the game drew).
-- **Galerie**: the player's photos, taken and received, newest first. A photo opens large; click it
+- **Photo**: the phone goes away, a viewfinder shows and the HUD hides; what the photo won't keep
+  is dimmed. Left click takes a real screenshot (no file in `screenshots/`); right click goes to
+  the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns to the
+  front camera (the game's front third-person view, close to the face): there the wheel adds a
+  fisheye in 5 % steps, a field of view up to 40 degrees wider (110 at most) bent into a real
+  fisheye lens (equidistant: the middle swells, the edges bend, the corners go dark past what the
+  game drew), drawn over the game as the viewfinder shows it: the photo is what was on screen.
+  O (Options > Controls > Smartphone) turns the camera upright or back: photos and video messages
+  are then 9:16. Once taken, the photo shows on the phone with a field for a caption (80
+  characters at most): white letters on a dark band across the photo, as on Snapchat, moved with
+  the mouse (click or drag on the photo) or the arrows up and down. « Enregistrer » (« Envoyer »
+  from a conversation) keeps it, the caption written into the picture; « Reprendre » takes another;
+  right click throws it away.
+- **Galerie**: the player's photos, taken and received, newest first; upright ones between black
+  bands, here as everywhere a photo or a video shows. A photo opens large; click it
   for full screen. Envoyer, Supprimer (only from one's own phone), arrows for the next ones.
 - **Contacts**: added by number on a keypad (the owner's name shows once the four digits are in).
   A contact can be texted, called, sent a photo, or removed. Each contact shows whether they
@@ -58,6 +65,10 @@ A phone for every player, GTA style. Installed on the server and on each player'
   `Musos · à côté de toi · 6 blocs` within 8 blocks, a dot instead of the arrow under 3), or says
   which dimension they are in. Positions come
   twice a second, only for accepted pairs.
+- **Text fields** (a message, the music's search, a caption) work alike: a click in one gives it the
+  keys (a blue frame and a blinking caret), a click elsewhere or Escape lets them go, and its text
+  stays. Empty, it shows what to write, greyed. The arrows left and right, Home and End move the
+  caret, Backspace and Delete erase; Enter sends.
 - **Musique**: a field for a YouTube link or words to look for, the results (title, length),
   each to listen to or to watch (the red button), what plays with how far it is, Pause, Stop and
   the volume. The server fetches it, sound and picture (`yt-dlp`, `ffmpeg`), and the sound comes
@@ -83,6 +94,13 @@ A phone for every player, GTA style. Installed on the server and on each player'
   call going shows as a green pill with its length and who is on it. Something unread puts a red
   dot on the phone's icon, in the hotbar and the inventory.
 - The phone stays in the main hand: the swap-hands key doesn't move it.
+- Everyone sees how a player holds the phone in their hand: half raised in front of the chest while
+  the phone is out, the arm held out in front of the face for a selfie (camera, video message or
+  call), both hands up at eye height to film or photograph what is in front; the arm comes up and
+  goes down over three ticks. Each phone tells the server when its player's hold changes, the server
+  tells the others (`src/pose.rs`). Only a phone held in a hand poses the arm (a phone taken out
+  with the up arrow from the inventory doesn't), and the head doesn't bend: the game lets mods pose
+  the arms, not the head.
 
 ### leboncoin
 
@@ -120,8 +138,8 @@ and connect silently, and the music app says the server can't play.
 
 ## How it works
 
-The client takes the screenshot, keeps the middle 16:9 of it at 640 x 360, and sends it as a PNG in
-30 KB pieces (vanilla's limit for what a client sends). The server checks it reads as a picture and
+The client takes the screenshot, keeps the middle 16:9 of it at 640 x 360 (9:16 at 360 x 640
+upright), writes the caption into it, and sends it as a PNG in 30 KB pieces (vanilla's limit for what a client sends). The server checks it reads as a picture and
 keeps it beside the world, in `smartphone/`:
 
 - `photos/<id>.png`, the photos, readable anywhere;
@@ -129,15 +147,18 @@ keeps it beside the world, in `smartphone/`:
   number, contacts, unread messages and when they were last on; the messages.
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
-thumbnails 128 x 72, the open photo 640 x 360.
+thumbnails 128 x 72, the open photo 640 x 360, an upright photo whole between black bands. A
+photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
+way up it is.
 
 The phone's camera for calls and video messages is a second view of the world, drawn by the game
-from where the phone is (two mixins on Horizon's world views, `src/mixins/`) and copied off the GPU
+from where the phone is (two mixins on Horizon's world views, `src/mixins/`; a third draws the
+fisheye over the frame) and copied off the GPU
 (`src/capture.rs`). Such a view has no sun, moon, clouds or particles, and the player's own body
 shows only when the game's camera is not in their eyes, for the whole frame (Horizon cannot draw
 it in one view alone). So filming the face turns the game's view to the selfie camera (front,
 close) while the phone is out or a video message records; phone away during a call, the view is
-the player's own again and the last picture of the face goes again every second. Frames are 192 x 108, in 16-bit colour, compressed (`src/video.rs`), under 30 KB
+the player's own again and the last picture of the face goes again every second. Frames are 192 x 108 (108 x 192 upright), in 16-bit colour, compressed (`src/video.rs`), under 30 KB
 each; the server passes each on to whoever is on the call, the latest only when a connection is
 slow. A video message is its frames and the voice the voice server kept
 (`smartphone/clips/<id>.clip`); the voice server keeps no silence between phrases, so a long pause
@@ -154,7 +175,10 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
   `src/instruments.rs`: what it asks the instruments mod. `src/voice.rs`: the voice of calls, music and video messages.
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
   messages. `src/tube.rs`: YouTube's picture.
-- `src/png.rs`, `src/image.rs`: pictures, and the fisheye.
+- `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the fisheye, a
+  pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
+  frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.
+- `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone.
 - `assets/`, `data/`: the item, its model (body, raised screen, camera bump, buttons) and its 32 x 32
   texture (`scripts/dessiner-smartphone.py` draws it).
 

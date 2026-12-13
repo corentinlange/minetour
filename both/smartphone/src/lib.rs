@@ -9,16 +9,20 @@
 //! beside the world, in `smartphone/`, and connects the calls; the client
 //! draws the phone and takes the photos.
 mod calls;
+mod caption;
 pub mod capture;
 mod client;
 mod clock;
 mod emergency;
+mod field;
 mod image;
 mod instruments;
 mod json;
+pub mod lens;
 mod locate;
 mod movie;
 mod png;
+mod pose;
 mod proto;
 mod server;
 mod shop;
@@ -30,16 +34,17 @@ mod voice;
 
 use client::Client;
 use mod_api::{
-    CameraDistanceEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
-    CommandSource, ComputeFovEvent, ContainerLootFilledEvent, Flow, GuiRenderPostEvent, Hooks,
-    IPayloadContext, IPayloadHandler, InteractionAttempt, InteractionKey,
-    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemTossEvent,
-    KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
-    RegisterCommandsEvent, Registrar, RegistrationContext, RunModCommandEvent,
-    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ScreenRenderPreEvent, ScreenshotEvent,
-    ServerHost, ServerStartedEvent, ServerTickEvent, ServerTickPhase, Text,
+    ArmPoseTransformEvent, CameraDistanceEvent, ClientDisconnectingEvent, ClientHost,
+    ClientTickPreEvent, Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent, Flow,
+    GetArmPoseEvent, GuiRenderPostEvent, Hooks, IPayloadContext, IPayloadHandler,
+    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent,
+    ItemPart, ItemTossEvent, KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
+    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent,
+    ServerTickEvent, ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
@@ -65,6 +70,12 @@ impl Hooks for Smartphone {
                 .label("key.smartphone.selfie")
                 .category("key.category.smartphone"),
         );
+        r.register_key_mapping(
+            KeyRegistration::new(client::ROTATE_KEY, "key.keyboard.o")
+                .label("key.smartphone.rotate")
+                .category("key.category.smartphone"),
+        );
+        pose::register(|name, both, offhand| r.register_arm_pose(name, both, offhand));
         let phone = r.item_key(server::ITEM);
         let unread = self.client.lock().unwrap().unread_flag();
         r.item_part(phone, RedDot(unread));
@@ -92,6 +103,7 @@ impl Hooks for Smartphone {
             proto::DIALED,
             proto::POSTER,
             proto::SHOP,
+            proto::POSE,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -247,6 +259,29 @@ impl Hooks for Smartphone {
         }
     }
 
+    /// The arm holding the phone, as the player holds it (`pose`).
+    fn get_arm_pose(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut GetArmPoseEvent<'_>,
+    ) -> Option<mod_api::ArmPose> {
+        if !server::is_phone(host, event.stack) {
+            return None;
+        }
+        self.client.lock().unwrap().arm_pose(event.entity_id)
+    }
+
+    fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
+        if let Some((hold, step)) = pose::which(event.pose) {
+            let angles = pose::angles(hold, step, event.right_arm);
+            if event.right_arm {
+                event.angles.right = angles;
+            } else {
+                event.angles.left = angles;
+            }
+        }
+    }
+
     fn compute_fov(&self, _: &dyn ClientHost, event: &mut ComputeFovEvent) {
         if let Some(degrees) = self.client.lock().unwrap().fov(event.degrees) {
             event.degrees = degrees;
@@ -315,6 +350,17 @@ impl Hooks for Smartphone {
                 .lock()
                 .unwrap()
                 .clicked(event.screen.mouse, event.button);
+        if mine { Flow::Cancel } else { Flow::Continue }
+    }
+
+    fn screen_mouse_dragged_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseDraggedPreEvent<'_>,
+    ) -> Flow {
+        let mine = host.mod_screen() == Some(client::ID)
+            && event.button == 0
+            && self.client.lock().unwrap().dragged(event.screen.mouse);
         if mine { Flow::Cancel } else { Flow::Continue }
     }
 
@@ -459,6 +505,11 @@ impl IPayloadHandler for ToClient {
             proto::SHOP => {
                 if let Some(shop) = proto::Shop::read(bytes) {
                     client.shop_received(shop);
+                }
+            }
+            proto::POSE => {
+                if let Some(holds) = pose::read(bytes) {
+                    client.holds_received(&holds);
                 }
             }
             proto::DIALED => {

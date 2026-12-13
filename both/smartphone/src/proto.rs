@@ -35,6 +35,8 @@ pub const POSTER: &str = "smartphone:poster";
 pub const DIALED: &str = "smartphone:dialed";
 /// leboncoin's offers and the player's caps ([`Shop`]).
 pub const SHOP: &str = "smartphone:shop";
+/// Server to client: how other players hold their phones (`pose::write`).
+pub const POSE: &str = "smartphone:pose";
 
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
 pub const CHUNK: usize = 30_000;
@@ -196,6 +198,8 @@ pub enum Ask {
     Buy(u32),
     /// Haggle over the offer with this id.
     Haggle(u32),
+    /// How the player holds the phone now, for the others to see.
+    Pose(crate::pose::Hold),
 }
 
 /// The longest number the keypad types.
@@ -321,6 +325,10 @@ impl Ask {
                 w.u8(30);
                 w.u32(*id);
             }
+            Ask::Pose(hold) => {
+                w.u8(31);
+                w.u8(hold.byte());
+            }
         }
         w.0
     }
@@ -378,6 +386,7 @@ impl Ask {
             28 => Ask::Shop,
             29 => Ask::Buy(r.u32()?),
             30 => Ask::Haggle(r.u32()?),
+            31 => Ask::Pose(crate::pose::Hold::from_byte(r.u8()?)?),
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -1201,6 +1210,8 @@ mod tests {
             Ask::Shop,
             Ask::Buy(15),
             Ask::Haggle(16),
+            Ask::Pose(crate::pose::Hold::Selfie),
+            Ask::Pose(crate::pose::Hold::None),
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
