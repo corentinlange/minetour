@@ -153,6 +153,14 @@ impl Facing {
         let (x, z) = (x * c + z * s, -x * s + z * c);
         [x + 0.5, y + 0.5, z + 0.5]
     }
+
+    /// Where the way `v` of a drawing made facing south (one of the six)
+    /// goes once turned.
+    pub fn way(self, v: [i32; 3]) -> [i32; 3] {
+        let o = self.apply([0.5; 3]);
+        let p = self.apply([0, 1, 2].map(|i| 0.5 + v[i] as f32));
+        [0, 1, 2].map(|i| (p[i] - o[i]).round() as i32)
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +192,10 @@ mod tests {
                 assert!(near(turned(f, [0.0, 1.0, 0.0]), up), "{f:?}");
             }
         }
+        // A projector facing east, seen from behind: its right is south.
+        let east = Facing::new(Dir::East, Dir::North);
+        assert_eq!(east.way([0, 0, 1]), [1, 0, 0]);
+        assert_eq!(east.way([-1, 0, 0]), [0, 0, 1]);
         // The centre stays where it is.
         let centre = Facing::new(Dir::Down, Dir::East).apply([0.5; 3]);
         assert!(centre.iter().all(|c| (c - 0.5).abs() < 1e-5));

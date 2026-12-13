@@ -432,7 +432,6 @@ impl Writer {
             u8::from(s.looped),
             s.brightness,
             u8::from(s.lit),
-            s.distance,
         ]);
     }
 }
@@ -502,7 +501,6 @@ impl Reader<'_> {
             looped: self.bool()?,
             brightness: self.u8()?,
             lit: self.bool()?,
-            distance: self.u8()?,
         })
     }
 

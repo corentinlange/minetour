@@ -56,11 +56,12 @@ impl Kind {
         }
     }
 
-    /// The largest picture, in sixteenths of a block.
-    pub fn max_side(self) -> u16 {
+    /// The smallest and the largest picture, in sixteenths of a block; a
+    /// projector's zoom ([`Display::projected`]).
+    pub fn sizes(self) -> (u16, u16) {
         match self {
-            Kind::Projector => 32 * 16,
-            _ => 16 * 16,
+            Kind::Projector => (MIN_ZOOM, MAX_ZOOM),
+            _ => (MIN_SIDE, 16 * 16),
         }
     }
 
@@ -77,7 +78,6 @@ impl Kind {
             looped: false,
             brightness: 100,
             lit: true,
-            distance: 0,
         };
         match self {
             Kind::Frame => Settings {
@@ -87,8 +87,9 @@ impl Kind {
             },
             // Two blocks wide.
             Kind::Tv => Settings { size: 32, ..base },
+            // Zoom 1: four blocks wide on a wall six blocks away.
             Kind::Projector => Settings {
-                size: 64,
+                size: ZOOM_ONE,
                 range: 24,
                 ..base
             },
@@ -102,10 +103,21 @@ pub const MAX_URL: usize = 1000;
 pub const MIN_SIDE: u16 = 4;
 /// How far a picture may be moved off its block, in sixteenths.
 pub const MAX_OFFSET: i16 = 16 * 16;
+/// How far a projector's picture may be moved on its wall, in sixteenths,
+/// and its step: half a block.
+pub const MAX_SHIFT: i16 = 8 * 16;
+pub const SHIFT_STEP: i16 = 8;
 pub const MAX_RANGE: u8 = 48;
 pub const MIN_BRIGHTNESS: u8 = 10;
-/// How far a projector reaches, in blocks.
+/// How far a projector reaches, in blocks: past it, its beam is lost.
 pub const MAX_DISTANCE: u8 = 48;
+/// A projector's zoom is kept in `size`: its picture's longest side on a
+/// wall [`ZOOM_WALL`] blocks away, in sixteenths. 64 is zoom 1, four blocks.
+pub const ZOOM_ONE: u16 = 64;
+pub const MIN_ZOOM: u16 = 32;
+pub const MAX_ZOOM: u16 = 192;
+pub const ZOOM_STEP: u16 = 16;
+pub const ZOOM_WALL: f32 = 6.0;
 
 /// What players choose in a display's menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,9 +125,10 @@ pub struct Settings {
     /// What it shows: a picture's or a video's link; empty for nothing.
     pub url: String,
     /// The picture's longest side, in sixteenths of a block: its shape is
-    /// the picture's own, never stretched.
+    /// the picture's own, never stretched. A projector's zoom.
     pub size: u16,
-    /// Moved right, up and out from where it would be, in sixteenths.
+    /// Moved right, up and out from where it would be, in sixteenths. A
+    /// projector's picture moves on its wall, by half blocks: never out.
     pub offset: [i16; 3],
     /// Quarter turns clockwise of what shows in the picture, 0 to 3.
     pub rotation: u8,
@@ -131,25 +144,29 @@ pub struct Settings {
     pub brightness: u8,
     /// Lit from within, as bright at night; else lit as the block is.
     pub lit: bool,
-    /// A projector's distance to its picture, in blocks; 0 to find the
-    /// first block it meets.
-    pub distance: u8,
 }
 
 impl Settings {
     /// Cuts what a player sent to what `kind` keeps.
     pub fn tidy(mut self, kind: Kind) -> Settings {
         self.url = clean_url(&self.url);
-        let max = kind.max_side();
-        self.size = self.size.clamp(MIN_SIDE, max);
+        let (min, max) = kind.sizes();
+        self.size = self.size.clamp(min, max);
+        let most = if kind == Kind::Projector {
+            MAX_SHIFT
+        } else {
+            MAX_OFFSET
+        };
         for o in &mut self.offset {
-            *o = (*o).clamp(-MAX_OFFSET, MAX_OFFSET);
+            *o = (*o).clamp(-most, most);
+        }
+        if kind == Kind::Projector {
+            self.offset[2] = 0;
         }
         self.rotation %= 4;
         self.volume = self.volume.min(100);
         self.range = self.range.clamp(1, MAX_RANGE);
         self.brightness = self.brightness.clamp(MIN_BRIGHTNESS, 100);
-        self.distance = self.distance.min(MAX_DISTANCE);
         self
     }
 }
@@ -172,15 +189,31 @@ pub fn size_step(value: u16, up: bool) -> u16 {
 }
 
 /// `value` one size step up or down, within `kind`'s sizes. A size off
-/// the steps comes back onto them.
+/// the steps comes back onto them. A projector's zoom goes by quarters.
 pub fn step_size(value: u16, up: bool, kind: Kind) -> u16 {
-    let step = size_step(value, up);
+    let step = if kind == Kind::Projector {
+        ZOOM_STEP
+    } else {
+        size_step(value, up)
+    };
     let next = if up {
         (value / step + 1) * step
     } else {
         value.div_ceil(step).saturating_sub(1) * step
     };
-    next.clamp(MIN_SIDE, kind.max_side())
+    let (min, max) = kind.sizes();
+    next.clamp(min, max)
+}
+
+/// A projector's shift one half block up or down, within its limits. A
+/// shift off the halves comes back onto them.
+pub fn step_shift(value: i16, up: bool) -> i16 {
+    let next = if up {
+        value.div_euclid(SHIFT_STEP) + 1
+    } else {
+        (value + SHIFT_STEP - 1).div_euclid(SHIFT_STEP) - 1
+    };
+    (next * SHIFT_STEP).clamp(-MAX_SHIFT, MAX_SHIFT)
 }
 
 /// What the server found at a display's link.
@@ -248,7 +281,8 @@ pub struct Display {
     /// tick doesn't say.
     pub dimension: String,
     /// How many blocks ahead the first block a projector meets is (1 for
-    /// the block right in front); 0 while it met none.
+    /// the block right in front); 0 while it met none. The server's guess,
+    /// for the sound and who is near; each game finds its wall itself.
     pub reach: u8,
 }
 
@@ -266,16 +300,20 @@ impl Display {
         }
     }
 
-    /// How far a projector's picture is from its front, in blocks: its own
-    /// distance, or on the first block it meets; three blocks while it
-    /// meets none.
+    /// About how far a projector's picture is from its front, in blocks:
+    /// on the first block it meets, three blocks while it meets none.
     pub fn projection(&self) -> f32 {
-        let d = match self.settings.distance {
-            0 if self.reach > 0 => self.reach - 1,
-            0 => 3,
-            d => d,
-        };
-        f32::from(d)
+        match self.reach {
+            0 => 3.0,
+            reach => f32::from(reach - 1),
+        }
+    }
+
+    /// A projector's picture on a wall `depth` blocks from its lens: the
+    /// farther, the larger, as its zoom says ([`ZOOM_WALL`]).
+    pub fn projected(&self, depth: f32) -> [f32; 2] {
+        let longest = depth * f32::from(self.settings.size) / 16.0 / ZOOM_WALL;
+        self.sized(longest.clamp(f32::from(MIN_SIDE) / 16.0, 32.0))
     }
 
     /// The shape of what it shows, width and height in any unit: the
@@ -293,6 +331,14 @@ impl Display {
     /// turned, its longest side the size chosen. A television's screen
     /// stays 16:9: a picture of another shape shows whole within it.
     pub fn picture(&self) -> [f32; 2] {
+        if self.kind == Kind::Projector {
+            return self.projected(self.projection());
+        }
+        self.sized(f32::from(self.settings.size) / 16.0)
+    }
+
+    /// Its shape, turned, its longest side `longest` blocks.
+    fn sized(&self, longest: f32) -> [f32; 2] {
         let shape = if self.kind == Kind::Tv {
             [16, 9]
         } else {
@@ -302,7 +348,6 @@ impl Display {
         if self.settings.rotation % 2 == 1 {
             (w, h) = (h, w);
         }
-        let longest = f32::from(self.settings.size) / 16.0;
         if w >= h {
             [longest, longest * h / w]
         } else {
@@ -337,7 +382,6 @@ impl Display {
             looped: num("loop", 0) != 0,
             brightness: num("brightness", d.brightness.into()).clamp(0, 255) as u8,
             lit: num("lit", i32::from(d.lit)) != 0,
-            distance: num("distance", 0).clamp(0, 255) as u8,
             ..d
         }
         .tidy(kind);
@@ -386,7 +430,6 @@ impl Display {
         put("loop", Tag::Int(s.looped.into()));
         put("brightness", Tag::Int(s.brightness.into()));
         put("lit", Tag::Int(s.lit.into()));
-        put("distance", Tag::Int(s.distance.into()));
         put("media", Tag::Long(m.id as i64));
         put("media_kind", Tag::Int(m.kind.id().into()));
         put("media_width", Tag::Int(m.size[0].into()));
@@ -469,8 +512,8 @@ mod tests {
             kind: Kind::Projector,
             settings: Settings {
                 url: "https://example.com/film.mp4".into(),
-                size: 200,
-                offset: [-8, 32, 3],
+                size: 160,
+                offset: [-8, 32, 0],
                 rotation: 3,
                 mirror: true,
                 volume: 70,
@@ -478,7 +521,6 @@ mod tests {
                 looped: true,
                 brightness: 60,
                 lit: false,
-                distance: 12,
             },
             media: Media {
                 id: u64::MAX - 7,
@@ -529,7 +571,6 @@ mod tests {
             looped: false,
             brightness: 0,
             lit: true,
-            distance: 200,
         };
         let s = wild.clone().tidy(Kind::Tv);
         assert!(s.url.starts_with("https://") && s.url.chars().count() == MAX_URL);
@@ -542,23 +583,29 @@ mod tests {
         assert_eq!(small.size, MIN_SIDE);
         assert_eq!(s.offset, [-MAX_OFFSET, MAX_OFFSET, -5]);
         assert_eq!((s.rotation, s.volume, s.range), (2, 100, 1));
-        assert_eq!((s.brightness, s.distance), (MIN_BRIGHTNESS, MAX_DISTANCE));
-        // A projector's picture may be twice as large.
-        assert_eq!(wild.tidy(Kind::Projector).size, 512);
+        assert_eq!(s.brightness, MIN_BRIGHTNESS);
+        // A projector's zoom, and its picture stays on its wall.
+        let p = wild.tidy(Kind::Projector);
+        assert_eq!(p.size, MAX_ZOOM);
+        assert_eq!(p.offset, [-MAX_SHIFT, MAX_SHIFT, 0]);
     }
 
     #[test]
     fn a_picture_keeps_its_own_shape() {
         let mut projector = Display::new(Kind::Projector);
         assert_eq!(
-            projector.picture(),
+            projector.projected(6.0),
             [4.0, 2.25],
             "16:9 until the server says"
         );
         projector.media.size = [1080, 1920];
-        assert_eq!(projector.picture(), [2.25, 4.0], "a phone's video, upright");
+        assert_eq!(
+            projector.projected(6.0),
+            [2.25, 4.0],
+            "a phone's video, upright"
+        );
         projector.settings.rotation = 1;
-        assert_eq!(projector.picture(), [4.0, 2.25], "turned a quarter");
+        assert_eq!(projector.projected(6.0), [4.0, 2.25], "turned a quarter");
         // A television keeps its screen.
         let mut tv = Display::new(Kind::Tv);
         tv.media.size = [1080, 1920];
@@ -592,7 +639,25 @@ mod tests {
         assert_eq!(down(64), 60);
         assert_eq!(down(4), MIN_SIDE);
         assert_eq!(up(256), 256);
-        assert_eq!(step_size(256, true, Kind::Projector), 272);
+    }
+
+    #[test]
+    fn a_projector_zooms_by_quarters_and_moves_by_half_blocks() {
+        let zoom = |v, up| step_size(v, up, Kind::Projector);
+        assert_eq!(zoom(ZOOM_ONE, true), 80);
+        assert_eq!(zoom(70, false), 64, "off the steps: onto the one below");
+        assert_eq!(zoom(MIN_ZOOM, false), MIN_ZOOM);
+        assert_eq!(zoom(MAX_ZOOM, true), MAX_ZOOM);
+        assert_eq!(step_shift(0, true), 8);
+        assert_eq!(step_shift(0, false), -8);
+        assert_eq!(step_shift(8, false), 0);
+        // A shift of 0.1.1, by eighths, comes onto the halves.
+        assert_eq!(step_shift(3, true), 8);
+        assert_eq!(step_shift(3, false), 0);
+        assert_eq!(step_shift(-3, true), 0);
+        assert_eq!(step_shift(-3, false), -8);
+        assert_eq!(step_shift(MAX_SHIFT, true), MAX_SHIFT);
+        assert_eq!(step_shift(-MAX_SHIFT, false), -MAX_SHIFT);
     }
 
     #[test]
@@ -608,14 +673,20 @@ mod tests {
     }
 
     #[test]
-    fn a_projector_finds_its_wall_unless_told() {
+    fn a_projector_s_picture_grows_with_its_wall_s_distance() {
         let mut p = Display::new(Kind::Projector);
         assert_eq!(p.projection(), 3.0);
         p.reach = 7;
         assert_eq!(p.projection(), 6.0, "on the near face of the 7th block");
         p.reach = 1;
         assert_eq!(p.projection(), 0.0);
-        p.settings.distance = 12;
-        assert_eq!(p.projection(), 12.0);
+        assert_eq!(p.projected(3.0), [2.0, 1.125]);
+        assert_eq!(p.projected(12.0), [8.0, 4.5]);
+        p.settings.size = 2 * ZOOM_ONE;
+        assert_eq!(p.projected(12.0), [16.0, 9.0], "zoom 2");
+        // Never smaller than a quarter of a block, nor larger than 32.
+        assert_eq!(p.projected(0.0)[0], 0.25);
+        p.settings.size = MAX_ZOOM;
+        assert_eq!(p.projected(48.0)[0], 32.0);
     }
 }

@@ -4,7 +4,7 @@
 //! YouTube: the videos found are listed, one clicked is shown.
 
 use crate::display::{
-    Kind, MAX_DISTANCE, MAX_OFFSET, MAX_RANGE, MAX_URL, MIN_BRIGHTNESS, Settings, blocks, clock,
+    Kind, MAX_OFFSET, MAX_RANGE, MAX_URL, MIN_BRIGHTNESS, Settings, blocks, clock, step_shift,
     step_size,
 };
 use crate::proto::{self, Action, Control, Found, MAX_WORDS, Open, Save, State};
@@ -23,7 +23,6 @@ enum Field {
     Brightness,
     Volume,
     Range,
-    Distance,
 }
 
 impl Field {
@@ -32,6 +31,10 @@ impl Field {
         let sign = if up { 1 } else { -1 };
         match self {
             Field::Size => s.size = step_size(s.size, up, kind),
+            // A projector's picture by half blocks, the others' by eighths.
+            Field::Offset(i) if kind == Kind::Projector => {
+                s.offset[i] = step_shift(s.offset[i], up);
+            }
             Field::Offset(i) => {
                 s.offset[i] = (s.offset[i] + 2 * sign).clamp(-MAX_OFFSET, MAX_OFFSET);
             }
@@ -43,21 +46,18 @@ impl Field {
             Field::Range => {
                 s.range = (i16::from(s.range) + 2 * sign).clamp(1, MAX_RANGE.into()) as u8
             }
-            Field::Distance => {
-                s.distance = (i16::from(s.distance) + sign).clamp(0, MAX_DISTANCE.into()) as u8;
-            }
         }
     }
 
-    fn value(self, s: &Settings) -> String {
+    fn value(self, s: &Settings, kind: Kind) -> String {
         match self {
+            // A projector's zoom: 64 is 1.
+            Field::Size if kind == Kind::Projector => format!("×{}", blocks(i32::from(s.size / 4))),
             Field::Size => blocks(s.size.into()),
             Field::Offset(i) => blocks(s.offset[i].into()),
             Field::Brightness => format!("{} %", s.brightness),
             Field::Volume => format!("{} %", s.volume),
             Field::Range => s.range.to_string(),
-            Field::Distance if s.distance == 0 => "auto".into(),
-            Field::Distance => s.distance.to_string(),
         }
     }
 }
@@ -265,16 +265,20 @@ impl Editor {
                 let plus = button([left + wide + 52.0, top, 16.0, 20.0], "+".into());
                 steps.push((field, label, [x + left, y + top + 6.0], minus, plus));
             };
-            at(0.0, 0.0, Field::Size, "Taille", 70.0);
+            if self.open.kind == Kind::Projector {
+                // Its picture lies on its wall: moved on it, never out.
+                at(0.0, 0.0, Field::Size, "Zoom", 70.0);
+                at(0.0, 1.0, Field::Offset(0), "Décalage", 70.0);
+                at(166.0, 1.0, Field::Offset(1), "Élévation", 70.0);
+            } else {
+                at(0.0, 0.0, Field::Size, "Taille", 70.0);
+                at(0.0, 1.0, Field::Offset(0), "Décalage x", 12.0 + 58.0);
+                at(150.0, 1.0, Field::Offset(1), "y", 12.0);
+                at(234.0, 1.0, Field::Offset(2), "z", 12.0);
+            }
             at(166.0, 0.0, Field::Brightness, "Luminosité", 70.0);
-            at(0.0, 1.0, Field::Offset(0), "Décalage x", 12.0 + 58.0);
-            at(150.0, 1.0, Field::Offset(1), "y", 12.0);
-            at(234.0, 1.0, Field::Offset(2), "z", 12.0);
             at(0.0, 2.0, Field::Volume, "Volume", 70.0);
             at(166.0, 2.0, Field::Range, "Portée son", 70.0);
-            if self.open.kind == Kind::Projector {
-                at(0.0, 3.0, Field::Distance, "Distance", 70.0);
-            }
             let row = [Switch::Rotation, Switch::Mirror, Switch::Loop, Switch::Lit];
             for (i, switch) in row.into_iter().enumerate() {
                 let rect = [8.0 + i as f32 * 82.0, 170.0, 78.0, 20.0];
@@ -407,7 +411,7 @@ impl Editor {
         for (field, label, [lx, ly], minus, _) in &ui.steps {
             draw.text(label, [*lx, *ly], 0xFFE0_E4EA, false);
             if let Some(b) = self.widgets.button(*minus) {
-                let value = field.value(&self.settings);
+                let value = field.value(&self.settings, self.open.kind);
                 let centre = b.rect[0] + b.rect[2] + 18.0;
                 let at = [centre - draw.text_width(&value) / 2.0, *ly];
                 draw.text(&value, at, 0xFFFF_FFFF, false);
@@ -600,13 +604,14 @@ mod tests {
         assert_eq!(id, proto::CONTROL);
         assert_eq!(Control::read(&bytes).unwrap().action, Action::Toggle);
         assert!(!e.done, "the menu stays open");
-        // A projector has its distance; the others don't.
+        // A projector's picture stays on its wall: no moving it out.
         assert!(
-            e.ui.as_ref()
+            !e.ui
+                .as_ref()
                 .unwrap()
                 .steps
                 .iter()
-                .any(|s| s.0 == Field::Distance)
+                .any(|s| s.0 == Field::Offset(2))
         );
         // Cancelled: nothing saved.
         press(&mut e, |ui| ui.close);
@@ -705,17 +710,25 @@ mod tests {
     #[test]
     fn values_read_as_the_menu_shows_them() {
         let mut s = Kind::Projector.defaults();
-        assert_eq!(Field::Size.value(&s), "4");
-        assert_eq!(Field::Distance.value(&s), "auto");
-        Field::Distance.step(&mut s, Kind::Projector, true);
-        assert_eq!(Field::Distance.value(&s), "1");
+        let p = Kind::Projector;
+        assert_eq!(Field::Size.value(&s, p), "×1");
+        Field::Size.step(&mut s, p, true);
+        assert_eq!(Field::Size.value(&s, p), "×1,25");
+        assert_eq!(Field::Size.value(&Kind::Tv.defaults(), Kind::Tv), "2");
+        Field::Offset(1).step(&mut s, p, true);
+        assert_eq!(Field::Offset(1).value(&s, p), "0,5");
+        Field::Offset(1).step(&mut s, p, true);
+        assert_eq!(Field::Offset(1).value(&s, p), "1");
+        Field::Offset(0).step(&mut s, p, false);
+        assert_eq!(Field::Offset(0).value(&s, p), "-0,5");
         Field::Brightness.step(&mut s, Kind::Projector, true);
         assert_eq!(s.brightness, 100);
         for _ in 0..20 {
             Field::Brightness.step(&mut s, Kind::Projector, false);
         }
         assert_eq!(s.brightness, MIN_BRIGHTNESS);
-        Field::Offset(0).step(&mut s, Kind::Projector, false);
-        assert_eq!(Field::Offset(0).value(&s), "-0,125");
+        let mut tv = Kind::Tv.defaults();
+        Field::Offset(0).step(&mut tv, Kind::Tv, false);
+        assert_eq!(Field::Offset(0).value(&tv, Kind::Tv), "-0,125");
     }
 }

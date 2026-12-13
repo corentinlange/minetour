@@ -12,6 +12,7 @@
 //! Inspired by WaterFrames (SrRapero720); none of its code or assets.
 
 mod address;
+mod body;
 mod cache;
 mod client;
 mod config;
@@ -24,6 +25,7 @@ mod geometry;
 mod light;
 mod media;
 mod picture;
+mod projection;
 mod proto;
 mod server;
 mod slots;
@@ -39,11 +41,11 @@ use mod_api::{
     ClientTickPreEvent, Compound, Flow, Hooks, Host, HostSide, IPayloadContext, IPayloadHandler,
     InteractionResult, ItemPart, LevelHost, LevelSide, LevelTickPostEvent, LevelTickPreEvent,
     PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent, Registrar,
-    RegistrationContext, RenderLevelStage, RenderLevelStageEvent, RightClickBlockEvent,
-    ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenRenderPostEvent,
-    ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase,
-    StateForPlacementEvent, UseItemEvent,
+    RegistrationContext, RenderLevelStage, RenderLevelStageEvent, RenderLivingPostEvent,
+    RightClickBlockEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenMouseDraggedPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
+    ServerStoppingEvent, ServerTickEvent, ServerTickPhase, StateForPlacementEvent, UseItemEvent,
 };
 use server::Server;
 use std::sync::atomic::Ordering;
@@ -157,6 +159,11 @@ impl Hooks for Frames {
         if event.stage == RenderLevelStage::AfterTranslucentBlocks {
             client().draw_light(host, &mut *event.draw);
         }
+    }
+
+    /// A person's pose, for their shadow in a projector's beam.
+    fn render_living_post(&self, _: &dyn ClientHost, event: &mut RenderLivingPostEvent<'_>) {
+        client().living_drawn(event.entity, event.parts);
     }
 
     fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {

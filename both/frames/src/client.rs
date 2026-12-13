@@ -2,18 +2,20 @@
 //! textures ([`crate::slots`]), asks the server for still pictures, tells
 //! it which videos it shows, and runs the menus ([`crate::editor`]).
 
-use crate::display::{Display, Kind, MediaKind};
+use crate::body::{self, Part, Person, Solid};
+use crate::display::{Display, Kind, MAX_DISTANCE, MediaKind, Settings};
 use crate::editor::{self, Editor};
 use crate::facing::{Dir, Facing};
 use crate::geometry::{self, FRAME_DEPTH, FRAME_EDGE, Mount, TV_DEPTH, TV_EDGE};
-use crate::light::Beam;
+use crate::light::{self, Beam};
 use crate::picture::{self, Image};
+use crate::projection::{self, Rect};
 use crate::proto::{self, Open, Piece, State};
 use crate::slots::{self, Candidate, Class, SLOTS};
 use mod_api::{
     BlockEntityDrawContext, BlockEntityRenderBoundingBoxEvent, BlockEntitySubmitEvent, BlockState,
-    ClientHost, CubeFace, DynamicTextureError, Identifier, PayloadBytes, PayloadId, Text,
-    WorldDepth, WorldDrawContext, WorldQuad,
+    ClientHost, CubeFace, DynamicTextureError, EntityRef, Hand, HumanoidPart, Identifier, LevelRef,
+    MobRender, PayloadBytes, PayloadId, PosedParts, Text, WorldDepth, WorldDrawContext, WorldQuad,
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -28,13 +30,16 @@ const CASE: &str = "frames:block/tv_case";
 const PICTURES: usize = 24;
 /// The most pieces a picture comes in.
 const MAX_PIECES: u16 = 32;
-/// A projector's beam: warm white, faint.
-const BEAM: u32 = 0x16FF_F4D8;
-/// A shadow on a projected picture.
-const SHADOW: u32 = 0xB000_0000;
 /// A beam not drawn for this long is gone: its projector is out of sight,
 /// off or broken.
 const BEAM_KEPT: Duration = Duration::from_millis(300);
+/// A projector looks for its wall again this often, and at once when it
+/// is turned, moved or zoomed.
+const RECAST: Duration = Duration::from_millis(500);
+/// How a person was last drawn counts for their shadow this long.
+const DRAWN_KEPT: Duration = Duration::from_millis(250);
+/// The people a beam casts shadows of, at most.
+const PEOPLE: usize = 12;
 
 /// Property `key` of a block state as the game writes it:
 /// `frames:tv[facing=east,mount=wall]` has `wall` for `mount`.
@@ -75,6 +80,30 @@ struct Slot {
     shows: Option<(Content, [u32; 2])>,
 }
 
+/// Where a projector's picture lies, as this game found it: how far ahead
+/// of its front its wall is, and the parts of the picture on blocks there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wall {
+    pub depth: f32,
+    pub pieces: Vec<Rect>,
+}
+
+/// A projector's wall, and what it was found for: the projector's way, its
+/// picture's shift, zoom, shape and turn.
+struct Cast {
+    key: (Facing, [i16; 3], u16, [u16; 2], u8),
+    at: Instant,
+    wall: Option<Wall>,
+}
+
+/// A person as the game last drew them.
+struct Drawn {
+    parts: [Part; 6],
+    yaw: f32,
+    scale: f32,
+    at: Instant,
+}
+
 /// A display drawn lately: what it wants and how large it looks.
 struct Shown {
     content: Option<Content>,
@@ -100,6 +129,10 @@ pub struct Client {
     watched_at: Option<Instant>,
     /// The beams of the lit projectors drawn lately.
     beams: HashMap<[i32; 3], (Beam, Instant)>,
+    /// Where the projectors' pictures lie.
+    casts: HashMap<[i32; 3], Cast>,
+    /// The people drawn lately, while a beam is lit: their shadows' shape.
+    drawn: HashMap<u32, Drawn>,
 }
 
 impl Client {
@@ -113,39 +146,148 @@ impl Client {
         }
     }
 
-    /// The lit projectors' beams, and the shadows of what stands in them,
-    /// over the world (after its translucent blocks).
+    /// The lit projectors' beams, and the shadows of those who stand in
+    /// them, over the world (after its translucent blocks).
     pub fn draw_light(&mut self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
         self.beams.retain(|_, (_, at)| at.elapsed() < BEAM_KEPT);
+        self.drawn.retain(|_, d| d.at.elapsed() < DRAWN_KEPT);
         if self.beams.is_empty() {
             return;
         }
-        let level = host
-            .local_player()
-            .and_then(|p| p.dimension(host))
-            .and_then(|d| host.level(&d.to_string()));
+        let level = local_level(host);
         let mut quads = Vec::new();
         for (beam, _) in self.beams.values() {
-            for side in beam.sides() {
-                quads.push(WorldQuad::new(side, BEAM, WorldDepth::Tested));
+            for (side, colour) in beam.sides() {
+                quads.push(WorldQuad::new(side, colour, WorldDepth::Tested));
+            }
+            if beam.wall.is_none() {
+                continue;
             }
             let (min, max) = beam.bounds();
             let inside = level.and_then(|level| level.entities_in(host, min, max));
-            for entity in inside.unwrap_or_default() {
-                let Some([low, high]) = entity.bounding_box(host) else {
-                    continue;
-                };
-                if low == high {
-                    continue;
-                }
-                if let Some(shadow) = beam.shadow(low, high) {
-                    quads.push(WorldQuad::new(shadow, SHADOW, WorldDepth::Tested));
-                }
+            let solids: Vec<Solid> = inside
+                .unwrap_or_default()
+                .into_iter()
+                .take(PEOPLE)
+                .flat_map(|entity| self.solids(host, entity))
+                .collect();
+            for shadow in beam.shadow(&solids) {
+                quads.push(WorldQuad::new(shadow, light::SHADOW, WorldDepth::Tested));
             }
         }
         if let Err(e) = draw.quads(&quads) {
             log::debug!("frames: drawing the projectors' light: {e:?}");
         }
+    }
+
+    /// A living thing was drawn: a person's parts are kept, while a beam
+    /// is lit, for the shape of their shadow.
+    pub fn living_drawn(&mut self, entity: &MobRender<'_>, parts: Option<&PosedParts>) {
+        if self.beams.is_empty() {
+            return;
+        }
+        let Some(parts) = parts else {
+            return;
+        };
+        let order = [
+            HumanoidPart::Head,
+            HumanoidPart::Body,
+            HumanoidPart::RightArm,
+            HumanoidPart::LeftArm,
+            HumanoidPart::RightLeg,
+            HumanoidPart::LeftLeg,
+        ];
+        let mut posed = [Part::default(); 6];
+        for (part, name) in posed.iter_mut().zip(order) {
+            let Some(p) = parts.get(name) else {
+                return;
+            };
+            let p = p.pose;
+            *part = Part {
+                at: [p.x, p.y, p.z],
+                turn: [p.x_rot, p.y_rot, p.z_rot],
+            };
+        }
+        let scale = body::PLAYER_SCALE * if entity.baby { 0.5 } else { 1.0 };
+        let drawn = Drawn {
+            parts: posed,
+            yaw: entity.body_yaw,
+            scale,
+            at: Instant::now(),
+        };
+        self.drawn.insert(entity.id, drawn);
+    }
+
+    /// The boxes `entity` casts a shadow with: a person's parts and what
+    /// they hold, posed as the game last drew them, or standing still when
+    /// it didn't (the player in the first person); anything else, its box.
+    fn solids(&self, host: &dyn ClientHost, entity: EntityRef) -> Vec<Solid> {
+        let Some([low, high]) = entity.bounding_box(host) else {
+            return Vec::new();
+        };
+        if low == high {
+            return Vec::new();
+        }
+        let player = entity
+            .kind(host)
+            .is_some_and(|k| k.id(host) == "minecraft:player");
+        let (width, height) = ((high[0] - low[0]).max(high[2] - low[2]), high[1] - low[1]);
+        let upright = width <= 0.8 && height >= 2.4 * width;
+        let (parts, yaw, scale) = match self.drawn.get(&entity.id()) {
+            Some(d) => (d.parts, d.yaw, d.scale),
+            None if player || upright => {
+                let yaw = entity.body_yaw(host).unwrap_or(0.0);
+                let pitch = entity.rotation(host).map_or(0.0, |r| r[1]);
+                let turn = (entity.head_yaw(host).unwrap_or(yaw) - yaw + 180.0).rem_euclid(360.0);
+                let head = [pitch.to_radians(), (turn - 180.0).to_radians()];
+                let crouching = entity.is_crouching(host) == Some(true);
+                (body::rest(head, crouching), yaw, body::PLAYER_SCALE)
+            }
+            None => return vec![box_corners(low, high)],
+        };
+        let living = host.living(entity);
+        let item = |hand| {
+            let stack = living.and_then(|l| l.hand_item(host, hand))?;
+            Some(body::held(&stack.item().id(host), hand == Hand::Main))
+        };
+        let person = Person {
+            feet: [(low[0] + high[0]) / 2.0, low[1], (low[2] + high[2]) / 2.0],
+            yaw,
+            scale,
+            parts,
+            held: [Hand::Main, Hand::Off]
+                .into_iter()
+                .filter_map(item)
+                .collect(),
+        };
+        person.solids()
+    }
+
+    /// Where the picture of the projector at `pos` lies, found again when
+    /// due; None with no wall ahead.
+    fn wall(
+        &mut self,
+        host: &dyn ClientHost,
+        pos: [i32; 3],
+        facing: Facing,
+        display: &Display,
+    ) -> Option<Wall> {
+        let s = &display.settings;
+        let key = (facing, s.offset, s.size, display.media.size, s.rotation);
+        if let Some(cast) = self.casts.get(&pos)
+            && cast.key == key
+            && cast.at.elapsed() < RECAST
+        {
+            return cast.wall.clone();
+        }
+        let wall = find_wall(host, pos, facing, display);
+        let cast = Cast {
+            key,
+            at: Instant::now(),
+            wall: wall.clone(),
+        };
+        self.casts.insert(pos, cast);
+        wall
     }
 
     pub fn found(&mut self, found: proto::Found) {
@@ -204,6 +346,8 @@ impl Client {
 
     pub fn tick(&mut self, host: &mut dyn ClientHost) {
         self.ticks += 1;
+        self.casts
+            .retain(|_, c| c.at.elapsed() < Duration::from_secs(10));
         self.run_editor(host);
         let Some(camera) = host.camera() else {
             return;
@@ -413,6 +557,89 @@ fn fitted(image: Image, class: Class) -> Image {
     }
 }
 
+/// The level the player is in.
+fn local_level(host: &dyn ClientHost) -> Option<LevelRef> {
+    let dimension = host.local_player()?.dimension(host)?;
+    host.level(&dimension.to_string())
+}
+
+/// A box's eight corners.
+fn box_corners(low: [f64; 3], high: [f64; 3]) -> Solid {
+    std::array::from_fn(|i| [0, 1, 2].map(|k| if i & (1 << k) == 0 { low[k] } else { high[k] }))
+}
+
+/// The way `v` of a drawing facing south, turned as `facing` says, as floats.
+fn way(facing: Facing, v: [i32; 3]) -> [f64; 3] {
+    facing.way(v).map(f64::from)
+}
+
+/// Point `p` of a drawing of the display at `pos` (facing south), in the
+/// world.
+fn in_world(pos: [i32; 3], facing: Facing, p: [f32; 3]) -> [f64; 3] {
+    let p = facing.apply(p);
+    [0, 1, 2].map(|i| f64::from(pos[i]) + f64::from(p[i]))
+}
+
+/// Where the middle of a projector's beam starts: its lens, moved as its
+/// picture is on its wall (right, as seen from it, and up).
+fn beam_start(display: &Display) -> [f32; 3] {
+    let [x, y, _] = display.settings.offset.map(|o| f32::from(o) / 16.0);
+    [0.5 - x, 0.5 + y, 1.0]
+}
+
+/// Where the picture of the projector at `pos` lies: on the first block
+/// the middle of its beam meets, on the blocks flush with that one's face.
+/// None with no block within reach (or none the game holds).
+fn find_wall(
+    host: &dyn ClientHost,
+    pos: [i32; 3],
+    facing: Facing,
+    display: &Display,
+) -> Option<Wall> {
+    let level = local_level(host)?;
+    let ahead = facing.way([0, 0, 1]);
+    let (right, up) = (facing.way([-1, 0, 0]), facing.way([0, 1, 0]));
+    let from = in_world(pos, facing, beam_start(display));
+    let range = f64::from(MAX_DISTANCE);
+    let boxes = level.collision_boxes(host, projection::line_box(from, ahead, range))?;
+    let depth = projection::first_wall(&boxes, from, ahead, range)?;
+    let size = display.projected(depth as f32).map(f64::from);
+    let centre = [0, 1, 2].map(|i| from[i] + f64::from(ahead[i]) * depth);
+    let behind = projection::wall_box(centre, right, up, ahead, size);
+    let pieces = match level.collision_boxes(host, behind) {
+        Some(boxes) => {
+            let faces: Vec<Rect> = boxes
+                .iter()
+                .map(|b| projection::face(b, centre, right, up))
+                .collect();
+            projection::pieces(&faces, size)
+        }
+        // Not known: the picture whole.
+        None => vec![[-size[0] / 2.0, -size[1] / 2.0, size[0] / 2.0, size[1] / 2.0]],
+    };
+    Some(Wall {
+        depth: depth as f32,
+        pieces,
+    })
+}
+
+/// A lit projector's beam: to its picture on its wall, or fading out.
+fn beam_of(pos: [i32; 3], facing: Facing, display: &Display, wall: Option<&Wall>) -> Beam {
+    let (depth, pieces) = match wall {
+        Some(w) => (w.depth, Some(w.pieces.clone())),
+        None => (light::FADE as f32, None),
+    };
+    let place = geometry::place_at(display, Mount::Stand, depth);
+    Beam {
+        lens: in_world(pos, facing, [0.5, 0.5, 1.0]),
+        centre: in_world(pos, facing, place.centre),
+        right: way(facing, [-1, 0, 0]),
+        up: way(facing, [0, 1, 0]),
+        size: place.size.map(f64::from),
+        wall: pieces,
+    }
+}
+
 fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) {
     if let Err(e) = host.send_payload_to_server(&PayloadId(id.into()), PayloadBytes(bytes)) {
         log::debug!("frames: sending {id}: {e:?}");
@@ -437,7 +664,28 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
     };
     let display = Display::read(&event.entity.nbt, kind);
     let (facing, mount) = facing_of(host, event.state);
-    let place = geometry::place(&display, mount);
+    // A projector's picture lies on the wall this game found, and only on
+    // the blocks there; with none, there is only its beam.
+    let (place, pieces) = if kind == Kind::Projector {
+        if display.settings.url.is_empty() {
+            return;
+        }
+        let wall = crate::client().wall(host, event.pos, facing, &display);
+        let state = host.block_state_string(event.state).unwrap_or_default();
+        if property(&state, "lit") == Some("true") {
+            let beam = beam_of(event.pos, facing, &display, wall.as_ref());
+            crate::client()
+                .beams
+                .insert(event.pos, (beam, Instant::now()));
+        }
+        let Some(wall) = wall else {
+            return;
+        };
+        let place = geometry::place_at(&display, mount, wall.depth);
+        (place, Some(wall.pieces))
+    } else {
+        (geometry::place(&display, mount), None)
+    };
     let centre = facing.apply(place.centre);
     let shown = Shown {
         content: content_of(&display),
@@ -446,24 +694,6 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
         at: Instant::now(),
     };
     let texture = crate::client().shows(event.pos, shown);
-    if kind == Kind::Projector {
-        let state = host.block_state_string(event.state).unwrap_or_default();
-        if property(&state, "lit") == Some("true") {
-            let world = |p: [f32; 3]| {
-                let p = facing.apply(p);
-                [0, 1, 2].map(|i| f64::from(event.pos[i]) + f64::from(p[i]))
-            };
-            let [w, h] = place.size;
-            let beam = Beam {
-                // Its lens, on its front.
-                lens: world([0.5, 0.5, 1.0]),
-                corners: place.corners(w, h).map(world),
-            };
-            crate::client()
-                .beams
-                .insert(event.pos, (beam, Instant::now()));
-        }
-    }
     let draw = &mut *event.draw;
     draw.push();
     let (yaw, pitch) = facing.turns();
@@ -494,13 +724,14 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
         Some((name, size)) => {
             let s = &display.settings;
             let [fw, fh] = geometry::fit([w, h], size, s.rotation);
-            let corners = geometry::turned(rect(fw, fh, 0.0), s.rotation);
-            let uv = if s.mirror {
-                [16.0, 0.0, 0.0, 16.0]
-            } else {
-                [0.0, 0.0, 16.0, 16.0]
+            let whole = [[-fw / 2.0, -fh / 2.0, fw / 2.0, fh / 2.0]];
+            let pieces: Vec<[f32; 4]> = match &pieces {
+                Some(pieces) => pieces.iter().map(|r| r.map(|n| n as f32)).collect(),
+                None => whole.to_vec(),
             };
-            draw.quad(&name, corners, uv, tint);
+            for (corners, uv) in picture_pieces([fw, fh], s, &pieces) {
+                draw.quad(&name, corners, uv, tint);
+            }
         }
         None => {
             let empty = display.settings.url.is_empty();
@@ -531,6 +762,50 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
 fn rect(w: f32, h: f32, z: f32) -> [[f32; 3]; 4] {
     let (x, y) = (w / 2.0, h / 2.0);
     [[-x, y, z], [-x, -y, z], [x, -y, z], [x, y, z]]
+}
+
+/// The quads that draw the parts `pieces` (left, bottom, right, top) of a
+/// picture `size` large at the centre, turned and mirrored as `s` says:
+/// each its corners and the part of the texture it shows.
+fn picture_pieces(
+    size: [f32; 2],
+    s: &Settings,
+    pieces: &[[f32; 4]],
+) -> Vec<([[f32; 3]; 4], [f32; 4])> {
+    let [w, h] = size.map(|n| n / 2.0);
+    let corners = |r: [f32; 4]| {
+        let quad = [
+            [r[0], r[3], 0.0],
+            [r[0], r[1], 0.0],
+            [r[2], r[1], 0.0],
+            [r[2], r[3], 0.0],
+        ];
+        geometry::turned(quad, s.rotation)
+    };
+    // The texture's top left is at the first corner of the whole picture,
+    // its left side down to the second, its top to the fourth.
+    let whole = corners([-w, -h, w, h]);
+    let texel = |p: [f32; 3]| {
+        let along = |to: [f32; 3]| {
+            let d = [to[0] - whole[0][0], to[1] - whole[0][1]];
+            let v = [p[0] - whole[0][0], p[1] - whole[0][1]];
+            (v[0] * d[0] + v[1] * d[1]) / (d[0] * d[0] + d[1] * d[1])
+        };
+        let u = along(whole[3]);
+        let u = if s.mirror { 1.0 - u } else { u };
+        [u * 16.0, along(whole[1]) * 16.0]
+    };
+    let mut out = Vec::new();
+    for r in pieces {
+        let r = [r[0].max(-w), r[1].max(-h), r[2].min(w), r[3].min(h)];
+        if r[0] >= r[2] || r[1] >= r[3] {
+            continue;
+        }
+        let quad = corners(r);
+        let ([u0, v0], [u1, v1]) = (texel(quad[0]), texel(quad[2]));
+        out.push((quad, [u0, v0, u1, v1]));
+    }
+    out
 }
 
 /// A line of text across the middle of a picture `width` wide.
@@ -588,7 +863,21 @@ pub fn bounds(host: &dyn ClientHost, event: &mut BlockEntityRenderBoundingBoxEve
     };
     let display = Display::read(&event.entity.nbt, kind);
     let (facing, mount) = facing_of(host, event.state);
-    let local = geometry::place(&display, mount).bounds(TV_EDGE.max(FRAME_EDGE));
+    // A projector's picture where this game found its wall.
+    let depth = if kind == Kind::Projector {
+        let client = crate::client();
+        client
+            .casts
+            .get(&event.pos)
+            .and_then(|c| Some(c.wall.as_ref()?.depth))
+    } else {
+        None
+    };
+    let place = match depth {
+        Some(depth) => geometry::place_at(&display, mount, depth),
+        None => geometry::place(&display, mount),
+    };
+    let local = place.bounds(TV_EDGE.max(FRAME_EDGE));
     for x in [local[0], local[3]] {
         for y in [local[1], local[4]] {
             for z in [local[2], local[5]] {
@@ -635,6 +924,33 @@ mod tests {
         client.piece(piece(1));
         assert_eq!(client.pictures[&9].0, image);
         assert!(client.pieces.is_empty());
+    }
+
+    #[test]
+    fn a_picture_s_pieces_show_their_part_of_it() {
+        let mut s = Kind::Projector.defaults();
+        let left = [[-2.0, -1.0, 0.0, 1.0]];
+        let uv = |s: &Settings| picture_pieces([4.0, 2.0], s, &left)[0].1;
+        assert_eq!(uv(&s), [0.0, 0.0, 8.0, 16.0]);
+        // Its corners, top left first.
+        let (corners, _) = picture_pieces([4.0, 2.0], &s, &left)[0];
+        assert_eq!(corners[0], [-2.0, 1.0, 0.0]);
+        assert_eq!(corners[2], [0.0, -1.0, 0.0]);
+        s.mirror = true;
+        assert_eq!(uv(&s), [16.0, 0.0, 8.0, 16.0]);
+        // Turned half round, the left of the picture shows the right of
+        // the texture.
+        s.mirror = false;
+        s.rotation = 2;
+        assert_eq!(uv(&s), [8.0, 0.0, 16.0, 16.0]);
+        // A piece past the picture is cut to it, one wholly past it left out.
+        let out = picture_pieces(
+            [4.0, 2.0],
+            &s,
+            &[[1.0, 0.0, 5.0, 3.0], [3.0, 0.0, 4.0, 1.0]],
+        );
+        assert_eq!(out.len(), 1);
+        assert!(out[0].0.iter().all(|p| p[0] <= 2.0 && p[1] <= 1.0));
     }
 
     #[test]

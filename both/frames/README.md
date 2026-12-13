@@ -25,11 +25,22 @@ Three blocks and an item, in the creative tab *Cadres et télés*:
 
 A display shows a picture (PNG, JPEG, GIF, WebP, BMP), an animated GIF or WebP (played in a
 loop), or a video: a YouTube link (`youtube.com/watch`, `youtu.be`, `shorts`, `live`) or a
-direct link to a file (MP4, MOV, WebM, MKV, Ogg, AVI). A projector's picture lands on the first
-block in front of it (up to 48 blocks), or at the distance chosen. While it shows something, a
-projector is lit: its lens glows, it gives off light (10), a faint beam goes from it to its
-picture, and whoever stands in the beam casts a shadow on the picture (their box, seen from the
-lens, drawn by each player's game).
+direct link to a file (MP4, MOV, WebM, MKV, Ogg, AVI).
+
+A projector projects, as a real one does:
+
+- its picture lands on the first block straight ahead of the lens (moved as its *Décalage* and
+  *Élévation* say), up to 48 blocks away. With no block there, there is no picture: only the
+  beam, fading out after 8 blocks;
+- the farther the wall, the larger the picture (a fixed angle): on a wall 6 blocks away, zoom 1
+  makes it 4 blocks wide. Its *Zoom* changes that angle;
+- it lies on the plane of the block it met, and shows only on the blocks flush with that plane:
+  past the wall's edge, on a doorway or a window's hole, it stops cleanly;
+- while it shows something, it is lit: its lens glows, it gives off light (10), a faint beam
+  goes from it to its picture, and whoever stands in the beam casts their own shadow on the
+  picture: head, body, arms and legs as the game posed them this frame (a raised arm, a
+  crouch), and what they hold (a sousaphone's bell over the head, a drum; anything else, a small
+  cube in the hand). Each player's game finds the wall and draws the shadows itself.
 
 **Right click** a display (empty hand or anything but a display block or a remote; sneak to
 place a block against it) opens its menu, for everybody:
@@ -41,14 +52,15 @@ place a block against it) opens its menu, for everybody:
 - *Lecture/Pause*, *Début*, *-10 s*, *+10 s*, *Recharger* (fetched again): they act at once, on
   the link saved;
 - *Taille*: the picture's longest side, a quarter of a block at a time up to 4 blocks, then a
-  whole block (16 blocks at most, 32 for a projector). The other side follows the picture's own
-  shape: nothing is ever stretched. A television's screen stays 16:9 and shows a picture of
-  another shape whole within it;
-- *Décalage x, y, z*: moved right, up and out, by eighths of a block (16 blocks at most);
+  whole block (16 blocks at most). The other side follows the picture's own shape: nothing is
+  ever stretched. A television's screen stays 16:9 and shows a picture of another shape whole
+  within it. A projector has its *Zoom* instead, ×0,5 to ×3 by quarters;
+- *Décalage x, y, z*: moved right, up and out, by eighths of a block (16 blocks at most). A
+  projector's picture moves on its wall only: *Décalage* (right) and *Élévation* (up), by half
+  blocks, 8 blocks at most;
 - *Rotation* (quarter turns), *Miroir*, *Boucle* (a video starts again at its end), *Éclairé*
   (as bright by night as by day; a frame isn't by default);
-- *Luminosité* (10 to 100 %), *Volume* (0 to 100 %), *Portée son* (1 to 48 blocks), and a
-  projector's *Distance* (*auto*: on the first block it meets);
+- *Luminosité* (10 to 100 %), *Volume* (0 to 100 %), *Portée son* (1 to 48 blocks);
 - *Enregistrer* sends it all to the server; *Annuler* or Escape closes the menu.
 
 **The remote**: right click a display with it to link it. Used in the air, within 48 blocks of
@@ -129,8 +141,16 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
 - `src/slots.rs`, `src/client.rs`: the textures and which display has which; the drawing.
 - `src/geometry.rs`, `src/facing.rs`: where a picture lies, turned with its block.
 - `src/editor.rs`: the menu, its search, and the remote's panel. `src/proto.rs`: the messages.
-- `src/light.rs`: a lit projector's beam and the shadows on its picture; `client.rs` draws them in
-  `render_level_stage`, after the translucent blocks.
+- `src/projection.rs`: where a projector's picture lands: the first block on its beam's middle
+  line, and the blocks flush with it that take the picture (`LevelRef::collision_boxes`, twice
+  a second for each projector in sight, and at once when it is turned, zoomed or moved).
+- `src/light.rs`: a lit projector's beam and the shadows on its picture: each box of a person
+  seen from the lens, filled together row by row, only where the picture shows; `client.rs`
+  draws them in `render_level_stage`, after the translucent blocks.
+- `src/body.rs`: a person's boxes, from the parts the game posed (`render_living_post`), or
+  standing still when it didn't draw them (oneself in the first person, a mod's people), and
+  rough boxes of the instruments worn on the chest (the instruments mod's sousaphone, bass and
+  snare drums).
 - `src/voice.rs`: the sound, through `voice_server` (`music::play_file`, `play_for`,
   `set_source`, `set_volume`, `set_distance`), each display on a channel of its own; the
   search (`music::search`).

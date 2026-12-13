@@ -47,10 +47,24 @@ fn add(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
     [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 }
 
-/// Where `display`'s picture is.
+/// How far off its wall a projector's picture lies, towards it.
+pub const OFF_WALL: f32 = 0.01;
+
+/// Where `display`'s picture is (a projector's, about: as the server
+/// guesses its wall).
 pub fn place(display: &Display, mount: Mount) -> Placement {
+    place_at(display, mount, display.projection())
+}
+
+/// Where `display`'s picture is, a projector's on a wall `depth` blocks
+/// ahead of its front.
+pub fn place_at(display: &Display, mount: Mount, depth: f32) -> Placement {
     let s = &display.settings;
-    let size = display.picture();
+    let size = if display.kind == Kind::Projector {
+        display.projected(depth)
+    } else {
+        display.picture()
+    };
     let (centre, right, normal) = match display.kind {
         Kind::Frame => (
             [0.5, 0.5, FRAME_DEPTH + 0.002],
@@ -70,7 +84,7 @@ pub fn place(display: &Display, mount: Mount) -> Placement {
         }
         // Facing back at the projector, a little off the surface.
         Kind::Projector => (
-            [0.5, 0.5, 1.0 + display.projection() - 0.01],
+            [0.5, 0.5, 1.0 + depth - OFF_WALL],
             [-1.0, 0.0, 0.0],
             [0.0, 0.0, -1.0],
         ),
@@ -187,6 +201,12 @@ mod tests {
         assert!(tl[0] > tr[0]);
         // The box reaches it.
         assert!(p.bounds(0.0)[5] > 5.9);
+        // Moved half a block right (west, seen from it) and one up, on a
+        // wall 9.5 blocks ahead: larger.
+        projector.settings.offset = [8, 16, 0];
+        let p = place_at(&projector, Mount::Stand, 9.5);
+        assert!(near(p.centre, [0.0, 1.5, 10.49]));
+        assert_eq!(p.size, projector.projected(9.5));
     }
 
     #[test]
