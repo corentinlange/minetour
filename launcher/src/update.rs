@@ -291,5 +291,7 @@ mod tests {
         assert!(!newer("v0.5.1", "v0.5.2"));
         assert!(!newer("v1.0.0", "dev"));
         assert!(!newer("nightly", "v0.5.2"));
+        // The test version's prerelease never updates the launcher.
+        assert!(!newer("dev", "v0.5.2"));
     }
 }

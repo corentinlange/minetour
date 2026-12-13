@@ -1,5 +1,6 @@
-//! What lives in the repository and may change: the manifest (server, notice) and the Horizon
-//! commit the mods pin. Read again at every "Jouer": nothing is kept between clicks.
+//! What lives in the repository and may change: the manifest (servers, notice), the commit of the
+//! test version and the Horizon commit the mods pin. Read again at every "Jouer": nothing is kept
+//! between clicks.
 
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -12,6 +13,11 @@ const MANIFEST_URL: &str =
 
 /// The server when the manifest can't be read.
 pub const DEFAULT_SERVER: &str = "minetour.fr:25566";
+/// The test server when the manifest names none.
+pub const DEFAULT_TEST_SERVER: &str = "dev.minetour.fr:25567";
+
+/// The prerelease CI moves to each commit of main: the test version's mods.
+pub const DEV_TAG: &str = "dev";
 
 /// launcher/minetour.json. Unknown fields are ignored, so later launchers' fields don't break
 /// this one (it is never updated).
@@ -19,6 +25,8 @@ pub const DEFAULT_SERVER: &str = "minetour.fr:25566";
 #[serde(default)]
 pub struct Manifest {
     pub server: Option<String>,
+    /// The server of the test version.
+    pub test_server: Option<String>,
     /// native-build --version, when the automatic choice must be overridden.
     pub horizon_version: Option<String>,
     /// A notice for the players, in French.
@@ -92,6 +100,29 @@ pub fn tag_of(location: &str) -> Option<String> {
     (!tag.is_empty()).then(|| tag.to_string())
 }
 
+/// The commit the `dev` tag is at (the test version); None when there is no such tag yet.
+/// Asked of the API at every click, so a tag moved to a new commit is seen at once.
+pub fn dev_commit() -> Result<Option<String>, String> {
+    let url = format!("https://api.github.com/repos/{REPO}/git/ref/tags/{DEV_TAG}");
+    match get(&url) {
+        Ok(text) => ref_commit(&text).map(Some),
+        Err(e) if e.contains("(404)") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The commit of a lightweight tag, from the API's `git/ref` answer.
+pub fn ref_commit(json: &str) -> Result<String, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("Tag {DEV_TAG} illisible : {e}"))?;
+    let object = &value["object"];
+    let sha = object["sha"].as_str().unwrap_or_default();
+    if object["type"] != "commit" || sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("Le tag {DEV_TAG} ne désigne pas un commit."));
+    }
+    Ok(sha.to_string())
+}
+
 /// The Horizon commits the mods of `git_ref` pin (`[native] horizon` of each horizon-mod.toml).
 pub fn pinned_commits(git_ref: &str) -> Result<BTreeSet<String>, String> {
     let tree = get(&format!(
@@ -143,7 +174,7 @@ mod tests {
     fn manifests() {
         let m = parse_manifest(r#"{"server": "minetour.mamahub.fr"}"#).unwrap();
         assert_eq!(m.server.as_deref(), Some("minetour.mamahub.fr"));
-        assert!(m.horizon_version.is_none() && m.message.is_none());
+        assert!(m.horizon_version.is_none() && m.message.is_none() && m.test_server.is_none());
 
         // Fields a later launcher may add are ignored.
         let m = parse_manifest(
@@ -162,6 +193,20 @@ mod tests {
     fn the_shipped_manifest_reads() {
         let m = parse_manifest(include_str!("../minetour.json")).unwrap();
         assert_eq!(m.server.as_deref(), Some(DEFAULT_SERVER));
+        assert_eq!(m.test_server.as_deref(), Some(DEFAULT_TEST_SERVER));
+    }
+
+    #[test]
+    fn dev_tag_commit() {
+        let sha = "985d271a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e";
+        let json =
+            format!(r#"{{"ref":"refs/tags/dev","object":{{"sha":"{sha}","type":"commit","url":"x"}}}}"#);
+        assert_eq!(ref_commit(&json).unwrap(), sha);
+        // An annotated tag points at a tag object, not at the commit.
+        let annotated = json.replace(r#""type":"commit""#, r#""type":"tag""#);
+        assert!(ref_commit(&annotated).is_err());
+        assert!(ref_commit(r#"{"object":{"sha":"main","type":"commit"}}"#).is_err());
+        assert!(ref_commit("<html>").is_err());
     }
 
     #[test]

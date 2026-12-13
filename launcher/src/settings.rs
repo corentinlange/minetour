@@ -6,11 +6,16 @@ use std::fs;
 use std::path::PathBuf;
 
 pub const DEFAULT_INSTANCE: &str = "Minetour";
+/// The test version's own instance: its mods and options never mix with the other's.
+pub const DEFAULT_TEST_INSTANCE: &str = "Minetour (test)";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub instance: String,
+    /// Plays the test version (the `dev` prerelease, on the test server) instead of Minetour.
+    pub test: bool,
+    pub test_instance: String,
     /// The Horizon launcher program, when it isn't where it is usually installed.
     pub launcher_path: String,
     /// `--version` for native-build, for a locally built game (maintainers only).
@@ -28,10 +33,26 @@ impl Settings {
             .and_then(|dir| fs::read_to_string(dir.join("settings.json")).ok())
             .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
             .unwrap_or_default();
-        if settings.instance.trim().is_empty() {
-            settings.instance = DEFAULT_INSTANCE.into();
-        }
+        settings.fill_defaults();
         settings
+    }
+
+    fn fill_defaults(&mut self) {
+        if self.instance.trim().is_empty() {
+            self.instance = DEFAULT_INSTANCE.into();
+        }
+        if self.test_instance.trim().is_empty() {
+            self.test_instance = DEFAULT_TEST_INSTANCE.into();
+        }
+    }
+
+    /// The instance of the chosen version.
+    pub fn active_instance(&self) -> &str {
+        if self.test {
+            &self.test_instance
+        } else {
+            &self.instance
+        }
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -52,7 +73,11 @@ impl Settings {
             s.developer_sdk = v;
         }
         if let Some(v) = var("MINETOUR_INSTANCE") {
-            s.instance = v;
+            if s.test {
+                s.test_instance = v;
+            } else {
+                s.instance = v;
+            }
         }
         s
     }
@@ -115,5 +140,21 @@ mod tests {
         let partial: Settings = serde_json::from_str(r#"{"server":"a.b","instance":"X"}"#).unwrap();
         assert_eq!(partial.instance, "X");
         assert_eq!(partial.launcher_path, "");
+        assert!(!partial.test);
+    }
+
+    #[test]
+    fn each_version_has_its_instance() {
+        // A settings file from before the test version.
+        let mut s: Settings =
+            serde_json::from_str(r#"{"instance":"Minetour","native_code_accepted":true}"#).unwrap();
+        s.fill_defaults();
+        assert_eq!(s.active_instance(), DEFAULT_INSTANCE);
+        s.test = true;
+        assert_eq!(s.active_instance(), DEFAULT_TEST_INSTANCE);
+        let text = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert!(back.test);
+        assert_eq!(back.active_instance(), DEFAULT_TEST_INSTANCE);
     }
 }

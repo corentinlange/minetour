@@ -243,6 +243,9 @@ impl App {
                 ui.label("Instance Horizon");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.instance).desired_width(300.0));
                 ui.end_row();
+                ui.label("Instance de test");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.test_instance).desired_width(300.0));
+                ui.end_row();
                 ui.label("Launcher Horizon");
                 ui.horizontal(|ui| {
                     ui.add(
@@ -288,6 +291,41 @@ impl App {
                 ui.label(note);
             }
         });
+    }
+
+    /// Minetour or its test version: remembered at once, each with its own instance and server.
+    fn version_ui(&mut self, ui: &mut egui::Ui) {
+        let before = self.settings.test;
+        ui.add_enabled_ui(!self.running, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Version :");
+                ui.selectable_value(
+                    &mut self.settings.test,
+                    false,
+                    RichText::new("Minetour").size(16.0),
+                );
+                ui.selectable_value(
+                    &mut self.settings.test,
+                    true,
+                    RichText::new("Minetour (test)").size(16.0),
+                );
+            });
+        });
+        if self.settings.test {
+            ui.label(
+                RichText::new("Mods en cours de développement, sur le serveur de test.")
+                    .color(self.theme.secondary),
+            );
+        }
+        if self.settings.test != before {
+            // The server shown and the last run's messages were the other version's.
+            self.server = None;
+            self.error = None;
+            self.unreachable = None;
+            if let Err(e) = self.settings.save() {
+                self.error = Some(e);
+            }
+        }
     }
 
     /// The background picture, covering the window, darkened under the text.
@@ -392,11 +430,15 @@ impl eframe::App for App {
             }
 
             ui.add_space(14.0);
+            self.version_ui(ui);
+            ui.add_space(6.0);
             ui.vertical_centered(|ui| {
                 let label = if self.playing {
                     "En jeu…"
                 } else if self.running {
                     "Patiente…"
+                } else if self.settings.test {
+                    "Jouer en test"
                 } else {
                     "Jouer"
                 };

@@ -132,3 +132,68 @@ jobs:
         with:
           name: resource-pack
           path: dist/minetour-pack.zip
+
+  # The test version: each push to main that passes the checks moves the prerelease "dev" to its
+  # commit. The Minetour launcher's "Minetour (test)" installs the mods of the commit that tag is
+  # at (read again at every click). It stays a prerelease and never "latest": launchers, their
+  # self-update and "Add from GitHub" follow the latest v* release.
+  dev:
+    needs: [mods, launcher, resource-pack]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: dev-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: dev
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/pack.sh dist/minetour-pack.zip
+      - name: Checksum
+        working-directory: dist
+        run: sha256sum minetour-pack.zip > minetour-pack.zip.sha256
+
+      # Only main's head: an older run that finishes late doesn't move the tag back. Also, the
+      # workflow token was once refused a tag ("Resource not accessible by integration", in
+      # horizon-macos.yml) on a commit behind main whose workflow files differed from main's.
+      - name: Still main's head
+        id: head
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $head now: its own run publishes $TAG." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The tag moves in place and the release is edited, never deleted: there is always a "dev"
+      # for the launchers and the test server to read.
+      - name: Move the tag
+        if: steps.head.outputs.publish == 'true'
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            moved=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true 2>&1) || failed=1
+          else
+            moved=$(gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" 2>&1) || failed=1
+          fi
+          if [ -n "${failed:-}" ]; then
+            echo "$moved"
+            echo "::error::Tag $TAG not moved to $GITHUB_SHA. A 403 here is GitHub refusing the workflow token (see above); the next push to main publishes $TAG again."
+            exit 1
+          fi
+
+      - name: Publish
+        if: steps.head.outputs.publish == 'true'
+        run: |
+          title="Test ${GITHUB_SHA:0:7}"
+          notes="Test version, built from $GITHUB_SHA. The Minetour launcher plays it as \"Minetour (test)\" on the test server. Moved to each commit of main that passes CI: not a release, never \"latest\"."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --prerelease --latest=false --title "$title" --notes "$notes"
+          else
+            gh release create "$TAG" --verify-tag --prerelease --latest=false --title "$title" --notes "$notes"
+          fi
+          gh release upload "$TAG" dist/minetour-pack.zip dist/minetour-pack.zip.sha256 --clobber
+          echo "$TAG is now at $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"

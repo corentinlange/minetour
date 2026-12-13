@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex};
 pub const NATIVE_CODE: &str = "Les mods Minetour sont du code natif : comme un programme, ils ont accès à tout ton ordinateur. \
 Ils sont publics (github.com/corentinlange/minetour) mais pas vérifiés par Horizon. Accepte-le pour les installer.";
 
+pub const NO_TEST: &str =
+    "Aucune version de test n'est publiée pour l'instant : choisis Minetour pour jouer.";
+
 #[derive(Debug)]
 pub enum Event {
     Log(String),
@@ -95,6 +98,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     if !settings.native_code_accepted && !options.dry_run {
         return Err(NATIVE_CODE.into());
     }
+    let instance_name = instance_name(settings)?;
     if options.dry_run {
         out.log("Simulation : les commandes qui changent quelque chose sont affichées, pas lancées.");
     }
@@ -121,9 +125,29 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
         out.send(Event::Notice(message.to_string()));
     }
     out.send(Event::Theme(manifest.theme.clone()));
-    let server = server_address(manifest.server.as_deref(), out);
+    let server = if settings.test {
+        server_address(manifest.test_server.as_deref(), github::DEFAULT_TEST_SERVER, out)
+    } else {
+        server_address(manifest.server.as_deref(), github::DEFAULT_SERVER, out)
+    };
     out.log(format!("Serveur : {server}"));
     out.send(Event::Server(server.clone()));
+
+    // The test version's mods: the commit the `dev` prerelease is at now. An error is kept for
+    // the mods step, which then offers to retry or to play with the installed mods.
+    let dev = if settings.test && !options.installed_only {
+        out.status("Recherche de la version de test…");
+        match github::dev_commit() {
+            Ok(Some(commit)) => {
+                out.log(format!("Version de test : commit {}", &commit[..7]));
+                Some(Ok(commit))
+            }
+            Ok(None) => return Err(NO_TEST.into()),
+            Err(e) => Some(Err(e)),
+        }
+    } else {
+        None
+    };
 
     out.status("Recherche du launcher Horizon…");
     let launcher = if options.dry_run {
@@ -155,7 +179,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     account(&cli)?;
 
     out.status("Préparation de l'instance…");
-    let instance = instance(&cli, &settings.instance)?;
+    let instance = instance(&cli, instance_name)?;
     let id = instance.id.clone();
 
     out.status("Choix de la version d'Horizon…");
@@ -166,7 +190,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     .into_iter()
     .map(str::trim)
     .find(|v| !v.is_empty());
-    let base = base(&cli, chosen, options.installed_only)?;
+    let base = base(&cli, chosen, options.installed_only, dev.as_ref())?;
     #[cfg(target_os = "macos")]
     let cli = with_mac_sdk(cli, base.as_deref().or(instance.version.as_deref()));
 
@@ -176,20 +200,31 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
         out.log("Mods non mis à jour : on joue avec ceux déjà installés.");
     } else {
         out.status("Installation et mise à jour des mods…");
-        let fetched = cli.run(&[
-            "mods",
-            "add-github",
-            github::REPO_URL,
-            "--all",
-            "--instance",
-            &id,
-            "--trust-native-code",
-        ]);
+        // The latest release, or for the test version the exact commit the `dev` tag is at.
+        let link = match &dev {
+            None => Ok(github::REPO_URL.to_string()),
+            Some(Ok(commit)) => Ok(format!("{}/commit/{commit}", github::REPO_URL)),
+            Some(Err(e)) => {
+                out.log(format!("Version de test introuvable : {e}"));
+                Err(e.clone())
+            }
+        };
+        let fetched = link.and_then(|link| {
+            cli.run(&[
+                "mods",
+                "add-github",
+                &link,
+                "--all",
+                "--instance",
+                &id,
+                "--trust-native-code",
+            ])
+        });
         if let Err(e) = fetched {
             // The details are in the log above.
             let installed = !before.is_empty();
             out.send(Event::ModsUnreachable { installed });
-            let why = if e.contains("rate limit") {
+            let why = if e.contains("rate limit") || e == github::RATE_LIMIT {
                 github::RATE_LIMIT
             } else {
                 "Impossible de récupérer les mods depuis GitHub (connexion ?)."
@@ -228,8 +263,8 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     Ok("Partie terminée.".into())
 }
 
-/// MINETOUR_SERVER (maintainers' tests), else the manifest's, else the built-in one.
-fn server_address(from_manifest: Option<&str>, out: &Out) -> String {
+/// MINETOUR_SERVER (maintainers' tests), else the manifest's, else `default`.
+fn server_address(from_manifest: Option<&str>, default: &str, out: &Out) -> String {
     if let Some(server) = std::env::var("MINETOUR_SERVER")
         .ok()
         .and_then(|v| valid_address(&v))
@@ -242,10 +277,21 @@ fn server_address(from_manifest: Option<&str>, out: &Out) -> String {
             out.log(format!(
                 "Adresse du manifeste invalide ({text}) : serveur par défaut."
             ));
-            github::DEFAULT_SERVER.to_string()
+            default.to_string()
         }),
-        None => github::DEFAULT_SERVER.to_string(),
+        None => default.to_string(),
     }
+}
+
+/// The chosen version's instance. The test version's must be another one, or their mods mix.
+fn instance_name(settings: &Settings) -> Result<&str, String> {
+    let name = settings.active_instance();
+    if settings.test && name.trim().eq_ignore_ascii_case(settings.instance.trim()) {
+        return Err(
+            "La version de test a besoin de sa propre instance : change son nom dans les réglages.".into(),
+        );
+    }
+    Ok(name)
 }
 
 fn account(cli: &Cli) -> Result<(), String> {
@@ -346,8 +392,14 @@ fn instance(cli: &Cli, name: &str) -> Result<horizon::Instance, String> {
 
 /// The installed Horizon version the mods build on (`native-build --version`), or None to let
 /// the Horizon launcher keep the one the instance plays. Follows the mods' `[native] horizon`
-/// pin, so a new Horizon is picked up when the mods move to it.
-fn base(cli: &Cli, chosen: Option<&str>, installed_only: bool) -> Result<Option<String>, String> {
+/// pin, so a new Horizon is picked up when the mods move to it. `dev` is the test version's
+/// commit, whose pins are read instead of the latest release's.
+fn base(
+    cli: &Cli,
+    chosen: Option<&str>,
+    installed_only: bool,
+    dev: Option<&Result<String, String>>,
+) -> Result<Option<String>, String> {
     if let Some(chosen) = chosen {
         cli.out.log(format!("Version d'Horizon imposée : {chosen}"));
         return Ok(Some(chosen.to_string()));
@@ -362,7 +414,10 @@ fn base(cli: &Cli, chosen: Option<&str>, installed_only: bool) -> Result<Option<
             return Ok(None);
         }
     };
-    let pins = github::latest_tag().and_then(|tag| github::pinned_commits(tag.as_deref().unwrap_or("HEAD")));
+    let pins = match dev {
+        None => github::latest_tag().and_then(|tag| github::pinned_commits(tag.as_deref().unwrap_or("HEAD"))),
+        Some(commit) => commit.clone().and_then(|c| github::pinned_commits(&c)),
+    };
     let pin = match pins {
         Ok(pins) if pins.len() == 1 => pins.into_iter().next(),
         Ok(pins) => {
@@ -716,14 +771,31 @@ mod tests {
         }
         let (tx, _rx) = mpsc::channel();
         let out = Out::new(tx, Arc::new(|| {}));
+        let prod = github::DEFAULT_SERVER;
         assert_eq!(
-            server_address(Some("mc.example.net:25570"), &out),
+            server_address(Some("mc.example.net:25570"), prod, &out),
             "mc.example.net:25570"
         );
-        assert_eq!(server_address(None, &out), github::DEFAULT_SERVER);
-        assert_eq!(
-            server_address(Some("not an address"), &out),
-            github::DEFAULT_SERVER
-        );
+        assert_eq!(server_address(None, prod, &out), prod);
+        assert_eq!(server_address(Some("not an address"), prod, &out), prod);
+        let test = github::DEFAULT_TEST_SERVER;
+        assert_eq!(server_address(None, test, &out), "dev.minetour.fr:25567");
+        assert_eq!(server_address(Some("bad address"), test, &out), test);
+    }
+
+    #[test]
+    fn each_version_its_instance() {
+        let mut settings = Settings {
+            instance: "Minetour".into(),
+            test_instance: "Minetour (test)".into(),
+            ..Settings::default()
+        };
+        assert_eq!(instance_name(&settings).unwrap(), "Minetour");
+        settings.test = true;
+        assert_eq!(instance_name(&settings).unwrap(), "Minetour (test)");
+        settings.test_instance = " minetour ".into();
+        assert!(instance_name(&settings).is_err());
+        settings.test = false;
+        assert_eq!(instance_name(&settings).unwrap(), "Minetour");
     }
 }

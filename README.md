@@ -53,13 +53,22 @@ for you alone, without administrator rights: `~/Applications/Horizon.app` on mac
 `~/.local/bin/horizon-launcher` on Linux, Horizon's installer (`setup --quiet`) on Windows, into
 `%LOCALAPPDATA%\Programs\Horizon Launcher`. Then you sign in to Microsoft as usual.
 
+**Test version**: above **Jouer**, **Version** switches between **Minetour** and **Minetour
+(test)**, and the app remembers the choice. The test version plays the mods of the `dev`
+prerelease (main's latest commit, see [Develop](#develop)) on the test server, in its own Horizon
+instance, "Minetour (test)": its mods, options and worlds never mix with Minetour's, and back on
+**Minetour** you play exactly the release's mods. Every click reads which commit `dev` is at, so a
+new one is picked up at once. Both instance names can be changed in **Réglages**.
+
 If GitHub can't be reached (or limits requests), the app says so and offers to retry, or to play
 with the mods already installed. Nothing needs administrator rights; its few settings are kept in
 your user folder.
 
 `launcher/minetour.json` is read from the `main` branch: `server` (`host` or `host:port`; without
-the file, `minetour.fr:25566`), optional `horizon_version` (forces `native-build --version`),
-optional `message` (a notice shown to players, in French) and optional `theme`, the window's look:
+the file, `minetour.fr:25566`), `test_server`, the test version's (without it,
+`dev.minetour.fr:25567`; Horizon reads no SRV records, so give the port), optional
+`horizon_version` (forces `native-build --version`), optional `message` (a notice shown to
+players, in French) and optional `theme`, the window's look:
 
 ```json
 "theme": {
@@ -124,6 +133,11 @@ Each mod pins the Horizon build it is made for (`[native]` in `horizon-mod.toml`
 build's public mod SDK (`scripts/sdk.sh`) and runs rustfmt, clippy and the tests of every mod.
 A tag `vX.Y.Z` publishes a release, which players' launchers follow; the launchers built for it
 carry that tag as their version, and update themselves to it.
+
+Each push to `main` that passes CI also moves the prerelease `dev` to its commit, with that
+commit's resource pack (job `dev` in `ci.yml`): the launcher's test version. It is never "latest",
+so neither the launchers' self-update nor "Add from GitHub" ever follow it. By hand:
+`https://github.com/corentinlange/minetour/releases/tag/dev`.
 
 Horizon publishes no macOS game or SDK for some commits. When a mod's pin changes on `main`,
 `.github/workflows/horizon-macos.yml` builds both on a Mac with `scripts/horizon-macos.py` (about
