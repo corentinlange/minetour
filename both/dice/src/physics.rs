@@ -1,7 +1,8 @@
 //! How a die moves, one tick at a time: thrown, falling, bouncing off the
 //! blocks' collision boxes, rolling to a stop, tipping off an edge, running
-//! down a staircase and settling on a face. Pure: the server hands it the
-//! boxes around the die.
+//! down a staircase and settling on a face; in water, sinking slowly, slowed,
+//! carried by the current (in lava, floating). Pure: the server hands it the
+//! boxes and the fluids around the die.
 //!
 //! The body is a cube of edge `2 * HALF`, tested against the boxes along
 //! each axis in turn, as the game moves its entities. What is drawn (how it
@@ -40,6 +41,61 @@ const MAX_AGE: u32 = 20 * 40;
 const SLOPE_NEAR: f64 = 0.55;
 const SLOPE_FAR: f64 = 1.55;
 
+/// A die's density, water's being 1 (resin or bone: it sinks, slowly).
+const DIE_DENSITY: f64 = 1.3;
+/// How fast a current carries a die along, blocks a second.
+const CURRENT: f64 = 1.1;
+
+/// What a fluid does to a die.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Medium {
+    Water,
+    Lava,
+}
+
+impl Medium {
+    /// Its density, water's being 1.
+    fn density(self) -> f64 {
+        match self {
+            Medium::Water => 1.0,
+            Medium::Lava => 3.0,
+        }
+    }
+    /// How fast it takes a die's speed (relative to the fluid), per second.
+    fn drag(self) -> f64 {
+        match self {
+            Medium::Water => 7.0,
+            Medium::Lava => 18.0,
+        }
+    }
+    /// Its drag growing with the speed, per block: a fast die is braked hard
+    /// as it goes in.
+    fn brake(self) -> f64 {
+        match self {
+            Medium::Water => 3.0,
+            Medium::Lava => 8.0,
+        }
+    }
+}
+
+/// The fluid in a block: what it is, how high it stands in the block (0 to
+/// 1) and the way it flows (the game's own push, about 1 long where it flows).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fluid {
+    pub medium: Medium,
+    pub height: f64,
+    pub flow: [f64; 3],
+}
+
+/// The fluid a die is in: what it is, how much of the die is under (0 to 1)
+/// and the current there.
+#[derive(Clone, Copy, Debug)]
+struct Wet {
+    medium: Medium,
+    under: f64,
+    flow: [f64; 3],
+}
+
 /// The most a die is thrown at, blocks a second: from eye height, on the
 /// level, it ends (rolling included) just under six blocks away.
 pub const THROW_MAX: f64 = 6.2;
@@ -54,6 +110,35 @@ pub const RANGE: f64 = 6.0;
 /// What the world offers a die: the collision boxes in a region.
 pub trait Boxes {
     fn boxes(&self, region: Aabb) -> Vec<Aabb>;
+    /// The fluid in the block `cell`, if any.
+    fn fluid(&self, cell: [i32; 3]) -> Option<Fluid> {
+        let _ = cell;
+        None
+    }
+}
+
+/// How the die at `pos` (its centre) is in a fluid: the blocks its bottom
+/// and its top are in tell where the surface is.
+fn wet(world: &dyn Boxes, pos: [f64; 3]) -> Option<Wet> {
+    let bottom = pos[1] - HALF;
+    let (x, z) = (pos[0].floor() as i32, pos[2].floor() as i32);
+    let mut found: Option<(Fluid, f64)> = None;
+    for y in [bottom + 0.01, pos[1] + HALF] {
+        let cy = y.floor() as i32;
+        if let Some(fluid) = world.fluid([x, cy, z]) {
+            let surface = f64::from(cy) + fluid.height.clamp(0.0, 1.0);
+            if found.is_none_or(|(_, s)| surface > s) {
+                found = Some((fluid, surface));
+            }
+        }
+    }
+    let (fluid, surface) = found?;
+    let under = ((surface - bottom) / (2.0 * HALF)).clamp(0.0, 1.0);
+    (under > 0.0).then_some(Wet {
+        medium: fluid.medium,
+        under,
+        flow: fluid.flow,
+    })
 }
 
 /// A small, fast random number generator: dice are not cryptography.
@@ -99,6 +184,8 @@ pub struct Die {
     pub still: u32,
     /// Ticks since it was thrown.
     pub age: u32,
+    /// Whether it was in a fluid at the last tick.
+    pub wet: bool,
 }
 
 impl Die {
@@ -108,6 +195,7 @@ impl Die {
             vel: [0.0; 3],
             rot: orient::IDENTITY,
             omega: [0.0; 3],
+            wet: false,
             on_ground: false,
             still: 0,
             age: 0,
@@ -142,6 +230,8 @@ pub struct Report {
     pub impact: f64,
     /// It came to rest this tick.
     pub rested: bool,
+    /// It fell into a fluid this tick, this fast (blocks a second).
+    pub splash: Option<f64>,
 }
 
 fn norm(v: [f64; 3]) -> f64 {
@@ -296,6 +386,16 @@ fn region(pos: [f64; 3], reach: f64) -> Aabb {
 /// Whether a die at rest at `pos` would stay put: held up, not on the
 /// brink and not on a slope.
 pub fn stable(world: &dyn Boxes, pos: [f64; 3]) -> bool {
+    if let Some(w) = wet(world, pos) {
+        let still = w.flow.iter().all(|c| c.abs() < 0.01);
+        // Floating, in still lava; or carried, or sinking further.
+        if w.medium.density() > DIE_DENSITY {
+            return still;
+        }
+        if !still {
+            return false;
+        }
+    }
     let boxes = world.boxes(region(pos, 1.8));
     let (moved, hit) = sweep(pos, &boxes, 1, -0.02);
     if !hit || moved < -0.015 {
@@ -318,10 +418,39 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
     die.vel[0] += pull[0] * TICK;
     die.vel[2] += pull[1] * TICK;
 
+    let wet = wet(world, die.pos);
+    if wet.is_some() && !die.wet {
+        report.splash = Some(die.speed());
+    }
+    die.wet = wet.is_some();
+    // Held up by the fluid, as much as it is under; slowed towards its current.
+    let (under, lift, drag, brake, current) = match wet {
+        Some(w) => (
+            w.under,
+            w.under * w.medium.density() / DIE_DENSITY,
+            w.medium.drag() * w.under,
+            w.medium.brake() * w.under,
+            w.flow.map(|c| c * CURRENT),
+        ),
+        None => (0.0, 0.0, 0.0, 0.0, [0.0; 3]),
+    };
+    let weight = 1.0 - lift;
+    let floor_keep = FLOOR_KEEP * (1.0 - 0.8 * under);
+    let wall_keep = WALL_KEEP * (1.0 - 0.6 * under);
+
     let dt = TICK / SUBSTEPS as f64;
     let mut touched = false;
     for _ in 0..SUBSTEPS {
-        die.vel[1] -= GRAVITY * dt;
+        die.vel[1] -= GRAVITY * weight * dt;
+        if drag > 0.0 {
+            let relative = norm([0, 1, 2].map(|i| die.vel[i] - current[i]));
+            let keep = (-drag * dt).exp() / (1.0 + brake * relative * dt);
+            for (v, c) in die.vel.iter_mut().zip(current) {
+                *v = c + (*v - c) * keep;
+            }
+            let spin_keep = (-0.8 * drag * dt).exp();
+            die.omega = die.omega.map(|c| c * spin_keep);
+        }
 
         let (moved, hit) = sweep(die.pos, &boxes, 1, die.vel[1] * dt);
         die.pos[1] += moved;
@@ -329,7 +458,7 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
         if hit {
             let impact = die.vel[1].abs();
             if impact > BOUNCE_MIN {
-                die.vel[1] = -die.vel[1] * FLOOR_KEEP;
+                die.vel[1] = -die.vel[1] * floor_keep;
                 die.vel[0] *= 0.9;
                 die.vel[2] *= 0.9;
                 kick(die, rng, impact);
@@ -364,7 +493,7 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
                 }
             }
             let impact = die.vel[axis].abs();
-            die.vel[axis] = -die.vel[axis] * WALL_KEEP;
+            die.vel[axis] = -die.vel[axis] * wall_keep;
             if impact > 0.3 {
                 kick(die, rng, impact);
             }
@@ -374,7 +503,7 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
         if touched {
             let speed = die.horizontal();
             if speed > 0.0 {
-                let slowed = (speed - FRICTION * GRAVITY * dt).max(0.0);
+                let slowed = (speed - FRICTION * GRAVITY * weight.max(0.0) * dt).max(0.0);
                 die.vel[0] *= slowed / speed;
                 die.vel[2] *= slowed / speed;
             }
@@ -401,8 +530,11 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
         die.omega[1] *= 0.5;
     }
 
-    let pulled = pull != [0.0, 0.0] || ground_pull(&boxes, die.pos) != [0.0, 0.0];
-    if die.on_ground && speed < SETTLING && !pulled {
+    let carried = current[0].hypot(current[2]) > 0.05;
+    let pulled = carried || pull != [0.0, 0.0] || ground_pull(&boxes, die.pos) != [0.0, 0.0];
+    // Floating (on lava): it rests where it bobs, once still enough.
+    let floating = !die.on_ground && weight < 0.0 && !carried && die.speed() < 0.15;
+    if (die.on_ground && speed < SETTLING && !pulled) || floating {
         // Slowing to a stop: lean onto the nearest face.
         let target = orient::settled(die.rot);
         die.rot = die.rot.slerp(target, 0.4);
@@ -778,5 +910,89 @@ mod tests {
             ray_box([0.0, 0.0, 2.5], [1.0, 0.0, 0.0], min, max),
             Some(0.0)
         );
+    }
+
+    /// A floor at y = 0 under a pool of `medium` two blocks deep, flowing `flow`.
+    struct Pool {
+        floor: Fixed,
+        medium: Medium,
+        flow: [f64; 3],
+    }
+
+    impl Boxes for Pool {
+        fn boxes(&self, r: Aabb) -> Vec<Aabb> {
+            self.floor.boxes(r)
+        }
+        fn fluid(&self, cell: [i32; 3]) -> Option<Fluid> {
+            (0..2).contains(&cell[1]).then_some(Fluid {
+                medium: self.medium,
+                height: if cell[1] == 1 { 0.9 } else { 1.0 },
+                flow: self.flow,
+            })
+        }
+    }
+
+    fn pool(medium: Medium, flow: [f64; 3]) -> Pool {
+        Pool {
+            floor: Fixed(floor()),
+            medium,
+            flow,
+        }
+    }
+
+    #[test]
+    fn in_water_a_die_sinks_slowly_and_lies_on_the_bottom() {
+        let world = pool(Medium::Water, [0.0; 3]);
+        let mut rng = Rng(3);
+        let mut die = Die::thrown([0.0, 3.0, 0.0], [2.0, 0.0, 0.0], &mut rng);
+        let mut splashed = false;
+        let mut fastest_under = 0.0_f64;
+        let mut rested = false;
+        for _ in 0..600 {
+            let report = step(&mut die, &world, &mut rng);
+            splashed |= report.splash.is_some();
+            if die.pos[1] + HALF < 1.4 {
+                fastest_under = fastest_under.max(-die.vel[1]);
+            }
+            if report.rested {
+                rested = true;
+                break;
+            }
+        }
+        assert!(splashed, "it made a splash");
+        assert!(fastest_under < 1.5, "it sank slowly: {fastest_under}");
+        assert!(rested, "it lay down at last");
+        assert!(
+            (die.pos[1] - HALF).abs() < 0.01,
+            "on the bottom: {:?}",
+            die.pos
+        );
+        assert!(die.pos[0] < 1.5, "the water stopped it: {:?}", die.pos);
+    }
+
+    #[test]
+    fn a_current_carries_a_die_along_the_bottom() {
+        let world = pool(Medium::Water, [1.0, 0.0, 0.0]);
+        let mut rng = Rng(5);
+        let mut die = Die::at([0.0, 1.0, 0.0]);
+        for _ in 0..100 {
+            assert!(
+                !step(&mut die, &world, &mut rng).rested,
+                "it never rests in a current"
+            );
+        }
+        assert!(die.pos[0] > 2.0, "carried downstream: {:?}", die.pos);
+        assert!(!stable(&world, die.pos));
+    }
+
+    #[test]
+    fn on_lava_a_die_floats() {
+        let world = pool(Medium::Lava, [0.0; 3]);
+        let mut rng = Rng(9);
+        let mut die = Die::thrown([0.0, 3.0, 0.0], [0.0; 3], &mut rng);
+        let rested = (0..900).any(|_| step(&mut die, &world, &mut rng).rested);
+        assert!(rested, "it comes to rest");
+        assert!(die.pos[1] > 1.6, "afloat at the surface: {:?}", die.pos);
+        assert!(stable(&world, die.pos), "and stays");
     }
 }

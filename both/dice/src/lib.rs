@@ -52,6 +52,9 @@ pub(crate) struct Items {
     pub cup: ItemKey,
     /// The sixteen dyes, in `colors::DYES`' order.
     pub dyes: [ItemKey; 16],
+    /// Still and flowing water, then lava: what the dice feel.
+    pub water: [mod_api::FluidKey; 2],
+    pub lava: [mod_api::FluidKey; 2],
 }
 
 static ITEMS: OnceLock<Items> = OnceLock::new();
@@ -70,6 +73,8 @@ impl Hooks for Dice {
             die: r.item_key("dice:die"),
             cup: r.item_key("dice:cup"),
             dyes: colors::DYES.map(|(id, _)| r.item_key(id)),
+            water: ["minecraft:water", "minecraft:flowing_water"].map(|id| r.fluid_key(id)),
+            lava: ["minecraft:lava", "minecraft:flowing_lava"].map(|id| r.fluid_key(id)),
         });
         // A die and dyes in a crafting grid (`data/dice/recipe/dye.json`).
         r.register_crafting_recipe_serializer("dice:dye", server::DyeRecipe);

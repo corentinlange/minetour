@@ -96,6 +96,31 @@ impl Boxes for LevelBoxes<'_> {
             }
         }
     }
+
+    fn fluid(&self, cell: [i32; 3]) -> Option<physics::Fluid> {
+        let items = items()?;
+        let state = self.level.fluid_state(self.host, cell)?;
+        if state.is_empty() {
+            return None;
+        }
+        let medium = if items.water.contains(&state.fluid) {
+            physics::Medium::Water
+        } else if items.lava.contains(&state.fluid) {
+            physics::Medium::Lava
+        } else {
+            return None;
+        };
+        let height = f64::from(self.level.fluid_height(self.host, cell)?);
+        let flow = self
+            .level
+            .fluid_flow(self.host, cell)
+            .map_or([0.0; 3], |f| [f.x, f.y, f.z]);
+        Some(physics::Fluid {
+            medium,
+            height,
+            flow,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -159,6 +184,7 @@ impl Server {
             .filter_map(|(id, _)| self.dice.remove(id).map(|rt| (*id, rt)))
             .collect();
         let mut hits: Vec<([f64; 3], f64)> = Vec::new();
+        let mut splashes: Vec<([f64; 3], f64)> = Vec::new();
         let mut lost: Vec<u32> = Vec::new();
         {
             let world = LevelBoxes {
@@ -186,8 +212,11 @@ impl Server {
                     rt.body = before;
                     continue;
                 }
-                if report.impact > HEARD {
+                if report.impact > HEARD && !rt.body.wet {
                     hits.push((rt.body.pos, report.impact));
+                }
+                if let Some(speed) = report.splash {
+                    splashes.push((rt.body.pos, speed));
                 }
                 if report.rested {
                     rt.asleep = true;
@@ -239,6 +268,18 @@ impl Server {
                 SoundSource::Neutral,
                 volume,
                 pitch,
+            );
+        }
+        // A small thing falling in: a light, high splash.
+        for (at, speed) in splashes.into_iter().take(6) {
+            let volume = (speed / 12.0).clamp(0.05, 0.35) as f32;
+            let _ = level.play_sound(
+                host,
+                "minecraft:entity.generic.splash",
+                at,
+                SoundSource::Neutral,
+                volume,
+                1.8,
             );
         }
     }
