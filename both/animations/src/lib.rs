@@ -376,7 +376,7 @@ impl Client {
     }
 
     /// Following `id`, drawn this frame facing `yaw`.
-    fn follow(&mut self, id: u32, yaw: f32, on_ground: bool) -> &mut Motion {
+    fn follow(&mut self, id: u32, yaw: f32, on_ground: Option<bool>) -> &mut Motion {
         let motion = self.motion.entry(id).or_insert_with(Motion::new);
         motion.seen = Instant::now();
         motion.yaw = yaw;
@@ -458,7 +458,7 @@ pub fn person_pose(state: &EntityRenderState) -> Option<[BonePose; 8]> {
         _ => return None,
     };
     let now = client()
-        .follow(state.id, living.body_rot, true)
+        .follow(state.id, living.body_rot, Some(true))
         .now(state.partial);
     let state = State {
         entity: state.id,
@@ -683,9 +683,12 @@ impl Hooks for Animations {
         let (lying, crouching) = entity.map_or((false, false), |e| stance(host, e));
         let gliding = living.and_then(|l| l.is_gliding(host)) == Some(true);
         let sleeping = living.and_then(|l| l.is_sleeping(host)) == Some(true);
+        // The game's model of this window's own player is never on the
+        // ground (`on_ground` false): the motion tells, from its height.
+        let on_ground = (!event.who.local).then_some(r.on_ground);
         let (now, busy, left_handed) = {
             let mut client = client();
-            let motion = client.follow(id, r.body_yaw, r.on_ground);
+            let motion = client.follow(id, r.body_yaw, on_ground);
             let busy = motion.busy.is_some_and(|until| Instant::now() < until);
             let now = motion.now(r.partial);
             let left = client.left_handed.get(&id).copied().unwrap_or(false);
@@ -706,7 +709,7 @@ impl Hooks for Animations {
             accel: now.accel,
             turn: now.turn,
             step: now.step,
-            on_ground: r.on_ground,
+            on_ground: on_ground.unwrap_or(now.air < 0.5),
             air: now.air,
             rise: now.rise,
             crouching,

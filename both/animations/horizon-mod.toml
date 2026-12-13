@@ -1,6 +1,6 @@
 id = "animations"
 name = "Animations"
-version = "0.2.1"
+version = "0.2.2"
 description = "Players who walk, run and sneak with bending knees and elbows, dances for the mods' people, and a library for other mods to add their own animations."
 authors = ["Corentin Lange"]
 license = "MIT"

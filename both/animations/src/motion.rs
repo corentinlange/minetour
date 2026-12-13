@@ -8,9 +8,9 @@ use std::time::Instant;
 pub struct Motion {
     pub seen: Instant,
     /// What the last frame drawn said: the body's yaw (degrees), on the
-    /// ground.
+    /// ground (None when it can't say: see `tick`).
     pub yaw: f32,
-    pub on_ground: bool,
+    pub on_ground: Option<bool>,
     /// Until when the game moves the arms itself (a swing).
     pub busy: Option<Instant>,
     at: Option<[f64; 3]>,
@@ -39,7 +39,7 @@ impl Motion {
         Self {
             seen: Instant::now(),
             yaw: 0.0,
-            on_ground: true,
+            on_ground: Some(true),
             busy: None,
             at: None,
             last_yaw: None,
@@ -73,7 +73,12 @@ impl Motion {
         let speed = ease(self.speed[1], moved, 0.4);
         let accel = ease(self.accel[1], speed - self.speed[1], 0.3);
         let step = self.step[1] + TAU * moved / stride(speed);
-        let ground = if self.on_ground { 0.0 } else { 1.0 };
+        // Not told, on the ground while the feet keep their height.
+        let ground = if self.on_ground.unwrap_or(dy == 0.0) {
+            0.0
+        } else {
+            1.0
+        };
         push(&mut self.accel, accel);
         push(&mut self.speed, speed);
         let turn = ease(self.turn[1], turned, 0.3);
@@ -133,6 +138,22 @@ mod tests {
         m.tick(Some([0.0, 64.0, 199.0 * 0.216]));
         let stopping = m.now(1.0);
         assert!(stopping.speed > 0.1 && stopping.accel < 0.0, "{stopping:?}");
+    }
+
+    #[test]
+    fn untold_it_walks_on_the_ground_and_jumps_in_the_air() {
+        // The game's own player: its render state never says it is on the
+        // ground.
+        let mut m = Motion::new();
+        m.on_ground = None;
+        for i in 0..40 {
+            m.tick(Some([0.0, 64.0, i as f64 * 0.216]));
+        }
+        assert_eq!(m.now(1.0).air, 0.0);
+        for (i, y) in [64.42, 64.75, 65.0].into_iter().enumerate() {
+            m.tick(Some([0.0, y, (40 + i) as f64 * 0.216]));
+        }
+        assert!(m.now(1.0).air > 0.5, "{:?}", m.now(1.0));
     }
 
     #[test]
