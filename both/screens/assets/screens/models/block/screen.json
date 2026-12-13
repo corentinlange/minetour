@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "screens:block/screen_front",
+    "side": "screens:block/screen_side",
+    "top": "screens:block/screen_side",
+    "particle": "screens:block/screen_side"
+  }
+}

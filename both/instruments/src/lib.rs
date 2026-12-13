@@ -31,9 +31,11 @@ mod proto;
 mod server;
 mod session;
 mod spot;
+mod stats;
 mod tunes;
 
 pub use instrument::{Instrument, Rarity, Wear};
+pub use stats::PlayerStats;
 
 use client::Client;
 use mod_api::{
@@ -41,9 +43,10 @@ use mod_api::{
     CommandArgumentValue, CommandSource, CriticalHitEvent, DamageItemEvent, DataLoadContext,
     EntityInteractEvent, EntityJoinLevelEvent, EntityRenderLayer, EquipmentRenderPart,
     EquipmentRenderSlot, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks, HostSide,
-    IPayloadContext, IPayloadHandler, InteractionResult, ItemPart, ItemStack, ItemTooltipEvent,
-    KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelRandomHost, LevelTickPostEvent,
-    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent,
+    IPayloadContext, IPayloadHandler, Identifier, InteractionResult, ItemPart, ItemStack,
+    ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelRandomHost,
+    LevelTickPostEvent, LivingDropsEvent, LivingEntityUseItemFinishEvent,
+    LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent,
     ModelBakingCompletedEvent, MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId,
     PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterCommandsEvent,
     RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
@@ -104,6 +107,12 @@ pub fn take_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bo
 /// Gives `player` `count` bottle caps.
 pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool {
     server::give_caps(host, player, count)
+}
+
+/// Every player's stats (time played, by instrument, beers drunk), the
+/// most played first; empty on a client.
+pub fn player_stats(_: &dyn ServerHost) -> Vec<PlayerStats> {
+    server().stats.all()
 }
 
 #[derive(Default)]
@@ -269,6 +278,26 @@ impl Hooks for Instruments {
         server().joined(event.player);
     }
 
+    /// A beer drunk, for the stats.
+    fn living_entity_use_item_finish(
+        &self,
+        host: HostSide,
+        event: &mut LivingEntityUseItemFinishEvent<'_>,
+    ) {
+        let HostSide::Server(host) = host else {
+            return;
+        };
+        let beer = Identifier::parse(server::BEER)
+            .ok()
+            .and_then(|id| host.item_key(&id));
+        if event.entity.is_some() || beer != Some(event.stack.item()) {
+            return;
+        }
+        if let Some(player) = host.players().acting_player() {
+            server().drank(&*host, player);
+        }
+    }
+
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
         server().left(event.player);
     }
@@ -316,6 +345,10 @@ impl Hooks for Instruments {
         event
             .commands
             .push(Command::op("instruments starter reset <player:player>", 2));
+        event.commands.push(Command::op("instruments stats", 2));
+        event
+            .commands
+            .push(Command::op("instruments stats <player:word>", 2));
     }
 
     fn run_mod_command(
@@ -331,7 +364,9 @@ impl Hooks for Instruments {
             CommandSource::Player { player, .. } => Some(*player),
             _ => None,
         };
-        let answer = if words.get(2) == Some(&"reset") {
+        let answer = if words.get(1) == Some(&"stats") {
+            stats_answer(&*host, me, event.command.argument("player"))
+        } else if words.get(2) == Some(&"reset") {
             match event.command.argument("player") {
                 Some(CommandArgumentValue::Player(p)) => {
                     let p = *p;
@@ -488,6 +523,33 @@ impl Hooks for Instruments {
         if event.screen.id == "mod" && CLIENT.try_lock().is_ok_and(|c| c.picking()) {
             CLOSED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+}
+
+/// What `/instruments stats [player]` says: someone's stats, by the name
+/// they were last seen with, or the one asking's own.
+fn stats_answer(
+    host: &dyn ServerHost,
+    me: Option<PlayerRef>,
+    name: Option<&CommandArgumentValue>,
+) -> String {
+    let server = server();
+    let (found, who) = match (name, me) {
+        (Some(CommandArgumentValue::String(name)), _) => (server.stats.named(name), name.clone()),
+        (_, Some(me)) => (
+            server.stats.of(me.uuid()),
+            me.name(host).unwrap_or_default(),
+        ),
+        _ => return "Nomme le joueur.".to_owned(),
+    };
+    match found {
+        Some(mut stats) => {
+            if stats.name.is_empty() {
+                stats.name = who;
+            }
+            stats::describe(&stats)
+        }
+        None => format!("{who} n'a encore ni joué ni bu."),
     }
 }
 

@@ -1,0 +1,102 @@
+{
+  "variants": {
+    "facing=north,top=north": {
+      "model": "screens:block/screen"
+    },
+    "facing=north,top=south": {
+      "model": "screens:block/screen"
+    },
+    "facing=north,top=east": {
+      "model": "screens:block/screen"
+    },
+    "facing=north,top=west": {
+      "model": "screens:block/screen"
+    },
+    "facing=south,top=north": {
+      "model": "screens:block/screen",
+      "y": 180
+    },
+    "facing=south,top=south": {
+      "model": "screens:block/screen",
+      "y": 180
+    },
+    "facing=south,top=east": {
+      "model": "screens:block/screen",
+      "y": 180
+    },
+    "facing=south,top=west": {
+      "model": "screens:block/screen",
+      "y": 180
+    },
+    "facing=east,top=north": {
+      "model": "screens:block/screen",
+      "y": 90
+    },
+    "facing=east,top=south": {
+      "model": "screens:block/screen",
+      "y": 90
+    },
+    "facing=east,top=east": {
+      "model": "screens:block/screen",
+      "y": 90
+    },
+    "facing=east,top=west": {
+      "model": "screens:block/screen",
+      "y": 90
+    },
+    "facing=west,top=north": {
+      "model": "screens:block/screen",
+      "y": 270
+    },
+    "facing=west,top=south": {
+      "model": "screens:block/screen",
+      "y": 270
+    },
+    "facing=west,top=east": {
+      "model": "screens:block/screen",
+      "y": 270
+    },
+    "facing=west,top=west": {
+      "model": "screens:block/screen",
+      "y": 270
+    },
+    "facing=up,top=north": {
+      "model": "screens:block/screen",
+      "x": 270
+    },
+    "facing=up,top=south": {
+      "model": "screens:block/screen",
+      "x": 270,
+      "y": 180
+    },
+    "facing=up,top=east": {
+      "model": "screens:block/screen",
+      "x": 270,
+      "y": 90
+    },
+    "facing=up,top=west": {
+      "model": "screens:block/screen",
+      "x": 270,
+      "y": 270
+    },
+    "facing=down,top=north": {
+      "model": "screens:block/screen",
+      "x": 90,
+      "y": 180
+    },
+    "facing=down,top=south": {
+      "model": "screens:block/screen",
+      "x": 90
+    },
+    "facing=down,top=east": {
+      "model": "screens:block/screen",
+      "x": 90,
+      "y": 270
+    },
+    "facing=down,top=west": {
+      "model": "screens:block/screen",
+      "x": 90,
+      "y": 90
+    }
+  }
+}

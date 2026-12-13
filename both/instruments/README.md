@@ -193,6 +193,24 @@ join; `/instruments starter` opens it again. Each player gets one once; the serv
 by UUID, in `instruments/starters.txt` in its folder. `/instruments starter reset <player>`
 (operators) lets someone choose again.
 
+## Stats
+
+The server counts, for each player, the time they play (while they started a note in the last 30
+ticks, or are in a session: not while they only hold the instrument), in all and by instrument,
+and the beers they drink. It keeps them by UUID, with the last name it saw, in
+`instruments/stats.json` in its folder, written whole (a temporary file renamed, readable by all)
+at most once a minute when they changed, and when the server stops: a crash loses a minute at
+most. Other programs read that file; its format stays as it is:
+
+```json
+{"updated": 1797150000,
+ "players": [{"uuid": "59ec5a3b-…", "name": "JackMacGaloche", "play_seconds": 1234,
+              "instruments": {"trumpet": 600, "trombone": 634}, "beers": 12}]}
+```
+
+`updated` is when it was written (Unix seconds); an instrument never played is left out.
+`/instruments stats [player]` (operators) shows someone's stats in the chat, or one's own.
+
 ## For other mods
 
 ```rust
@@ -203,6 +221,9 @@ pub fn instrument_kinds() -> Vec<&'static str>;
 pub fn count_caps(host: &dyn ServerHost, player: PlayerRef) -> u32;
 pub fn take_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool; // all or none
 pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bool;
+// Every player's stats, the most played first (uuid, name, play_seconds,
+// instruments: [(id, seconds)], beers).
+pub fn player_stats(host: &dyn ServerHost) -> Vec<PlayerStats>;
 ```
 
 ## Files

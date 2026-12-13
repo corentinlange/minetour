@@ -5,6 +5,7 @@ use crate::instrument::{Instrument, Quality, Rarity, Sound, Wear};
 use crate::play;
 use crate::proto::{self, Note};
 use crate::session::{self, Band, Outcome, Place, Player};
+use crate::stats::Stats;
 use mod_api::{
     EntityRef, Hand, Host, Identifier, ItemKey, ItemStack, LevelRef, LivingRef, PayloadBytes,
     PayloadId, PlayerRef, ServerHost, SoundSource, Tag, Text,
@@ -33,6 +34,9 @@ pub fn identify(stack: &ItemStack) -> Option<(Instrument, Rarity)> {
 const HEARING: f64 = 64.0;
 /// Notes a player may start in a second (a roll is one note).
 const NOTES_PER_SECOND: u32 = 30;
+/// A player plays for this many ticks after starting a note (as the
+/// clients' `Client::playing`).
+const PLAYING: i64 = 30;
 /// Every this many ticks, the sessions are sent again to the players
 /// around, for those who just came near.
 const RESEND: i64 = 40;
@@ -42,6 +46,8 @@ const STARTER_DELAY: i64 = 60;
 pub const STARTER_WEAR: f64 = 0.85;
 /// The trumpet's blast blinds whoever it hits one time in this many.
 const BLAST_ODDS: u64 = 4;
+/// The beer, counted in the stats when drunk.
+pub const BEER: &str = "instruments:beer";
 /// The bottle cap, the players' money.
 pub const BOTTLE_CAP: &str = "instruments:bottle_cap";
 
@@ -65,6 +71,9 @@ pub struct Server {
     /// Notes started in the current second, by player entity.
     rate: HashMap<u32, (i64, u32)>,
     pub audience: Audience,
+    pub stats: Stats,
+    /// The last note each player entity started, and on what.
+    last_note: HashMap<u32, (i64, Instrument)>,
     now: i64,
 }
 
@@ -76,6 +85,7 @@ impl Server {
             .lines()
             .filter_map(|l| u128::from_str_radix(l.trim(), 16).ok())
             .collect();
+        self.stats = Stats::load(dir);
     }
 
     fn starters_file(&self) -> PathBuf {
@@ -93,6 +103,7 @@ impl Server {
     }
 
     pub fn stop(&mut self, host: &mut dyn ServerHost) {
+        self.stats.save();
         self.band = Band::default();
         self.audience.stop(host);
     }
@@ -136,6 +147,7 @@ impl Server {
             }
         }
         if on {
+            self.last_note.insert(entity, (self.now, instrument));
             let luck = play::seed(&[u64::from(entity), u64::from(seq), u64::from(sound.code())]);
             let wrong = play::goes_wrong(quality, luck);
             self.audience.played(player, self.now, quality.wrong, wrong);
@@ -282,6 +294,7 @@ impl Server {
         if now % 20 == 0 {
             self.audience.regroup(&*host, now);
         }
+        self.count_playing(&*host, &by_entity, now);
         let resend = now % RESEND == 0;
         let ids: Vec<u32> = if resend {
             self.band.sessions.iter().map(|s| s.id).collect()
@@ -309,6 +322,47 @@ impl Server {
                 self.offer_starter(host, *player);
             }
         }
+    }
+
+    // ---- Stats ----
+
+    /// One more tick for each player playing: in a session, or who started
+    /// a note in the last `PLAYING` ticks.
+    fn count_playing(
+        &mut self,
+        host: &dyn ServerHost,
+        by_entity: &HashMap<u32, PlayerRef>,
+        now: i64,
+    ) {
+        self.last_note.retain(|_, (at, _)| now - *at < PLAYING);
+        let mut playing: HashMap<u32, Instrument> = self
+            .last_note
+            .iter()
+            .map(|(entity, (_, instrument))| (*entity, *instrument))
+            .collect();
+        for session in &self.band.sessions {
+            for member in &session.members {
+                playing.insert(member.entity, member.instrument);
+            }
+        }
+        for (entity, instrument) in playing {
+            if let Some(player) = by_entity.get(&entity) {
+                self.stats.played(player.uuid(), instrument);
+            }
+        }
+        if self.stats.due() {
+            for player in by_entity.values() {
+                if let Some(name) = player.name(host) {
+                    self.stats.seen(player.uuid(), name);
+                }
+            }
+            self.stats.save();
+        }
+    }
+
+    /// `player` finished drinking a beer.
+    pub fn drank(&mut self, host: &dyn ServerHost, player: PlayerRef) {
+        self.stats.drank(player.uuid(), player.name(host));
     }
 
     // ---- The first instrument ----
