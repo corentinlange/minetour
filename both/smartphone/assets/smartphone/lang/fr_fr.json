@@ -1,7 +1,10 @@
 {
   "item.smartphone.smartphone": "Smartphone",
+  "item.smartphone.framed_photo": "Photo encadrée",
+  "block.smartphone.photo_frame": "Photo encadrée",
   "key.smartphone.open": "Sortir le téléphone",
   "key.smartphone.selfie": "Selfie (appareil photo)",
   "key.smartphone.rotate": "Portrait ou paysage (appareil photo)",
+  "key.smartphone.format": "Format 16:9, 3:2 ou 1:1 (appareil photo)",
   "key.category.smartphone": "Smartphone"
 }

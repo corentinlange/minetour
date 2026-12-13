@@ -1,6 +1,6 @@
 [package]
 name = "smartphone"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,6 +11,9 @@ horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 log = "0.4"
 # The version, and features, the prebuilt game already uses: its lock must not change.
 miniz_oxide = { version = "=0.8.9", features = ["simd"] }
+# Opus in pure Rust, the version the game's lock allows mods: voice messages
+# are the voice chat's Opus frames, decoded to play them and to draw them.
+rusty-opus = "=1.0.2"
 
 # The launcher turns on the features `voice_server`, `police` and `instruments` when those
 # mods are installed (`if_installed!`); without them the features are unknown

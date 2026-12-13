@@ -7,25 +7,26 @@ use crate::caption::{self, MAX_CAPTION};
 use crate::capture::{self, Aim};
 use crate::clock::GameTime;
 use crate::field::Field;
-use crate::image::{self, PHOTO, THUMB};
+use crate::frame::{self, Walls};
+use crate::image::{self, PHOTO, Shape, THUMB};
 use crate::lens;
 use crate::png::{self, Image};
 use crate::pose::{self, Arm, Hold};
 use crate::proto::{
-    self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, Music, Notice, NoticeKind, Saved,
-    Shop, Thread, Upload,
+    self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, MemoLevel, Music, Notice,
+    NoticeKind, Saved, Shop, Thread, Upload,
 };
 use crate::store::MAX_TEXT;
 use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
-use crate::{clock, movie, server, video};
+use crate::{clock, memo, movie, server, video};
 use mod_api::client::hud_layout::PoseOp;
 use mod_api::{
     CameraType, ClientHost, DrawContext, GuiDraw, Hand, HudMode, Identifier, ItemStack, LivingRef,
-    PayloadBytes, PayloadId, PayloadSendError, SoundPlay, Text,
+    PayloadBytes, PayloadId, PayloadSendError, SoundPlay, SoundRef, SoundSource, SoundState, Text,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The mod's id: it names its screen and its key.
@@ -35,6 +36,8 @@ pub const OPEN_KEY: &str = "open";
 pub const SELFIE_KEY: &str = "selfie";
 /// In the camera and while a video message records: portrait or landscape.
 pub const ROTATE_KEY: &str = "rotate";
+/// In the camera: the next shape, 16:9, 3:2 or 1:1.
+pub const FORMAT_KEY: &str = "format";
 /// Thumbnails kept as textures at once: 36 KB each.
 const THUMBS: usize = 48;
 /// PNG files kept in memory.
@@ -81,6 +84,14 @@ const MISSED_SOUND: &str = "minecraft:block.note_block.bass";
 const RING_SOUND: &str = "minecraft:block.note_block.pling";
 const RINGBACK_SOUND: &str = "minecraft:block.note_block.hat";
 const LOCATE_SOUND: &str = "minecraft:block.note_block.flute";
+/// What names a voice message as it plays (it has no sound file).
+const MEMO_SOUND: &str = "smartphone:voice_message";
+/// Voice messages kept decoded, to play again.
+const MEMOS: usize = 4;
+/// Framed photos on the walls around with a texture.
+const FRAMED: usize = 4;
+/// A voice message let go of sooner is a click, not a message.
+const MEMO_SHORTEST: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct Client {
@@ -125,6 +136,8 @@ pub struct Client {
     caret_since: Option<Instant>,
     /// The camera, photos and video alike, takes them upright.
     portrait: bool,
+    /// The photos' shape.
+    shape: Shape,
     /// The photo just taken, before it goes: its caption, where its band
     /// is (0 the top, 1 the bottom), and the caption and band its texture
     /// shows, with the texture's size.
@@ -205,6 +218,56 @@ pub struct Client {
     posters_in: Vec<(u32, Image)>,
     /// The video message played last.
     watching: Option<u32>,
+    /// The voice message being recorded, and whether the mouse was on its
+    /// button at the last frame.
+    speaking: Option<Speaking>,
+    on_mic: bool,
+    /// Voice messages from the server, decoded, oldest first.
+    memos: HashMap<u32, Arc<[i16]>>,
+    memo_order: VecDeque<u32>,
+    memo_asked: HashSet<u32>,
+    /// The voice message playing or paused.
+    listening: Option<Listening>,
+    /// Sounds to stop at the next tick.
+    to_stop: Vec<SoundRef>,
+    /// The framed photos in view, as their blocks draw them.
+    walls: Arc<Mutex<Walls>>,
+    /// Framed photos with a texture, oldest first; the frame's wood.
+    framed: VecDeque<u32>,
+    wood_made: bool,
+    /// A framed photo's texture was refused: none more for a while.
+    framed_refused: Option<Instant>,
+}
+
+/// A voice message being recorded.
+struct Speaking {
+    to: u128,
+    since: Instant,
+    /// How loud the voice was, as the server told, the latest last.
+    levels: VecDeque<u8>,
+}
+
+/// A voice message played, or paused.
+struct Listening {
+    memo: u32,
+    /// Where it starts or stopped, in samples.
+    from: u32,
+    /// Playing: since when, and its sound once started.
+    since: Option<Instant>,
+    sound: Option<SoundRef>,
+}
+
+impl Listening {
+    /// How far it played, in samples.
+    fn at(&self) -> u32 {
+        match (self.since, self.sound) {
+            (Some(since), Some(_)) => {
+                let played = since.elapsed().as_secs_f64() * f64::from(memo::RATE);
+                self.from.saturating_add(played as u32)
+            }
+            _ => self.from,
+        }
+    }
 }
 
 /// A video message being recorded.
@@ -249,6 +312,46 @@ impl Client {
     /// The flag the phone's icon reads for its red dot.
     pub fn unread_flag(&self) -> Arc<AtomicBool> {
         self.unread.clone()
+    }
+
+    /// The framed photos' blocks tell what they show here.
+    pub fn walls(&self) -> Arc<Mutex<Walls>> {
+        self.walls.clone()
+    }
+
+    /// How loud the voice message being recorded is; or it stopped.
+    pub fn memo_level(&mut self, level: MemoLevel) {
+        let Some(speaking) = &mut self.speaking else {
+            return;
+        };
+        if !level.recording {
+            // Before any level, it may be the end of the one before.
+            if !speaking.levels.is_empty() {
+                self.speaking = None;
+            }
+            return;
+        }
+        speaking.levels.push_back(level.level);
+        while speaking.levels.len() > 64 {
+            speaking.levels.pop_front();
+        }
+    }
+
+    /// A voice message asked for: decoded, it can play.
+    pub fn memo_received(&mut self, id: u32, file: &[u8]) {
+        self.memo_asked.remove(&id);
+        let Some(voice) = memo::Memo::read(file) else {
+            self.listening = None;
+            return;
+        };
+        if self.memos.insert(id, voice.decode().into()).is_none() {
+            self.memo_order.push_back(id);
+        }
+        while self.memo_order.len() > MEMOS {
+            if let Some(old) = self.memo_order.pop_front() {
+                self.memos.remove(&old);
+            }
+        }
     }
 
     fn update_unread(&self) {
@@ -501,6 +604,15 @@ impl Client {
 
     pub fn disconnected(&mut self) {
         *self = Client {
+            walls: self.walls.clone(),
+            framed: std::mem::take(&mut self.framed),
+            wood_made: self.wood_made,
+            to_stop: self
+                .listening
+                .take()
+                .and_then(|l| l.sound)
+                .into_iter()
+                .collect(),
             thumbs: std::mem::take(&mut self.thumbs),
             thumb_set: std::mem::take(&mut self.thumb_set),
             photo_made: self.photo_made,
@@ -535,6 +647,10 @@ impl Client {
             for (clip, _) in std::mem::take(&mut self.posters) {
                 free(host, &ui::poster_texture(clip));
             }
+            for id in std::mem::take(&mut self.framed) {
+                free(host, &frame::texture(id));
+            }
+            self.walls.lock().unwrap().ready.clear();
         }
         self.game = host
             .local_player()
@@ -588,6 +704,17 @@ impl Client {
                 self.portrait = !self.portrait;
             }
         }
+        while host.consume_click(ID, FORMAT_KEY) {
+            if self.camera.as_ref().is_some_and(|c| !c.shooting) {
+                self.shape = self.shape.next();
+            }
+        }
+        // A voice message stops with the conversation it is for.
+        if let Some(speaking) = &self.speaking
+            && (self.opened.is_none() || self.page != Some(Page::Chat(speaking.to)))
+        {
+            self.stop_speaking(false);
+        }
         if std::mem::take(&mut self.after_shot) {
             self.open(host);
             if self.opened.is_some() {
@@ -638,6 +765,137 @@ impl Client {
         self.send_asks(host);
         self.textures(host);
         self.video_textures(host);
+        self.listen(host);
+        self.framed_textures(host);
+    }
+
+    /// The voice message stops recording: it goes, or not.
+    fn stop_speaking(&mut self, send: bool) {
+        if let Some(speaking) = self.speaking.take() {
+            let long_enough = speaking.since.elapsed() >= MEMO_SHORTEST;
+            if send && !long_enough {
+                self.info("Maintiens le bouton pour parler, relâche pour envoyer.");
+            }
+            self.asks.push_back(Ask::MemoStop(send && long_enough));
+        }
+    }
+
+    /// Plays the voice message asked for, once here; notices its end.
+    fn listen(&mut self, host: &mut dyn ClientHost) {
+        for sound in self.to_stop.drain(..) {
+            sound.stop(host);
+        }
+        let Some(listening) = &mut self.listening else {
+            return;
+        };
+        let id = listening.memo;
+        if listening.since.is_some() && listening.sound.is_none() {
+            let Some(samples) = self.memos.get(&id) else {
+                if self.memo_asked.insert(id) {
+                    self.asks.push_back(Ask::Memo(id));
+                }
+                return;
+            };
+            if listening.from as usize >= samples.len() {
+                listening.from = 0;
+            }
+            // At the player, on the voice's volume.
+            let mut play = SoundPlay::ui(MEMO_SOUND);
+            play.source = SoundSource::Voice;
+            listening.sound = host.play_local_pcm(&play, samples, memo::RATE, 1, listening.from, 0);
+            listening.since = Some(Instant::now());
+            if listening.sound.is_none() {
+                self.listening = None;
+            }
+            return;
+        }
+        // Its end: it shows whole again.
+        let ended = listening.sound.is_some_and(|sound| {
+            sound.state(host) == Some(SoundState::Stopped)
+                && listening
+                    .since
+                    .is_some_and(|t| t.elapsed() > Duration::from_millis(500))
+        });
+        if ended {
+            self.listening = None;
+        }
+    }
+
+    /// Plays or pauses voice message `id`.
+    fn play_memo(&mut self, id: u32) {
+        match &mut self.listening {
+            Some(listening) if listening.memo == id => {
+                if listening.since.is_some() {
+                    listening.from = listening.at();
+                    listening.since = None;
+                    self.to_stop.extend(listening.sound.take());
+                } else {
+                    listening.since = Some(Instant::now());
+                }
+            }
+            _ => {
+                if let Some(old) = self.listening.take() {
+                    self.to_stop.extend(old.sound);
+                }
+                self.listening = Some(Listening {
+                    memo: id,
+                    from: 0,
+                    since: Some(Instant::now()),
+                    sound: None,
+                });
+            }
+        }
+    }
+
+    /// Asks for the framed photos on the walls around, and makes their
+    /// textures, one a tick.
+    fn framed_textures(&mut self, host: &mut dyn ClientHost) {
+        let in_view = self.walls.lock().unwrap().in_view();
+        if in_view.is_empty() {
+            return;
+        }
+        if !self.wood_made {
+            self.wood_made = upload_texture(host, frame::WOOD, &frame::wood(), false);
+        }
+        let wanted = &in_view[..in_view.len().min(FRAMED)];
+        for &id in wanted {
+            if !self.files.contains_key(&id)
+                && !self.asked.contains(&id)
+                && self.asked.len() < IN_FLIGHT
+            {
+                self.asked.insert(id);
+                self.asks.push_back(Ask::Photo(id));
+            }
+        }
+        if self
+            .framed_refused
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
+        {
+            return;
+        }
+        let Some((id, picture)) = wanted
+            .iter()
+            .filter(|id| !self.framed.contains(id))
+            .find_map(|&id| Some((id, png::read(self.files.get(&id)?)?)))
+        else {
+            return;
+        };
+        if self.framed.len() >= FRAMED {
+            let Some(old) = self.framed.iter().position(|t| !wanted.contains(t)) else {
+                return;
+            };
+            let old = self.framed.remove(old).unwrap_or_default();
+            self.walls.lock().unwrap().ready.remove(&old);
+            free(host, &frame::texture(old));
+        }
+        let [w, h] = frame::texture_size([picture.width, picture.height]);
+        let small = image::fit(&picture, w, h);
+        if upload_texture(host, &frame::texture(id), &small, false) {
+            self.framed.push_back(id);
+            self.walls.lock().unwrap().ready.insert(id);
+        } else {
+            self.framed_refused = Some(Instant::now());
+        }
     }
 
     /// What the phone's camera films: what the player sees or their face,
@@ -1056,7 +1314,9 @@ impl Client {
                 ids.extend(at.checked_sub(1).and_then(|i| photos.get(i)).map(|p| p.id));
                 ids
             }
-            Some(Page::Picture { id, .. }) if self.opened.is_some() => vec![*id],
+            Some(Page::Picture { id, .. } | Page::Print { id, .. }) if self.opened.is_some() => {
+                vec![*id]
+            }
             Some(Page::Chat(with)) if self.opened.is_some() => {
                 let lines = self.thread.iter().filter(|t| t.with == *with);
                 let mut ids: Vec<u32> = lines
@@ -1101,12 +1361,13 @@ impl Client {
             }
         }
 
-        let viewing = match self.page {
-            Some(Page::Photo { id, .. } | Page::Picture { id, .. }) if self.opened.is_some() => {
-                Some(id)
-            }
-            _ => None,
-        };
+        let viewing =
+            match self.page {
+                Some(
+                    Page::Photo { id, .. } | Page::Picture { id, .. } | Page::Print { id, .. },
+                ) if self.opened.is_some() => Some(id),
+                _ => None,
+            };
         if let Some(id) = viewing
             && self.shown != Some(id)
             && let Some(picture) = self.files.get(&id).and_then(|f| png::read(f))
@@ -1284,13 +1545,9 @@ impl Client {
         self.caption.clear();
     }
 
-    /// A photo's size: 16:9, upright or not.
+    /// A photo's size: its shape, upright or not.
     fn photo_size(&self) -> [u32; 2] {
-        if self.portrait {
-            [PHOTO.1, PHOTO.0]
-        } else {
-            [PHOTO.0, PHOTO.1]
-        }
+        self.shape.size(self.portrait)
     }
 
     /// The size of the camera's frames in calls and video messages.
@@ -1395,6 +1652,24 @@ impl Client {
         true
     }
 
+    /// The mouse button let go: a voice message being recorded goes if it
+    /// is let go on its button.
+    pub fn released(&mut self, at: [f32; 2], button: i32) -> bool {
+        if self.opened.is_none() || button != 0 || self.speaking.is_none() {
+            return false;
+        }
+        let at = [at[0] / self.scale(), at[1] / self.scale()];
+        let inside = self.on_mic(at);
+        self.stop_speaking(inside);
+        true
+    }
+
+    /// `at`, in the phone's pixels, is on the voice message's button.
+    fn on_mic(&self, at: [f32; 2]) -> bool {
+        let widgets = self.widgets(Instant::now());
+        matches!(ui::click_at(&widgets, at), Some(Click::Mic(_)))
+    }
+
     pub fn scrolled(&mut self, amount: f64) -> bool {
         if self.opened.is_none() {
             return false;
@@ -1416,6 +1691,12 @@ impl Client {
     pub fn key(&mut self, key: &str) -> bool {
         if self.opened.is_none() {
             return false;
+        }
+        if self.speaking.is_some() {
+            if key == "key.keyboard.escape" {
+                self.stop_speaking(false);
+            }
+            return true;
         }
         // The caption's band moves up and down, the field taking keys or not.
         if self.page == Some(Page::Caption) {
@@ -1536,6 +1817,11 @@ impl Client {
             Some(Page::Contact(_) | Page::AddContact) => Some(contacts),
             Some(Page::Chat(_)) => Some(Page::Messages),
             Some(Page::Ad(_)) => Some(Page::Shop),
+            Some(Page::Print { id, .. }) => Some(Page::Photo {
+                id,
+                full: false,
+                confirm: false,
+            }),
             Some(Page::Watch { full: true }) => Some(Page::Watch { full: false }),
             Some(Page::Watch { full: false }) => Some(Page::Music),
             Some(Page::Caption) => {
@@ -1610,6 +1896,49 @@ impl Client {
             (Click::Rotate, _) => {
                 self.portrait = !self.portrait;
                 page
+            }
+            (Click::Format, _) => {
+                self.shape = self.shape.next();
+                page
+            }
+            (Click::Mic(to), _) => {
+                if self.speaking.is_none() {
+                    self.message.active = false;
+                    self.asks.push_back(Ask::MemoStart(to));
+                    self.speaking = Some(Speaking {
+                        to,
+                        since: Instant::now(),
+                        levels: VecDeque::new(),
+                    });
+                }
+                page
+            }
+            (Click::Memo(id), _) => {
+                self.play_memo(id);
+                page
+            }
+            (Click::Print(id), _) => {
+                let picture = self.files.get(&id).and_then(|f| png::read(f));
+                match picture {
+                    Some(picture) => Page::Print {
+                        id,
+                        shape: [picture.width, picture.height],
+                    },
+                    None => page,
+                }
+            }
+            (Click::PrintAt(id, size), _) => {
+                let [width, height] = size;
+                self.asks.push_back(Ask::Print {
+                    photo: id,
+                    width,
+                    height,
+                });
+                Page::Photo {
+                    id,
+                    full: false,
+                    confirm: false,
+                }
             }
             (Click::AskPosition(who), _) => {
                 self.asks.push_back(Ask::Locate(who));
@@ -1990,6 +2319,17 @@ impl Client {
             shop: &self.shop,
             talks: &self.talks,
             shop_renew: self.shop_renew,
+            speaking: self.speaking.as_ref().map(|s| ui::Speaking {
+                secs: s.since.elapsed().as_secs_f32(),
+                levels: s.levels.iter().copied().collect(),
+                inside: self.on_mic,
+            }),
+            heard: self.listening.as_ref().map(|l| ui::Heard {
+                memo: l.memo,
+                secs: l.at() as f32 / memo::RATE as f32,
+                playing: l.since.is_some(),
+            }),
+            format: image::ratio(self.photo_size()),
         })
     }
 
@@ -2011,6 +2351,7 @@ impl Client {
         }
         let widgets = self.widgets(Instant::now());
         let hovered = ui::click_at(&widgets, self.mouse);
+        self.on_mic = matches!(hovered, Some(Click::Mic(_)));
         let mut painter = Painter::new(s);
         for widget in &widgets {
             painter.paint(draw, host, widget);
@@ -2364,13 +2705,18 @@ fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera, photo
     draw.text(&mode, [mx + 12.0, my + 3.0], white, true);
     let wheel = if camera.selfie { "fisheye" } else { "zoom" };
     let turn = if photo[0] < photo[1] {
-        "paysage"
+        "   O : paysage"
+    } else if photo[0] > photo[1] {
+        "   O : portrait"
     } else {
-        "portrait"
+        ""
     };
     let hints = [
         format!("Clic gauche : photo   Molette : {wheel}   R : selfie"),
-        format!("O : {turn}   Clic droit : galerie"),
+        format!(
+            "{}   G : format{turn}   Clic droit : galerie",
+            image::ratio(photo)
+        ),
     ];
     for (i, hint) in hints.iter().enumerate() {
         let width = draw.text_width(hint);
@@ -2664,6 +3010,57 @@ mod tests {
         client.sending = Some((2, b"png".to_vec()));
         client.saved(Saved { shot: 2, id: 43 });
         assert!(client.asks.iter().all(|a| !matches!(a, Ask::Send { .. })));
+    }
+
+    #[test]
+    fn a_voice_message_goes_only_once_held_long_enough() {
+        let mut client = Client {
+            page: Some(Page::Chat(BOB)),
+            opened: Some(Instant::now()),
+            ..Client::default()
+        };
+        client.act(Click::Mic(BOB));
+        client.act(Click::Mic(BOB));
+        // Let go at once: a click, nothing goes.
+        client.stop_speaking(true);
+        client.speaking = None;
+        client.act(Click::Mic(BOB));
+        client.speaking.as_mut().unwrap().since -= Duration::from_secs(2);
+        // The end of the one before doesn't stop this one.
+        client.memo_level(MemoLevel::STOPPED);
+        client.memo_level(MemoLevel {
+            recording: true,
+            level: 90,
+        });
+        assert_eq!(client.speaking.as_ref().unwrap().levels, [90]);
+        client.stop_speaking(true);
+        let asks: Vec<Ask> = client.asks.drain(..).collect();
+        assert_eq!(
+            asks,
+            [
+                Ask::MemoStart(BOB),
+                Ask::MemoStop(false),
+                Ask::MemoStart(BOB),
+                Ask::MemoStop(true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_voice_message_pauses_where_it_is() {
+        let mut client = Client::default();
+        client.play_memo(5);
+        assert!(client.listening.as_ref().unwrap().since.is_some());
+        let listening = client.listening.as_mut().unwrap();
+        listening.from = 48_000;
+        client.play_memo(5);
+        let listening = client.listening.as_ref().unwrap();
+        assert!(listening.since.is_none());
+        assert_eq!(listening.at(), 48_000);
+        // Another one starts from its beginning.
+        client.play_memo(6);
+        let listening = client.listening.as_ref().unwrap();
+        assert_eq!((listening.memo, listening.from), (6, 0));
     }
 
     #[test]

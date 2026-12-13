@@ -4,6 +4,47 @@ use crate::png::Image;
 
 /// A photo's size.
 pub const PHOTO: (u32, u32) = (640, 360);
+/// The shapes the camera takes photos in, each landscape or upright
+/// (the camera turns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Wide,
+    Classic,
+    Square,
+}
+
+impl Shape {
+    /// The shape after this one, as the camera's format key goes round.
+    pub fn next(self) -> Shape {
+        match self {
+            Shape::Wide => Shape::Classic,
+            Shape::Classic => Shape::Square,
+            Shape::Square => Shape::Wide,
+        }
+    }
+
+    /// A photo's size in this shape: 16:9, 3:2 or 1:1, upright or not.
+    /// About as many pixels each.
+    pub fn size(self, upright: bool) -> [u32; 2] {
+        let [w, h] = match self {
+            Shape::Wide => [PHOTO.0, PHOTO.1],
+            Shape::Classic => [600, 400],
+            Shape::Square => [480, 480],
+        };
+        if upright { [h, w] } else { [w, h] }
+    }
+}
+
+/// `16:9` for a photo of 640 x 360.
+pub fn ratio(size: [u32; 2]) -> String {
+    let (mut a, mut b) = (size[0].max(1), size[1].max(1));
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    format!("{}:{}", size[0] / a, size[1] / a)
+}
+
 /// A gallery thumbnail's size.
 pub const THUMB: (u32, u32) = (128, 72);
 
@@ -119,6 +160,24 @@ mod tests {
         }
         let photo = fit(&image, 16, 9);
         assert!(photo.rgba.chunks(4).all(|p| p[0] == 127));
+    }
+
+    #[test]
+    fn each_shape_has_its_ratio() {
+        assert_eq!(ratio(Shape::Wide.size(false)), "16:9");
+        assert_eq!(ratio(Shape::Wide.size(true)), "9:16");
+        assert_eq!(ratio(Shape::Classic.size(false)), "3:2");
+        assert_eq!(ratio(Shape::Classic.size(true)), "2:3");
+        assert_eq!(ratio(Shape::Square.size(true)), "1:1");
+        let mut shape = Shape::Wide;
+        for _ in 0..3 {
+            shape = shape.next();
+            let [w, h] = shape.size(false);
+            assert!(w <= 1024 && h <= 1024);
+            assert!(!crate::frame::sizes(w, h).is_empty());
+            assert!(!crate::frame::sizes(h, w).is_empty());
+        }
+        assert_eq!(shape, Shape::Wide);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use crate::clock::{GameTime, Local};
 use crate::field::{self, Field};
 use crate::proto::{
-    Album, Call, Dialed, Directory, Locate, Lookup, Music, Person, Shop, Spot, Thread,
+    Album, Call, Dialed, Directory, Line, Locate, Lookup, Music, Person, Shop, Spot, Thread,
 };
 use crate::shop::{CONDITIONS, RARITIES, RARITY_COLOURS};
 use std::collections::{HashMap, HashSet};
@@ -62,6 +62,11 @@ pub enum Page {
     },
     /// The photo just taken, to write a caption on before it goes.
     Caption,
+    /// Printing a photo of `shape` pixels: the sizes it prints at.
+    Print {
+        id: u32,
+        shape: [u32; 2],
+    },
 }
 
 /// What picking someone in the contacts does.
@@ -159,6 +164,34 @@ pub enum Click {
     Buy(u32),
     /// Haggle over this offer.
     Haggle(u32),
+    /// Held down: records a voice message for this player.
+    Mic(u128),
+    /// Plays or pauses this voice message.
+    Memo(u32),
+    /// The next photo's shape.
+    Format,
+    /// The sizes this photo prints at.
+    Print(u32),
+    /// Print the photo at this size, in blocks.
+    PrintAt(u32, [u8; 2]),
+}
+
+/// A voice message being recorded, as the phone shows it: how long, how
+/// loud lately (the latest last), and whether the mouse is still on the
+/// button (let go there, it goes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Speaking {
+    pub secs: f32,
+    pub levels: Vec<u8>,
+    pub inside: bool,
+}
+
+/// The voice message playing, or paused: how far it went.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    pub memo: u32,
+    pub secs: f32,
+    pub playing: bool,
 }
 
 /// What the phone's camera films.
@@ -274,6 +307,10 @@ pub struct View<'a> {
     pub talks: &'a HashMap<u32, Vec<Say>>,
     /// Unix time of leboncoin's next offers.
     pub shop_renew: i64,
+    pub speaking: Option<Speaking>,
+    pub heard: Option<Heard>,
+    /// The next photo's shape, `16:9`.
+    pub format: String,
 }
 
 /// The video the player plays, among [`View::videos`].
@@ -503,6 +540,7 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Ad(id) => ad(&mut b, content, view, *id),
         Page::Watch { .. } => watch(&mut b, content, view),
         Page::Caption => caption_page(&mut b, content, view),
+        Page::Print { id, shape } => print_page(&mut b, content, view, *id, *shape),
     }
     b.push(screen, Paint::Unclip, None);
 
@@ -761,6 +799,11 @@ fn photo(b: &mut Builder, content: Rect, view: &View, id: u32, confirm: bool) {
     if at + 1 < album.len() {
         b.button([x + w - 23.0, bottom - 18.0, 20.0, 14.0], ">", Click::Next);
     }
+    b.button(
+        [x + 26.0, bottom - 18.0, w - 52.0, 14.0],
+        "Imprimer",
+        Click::Print(id),
+    );
     b.button([x + 3.0, bottom, half, 16.0], "Envoyer", Click::Send);
     let delete = if confirm { "Sûr ?" } else { "Supprimer" };
     b.button([x + 6.0 + half, bottom, half, 16.0], delete, Click::Delete);
@@ -1073,22 +1116,45 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     let field_h = field_height(view.message, w - 6.0, 3);
     let field = [x + 3.0, y + h - field_h - 3.0, w - 6.0, field_h];
     text_field(b, field, view.message, "Écrire un message", view.blink);
-    // Above the field: a photo or a video, taken and sent at once.
+    // Above the field: a photo, a video or a voice message, made and sent
+    // at once.
     let row = field[1] - 17.0;
     let third = ((w - 12.0) / 3.0).floor();
-    b.button([x + 3.0, row, third, 14.0], "Photo", Click::ChatPhoto);
-    b.button(
-        [x + 6.0 + third, row, third, 14.0],
-        "Vidéo",
-        Click::ChatVideo,
-    );
-    if !view.message.is_empty() {
-        let send = [x + 9.0 + 2.0 * third, row, third, 14.0];
-        b.fill(send, BLUE);
-        b.text(send, "Envoyer", WHITE, true);
-        b.click(send, Click::SendText);
+    let last = [x + 9.0 + 2.0 * third, row, third, 14.0];
+    let mut hint = [x, row - 2.0, w, 0.0];
+    if let Some(speaking) = &view.speaking {
+        recording_bar(b, [x + 3.0, row, 2.0 * third + 3.0, 14.0], speaking);
+        let (label, colour) = if speaking.inside {
+            ("Relâche", RED)
+        } else {
+            ("Annuler", BUTTON)
+        };
+        b.fill(last, colour);
+        b.text(last, label, WHITE, true);
+        b.click(last, Click::Mic(with));
+        let line = if speaking.inside {
+            "Relâche pour envoyer"
+        } else {
+            "Relâche pour annuler"
+        };
+        b.fill([x, row - 12.0, w, 11.0], 0x9000_0000);
+        b.text([x, row - 11.0, w, 9.0], line, WHITE, true);
+        hint[1] -= 12.0;
+    } else {
+        b.button([x + 3.0, row, third, 14.0], "Photo", Click::ChatPhoto);
+        b.button(
+            [x + 6.0 + third, row, third, 14.0],
+            "Vidéo",
+            Click::ChatVideo,
+        );
+        if view.message.is_empty() {
+            b.button(last, "Vocal", Click::Mic(with));
+        } else {
+            b.fill(last, BLUE);
+            b.text(last, "Envoyer", WHITE, true);
+            b.click(last, Click::SendText);
+        }
     }
-    let hint = [x, row - 2.0, w, 0.0];
 
     // The messages, the latest just above the field, older ones up.
     let Some(thread) = view.thread.filter(|t| t.with == with) else {
@@ -1099,6 +1165,20 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     let mut bottom = hint[1] - 2.0;
     let top = y + HEADER + 2.0;
     for line in thread.lines.iter().rev() {
+        if line.memo != 0 {
+            let (bw, bh) = (width.min(120.0), 18.0);
+            let at_y = bottom - bh;
+            if at_y < top {
+                break;
+            }
+            let at_x = if line.mine { x + w - 3.0 - bw } else { x + 3.0 };
+            let colour = if line.mine { BLUE } else { 0xff42_4550 };
+            let bubble = [at_x, at_y, bw, bh];
+            memo_bubble(b, view, bubble, colour, line);
+            b.click(bubble, Click::Memo(line.memo));
+            bottom = at_y - 3.0;
+            continue;
+        }
         if line.clip != 0 {
             let (tw, th) = (64.0, 36.0);
             let at_y = bottom - th - 4.0;
@@ -2014,13 +2094,20 @@ fn caption_page(b: &mut Builder, content: Rect, view: &View) {
         true,
     );
     text_field(b, field, view.caption, "Ajouter une légende", view.blink);
-    let half = ((buttons[2] - 3.0) / 2.0).floor();
+    // The shape changes for the next photo, taken again.
+    let format_w = 30.0;
+    let half = ((buttons[2] - 6.0 - format_w) / 2.0).floor();
     b.button(
         [buttons[0], buttons[1], half, 15.0],
         "Reprendre",
         Click::Retake,
     );
-    let send = [buttons[0] + half + 3.0, buttons[1], half, 15.0];
+    b.button(
+        [buttons[0] + half + 3.0, buttons[1], format_w, 15.0],
+        &view.format,
+        Click::Format,
+    );
+    let send = [buttons[0] + half + format_w + 6.0, buttons[1], half, 15.0];
     b.fill(send, BLUE);
     let label = if view.shot_to_chat {
         "Envoyer"
@@ -2029,6 +2116,125 @@ fn caption_page(b: &mut Builder, content: Rect, view: &View) {
     };
     b.text(send, label, WHITE, true);
     b.click(send, Click::SendShot);
+}
+
+/// A voice message: play or pause, its waveform, played so far in white,
+/// and its length (or how far it played).
+fn memo_bubble(b: &mut Builder, view: &View, bubble: Rect, colour: u32, line: &Line) {
+    let [x, y, w, h] = bubble;
+    b.fill(bubble, colour);
+    let heard = view.heard.filter(|h| h.memo == line.memo);
+    if heard.is_some_and(|h| h.playing) {
+        b.fill([x + 5.0, y + 5.0, 2.0, 8.0], WHITE);
+        b.fill([x + 9.0, y + 5.0, 2.0, 8.0], WHITE);
+    } else {
+        play_sign(b, [x + 5.0, y + 4.5], WHITE);
+    }
+    let secs = heard.map_or(0.0, |h| h.secs);
+    let length = f32::from(line.seconds.max(1));
+    let label = if heard.is_some() {
+        duration(secs as u32)
+    } else {
+        duration(u32::from(line.seconds))
+    };
+    let label_w = 28.0;
+    b.text(
+        [x + w - label_w, y + 5.0, label_w, 9.0],
+        &label,
+        WHITE,
+        true,
+    );
+    let bars = [x + 16.0, y + 3.0, w - 16.0 - label_w, h - 6.0];
+    let count = line.wave.len().max(1) as f32;
+    let step = bars[2] / count;
+    for (i, &level) in line.wave.iter().enumerate() {
+        let tall = (2.0 + f32::from(level) / 255.0 * (bars[3] - 2.0)).round();
+        let done = (i as f32 + 0.5) / count <= secs / length;
+        let shade = if done { WHITE } else { 0x90ff_ffff };
+        let at = [
+            (bars[0] + i as f32 * step).floor(),
+            (bars[1] + (bars[3] - tall) / 2.0).floor(),
+            (step - 1.0).max(1.0),
+            tall,
+        ];
+        b.fill(at, shade);
+    }
+}
+
+/// A voice message being recorded: a red dot, how long, and how loud.
+fn recording_bar(b: &mut Builder, bar: Rect, speaking: &Speaking) {
+    let [x, y, w, h] = bar;
+    b.fill(bar, 0xff5a_1e1e);
+    // The dot blinks every half second.
+    if ((speaking.secs * 2.0) as u32).is_multiple_of(2) {
+        b.fill([x + 4.0, y + 5.0, 4.0, 4.0], RED);
+    }
+    b.text(
+        [x + 11.0, y + 3.0, 26.0, 9.0],
+        &duration(speaking.secs as u32),
+        WHITE,
+        false,
+    );
+    let left = x + 40.0;
+    let room = ((x + w - 3.0 - left) / 3.0).max(0.0) as usize;
+    let levels = &speaking.levels[speaking.levels.len().saturating_sub(room)..];
+    for (i, &level) in levels.iter().enumerate() {
+        let tall = (1.0 + f32::from(level) / 255.0 * (h - 5.0)).round();
+        let at = [
+            left + 3.0 * i as f32,
+            (y + (h - tall) / 2.0).floor(),
+            2.0,
+            tall,
+        ];
+        b.fill(at, WHITE);
+    }
+}
+
+/// The sizes a photo prints at, each with its paper.
+fn print_page(b: &mut Builder, content: Rect, view: &View, id: u32, shape: [u32; 2]) {
+    header(b, content, "Imprimer");
+    let [x, y, w, h] = content;
+    let pw = w - 6.0;
+    let picture = [x + 3.0, y + HEADER + 4.0, pw, (pw * 9.0 / 16.0).floor()];
+    if view.shown == Some(id) {
+        let size = [crate::image::PHOTO.0 as f32, crate::image::PHOTO.1 as f32];
+        let paint = Paint::Sprite {
+            name: PHOTO_TEXTURE.into(),
+            size,
+        };
+        b.push(picture, paint, None);
+    } else {
+        b.fill(picture, 0x6000_0000);
+    }
+    let mut line = picture[1] + picture[3] + 4.0;
+    let sizes = crate::frame::sizes(shape[0], shape[1]);
+    if sizes.is_empty() {
+        b.text([x, line, w, 9.0], "Ce format ne s'imprime pas.", GREY, true);
+        return;
+    }
+    for text in ["Une photo encadrée à accrocher,", "1 papier par bloc."] {
+        b.text([x, line, w, 9.0], text, GREY, true);
+        line += 10.0;
+    }
+    line += 3.0;
+    for size in sizes {
+        if line + 15.0 > y + h - 3.0 {
+            break;
+        }
+        let paper = u32::from(size[0]) * u32::from(size[1]);
+        let label = format!(
+            "{} × {} · {paper} papier{}",
+            size[0],
+            size[1],
+            if paper > 1 { "s" } else { "" }
+        );
+        b.button(
+            [x + 3.0, line, w - 6.0, 15.0],
+            &label,
+            Click::PrintAt(id, size),
+        );
+        line += 18.0;
+    }
 }
 
 /// A play sign: a triangle 8 pixels high, its left at `at`.
@@ -2337,6 +2543,9 @@ mod tests {
             shop: &Shop::default(),
             talks: &HashMap::new(),
             shop_renew: 0,
+            speaking: None,
+            heard: None,
+            format: "16:9".into(),
         })
     }
 
@@ -2388,6 +2597,9 @@ mod tests {
             shop,
             talks,
             shop_renew: 7200 + 462,
+            speaking: None,
+            heard: None,
+            format: "16:9".into(),
         })
     }
 
@@ -2941,6 +3153,9 @@ mod tests {
             shop: &shop,
             talks: &talks,
             shop_renew: 0,
+            speaking: None,
+            heard: None,
+            format: "16:9".into(),
         };
         let page = build(&view(&Page::Chat(7)));
         assert_eq!(

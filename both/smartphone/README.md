@@ -21,14 +21,28 @@ A phone for every player, GTA style. Installed on the server and on each player'
   fisheye lens (equidistant: the middle swells, the edges bend, the corners go dark past what the
   game drew), drawn over the game as the viewfinder shows it: the photo is what was on screen.
   O (Options > Controls > Smartphone) turns the camera upright or back: photos and video messages
-  are then 9:16. Once taken, the photo shows on the phone with a field for a caption (80
+  are then 9:16. G changes the photo's shape: 16:9 (640 x 360), 3:2 (600 x 400), 1:1
+  (480 x 480), and back; upright, 9:16 and 2:3 (a square stays square). The viewfinder dims what
+  the photo won't keep and says the format (`3:2   G : format   O : portrait`); the button beside
+  « Reprendre » on the caption page changes it too, for the next photo. Once taken, the photo shows on the phone with a field for a caption (80
   characters at most): white letters on a dark band across the photo, as on Snapchat, moved with
   the mouse (click or drag on the photo) or the arrows up and down. « Enregistrer » (« Envoyer »
   from a conversation) keeps it, the caption written into the picture; « Reprendre » takes another;
   right click throws it away.
 - **Galerie**: the player's photos, taken and received, newest first; upright ones between black
   bands, here as everywhere a photo or a video shows. A photo opens large; click it
-  for full screen. Envoyer, Supprimer (only from one's own phone), arrows for the next ones.
+  for full screen. Envoyer, Supprimer (only from one's own phone), arrows for the next ones,
+  and « Imprimer » (below).
+- **Imprimer**: a photo printed is a « Photo encadrée » to hang on a wall, as a painting. The
+  sizes, in blocks, keep its shape: 1:1 from 1 x 1 to 4 x 4, 3:2 at 3 x 2, 6 x 4 or 9 x 6, 2:3 at
+  2 x 3, 4 x 6 or 6 x 9, 16:9 at 16 x 9 and 9:16 at 9 x 16. A sheet of paper a block (a 3 x 2
+  takes 6), taken from the main inventory; without enough, « Il te manque 4 feuilles de papier »
+  and nothing is taken. The item says its size. Used on the side of a block, it hangs there,
+  centred on the block clicked and going up from it: every block it covers must be free (air,
+  grass...) with a full face of wall behind it, or « Pas assez de place sur ce mur. ». Each block
+  of the picture shows its part of the photo in a thin wooden frame, to every player, lit as a
+  painting; breaking any of them, or the wall behind, takes the whole picture down and drops the
+  item. Pictures stay with the world.
 - **Contacts**: added by number on a keypad (the owner's name shows once the four digits are in).
   A contact can be texted, called, sent a photo, or removed. Each contact shows whether they
   are on: a green dot « En ligne », or a grey one « Hors ligne · vu il y a 2 h » (when they last
@@ -44,7 +58,13 @@ A phone for every player, GTA style. Installed on the server and on each player'
   voice: the selfie camera films their face from close (R: the back camera, what they see), left
   click sends, right click throws it away. A video message shows as a bubble with a frame of it,
   a play button and its length; a click plays it on the phone, the frame shown until it starts,
-  its voice from the phone.
+  its voice from the phone. « Vocal » (where « Envoyer » is while the field is empty) records a
+  voice message while the mouse is held on it, a minute at most: a red bar shows how long and how
+  loud; let go on the button, it goes, let go elsewhere (or Escape), it doesn't. It shows as a
+  bubble with play / pause, its waveform (white as it plays) and its length. It plays on the phone
+  for the player alone, not from where they stand, at the game's « Voix » volume. It needs the
+  `voice_server` mod on the server and the voice chat on the player's game, the microphone on (with
+  push to talk, the key held while recording).
 - **Appel**: a keypad (« Composer ») to call a number: a player's four digits, or one of the
   secret numbers of the `police` mod, for those who know them; nothing on the phone shows them.
   The server decides what a number is: the service that answers says what happens, or why not;
@@ -131,25 +151,42 @@ the offers are in `le-bon-plan-annonces.json` beside it. Defaults (`src/shop.rs`
 The optional dependency `police` 0.2 answers its secret numbers (`src/emergency.rs`).
 
 The optional dependency `voice_server` 0.4 (`horizon-mod.toml`): when that mod is installed on the
-server, everyone on a call hears the others wherever they are, the music app plays, and video
-messages keep the voice (`src/voice.rs`; its searches wait for `yt-dlp`, on a thread of their own).
+server, everyone on a call hears the others wherever they are, the music app plays, video
+messages keep the voice, and voice messages record (`src/voice.rs`; its searches wait for `yt-dlp`, on a thread of their own).
 Videos also need `ffmpeg` on the server's `PATH`. Without it calls ring
 and connect silently, and the music app says the server can't play.
 
 ## How it works
 
-The client takes the screenshot, keeps the middle 16:9 of it at 640 x 360 (9:16 at 360 x 640
-upright), writes the caption into it, and sends it as a PNG in 30 KB pieces (vanilla's limit for what a client sends). The server checks it reads as a picture and
+The client takes the screenshot, keeps the middle of it in the photo's shape (16:9 at 640 x 360,
+3:2 at 600 x 400, 1:1 at 480 x 480; turned upright), writes the caption into it, and sends it as a PNG in 30 KB pieces (vanilla's limit for what a client sends). The server checks it reads as a picture and
 keeps it beside the world, in `smartphone/`:
 
 - `photos/<id>.png`, the photos, readable anywhere;
-- `index.json`: each photo's author, date and recipients; each player's deleted and new photos,
+- `voice/<id>.voice`, the voice messages: the voice chat's Opus frames, 20 ms each;
+- `index.json`: each photo's author, date and recipients; the photos printed, which anyone may then see; each player's deleted and new photos,
   number, contacts, unread messages and when they were last on; the messages.
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
 thumbnails 128 x 72, the open photo 640 x 360, an upright photo whole between black bands. A
 photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
-way up it is.
+way up it is. Nothing is thrown away with time: photos, video and voice messages stay until the
+files are removed by hand.
+
+A voice message is what the voice server keeps of the player's voice (`record`), taken every tick
+and recorded on, so the phone shows how loud it is as it comes (`src/memo.rs`). The voice chat
+sends nothing between phrases: a tick without voice, once the recording is 200 ms behind the clock,
+puts a silence there. The server decodes the frames (`rusty-opus`, Opus in Rust) for their
+loudness and the 24 bars of the waveform; the phone fetches the file when it is played, decodes it
+and plays the samples for its player only (`play_local_pcm`, the « Voix » source). 512 KB at most.
+
+A printed picture is blocks `smartphone:photo_frame`, one per block of its size: a ladder
+underneath (it needs the wall behind it and falls with it; not climbable), thin, with no collision
+and no model, its block entity keeping the photo, the picture's size, the block's place in it and
+the picture's top left block (`src/frame.rs`). Each block draws its part of the photo, a texture
+the client makes from the PNG (160 pixels on its longest side, the four pictures last in view at
+most), and the frame on the picture's edges. The first of its blocks removed drops the item, and
+the server removes the others at the next tick.
 
 The phone's camera for calls and video messages is a second view of the world, drawn by the game
 from where the phone is (two mixins on Horizon's world views, `src/mixins/`; a third draws the
@@ -174,13 +211,15 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
   `src/locate.rs`: who sees whom. `src/shop.rs`: leboncoin's offers, prices and caps;
   `src/instruments.rs`: what it asks the instruments mod. `src/voice.rs`: the voice of calls, music and video messages.
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
-  messages. `src/tube.rs`: YouTube's picture.
+  messages. `src/memo.rs`: voice messages. `src/frame.rs`: printed photos on the walls.
+  `src/tube.rs`: YouTube's picture.
 - `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the fisheye, a
   pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
   frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.
 - `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone.
 - `assets/`, `data/`: the item, its model (body, raised screen, camera bump, buttons) and its 32 x 32
-  texture (`scripts/dessiner-smartphone.py` draws it).
+  texture (`scripts/dessiner-smartphone.py` draws it); the framed photo (the painting's icon) and
+  its block.
 
 `Cargo.lock` keeps the versions the prebuilt game uses (`miniz_oxide` 0.8.9 with `simd`): commit the
 one `native-build` leaves, not one a `cargo` command on the Mac rewrites.

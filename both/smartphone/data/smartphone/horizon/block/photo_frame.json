@@ -1,0 +1,20 @@
+{
+  "template": "minecraft:ladder",
+  "item": false,
+  "properties": {
+    "hardness": 0.0,
+    "render_shape": "ENTITYBLOCK_ANIMATED",
+    "occludes": false,
+    "push_reaction": "IMMOVEABLE"
+  },
+  "shapes": {
+    "properties": ["facing"],
+    "values": {
+      "north": [[0, 0, 0.875, 1, 1, 1]],
+      "south": [[0, 0, 0, 1, 1, 0.125]],
+      "east": [[0, 0, 0, 0.125, 1, 1]],
+      "west": [[0.875, 0, 0, 1, 1, 1]]
+    }
+  },
+  "collision_shapes": { "default": [] }
+}

@@ -3,14 +3,16 @@
 //! phones send in, and what goes back to each phone.
 use crate::calls::{self, Calls, Refusal};
 use crate::emergency::{self, Route};
+use crate::frame;
 use crate::instruments;
 use crate::json::Json;
 use crate::locate::{self, Sharing};
+use crate::memo::Recorder;
 use crate::movie::{self, Movie};
 use crate::pose::{self, Hold};
 use crate::proto::{
-    self, Album, Ask, Call, Directory, Line, Locate, Lookup, Music, Notice, NoticeKind, Peer,
-    Person, Saved, Spot, Thread, Upload,
+    self, Album, Ask, Call, Directory, Line, Locate, Lookup, MemoLevel, Music, Notice, NoticeKind,
+    Peer, Person, Saved, Spot, Thread, Upload,
 };
 use crate::shop::{self, Dice, Market, Offer, Till};
 use crate::store::Store;
@@ -179,6 +181,13 @@ struct Recording {
     frames: Vec<Vec<u8>>,
 }
 
+/// A voice message being recorded: for whom, and its voice so far.
+struct MemoRecording {
+    to: u128,
+    since: Instant,
+    recorder: Recorder,
+}
+
 #[derive(Default)]
 pub struct Server {
     /// None until the server starts, or when `index.json` can't be read.
@@ -210,6 +219,7 @@ pub struct Server {
     /// When each player's camera sent its last frame.
     last_frame: HashMap<u128, Instant>,
     recordings: HashMap<u128, Recording>,
+    memos: HashMap<u128, MemoRecording>,
     /// The frames waiting for each player, the latest of each sender:
     /// `(to, from)`, `from` 0 for the player's own video.
     frames: HashMap<(u128, u128), Vec<u8>>,
@@ -325,6 +335,9 @@ impl Server {
         self.filming.remove(&uuid);
         self.last_frame.remove(&uuid);
         self.recordings.remove(&uuid);
+        if self.memos.remove(&uuid).is_some() {
+            voice::recorded(host, uuid);
+        }
         self.frames
             .retain(|(to, from), _| *to != uuid && *from != uuid);
         self.presence(host, uuid, false);
@@ -592,7 +605,7 @@ impl Server {
                 return;
             }
             Ask::RecordStart(to) => {
-                if store.number(to).is_some() && to != uuid {
+                if store.number(to).is_some() && to != uuid && !self.memos.contains_key(&uuid) {
                     voice::record(host, uuid);
                     let recording = Recording {
                         to,
@@ -605,6 +618,44 @@ impl Server {
             }
             Ask::RecordStop(send) => {
                 self.end_recording(host, uuid, send);
+                return;
+            }
+            Ask::MemoStart(to) => {
+                let free = !self.recordings.contains_key(&uuid) && !self.memos.contains_key(&uuid);
+                if store.number(to).is_none() || to == uuid || !free {
+                    self.queue(uuid, proto::MEMO_LEVEL, MemoLevel::STOPPED.write());
+                } else if !voice::installed(host) {
+                    self.queue(uuid, proto::MEMO_LEVEL, MemoLevel::STOPPED.write());
+                    let line = "Les messages vocaux ont besoin du chat vocal sur le serveur.";
+                    self.notice(uuid, Notice::info(line));
+                } else {
+                    voice::record(host, uuid);
+                    let recording = MemoRecording {
+                        to,
+                        since: Instant::now(),
+                        recorder: Recorder::default(),
+                    };
+                    self.memos.insert(uuid, recording);
+                }
+                return;
+            }
+            Ask::MemoStop(send) => {
+                self.end_memo(host, uuid, send);
+                return;
+            }
+            Ask::Memo(id) => {
+                match store.memo_file(uuid, id) {
+                    Some(file) => self.queue(uuid, proto::MEMO, proto::write_memo(id, &file)),
+                    None => self.notice(uuid, Notice::info("Ce message vocal n'est plus là.")),
+                }
+                return;
+            }
+            Ask::Print {
+                photo,
+                width,
+                height,
+            } => {
+                self.print(host, player, photo, [width, height]);
                 return;
             }
             Ask::PlayClip(clip) => {
@@ -747,6 +798,83 @@ impl Server {
                 from: uuid,
                 title: from_name,
                 text: "t'a envoyé une vidéo".into(),
+                photo: 0,
+            },
+        );
+    }
+
+    /// Takes the voice that came for each voice message being recorded,
+    /// tells each phone how loud it is, and sends those a minute long.
+    fn listen(&mut self, host: &mut dyn ServerHost) {
+        let tell = self.ticks.is_multiple_of(2);
+        let mut full = Vec::new();
+        let mut levels = Vec::new();
+        for (&uuid, recording) in &mut self.memos {
+            let new = voice::recorded(host, uuid);
+            voice::record(host, uuid);
+            recording.recorder.take(new, recording.since.elapsed());
+            if recording.recorder.full() {
+                full.push(uuid);
+            } else if tell {
+                levels.push((uuid, recording.recorder.loudest()));
+            }
+        }
+        for (uuid, level) in levels {
+            let level = MemoLevel {
+                recording: true,
+                level,
+            };
+            self.queue(uuid, proto::MEMO_LEVEL, level.write());
+        }
+        for uuid in full {
+            self.end_memo(host, uuid, true);
+        }
+    }
+
+    /// The voice message `uuid` recorded goes to whom it's for, or away.
+    fn end_memo(&mut self, host: &mut dyn ServerHost, uuid: u128, send: bool) {
+        let Some(mut recording) = self.memos.remove(&uuid) else {
+            return;
+        };
+        let new = voice::recorded(host, uuid);
+        recording.recorder.take(new, recording.since.elapsed());
+        self.queue(uuid, proto::MEMO_LEVEL, MemoLevel::STOPPED.write());
+        if !send {
+            return;
+        }
+        let Some((memo, wave)) = recording.recorder.finish() else {
+            let line = "Rien n'est venu du micro : il faut le mod Voice Chat, micro allumé.";
+            self.notice(uuid, Notice::info(line));
+            return;
+        };
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let to = recording.to;
+        let seconds = memo.seconds();
+        if let Err(e) = store.memo(uuid, to, clock::now_secs(), seconds, wave, &memo.write()) {
+            log::error!("smartphone: saving a voice message: {e}");
+            self.notice(
+                uuid,
+                Notice::info("Le message vocal n'a pas pu être envoyé."),
+            );
+            return;
+        }
+        save(store);
+        let from_name = store.name(uuid).to_owned();
+        self.thread(uuid, to);
+        self.directory(host, uuid);
+        self.directory(host, to);
+        self.notice(
+            to,
+            Notice {
+                kind: NoticeKind::Text,
+                from: uuid,
+                title: from_name,
+                text: format!(
+                    "t'a envoyé un message vocal ({})",
+                    crate::ui::duration(u32::from(seconds))
+                ),
                 photo: 0,
             },
         );
@@ -1082,6 +1210,8 @@ impl Server {
                 photo: m.photo,
                 clip: m.clip,
                 seconds: m.seconds,
+                memo: m.memo,
+                wave: m.wave.clone(),
             })
             .collect();
         self.queue(uuid, proto::THREAD, Thread { with, lines }.write());
@@ -1242,6 +1372,8 @@ impl Server {
                     last: last.as_ref().map_or_else(String::new, |m| {
                         if m.clip != 0 {
                             "Vidéo".to_owned()
+                        } else if m.memo != 0 {
+                            "Message vocal".to_owned()
                         } else if m.photo != 0 {
                             "Photo".to_owned()
                         } else {
@@ -1394,6 +1526,49 @@ impl Server {
         self.shop(host, player);
     }
 
+    /// `player` prints photo `id` at `size` blocks: a sheet of paper a
+    /// block, from their inventory, for a « Photo encadrée ».
+    fn print(&mut self, host: &mut dyn ServerHost, player: PlayerRef, id: u32, size: [u8; 2]) {
+        let uuid = player.uuid();
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let Some(png) = store.png(id).filter(|_| store.may_see(uuid, id)) else {
+            self.notice(uuid, Notice::info("Cette photo n'est plus là."));
+            return;
+        };
+        let shape = png::read(&png).map(|image| (image.width, image.height));
+        if !shape.is_some_and(|(w, h)| frame::sizes(w, h).contains(&size)) {
+            self.notice(
+                uuid,
+                Notice::info("Cette photo ne s'imprime pas à cette taille."),
+            );
+            return;
+        }
+        let paper = u32::from(size[0]) * u32::from(size[1]);
+        let (Some(framed), Some(sheet)) = (item(&*host, frame::ITEM), item(&*host, frame::PAPER))
+        else {
+            return;
+        };
+        let Some(stack) = frame::stack(framed, id, size) else {
+            return;
+        };
+        let line = match take_items(host, player, sheet, paper) {
+            Err(missing) => {
+                let s = if missing > 1 { "s" } else { "" };
+                format!("Il te manque {missing} feuille{s} de papier ({paper} pour imprimer).")
+            }
+            Ok(()) => {
+                if store.print(id) {
+                    save(store);
+                }
+                let _ = player.give_stack(host, stack);
+                format!("Photo imprimée : {}.", frame::size_text(size))
+            }
+        };
+        self.notice(uuid, Notice::info(&line));
+    }
+
     fn notice(&mut self, uuid: u128, notice: Notice) {
         self.queue(uuid, proto::NOTICE, notice.write());
     }
@@ -1517,6 +1692,7 @@ impl Server {
         for uuid in finished {
             self.end_recording(host, uuid, true);
         }
+        self.listen(host);
         if self.ticks.is_multiple_of(CHECK_EVERY) {
             self.check_phones(host);
             let playing: Vec<u128> = self
@@ -1619,6 +1795,40 @@ impl Server {
 /// An item by its id, vanilla's or a mod's.
 pub fn item(host: &dyn Host, id: &str) -> Option<ItemKey> {
     host.item_key(&Identifier::parse(id).ok()?)
+}
+
+/// Takes `count` of `item` from `player`'s main inventory: all of them,
+/// or none and how many are missing.
+fn take_items(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    item: ItemKey,
+    count: u32,
+) -> Result<(), u32> {
+    let found: Vec<(u32, ItemStack)> = player
+        .inventory_slots(&*host)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(slot, s)| *slot < 36 && s.item() == item)
+        .collect();
+    let have: u32 = found.iter().map(|(_, s)| s.count()).sum();
+    if have < count {
+        return Err(count - have);
+    }
+    let mut left = count;
+    for (slot, stack) in found {
+        if left == 0 {
+            break;
+        }
+        let take = left.min(stack.count());
+        left -= take;
+        let rest = stack.shrink(take);
+        if player.set_inventory_slot(host, slot, rest).is_err() {
+            log::error!("smartphone: couldn't take items from slot {slot}");
+            return Err(left + take);
+        }
+    }
+    Ok(())
 }
 
 pub fn is_phone(host: &dyn Host, stack: &ItemStack) -> bool {

@@ -37,6 +37,11 @@ pub const DIALED: &str = "smartphone:dialed";
 pub const SHOP: &str = "smartphone:shop";
 /// Server to client: how other players hold their phones (`pose::write`).
 pub const POSE: &str = "smartphone:pose";
+/// Server to client: a voice message's file ([`write_memo`]).
+pub const MEMO: &str = "smartphone:memo";
+/// Server to client: the voice message being recorded, as it goes
+/// ([`MemoLevel`]).
+pub const MEMO_LEVEL: &str = "smartphone:memo_level";
 
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
 pub const CHUNK: usize = 30_000;
@@ -200,6 +205,18 @@ pub enum Ask {
     Haggle(u32),
     /// How the player holds the phone now, for the others to see.
     Pose(crate::pose::Hold),
+    /// Start a voice message to this player: the server records the voice.
+    MemoStart(u128),
+    /// Stop it, and send it (true) or throw it away.
+    MemoStop(bool),
+    /// The voice message with this id.
+    Memo(u32),
+    /// Print this photo, `width` x `height` blocks.
+    Print {
+        photo: u32,
+        width: u8,
+        height: u8,
+    },
 }
 
 /// The longest number the keypad types.
@@ -329,6 +346,28 @@ impl Ask {
                 w.u8(31);
                 w.u8(hold.byte());
             }
+            Ask::MemoStart(to) => {
+                w.u8(32);
+                w.u128(*to);
+            }
+            Ask::MemoStop(send) => {
+                w.u8(33);
+                w.u8(u8::from(*send));
+            }
+            Ask::Memo(id) => {
+                w.u8(34);
+                w.u32(*id);
+            }
+            Ask::Print {
+                photo,
+                width,
+                height,
+            } => {
+                w.u8(35);
+                w.u32(*photo);
+                w.u8(*width);
+                w.u8(*height);
+            }
         }
         w.0
     }
@@ -387,6 +426,14 @@ impl Ask {
             29 => Ask::Buy(r.u32()?),
             30 => Ask::Haggle(r.u32()?),
             31 => Ask::Pose(crate::pose::Hold::from_byte(r.u8()?)?),
+            32 => Ask::MemoStart(r.u128()?),
+            33 => Ask::MemoStop(r.u8()? != 0),
+            34 => Ask::Memo(r.u32()?),
+            35 => Ask::Print {
+                photo: r.u32()?,
+                width: r.u8()?,
+                height: r.u8()?,
+            },
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -453,6 +500,49 @@ impl Album {
 
     pub fn new_photos(&self) -> usize {
         self.photos.iter().filter(|p| p.new).count()
+    }
+}
+
+/// Voice message `id`, its whole file (`memo::Memo::write`): under
+/// vanilla's 1 MiB limit for what a server sends (`memo::MAX_BYTES`).
+pub fn write_memo(id: u32, file: &[u8]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.u32(id);
+    w.0.extend(file);
+    w.0
+}
+
+pub fn read_memo(bytes: &[u8]) -> Option<(u32, &[u8])> {
+    let mut r = Reader(bytes);
+    Some((r.u32()?, r.0))
+}
+
+/// The voice message being recorded: whether it still is, and how loud the
+/// voice came since last time (`memo::loudness`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoLevel {
+    pub recording: bool,
+    pub level: u8,
+}
+
+impl MemoLevel {
+    pub const STOPPED: MemoLevel = MemoLevel {
+        recording: false,
+        level: 0,
+    };
+
+    pub fn write(self) -> Vec<u8> {
+        vec![u8::from(self.recording), self.level]
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<MemoLevel> {
+        match bytes {
+            [recording, level] => Some(MemoLevel {
+                recording: *recording != 0,
+                level: *level,
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -583,9 +673,13 @@ pub struct Line {
     pub text: String,
     /// The photo sent, 0 for none.
     pub photo: u32,
-    /// The video message sent, 0 for none, and how long it lasts.
+    /// The video message sent, 0 for none, and how long it lasts (a
+    /// voice message's too).
     pub clip: u32,
     pub seconds: u16,
+    /// The voice message sent, 0 for none, and its waveform.
+    pub memo: u32,
+    pub wave: Vec<u8>,
 }
 
 /// The last messages with `with`, oldest first.
@@ -607,6 +701,9 @@ impl Thread {
             w.u32(line.photo);
             w.u32(line.clip);
             w.u16(line.seconds);
+            w.u32(line.memo);
+            w.u8(line.wave.len().min(255) as u8);
+            w.0.extend(line.wave.iter().take(255));
         }
         w.0
     }
@@ -623,6 +720,13 @@ impl Thread {
                     photo: r.u32()?,
                     clip: r.u32()?,
                     seconds: r.u16()?,
+                    memo: r.u32()?,
+                    wave: {
+                        let len = usize::from(r.u8()?);
+                        let wave = r.0.get(..len)?.to_vec();
+                        r.0 = &r.0[len..];
+                        wave
+                    },
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -1212,10 +1316,24 @@ mod tests {
             Ask::Haggle(16),
             Ask::Pose(crate::pose::Hold::Selfie),
             Ask::Pose(crate::pose::Hold::None),
+            Ask::MemoStart(17),
+            Ask::MemoStop(true),
+            Ask::Memo(18),
+            Ask::Print {
+                photo: 19,
+                width: 4,
+                height: 3,
+            },
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
         assert_eq!(Ask::read(&[9]), None);
+        let level = MemoLevel {
+            recording: true,
+            level: 200,
+        };
+        assert_eq!(MemoLevel::read(&level.write()), Some(level));
+        assert_eq!(read_memo(&write_memo(5, b"abc")), Some((5, &b"abc"[..])));
         assert_eq!(Ask::read(&Ask::Dial("12345".into()).write()), None);
         assert_eq!(Ask::read(&Ask::Dial("1a".into()).write()), None);
         assert_eq!(Ask::read(&Ask::Dial(String::new()).write()), None);
@@ -1339,6 +1457,13 @@ mod tests {
                     sent: 7,
                     clip: 3,
                     seconds: 9,
+                    ..Line::default()
+                },
+                Line {
+                    sent: 8,
+                    seconds: 12,
+                    memo: 4,
+                    wave: vec![0, 90, 255],
                     ..Line::default()
                 },
             ],

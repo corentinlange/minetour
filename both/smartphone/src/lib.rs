@@ -15,11 +15,13 @@ mod client;
 mod clock;
 mod emergency;
 mod field;
+mod frame;
 mod image;
 mod instruments;
 mod json;
 pub mod lens;
 mod locate;
+mod memo;
 mod movie;
 mod png;
 mod pose;
@@ -42,9 +44,10 @@ use mod_api::{
     PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
     PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
     RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent,
-    ServerTickEvent, ServerTickPhase, Text,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
+    ServerTickPhase, Text,
 };
 use png::Image;
 use server::Server;
@@ -55,6 +58,9 @@ use std::sync::{Arc, Mutex};
 struct Smartphone {
     server: Arc<Mutex<Server>>,
     client: Arc<Mutex<Client>>,
+    /// Pictures coming down: apart from the server, as removing their
+    /// blocks from its tick calls back into the mod.
+    takedown: Arc<Mutex<frame::Takedown>>,
 }
 
 #[mod_api::horizon_mod]
@@ -75,10 +81,30 @@ impl Hooks for Smartphone {
                 .label("key.smartphone.rotate")
                 .category("key.category.smartphone"),
         );
+        r.register_key_mapping(
+            KeyRegistration::new(client::FORMAT_KEY, "key.keyboard.g")
+                .label("key.smartphone.format")
+                .category("key.category.smartphone"),
+        );
         pose::register(|name, both, offhand| r.register_arm_pose(name, both, offhand));
         let phone = r.item_key(server::ITEM);
         let unread = self.client.lock().unwrap().unread_flag();
         r.item_part(phone, RedDot(unread));
+        // Printed photos, and the blocks that hang them.
+        let framed = r.item_key(frame::ITEM);
+        r.item_part(framed, frame::FramedItem);
+        let kind = r
+            .block_entity_type(frame::BLOCK_ENTITY)
+            .blocks(&[frame::BLOCK_ENTITY])
+            .build();
+        let part = frame::FramePart {
+            item: framed,
+            takedown: self.takedown.clone(),
+            walls: self.client.lock().unwrap().walls(),
+        };
+        if let Err(e) = r.block_entity_part(&kind, part) {
+            log::error!("smartphone: the photo frame's block: {e}");
+        }
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         for id in [proto::UPLOAD, proto::ASK, proto::FRAME] {
@@ -104,6 +130,8 @@ impl Hooks for Smartphone {
             proto::POSTER,
             proto::SHOP,
             proto::POSE,
+            proto::MEMO,
+            proto::MEMO_LEVEL,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -205,6 +233,7 @@ impl Hooks for Smartphone {
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
             self.server.lock().unwrap().tick(host);
+            frame::take_down(host, &self.takedown);
         }
     }
 
@@ -350,6 +379,20 @@ impl Hooks for Smartphone {
                 .lock()
                 .unwrap()
                 .clicked(event.screen.mouse, event.button);
+        if mine { Flow::Cancel } else { Flow::Continue }
+    }
+
+    fn screen_mouse_button_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> Flow {
+        let mine = host.mod_screen() == Some(client::ID)
+            && self
+                .client
+                .lock()
+                .unwrap()
+                .released(event.screen.mouse, event.button);
         if mine { Flow::Cancel } else { Flow::Continue }
     }
 
@@ -510,6 +553,16 @@ impl IPayloadHandler for ToClient {
             proto::POSE => {
                 if let Some(holds) = pose::read(bytes) {
                     client.holds_received(&holds);
+                }
+            }
+            proto::MEMO => {
+                if let Some((id, file)) = proto::read_memo(bytes) {
+                    client.memo_received(id, file);
+                }
+            }
+            proto::MEMO_LEVEL => {
+                if let Some(level) = proto::MemoLevel::read(bytes) {
+                    client.memo_level(level);
                 }
             }
             proto::DIALED => {

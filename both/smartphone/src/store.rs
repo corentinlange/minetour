@@ -1,7 +1,8 @@
 //! What the phones keep, in `smartphone/` beside the world:
 //! `photos/<id>.png` for each photo, `clips/<id>.clip` for each video
-//! message, and `index.json` for who took each photo and who has it, every
-//! player's number and contacts, and the messages.
+//! message, `voice/<id>.voice` for each voice message, and `index.json` for
+//! who took each photo and who has it, the photos printed, every player's
+//! number and contacts, and the messages.
 use crate::clock;
 use crate::json::Json;
 use crate::proto::Entry;
@@ -31,9 +32,13 @@ pub struct Message {
     pub text: String,
     /// The photo sent, 0 for none.
     pub photo: u32,
-    /// The video message, 0 for none, and how long it lasts.
+    /// The video message, 0 for none, and how long it lasts (a voice
+    /// message's too).
     pub clip: u32,
     pub seconds: u16,
+    /// The voice message, 0 for none, and its waveform.
+    pub memo: u32,
+    pub wave: Vec<u8>,
 }
 
 /// The longest text message, in characters.
@@ -61,8 +66,11 @@ pub struct Store {
     messages: Vec<Message>,
     next_message: u32,
     next_clip: u32,
+    next_memo: u32,
     /// Messages players received and haven't read yet.
     unread: BTreeSet<(u128, u32)>,
+    /// Photos printed and framed: anyone may see them, on a wall.
+    printed: BTreeSet<u32>,
 }
 
 impl Store {
@@ -73,6 +81,7 @@ impl Store {
             next: 1,
             next_message: 1,
             next_clip: 1,
+            next_memo: 1,
             ..Store::default()
         };
         let text = match fs::read_to_string(dir.join("index.json")) {
@@ -165,11 +174,21 @@ impl Store {
                 photo: message.get("photo").and_then(id).unwrap_or(0),
                 clip: message.get("clip").and_then(id).unwrap_or(0),
                 seconds: message.get("seconds").and_then(id).unwrap_or(0) as u16,
+                memo: message.get("voice").and_then(id).unwrap_or(0),
+                wave: message
+                    .get("wave")
+                    .and_then(Json::str)
+                    .map(from_hex)
+                    .unwrap_or_default(),
             });
             self.next_message = self.next_message.max(message_id + 1);
         }
         let last_clip = self.messages.iter().map(|m| m.clip).max().unwrap_or(0);
         self.next_clip = last_clip + 1;
+        let last_memo = self.messages.iter().map(|m| m.memo).max().unwrap_or(0);
+        self.next_memo = last_memo + 1;
+        let printed = index.get("printed").map_or(&[][..], Json::array);
+        self.printed.extend(printed.iter().filter_map(id));
         if let Some(next) = index.get("next").and_then(id) {
             self.next = self.next.max(next);
         }
@@ -251,6 +270,11 @@ impl Store {
                 fields.push(("clip".into(), Json::Number(f64::from(m.clip))));
                 fields.push(("seconds".into(), Json::Number(f64::from(m.seconds))));
             }
+            if m.memo != 0 {
+                fields.push(("voice".into(), Json::Number(f64::from(m.memo))));
+                fields.push(("seconds".into(), Json::Number(f64::from(m.seconds))));
+                fields.push(("wave".into(), string(&to_hex(&m.wave))));
+            }
             Json::Object(fields)
         });
         Json::Object(vec![
@@ -258,6 +282,15 @@ impl Store {
             ("photos".into(), Json::Array(photos.collect())),
             ("players".into(), Json::Array(players.collect())),
             ("messages".into(), Json::Array(messages.collect())),
+            (
+                "printed".into(),
+                Json::Array(
+                    self.printed
+                        .iter()
+                        .map(|&id| Json::Number(f64::from(id)))
+                        .collect(),
+                ),
+            ),
         ])
     }
 
@@ -493,6 +526,55 @@ impl Store {
         fs::read(self.dir.join("clips").join(format!("{clip}.clip"))).ok()
     }
 
+    /// Keeps a voice message from `from` to `to`, unread by `to`: `file`
+    /// is already checked. Its id.
+    pub fn memo(
+        &mut self,
+        from: u128,
+        to: u128,
+        sent: i64,
+        seconds: u16,
+        wave: Vec<u8>,
+        file: &[u8],
+    ) -> io::Result<u32> {
+        let memo = self.next_memo;
+        let dir = self.dir.join("voice");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(format!("{memo}.voice")), file)?;
+        self.next_memo += 1;
+        let id = self.next_message;
+        self.next_message += 1;
+        self.messages.push(Message {
+            id,
+            from,
+            to,
+            sent,
+            seconds,
+            memo,
+            wave,
+            ..Message::default()
+        });
+        self.unread.insert((to, id));
+        Ok(memo)
+    }
+
+    /// A voice message's file, for `who` if they sent or received it.
+    pub fn memo_file(&self, who: u128, memo: u32) -> Option<Vec<u8>> {
+        let theirs = self
+            .messages
+            .iter()
+            .any(|m| m.memo == memo && memo != 0 && (m.from == who || m.to == who));
+        if !theirs {
+            return None;
+        }
+        fs::read(self.dir.join("voice").join(format!("{memo}.voice"))).ok()
+    }
+
+    /// Photo `id` is printed: anyone may see it from now on.
+    pub fn print(&mut self, id: u32) -> bool {
+        self.printed.insert(id)
+    }
+
     /// Who sent a video message.
     pub fn clip_author(&self, clip: u32) -> Option<u128> {
         self.messages
@@ -583,10 +665,12 @@ impl Store {
     }
 
     /// Whether `who` may see photo `id`: they took it, or it was sent to
-    /// them, even if they took it out of their gallery since.
+    /// them, even if they took it out of their gallery since; or it was
+    /// printed, and hangs on a wall for all to see.
     pub fn may_see(&self, who: u128, id: u32) -> bool {
         self.photo(id)
             .is_some_and(|p| p.author == who || p.to.contains(&who))
+            || (self.printed.contains(&id) && self.photo(id).is_some())
     }
 
     /// `who`'s album as their phone shows it.
@@ -608,6 +692,17 @@ impl Store {
             .collect()
     }
 }
+/// Bytes as hexadecimal digits, as a waveform is kept in `index.json`.
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .filter_map(|i| u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok())
+        .collect()
+}
+
 /// A message as it is kept: one line, no control characters, at most
 /// [`MAX_TEXT`] characters.
 pub fn clean_text(text: &str) -> String {
@@ -850,6 +945,44 @@ mod tests {
         assert_eq!(store.clip_author(clip), Some(ALICE));
         // Ids go on after a restart.
         assert_eq!(store.clip(ALICE, BOB, 12, 1, b"x").unwrap(), clip + 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn voice_messages_are_kept_for_the_two_of_them() {
+        let dir = scratch("voice");
+        let mut store = Store::open(&dir).unwrap();
+        let memo = store
+            .memo(ALICE, BOB, 10, 12, vec![0, 128, 255], b"v")
+            .unwrap();
+        assert_eq!(store.unread_from(BOB, ALICE), 1);
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        let line = store.thread(ALICE, BOB, 1)[0].clone();
+        assert_eq!((line.memo, line.seconds, line.from), (memo, 12, ALICE));
+        assert_eq!(line.wave, [0, 128, 255]);
+        assert_eq!(store.memo_file(BOB, memo).as_deref(), Some(&b"v"[..]));
+        assert_eq!(store.memo_file(3, memo), None);
+        assert_eq!(
+            store.memo(BOB, ALICE, 11, 1, Vec::new(), b"w").unwrap(),
+            memo + 1
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_printed_photo_is_for_everyone_to_see() {
+        let dir = scratch("printed");
+        let mut store = Store::open(&dir).unwrap();
+        let id = store.add(ALICE, 1, b"png").unwrap();
+        assert!(!store.may_see(BOB, id));
+        assert!(store.print(id));
+        assert!(!store.print(id));
+        store.save().unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert!(store.may_see(BOB, id));
+        assert!(!store.may_see(BOB, id + 1));
         let _ = fs::remove_dir_all(dir);
     }
 
