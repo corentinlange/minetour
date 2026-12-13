@@ -13,6 +13,9 @@ port = 24454
 # Where players hear each other, in blocks.
 distance = 48.0
 whisper_distance = 24.0
+# Where the sounds of a phone are heard (its music, videos, video messages):
+# full beside it, fading to nothing at this distance.
+phone_distance = 10.0
 # The address clients send voice to. Empty: the one they joined the game with.
 voice_host = \"\"
 
@@ -35,6 +38,7 @@ pub struct Config {
     pub port: u16,
     pub distance: f64,
     pub whisper_distance: f64,
+    pub phone_distance: f64,
     pub voice_host: String,
     pub web_port: u16,
     pub web_url: String,
@@ -49,6 +53,7 @@ impl Default for Config {
             port: 24454,
             distance: 48.0,
             whisper_distance: 24.0,
+            phone_distance: 10.0,
             voice_host: String::new(),
             web_port: 24455,
             web_url: String::new(),
@@ -78,6 +83,9 @@ impl Config {
                 "whisper_distance" => {
                     config.whisper_distance =
                         number(value).ok_or_else(|| bad("whisper_distance"))?
+                }
+                "phone_distance" => {
+                    config.phone_distance = number(value).ok_or_else(|| bad("phone_distance"))?
                 }
                 "voice_host" => {
                     config.voice_host =
@@ -160,6 +168,10 @@ mod tests {
         );
         assert!(Config::parse("prot = 1").unwrap_err().contains("line 1"));
         assert!(Config::parse("distance = -3").is_err());
+        assert_eq!(Config::default().phone_distance, 10.0);
+        let c = Config::parse("phone_distance = 6").unwrap();
+        assert_eq!((c.phone_distance, c.distance), (6.0, 48.0));
+        assert!(Config::parse("phone_distance = 0").is_err());
         assert!(Config::parse("port = 0").is_err());
         let c = Config::parse("yt_dlp = \"/usr/local/bin/yt-dlp\"\nmusic_volume = 0.8").unwrap();
         assert_eq!(c.music.yt_dlp, "/usr/local/bin/yt-dlp");

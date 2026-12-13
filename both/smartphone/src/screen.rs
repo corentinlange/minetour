@@ -20,6 +20,14 @@ use std::sync::{Arc, Mutex};
 pub const WHITE: &str = "smartphone:screen/white";
 /// The phone's screen as the hand shows it.
 pub const HAND: &str = "smartphone:screen/hand";
+/// The screens of the phones looked at: this many at most, painted as a
+/// phone this small on a GUI of this size (102 pixels wide, 90 KiB).
+pub const OTHERS: usize = 4;
+pub const OTHER_GUI: [f32; 2] = [480.0, 244.0];
+
+pub fn other_texture(slot: usize) -> String {
+    format!("smartphone:screen/other{slot}")
+}
 
 pub fn white() -> Image {
     Image {
@@ -412,6 +420,25 @@ impl Canvas {
     }
 }
 
+/// Item icons to draw over a screen, and where.
+pub type Icons = Vec<(ItemStack, [f32; 2])>;
+
+/// The item icons over a screen, as stacks to draw.
+pub fn icon_stacks(host: &dyn mod_api::ClientHost, shown: &Shown) -> Icons {
+    shown
+        .icons
+        .iter()
+        .filter_map(|icon| {
+            let key = crate::server::item(host, &icon.item)?;
+            let mut stack = ItemStack::new(key, 1)?;
+            if let Some(damage) = icon.damage {
+                stack.set_damage(damage);
+            }
+            Some((stack, icon.at))
+        })
+        .collect()
+}
+
 // ---- In the hand ----
 
 /// Draws the phone in the first-person hand (`render_hand`), on the left
@@ -450,14 +477,19 @@ pub fn in_hand(
     draw.item(stack, ItemDisplayContext::None, None, 0);
     draw.translate([-0.5; 3]);
     if let Some(shown) = shown {
-        glass(draw, shown, icons);
+        glass(draw, HAND, shown, icons);
     }
     draw.pop();
 }
 
 /// The screen on the glass: its texture, the icons, the words, each a
 /// little in front of the one before.
-fn glass(draw: &mut dyn BlockEntityDrawContext, shown: &Shown, icons: &[(ItemStack, [f32; 2])]) {
+fn glass(
+    draw: &mut dyn BlockEntityDrawContext,
+    texture: &str,
+    shown: &Shown,
+    icons: &[(ItemStack, [f32; 2])],
+) {
     let [left, bottom, right, top, front] = GLASS;
     // One of the texture's pixels, in the model's pixels.
     let pixel = (right - left) / shown.size[0].max(1) as f32;
@@ -470,7 +502,7 @@ fn glass(draw: &mut dyn BlockEntityDrawContext, shown: &Shown, icons: &[(ItemSta
         [right / 16.0, bottom / 16.0, z],
         [right / 16.0, top / 16.0, z],
     ];
-    draw.quad(HAND, corners, [0.0, 0.0, 16.0, 16.0], 0xFF_FFFF);
+    draw.quad(texture, corners, [0.0, 0.0, 16.0, 16.0], 0xFF_FFFF);
     // From here on, in the texture's pixels: x right, y up, from its top.
     draw.push();
     draw.translate([left / 16.0, top / 16.0, front / 16.0]);
@@ -531,7 +563,10 @@ fn glass(draw: &mut dyn BlockEntityDrawContext, shown: &Shown, icons: &[(ItemSta
 
 // ---- Seen from outside ----
 
-/// The players' phones held in a hand show a lit screen with the time.
+/// The players' phones held in a hand, drawn here with their screen (the
+/// game's own is hidden: both in one place, nothing between them). The
+/// screen is what their phone shows when the server said it, as the phone
+/// in the hand draws it; a lit screen with the time otherwise.
 pub struct Layer(pub Arc<Mutex<Client>>);
 
 impl EntityRenderLayer for Layer {
@@ -545,11 +580,16 @@ impl EntityRenderLayer for Layer {
             return Ok(());
         };
         // Copied out: no lock is held while the game draws.
-        let (arms, time) = {
+        let (arms, time, stack, screen) = {
             let client = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            (client.phones_out(entity.id), client.time())
+            (
+                client.phones_out(entity.id),
+                client.time(),
+                client.phone_stack(),
+                client.other_screen(entity.id),
+            )
         };
-        for left in arms {
+        for (left, _) in arms {
             let arm = if left {
                 HumanoidPart::LeftArm
             } else {
@@ -571,8 +611,14 @@ impl EntityRenderLayer for Layer {
             draw.translate([side / 16.0, 2.0 / 16.0, -10.0 / 16.0]);
             draw.translate([0.0, 3.0 / 16.0, 1.0 / 16.0]);
             draw.scale([0.55; 3]);
+            if let Some(stack) = &stack {
+                draw.item(stack, ItemDisplayContext::None, None, 0);
+            }
             draw.translate([-0.5; 3]);
-            lit_screen(draw, &time);
+            match &screen {
+                Some((texture, shown, icons)) => glass(draw, texture, shown, icons),
+                None => lit_screen(draw, &time),
+            }
             draw.pop();
         }
         Ok(())

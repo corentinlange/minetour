@@ -13,10 +13,10 @@ use crate::lens;
 use crate::png::{self, Image};
 use crate::pose::{self, Arm, Hold};
 use crate::proto::{
-    self, Album, Ask, Call, Dialed, Directory, Locate, Lookup, MemoLevel, Music, Notice,
+    self, Album, Ask, Call, Dialed, Directory, Glance, Locate, Lookup, MemoLevel, Music, Notice,
     NoticeKind, Saved, Shop, Thread, Upload,
 };
-use crate::screen::{self, Shown};
+use crate::screen::{self, Icons, Shown};
 use crate::store::MAX_TEXT;
 use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
 use crate::{clock, memo, movie, server, video};
@@ -49,6 +49,17 @@ const THUMBS: usize = 32;
 const FILES: usize = 64;
 /// Photos asked for and not received yet.
 const IN_FLIGHT: usize = 6;
+/// A photo not come this long after it was asked is asked again, this
+/// many times in all; then it is « Impossible de charger la photo » for a
+/// while, and asked again after it.
+const PHOTO_WAIT: Duration = Duration::from_secs(8);
+const PHOTO_TRIES: u8 = 3;
+const UNLOADABLE_FOR: Duration = Duration::from_secs(30);
+/// The small textures are freed for a large one at most this often.
+const ROOM_EVERY: Duration = Duration::from_secs(5);
+/// The longest the phone waits for a search or a track (two `yt-dlp` of
+/// 30 seconds at most on the server, and more).
+const BUSY_LONGEST: Duration = Duration::from_secs(75);
 const SLIDE: Duration = Duration::from_millis(120);
 /// How long a notification shows, and how long it takes to slide in or out.
 const POPUP: Duration = Duration::from_secs(5);
@@ -94,6 +105,8 @@ const SHOT_SIDE: u32 = 320;
 const MEMOS: usize = 4;
 /// Framed photos on the walls around with a texture.
 const FRAMED: usize = 4;
+/// How often the screens of the phones looked at are painted again.
+const OTHERS_EVERY: Duration = Duration::from_millis(250);
 /// How often the phone in the hand paints its screen again.
 const HAND_EVERY: Duration = Duration::from_millis(50);
 /// A voice message let go of sooner is a click, not a message.
@@ -168,14 +181,27 @@ pub struct Client {
     /// PNG files from the server, by photo, oldest first.
     files: HashMap<u32, Vec<u8>>,
     file_order: VecDeque<u32>,
-    asked: HashSet<u32>,
+    /// Photos asked for: when last, and how many times.
+    asked: HashMap<u32, (Instant, u8)>,
+    /// Photos that could not be loaded or shown, and since when.
+    unloadable: HashMap<u32, Instant>,
     /// Photos with a thumbnail texture, oldest first.
     thumbs: VecDeque<u32>,
     /// Each thumbnail's size: a photo's shape.
     thumb_sizes: HashMap<u32, [f32; 2]>,
-    /// The photo in the big texture, and that texture's size once made.
+    /// The photo in the big texture, and its size there. The texture is
+    /// made once, as large as a photo shows, and each photo goes in it:
+    /// its room in the game's atlas stays, as smaller textures come and go
+    /// around it.
     shown: Option<u32>,
-    photo_made: Option<[u32; 2]>,
+    shown_size: [u32; 2],
+    photo_made: bool,
+    /// Since when a search or a track is waited for.
+    busy_since: Option<Instant>,
+    /// When the small textures were last freed for a large one.
+    room_made: Option<Instant>,
+    /// Whether the photo just taken has its texture.
+    shot_made: bool,
     next_shot: u32,
     upload: Option<Upload>,
     /// The photo being sent, kept to show it once the server names it.
@@ -245,7 +271,18 @@ pub struct Client {
     main_left: bool,
     /// A phone held, by entity and arm (true for the left), when the game
     /// last drew it: their screen is lit.
-    phones_seen: HashMap<(u32, bool), Instant>,
+    phones_seen: HashMap<(u32, bool), (Instant, bool)>,
+    /// What the phones of the players looked at show, by their entity, as
+    /// the server said, and when.
+    glances: HashMap<u32, (Glance, Instant)>,
+    /// What the player's own phone was said to show, and when.
+    glance_sent: Option<(Glance, Instant)>,
+    /// Their screens, painted: by entity, the texture's number, its size
+    /// once made, and what goes over it.
+    others: HashMap<u32, Other>,
+    others_at: Option<Instant>,
+    /// The phone's item, to draw the phones held by the players.
+    phone_item: Option<mod_api::ItemKey>,
     /// A phone is in one of this player's hands.
     phone_held: bool,
     white_made: bool,
@@ -419,7 +456,120 @@ impl Client {
 
     pub fn photo_received(&mut self, id: u32, file: &[u8]) {
         self.asked.remove(&id);
+        if file.is_empty() {
+            log::warn!("smartphone: photo {id}: the server has none to show");
+            self.unloadable.insert(id, Instant::now());
+            return;
+        }
+        log::info!("smartphone: photo {id} received, {} bytes", file.len());
+        self.unloadable.remove(&id);
         self.keep_file(id, file.to_vec());
+    }
+
+    /// Photos asked for that didn't come: asked again, or given up on.
+    fn late_photos(&mut self) {
+        let now = Instant::now();
+        for (&id, (at, tries)) in &mut self.asked {
+            if now - *at < PHOTO_WAIT {
+                continue;
+            }
+            if *tries >= PHOTO_TRIES {
+                log::warn!("smartphone: photo {id}: nothing came after {tries} asks");
+                self.unloadable.insert(id, now);
+            } else {
+                log::info!("smartphone: photo {id}: nothing came, asking again");
+                *at = now;
+                *tries += 1;
+                self.asks.push_back(Ask::Photo(id));
+            }
+        }
+        let unloadable = &self.unloadable;
+        self.asked.retain(|id, _| !unloadable.contains_key(id));
+        self.unloadable
+            .retain(|_, since| now - *since < UNLOADABLE_FOR);
+    }
+
+    /// Asks for the photos `wanted` not here yet, as many at once as
+    /// [`IN_FLIGHT`].
+    fn ask_photos(&mut self, wanted: &[u32]) {
+        for &id in wanted {
+            if self.asked.len() >= IN_FLIGHT {
+                break;
+            }
+            if !self.files.contains_key(&id)
+                && !self.asked.contains_key(&id)
+                && !self.unloadable.contains_key(&id)
+            {
+                log::info!("smartphone: asking for photo {id}");
+                self.asked.insert(id, (Instant::now(), 1));
+                self.asks.push_back(Ask::Photo(id));
+            }
+        }
+    }
+
+    /// Frees the small textures (thumbnails, posters, photos on walls), all
+    /// made again as they show: room for a large one the game refused. Not
+    /// more than once in [`ROOM_EVERY`]: false then.
+    fn make_room(&mut self, host: &mut dyn ClientHost) -> bool {
+        if self.room_made.is_some_and(|t| t.elapsed() < ROOM_EVERY) {
+            return false;
+        }
+        self.room_made = Some(Instant::now());
+        log::info!(
+            "smartphone: freeing {} thumbnails, {} posters, {} framed photos for room",
+            self.thumbs.len(),
+            self.posters.len(),
+            self.framed.len()
+        );
+        for id in std::mem::take(&mut self.thumbs) {
+            free(host, &ui::thumb_texture(id));
+        }
+        self.thumb_sizes.clear();
+        for (clip, _) in std::mem::take(&mut self.posters) {
+            free(host, &ui::poster_texture(clip));
+            self.posters_asked.remove(&clip);
+        }
+        self.poster_order.clear();
+        for print in std::mem::take(&mut self.framed) {
+            free(host, &frame::texture(print));
+        }
+        self.walls.lock().unwrap().ready.clear();
+        true
+    }
+
+    /// Makes or updates texture `name` (an update takes a new size too),
+    /// with room made for it if the game refuses it.
+    fn upload(
+        &mut self,
+        host: &mut dyn ClientHost,
+        name: &str,
+        picture: &Image,
+        exists: bool,
+    ) -> bool {
+        upload_texture(host, name, picture, exists)
+            || (self.make_room(host) && upload_texture(host, name, picture, exists))
+    }
+
+    /// `picture` in the big texture, made the first time. False when the
+    /// game refused it even with room made.
+    fn show_photo(&mut self, host: &mut dyn ClientHost, picture: &Image) -> bool {
+        for room_made in [false, true] {
+            if room_made && !self.make_room(host) {
+                break;
+            }
+            if !self.photo_made {
+                let blank = Image {
+                    width: SHOWN,
+                    height: SHOWN,
+                    rgba: vec![0; (SHOWN * SHOWN * 4) as usize],
+                };
+                self.photo_made = upload_texture(host, ui::PHOTO_TEXTURE, &blank, false);
+            }
+            if self.photo_made && upload_texture(host, ui::PHOTO_TEXTURE, picture, true) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn saved(&mut self, saved: Saved) {
@@ -471,6 +621,22 @@ impl Client {
         self.update_unread();
     }
 
+    /// The server's answer to a search or a track doesn't come: the phone
+    /// stops waiting.
+    fn music_waits(&mut self) {
+        if !self.music.busy {
+            self.busy_since = None;
+            return;
+        }
+        let since = *self.busy_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= BUSY_LONGEST {
+            log::warn!("smartphone: no answer from the server for the music");
+            self.music.busy = false;
+            self.music.error = "Le serveur ne répond pas : réessaie.".into();
+            self.busy_since = None;
+        }
+    }
+
     pub fn music_received(&mut self, music: Music) {
         let video_started = music.video && !self.music.video;
         // What played ended, or something else plays: no poster to show.
@@ -496,8 +662,23 @@ impl Client {
         if key == ui::SELF {
             return;
         }
-        if let Some(image) = video::decode(frame) {
-            self.incoming.insert(key, image);
+        let first = !self.videos.contains_key(&key) && !self.incoming.contains_key(&key);
+        match video::decode(frame) {
+            Some(image) => {
+                if first && seldom(&format!("frame {key:x}")) {
+                    log::info!(
+                        "smartphone: first video frame of {key:x}, {} x {}, {} bytes",
+                        image.width,
+                        image.height,
+                        frame.len()
+                    );
+                }
+                self.incoming.insert(key, image);
+            }
+            None if seldom(&format!("bad frame {key:x}")) => {
+                log::warn!("smartphone: a video frame of {key:x} doesn't decode");
+            }
+            None => {}
         }
     }
 
@@ -540,21 +721,180 @@ impl Client {
         self.game.as_ref().map(GameTime::time).unwrap_or_default()
     }
 
-    /// The arms of `entity` holding a phone with its screen lit (true for
-    /// the left); none for this player's phone hidden from the selfie.
-    pub fn phones_out(&self, entity: u32) -> Vec<bool> {
+    /// The arms of `entity` holding a phone (true for the left), and
+    /// whether that is their off hand; none for this player's phone hidden
+    /// from the selfie.
+    pub fn phones_out(&self, entity: u32) -> Vec<(bool, bool)> {
         if Some(entity) == self.me && self.films_face() {
             return Vec::new();
         }
         let seen = Duration::from_millis(300);
         [false, true]
             .into_iter()
-            .filter(|left| {
-                self.phones_seen
-                    .get(&(entity, *left))
-                    .is_some_and(|at| at.elapsed() < seen)
+            .filter_map(|left| {
+                let (at, off) = self.phones_seen.get(&(entity, left))?;
+                (at.elapsed() < seen).then_some((left, *off))
             })
             .collect()
+    }
+
+    /// The phone's item, for the phones the players hold.
+    pub fn phone_stack(&self) -> Option<mod_api::ItemStack> {
+        mod_api::ItemStack::new(self.phone_item?, 1)
+    }
+
+    /// What `entity`'s phone shows, painted: its texture and what goes
+    /// over it. None when the server said nothing of it: a lit screen.
+    pub fn other_screen(&self, entity: u32) -> Option<(String, Shown, Icons)> {
+        let other = self.others.get(&entity)?;
+        let shown = other.shown.clone()?;
+        Some((
+            screen::other_texture(other.slot),
+            shown,
+            other.icons.clone(),
+        ))
+    }
+
+    /// What the phone shows now, for the players who look at it: the app,
+    /// and only what anyone near could see or hear.
+    fn glance(&self) -> Glance {
+        if !self.phone_held {
+            return Glance::default();
+        }
+        let app = |app: u8, title: &str| Glance {
+            app,
+            title: title.to_owned(),
+            ..Glance::default()
+        };
+        if self.camera.is_some() {
+            return app(Glance::CAMERA, "");
+        }
+        if let Call::Ringing { name, .. } = &self.call {
+            return app(Glance::RINGING, name);
+        }
+        let page = self.page.clone().unwrap_or(Page::Home);
+        match page {
+            Page::Home => app(Glance::HOME, ""),
+            Page::Call | Page::Dialing(_) if self.call != Call::Idle => {
+                let names: Vec<&str> = match &self.call {
+                    Call::On { people, .. } => people.iter().map(|p| p.name.as_str()).collect(),
+                    _ => Vec::new(),
+                };
+                Glance {
+                    secs: self.call_secs(),
+                    ..app(Glance::CALL, &names.join(", "))
+                }
+            }
+            Page::Music | Page::Watch { .. } => match &self.music.playing {
+                Some(track) => Glance {
+                    secs: self.elapsed(),
+                    total: track.seconds,
+                    paused: self.music.paused,
+                    ..app(Glance::MUSIC, &track.title)
+                },
+                None => app(Glance::PRIVATE, "Musique et vidéos"),
+            },
+            page => app(Glance::PRIVATE, ui::app_name(&page)),
+        }
+    }
+
+    /// The server is told what the phone shows when it changes; the time
+    /// of a song or a call only when it isn't where the others count it.
+    fn send_glance(&mut self) {
+        let now = self.glance();
+        let moved = match &self.glance_sent {
+            None => now.app != Glance::LOCKED,
+            Some((sent, at)) => {
+                let counted = if sent.paused || sent.app == Glance::HOME {
+                    sent.secs
+                } else {
+                    sent.secs + at.elapsed().as_secs() as u32
+                };
+                Glance {
+                    secs: 0,
+                    ..sent.clone()
+                } != Glance {
+                    secs: 0,
+                    ..now.clone()
+                } || now.secs.abs_diff(counted) > 2
+            }
+        };
+        if moved {
+            self.asks.push_back(Ask::Screen(now.clone()));
+            self.glance_sent = (now.app != Glance::LOCKED).then(|| (now, Instant::now()));
+        }
+    }
+
+    /// What the phones of the players looked at show, from the server.
+    pub fn glances_received(&mut self, glances: Vec<(u32, Glance)>) {
+        let now = Instant::now();
+        let before = std::mem::take(&mut self.glances);
+        for (entity, glance) in glances {
+            // The same as before: its clock goes on.
+            let at = match before.get(&entity) {
+                Some((old, at)) if *old == glance => *at,
+                _ => now,
+            };
+            self.glances.insert(entity, (glance, at));
+        }
+    }
+
+    /// Paints the screens of the phones looked at, four times a second, in
+    /// textures of their own; frees those no more looked at.
+    pub fn others_frame(&mut self, host: &mut dyn ClientHost) {
+        if self.others_at.is_some_and(|t| t.elapsed() < OTHERS_EVERY) {
+            return;
+        }
+        self.others_at = Some(Instant::now());
+        let gone: Vec<u32> = self
+            .others
+            .keys()
+            .filter(|e| !self.glances.contains_key(e))
+            .copied()
+            .collect();
+        for entity in gone {
+            if let Some(other) = self.others.remove(&entity)
+                && other.made.is_some()
+            {
+                free(host, &screen::other_texture(other.slot));
+            }
+        }
+        let mut entities: Vec<u32> = self.glances.keys().copied().collect();
+        entities.sort_unstable();
+        for entity in entities.into_iter().take(screen::OTHERS) {
+            let (glance, at) = &self.glances[&entity];
+            let mut glance = glance.clone();
+            let counts = matches!(glance.app, Glance::MUSIC | Glance::CALL) && !glance.paused;
+            if counts {
+                glance.secs += at.elapsed().as_secs() as u32;
+            }
+            let unix = clock::now_secs();
+            let size = screen::OTHER_GUI;
+            let widgets = ui::glance(&glance, size, clock::local(unix), unix);
+            let rect = ui::screen_rect(ui::phone_rect(size, 1.0));
+            let (picture, shown) = screen::lay_out(&widgets, rect);
+            let slot = match self.others.get(&entity) {
+                Some(other) => other.slot,
+                None => (0..screen::OTHERS)
+                    .find(|s| self.others.values().all(|o| o.slot != *s))
+                    .unwrap_or(0),
+            };
+            let other = self.others.entry(entity).or_insert(Other {
+                slot,
+                made: None,
+                shown: None,
+                icons: Vec::new(),
+            });
+            let exists = other.made.is_some();
+            let name = screen::other_texture(slot);
+            if self.upload(host, &name, &picture, exists) {
+                let icons = screen::icon_stacks(host, &shown);
+                let other = self.others.get_mut(&entity).expect("put in above");
+                other.made = Some(shown.size);
+                other.shown = Some(shown);
+                other.icons = icons;
+            }
+        }
     }
 
     /// How far what plays has played, in seconds.
@@ -709,12 +1049,16 @@ impl Client {
             thumbs: std::mem::take(&mut self.thumbs),
             thumb_sizes: std::mem::take(&mut self.thumb_sizes),
             photo_made: self.photo_made,
+            shown_size: self.shown_size,
             next_shot: self.next_shot,
             unread: self.unread.clone(),
             videos: std::mem::take(&mut self.videos),
             posters: std::mem::take(&mut self.posters),
             view_before: self.view_before.take(),
             shot_shown: self.shot_shown.take(),
+            shot_made: self.shot_made,
+            // Their textures are freed as the screens go.
+            others: std::mem::take(&mut self.others),
             ..Client::default()
         };
         capture::aim(None);
@@ -727,6 +1071,7 @@ impl Client {
     // ---- Every tick ----
 
     pub fn tick(&mut self, host: &mut dyn ClientHost) {
+        self.music_waits();
         if self.forget_textures {
             self.forget_textures = false;
             for id in std::mem::take(&mut self.thumbs) {
@@ -883,7 +1228,11 @@ impl Client {
             self.white_made = upload_texture(host, screen::WHITE, &screen::white(), false);
         }
         self.phones_seen
-            .retain(|_, at| at.elapsed() < Duration::from_secs(1));
+            .retain(|_, (at, _)| at.elapsed() < Duration::from_secs(1));
+        if self.phone_item.is_none() {
+            self.phone_item = server::item(host, server::ITEM);
+        }
+        self.send_glance();
     }
 
     /// The voice message stops recording: it goes, or not.
@@ -975,15 +1324,8 @@ impl Client {
             self.wood_made = upload_texture(host, frame::WOOD, &frame::wood(), false);
         }
         let wanted = &in_view[..in_view.len().min(FRAMED)];
-        for &(id, _) in wanted {
-            if !self.files.contains_key(&id)
-                && !self.asked.contains(&id)
-                && self.asked.len() < IN_FLIGHT
-            {
-                self.asked.insert(id);
-                self.asks.push_back(Ask::Photo(id));
-            }
-        }
+        let ids: Vec<u32> = wanted.iter().map(|&(id, _)| id).collect();
+        self.ask_photos(&ids);
         if self
             .framed_refused
             .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
@@ -1180,7 +1522,8 @@ impl Client {
     /// right, in the off hand or not); this player's own selfie follows
     /// where they look.
     pub fn arm_pose(&mut self, entity: u32, left: bool, off: bool) -> Option<mod_api::ArmPose> {
-        self.phones_seen.insert((entity, left), Instant::now());
+        self.phones_seen
+            .insert((entity, left), (Instant::now(), off));
         if Some(entity) == self.me {
             self.main_left = left != off;
         }
@@ -1257,11 +1600,13 @@ impl Client {
         for (key, picture) in std::mem::take(&mut self.incoming) {
             let size = [picture.width as f32, picture.height as f32];
             let name = ui::video_texture(key);
-            let same = self.videos.get(&key).is_some_and(|(s, _)| *s == size);
-            if !same && self.videos.remove(&key).is_some() {
-                free(host, &name);
-            }
-            if upload_texture(host, &name, &picture, same) {
+            // A new size goes in the same texture: made again, it might
+            // find no room.
+            let exists = self.videos.contains_key(&key);
+            if self.upload(host, &name, &picture, exists) {
+                if !exists {
+                    log::info!("smartphone: video {name} shows, {size:?}");
+                }
                 self.videos.insert(key, (size, Instant::now()));
             }
         }
@@ -1476,28 +1821,20 @@ impl Client {
             let size = image::within([shot.width, shot.height], SHOT_SIDE);
             let now = (self.caption.text().to_owned(), self.band, size);
             if self.shot_shown.as_ref() != Some(&now) {
-                let made = self.shot_shown.as_ref().is_some_and(|s| s.2 == size);
-                if !made && self.shot_shown.is_some() {
-                    free(host, ui::SHOT_TEXTURE);
-                }
                 let picture = caption::burn(shot, &now.0, now.1);
                 let picture = image::fit(&picture, size[0], size[1]);
-                self.shot_shown =
-                    upload_texture(host, ui::SHOT_TEXTURE, &picture, made).then_some(now);
+                let made = self.shot_made;
+                self.shot_made = self.upload(host, ui::SHOT_TEXTURE, &picture, made) || made;
+                self.shot_shown = self.shot_made.then_some(now);
             }
-        } else if self.shot_shown.take().is_some() {
+        } else if self.shot_made {
+            self.shot_made = false;
+            self.shot_shown = None;
             free(host, ui::SHOT_TEXTURE);
         }
         let wanted = self.wanted();
-        for &id in &wanted {
-            if !self.files.contains_key(&id)
-                && !self.asked.contains(&id)
-                && self.asked.len() < IN_FLIGHT
-            {
-                self.asked.insert(id);
-                self.asks.push_back(Ask::Photo(id));
-            }
-        }
+        self.late_photos();
+        self.ask_photos(&wanted);
 
         let viewing =
             match self.page {
@@ -1508,18 +1845,27 @@ impl Client {
             };
         if let Some(id) = viewing
             && self.shown != Some(id)
-            && let Some(picture) = self.files.get(&id).and_then(|f| png::read(f))
+            && !self.unloadable.contains_key(&id)
+            && let Some(file) = self.files.get(&id)
         {
-            // In its own shape: the texture changes size with it.
-            let [w, h] = image::within([picture.width, picture.height], SHOWN);
-            let picture = image::fit(&picture, w, h);
-            let same = self.photo_made == Some([w, h]);
-            if !same && self.photo_made.take().is_some() {
-                free(host, ui::PHOTO_TEXTURE);
-            }
-            if upload_texture(host, ui::PHOTO_TEXTURE, &picture, same) {
-                self.photo_made = Some([w, h]);
-                self.shown = Some(id);
+            match png::read(file) {
+                None => {
+                    log::warn!("smartphone: photo {id}: not a PNG the phone reads");
+                    self.unloadable.insert(id, Instant::now());
+                }
+                Some(picture) => {
+                    // In its own shape, in the big texture.
+                    let [w, h] = image::within([picture.width, picture.height], SHOWN);
+                    let picture = image::fit(&picture, w, h);
+                    if self.show_photo(host, &picture) {
+                        log::info!("smartphone: photo {id} shown, {w} x {h}");
+                        self.shown = Some(id);
+                        self.shown_size = [w, h];
+                    } else {
+                        log::warn!("smartphone: photo {id}: the game refused its texture");
+                        self.unloadable.insert(id, Instant::now());
+                    }
+                }
             }
         }
 
@@ -2534,7 +2880,8 @@ impl Client {
             now: clock::local(clock::now_secs()),
             unix: clock::now_secs(),
             thumbs: &self.thumb_sizes,
-            shown_size: self.photo_made.map_or([1.0, 1.0], |s| s.map(|n| n as f32)),
+            shown_size: self.shown_size.map(|n| n.max(1) as f32),
+            unloadable: &self.unloadable,
             shown: self.shown,
             directory: &self.directory,
             thread: self.thread.as_ref(),
@@ -2621,16 +2968,14 @@ impl Client {
             });
         }
         let (picture, shown) = screen::lay_out(&widgets, screen);
-        let made = self.hand_made == Some(shown.size);
-        if !made && self.hand_made.is_some() {
-            free(host, screen::HAND);
-        }
-        if upload_texture(host, screen::HAND, &picture, made) {
+        let exists = self.hand_made.is_some();
+        if self.upload(host, screen::HAND, &picture, exists) {
             self.hand_made = Some(shown.size);
             self.hand = Some(shown);
         } else {
-            self.hand_made = None;
             self.hand = None;
+            // Not again at once: tried again in a while.
+            self.hand_at = Some(Instant::now() + Duration::from_secs(5));
         }
     }
 
@@ -2948,6 +3293,14 @@ fn here(host: &dyn ClientHost) -> Option<Here> {
         pos: entity.position(host)?,
         yaw: entity.rotation(host)?[0],
     })
+}
+
+/// Another player's phone screen, painted in texture number `slot`.
+struct Other {
+    slot: usize,
+    made: Option<[u32; 2]>,
+    shown: Option<Shown>,
+    icons: Icons,
 }
 
 /// The key that takes the phone out: its name as the game knows it, and
@@ -3343,10 +3696,33 @@ fn upload_texture(host: &mut dyn ClientHost, name: &str, picture: &Image, exists
             true
         }
         Err(e) => {
-            log::warn!("smartphone: texture {name}: {e:?}");
+            if seldom(name) {
+                log::warn!(
+                    "smartphone: texture {name} ({} x {}): {e:?}",
+                    picture.width,
+                    picture.height
+                );
+            }
             false
         }
     }
+}
+
+/// True at most once in 10 seconds for each `what`: for what would be
+/// written in the log on each frame.
+fn seldom(what: &str) -> bool {
+    static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let last = last.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    if last
+        .get(what)
+        .is_some_and(|t| now - *t < Duration::from_secs(10))
+    {
+        return false;
+    }
+    last.insert(what.to_owned(), now);
+    true
 }
 
 fn free(host: &mut dyn ClientHost, name: &str) {
@@ -3361,6 +3737,222 @@ mod tests {
     use super::*;
 
     const BOB: u128 = 7;
+
+    fn texts(widgets: &[Widget]) -> Vec<String> {
+        widgets
+            .iter()
+            .filter_map(|w| match &w.paint {
+                Paint::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A photo opened from a conversation, as its receiver sees it.
+    fn viewing(id: u32) -> Client {
+        Client {
+            page: Some(Page::Picture { id, chat: BOB }),
+            opened: Some(Instant::now()),
+            size: [960.0, 540.0],
+            scale: 1.0,
+            ..Client::default()
+        }
+    }
+
+    #[test]
+    fn a_photo_that_does_not_come_is_asked_again_then_given_up() {
+        let mut client = viewing(4);
+        let wanted = client.wanted();
+        client.ask_photos(&wanted);
+        assert_eq!(client.asks.pop_front(), Some(Ask::Photo(4)));
+        // Asked again while it doesn't come, three times in all.
+        for tries in 2..=PHOTO_TRIES {
+            client.asked.get_mut(&4).unwrap().0 -= PHOTO_WAIT;
+            client.late_photos();
+            assert_eq!(client.asks.pop_front(), Some(Ask::Photo(4)));
+            assert_eq!(client.asked[&4].1, tries);
+        }
+        client.asked.get_mut(&4).unwrap().0 -= PHOTO_WAIT;
+        client.late_photos();
+        assert!(client.asks.is_empty() && client.asked.is_empty());
+        assert!(client.unloadable.contains_key(&4));
+        // Not asked again for a while, and said so.
+        client.ask_photos(&wanted);
+        assert!(client.asks.is_empty());
+        let shown = texts(&client.widgets(Instant::now()));
+        assert!(
+            shown.iter().any(|t| t == "Impossible de charger la photo"),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_photo_the_server_has_not_is_not_waited_for() {
+        let mut client = viewing(4);
+        let wanted = client.wanted();
+        client.ask_photos(&wanted);
+        client.photo_received(4, &[]);
+        assert!(client.asked.is_empty() && client.unloadable.contains_key(&4));
+        let shown = texts(&client.widgets(Instant::now()));
+        assert!(shown.iter().any(|t| t == "Impossible de charger la photo"));
+        // It comes after all: it shows.
+        client.photo_received(4, &[1, 2, 3]);
+        assert!(client.files.contains_key(&4) && client.unloadable.is_empty());
+    }
+
+    /// The game's room for a mod's textures, as Horizon packs it: a square
+    /// of 1056 texels cut in rectangles, each image taking the smallest
+    /// free one it fits with a texel more each way, cut across at its
+    /// height, then along at its width. A freed one joins its free
+    /// neighbour back.
+    #[derive(Default)]
+    struct Atlas(Vec<Room>);
+
+    struct Room {
+        at: [u32; 2],
+        size: [u32; 2],
+        parent: Option<usize>,
+        cut: Option<[usize; 2]>,
+        free: bool,
+    }
+
+    impl Atlas {
+        fn take(&mut self, size: [u32; 2]) -> Option<usize> {
+            if self.0.is_empty() {
+                self.room([0, 0], [1056, 1056], None);
+            }
+            let [w, h] = size.map(|s| s + 1);
+            let (mut i, room) = self
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.free && r.cut.is_none() && r.size[0] >= w && r.size[1] >= h)
+                .min_by_key(|(_, r)| (r.size[0] * r.size[1], r.at[1], r.at[0]))?;
+            let ([x, y], [width, height]) = (room.at, room.size);
+            if height > h {
+                i = self.cut(i, [[x, y], [width, h]], [[x, y + h], [width, height - h]]);
+            }
+            if width > w {
+                i = self.cut(i, [[x, y], [w, h]], [[x + w, y], [width - w, h]]);
+            }
+            self.0[i].free = false;
+            Some(i)
+        }
+
+        fn room(&mut self, at: [u32; 2], size: [u32; 2], parent: Option<usize>) -> usize {
+            self.0.push(Room {
+                at,
+                size,
+                parent,
+                cut: None,
+                free: true,
+            });
+            self.0.len() - 1
+        }
+
+        fn cut(
+            &mut self,
+            i: usize,
+            [a, a_size]: [[u32; 2]; 2],
+            [b, b_size]: [[u32; 2]; 2],
+        ) -> usize {
+            let first = self.room(a, a_size, Some(i));
+            let second = self.room(b, b_size, Some(i));
+            self.0[i].cut = Some([first, second]);
+            first
+        }
+
+        fn give_back(&mut self, mut i: usize) {
+            self.0[i].free = true;
+            while let Some(parent) = self.0[i].parent {
+                let [a, b] = self.0[parent].cut.unwrap();
+                let free = |n: usize| self.0[n].free && self.0[n].cut.is_none();
+                if !free(a) || !free(b) {
+                    break;
+                }
+                self.0[a].free = false;
+                self.0[b].free = false;
+                self.0[parent].cut = None;
+                i = parent;
+            }
+        }
+    }
+
+    #[test]
+    fn the_big_photo_keeps_its_room_among_thumbnails() {
+        // As a player saw it: the screen in the hand, then thumbnails, and a
+        // photo opened made a texture of its own at last: no room was left
+        // as tall as it, though more than enough room in all.
+        let mut atlas = Atlas::default();
+        atlas.take([4, 4]);
+        atlas.take([206, 453]);
+        for _ in 0..40 {
+            atlas.take([112, 84]);
+        }
+        assert_eq!(atlas.take([384, 512]), None);
+        // Made first, as the phone now does, it stays whatever comes and
+        // goes around it, and each photo goes in it.
+        let mut atlas = Atlas::default();
+        atlas.take([4, 4]);
+        atlas.take([SHOWN, SHOWN]).unwrap();
+        atlas.take([206, 453]).unwrap();
+        let mut thumbs = VecDeque::new();
+        for i in 0..400 {
+            let size = if i % 3 == 0 { [84, 112] } else { [112, 84] };
+            if let Some(t) = atlas.take(size) {
+                thumbs.push_back(t);
+            }
+            if thumbs.len() > THUMBS {
+                atlas.give_back(thumbs.pop_front().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn the_others_are_told_what_the_phone_shows_when_it_changes() {
+        let mut client = Client {
+            phone_held: true,
+            page: Some(Page::Chat(BOB)),
+            ..Client::default()
+        };
+        client.send_glance();
+        let Some(Ask::Screen(glance)) = client.asks.pop_front() else {
+            panic!("nothing said");
+        };
+        assert_eq!(
+            (glance.app, glance.title.as_str()),
+            (Glance::PRIVATE, "Messages")
+        );
+        client.send_glance();
+        assert!(client.asks.is_empty(), "the same: nothing again");
+        client.page = Some(Page::Home);
+        client.send_glance();
+        assert!(matches!(client.asks.pop_front(), Some(Ask::Screen(g)) if g.app == Glance::HOME));
+        // Put away: the server forgets it.
+        client.phone_held = false;
+        client.send_glance();
+        assert!(matches!(client.asks.pop_front(), Some(Ask::Screen(g)) if g.app == Glance::LOCKED));
+        client.send_glance();
+        assert!(client.asks.is_empty());
+    }
+
+    #[test]
+    fn photos_wait_their_turn_and_frees_slots_for_the_next() {
+        let mut client = Client::default();
+        let wanted: Vec<u32> = (1..=8).collect();
+        client.ask_photos(&wanted);
+        assert_eq!(client.asked.len(), IN_FLIGHT);
+        // Given up on, they leave room for the others.
+        for _ in 0..PHOTO_TRIES {
+            for (at, _) in client.asked.values_mut() {
+                *at -= PHOTO_WAIT;
+            }
+            client.late_photos();
+        }
+        client.asks.clear();
+        client.ask_photos(&wanted);
+        assert_eq!(client.asks.len(), 2, "{:?}", client.asks);
+    }
 
     #[test]
     fn a_photo_taken_from_a_conversation_goes_to_it() {

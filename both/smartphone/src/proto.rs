@@ -37,6 +37,9 @@ pub const DIALED: &str = "smartphone:dialed";
 pub const SHOP: &str = "smartphone:shop";
 /// Server to client: how other players hold their phones (`pose::write`).
 pub const POSE: &str = "smartphone:pose";
+/// Server to client: what the phones of the players the player looks at
+/// show ([`write_glances`]).
+pub const GLANCE: &str = "smartphone:glance";
 /// Server to client: whether the player's main hand is the left one (one
 /// byte, 1 for the left), as their game told the server: the phone in the
 /// hand is drawn on that side.
@@ -221,6 +224,72 @@ pub enum Ask {
         width: u8,
         height: u8,
     },
+    /// What the phone shows now, for the players who look at it.
+    Screen(Glance),
+}
+
+/// What a phone held shows, as the players around may see it: the app,
+/// and only what anyone near could hear or see anyway.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Glance {
+    pub app: u8,
+    /// The app's name; the music's title; who is on the call.
+    pub title: String,
+    /// How far the music or the call is, and how long the music is.
+    pub secs: u32,
+    pub total: u32,
+    pub paused: bool,
+}
+
+impl Glance {
+    /// The lock screen: the phone put away, or nothing to see.
+    pub const LOCKED: u8 = 0;
+    pub const HOME: u8 = 1;
+    pub const MUSIC: u8 = 2;
+    pub const CAMERA: u8 = 3;
+    pub const CALL: u8 = 4;
+    pub const RINGING: u8 = 5;
+    /// An app whose content is the player's own: only its name shows.
+    pub const PRIVATE: u8 = 6;
+
+    fn put(&self, w: &mut Writer) {
+        w.u8(self.app);
+        w.string(&self.title);
+        w.u32(self.secs);
+        w.u32(self.total);
+        w.u8(u8::from(self.paused));
+    }
+
+    fn take(r: &mut Reader<'_>) -> Option<Glance> {
+        Some(Glance {
+            app: r.u8()?,
+            title: r.string()?,
+            secs: r.u32()?,
+            total: r.u32()?,
+            paused: r.u8()? != 0,
+        })
+    }
+}
+
+/// The phones a player looks at: each player's entity and what it shows.
+pub fn write_glances(glances: &[(u32, Glance)]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.u16(glances.len() as u16);
+    for (entity, glance) in glances {
+        w.u32(*entity);
+        glance.put(&mut w);
+    }
+    w.0
+}
+
+pub fn read_glances(bytes: &[u8]) -> Option<Vec<(u32, Glance)>> {
+    let mut r = Reader(bytes);
+    let count = r.u16()?;
+    let mut glances = Vec::new();
+    for _ in 0..count {
+        glances.push((r.u32()?, Glance::take(&mut r)?));
+    }
+    r.0.is_empty().then_some(glances)
 }
 
 /// The longest number the keypad types.
@@ -372,6 +441,10 @@ impl Ask {
                 w.u8(*width);
                 w.u8(*height);
             }
+            Ask::Screen(glance) => {
+                w.u8(36);
+                glance.put(&mut w);
+            }
         }
         w.0
     }
@@ -438,6 +511,7 @@ impl Ask {
                 width: r.u8()?,
                 height: r.u8()?,
             },
+            36 => Ask::Screen(Glance::take(&mut r)?),
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -1328,10 +1402,29 @@ mod tests {
                 width: 4,
                 height: 3,
             },
+            Ask::Screen(Glance {
+                app: Glance::MUSIC,
+                title: "Ma chanson".into(),
+                secs: 20,
+                total: 180,
+                paused: true,
+            }),
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
         assert_eq!(Ask::read(&[9]), None);
+        let glances = vec![
+            (5, Glance::default()),
+            (
+                9,
+                Glance {
+                    app: Glance::PRIVATE,
+                    title: "Messages".into(),
+                    ..Glance::default()
+                },
+            ),
+        ];
+        assert_eq!(read_glances(&write_glances(&glances)), Some(glances));
         let level = MemoLevel {
             recording: true,
             level: 200,

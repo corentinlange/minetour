@@ -11,8 +11,8 @@ use crate::memo::Recorder;
 use crate::movie::{self, Movie};
 use crate::pose::{self, Hold};
 use crate::proto::{
-    self, Album, Ask, Call, Directory, Line, Locate, Lookup, MemoLevel, Music, Notice, NoticeKind,
-    Peer, Person, Saved, Spot, Thread, Upload,
+    self, Album, Ask, Call, Directory, Glance, Line, Locate, Lookup, MemoLevel, Music, Notice,
+    NoticeKind, Peer, Person, Saved, Spot, Thread, Upload,
 };
 use crate::shop::{self, Dice, Market, Offer, Till};
 use crate::store::Store;
@@ -40,6 +40,10 @@ const POSITIONS_EVERY: u32 = 10;
 const CHECK_EVERY: u32 = 20;
 /// Where sounds play from follows a phone on the ground this often.
 const SOURCES_EVERY: u32 = 5;
+/// How often each player is told what the phones they look at show.
+const GLANCES_EVERY: u32 = 10;
+/// A phone's screen is seen this far, in blocks, by one who looks at it.
+const GLANCE_DISTANCE: f64 = 16.0;
 /// The least time between two frames of a player's camera.
 const FRAME_PAUSE: Duration = Duration::from_millis(60);
 /// The least time between two haggles of a player.
@@ -235,6 +239,10 @@ pub struct Server {
     holds: HashMap<u128, (u32, Hold)>,
     /// Who holds their main hand on the left, as their game says.
     left_handed: BTreeSet<u128>,
+    /// What each phone held shows, as its player's game says; and what
+    /// each player was told last of the phones they look at.
+    glances: HashMap<u128, Glance>,
+    glanced: HashMap<u128, Vec<(u32, Glance)>>,
 }
 
 impl Server {
@@ -300,6 +308,59 @@ impl Server {
         for other in others {
             self.queue(other, proto::POSE, bytes.clone());
         }
+    }
+
+    /// Each player is told what the phones they look at show, when it
+    /// changed: phones held within [`GLANCE_DISTANCE`] in front of them.
+    /// Nothing goes while nobody looks at a phone.
+    fn send_glances(&mut self, host: &dyn ServerHost) {
+        self.glances.retain(|uuid, _| host.player(*uuid).is_some());
+        let place = |uuid: u128| {
+            let player = host.player(uuid)?;
+            let entity = player.entity();
+            let dimension = player.dimension(host)?.to_string();
+            let pos = entity.position(host)?;
+            let [yaw, pitch] = entity.rotation(host)?;
+            Some((
+                entity.id(),
+                dimension,
+                pos,
+                [f64::from(yaw), f64::from(pitch)],
+            ))
+        };
+        let phones: Vec<_> = self
+            .glances
+            .iter()
+            .filter_map(|(&uuid, glance)| Some((uuid, place(uuid)?, glance.clone())))
+            .collect();
+        let watchers: Vec<u128> = self.here.iter().copied().collect();
+        for watcher in watchers {
+            let mut seen = Vec::new();
+            if let Some((_, dimension, pos, [yaw, pitch])) = place(watcher) {
+                let eye = [pos[0], pos[1] + 1.62, pos[2]];
+                for (uuid, (entity, there, at, _), glance) in &phones {
+                    // Their phone, about at their chest.
+                    let phone = [at[0], at[1] + 1.2, at[2]];
+                    if *uuid != watcher
+                        && *there == dimension
+                        && looks_at(eye, yaw, pitch, phone, GLANCE_DISTANCE)
+                    {
+                        seen.push((*entity, glance.clone()));
+                    }
+                }
+            }
+            seen.sort_by_key(|(entity, _)| *entity);
+            let before = self.glanced.get(&watcher).map_or(&[][..], Vec::as_slice);
+            if before != seen.as_slice() {
+                self.queue(watcher, proto::GLANCE, proto::write_glances(&seen));
+                if seen.is_empty() {
+                    self.glanced.remove(&watcher);
+                } else {
+                    self.glanced.insert(watcher, seen);
+                }
+            }
+        }
+        self.glanced.retain(|uuid, _| self.here.contains(uuid));
     }
 
     /// `uuid`'s game says which is their main hand: their phone learns it
@@ -471,11 +532,18 @@ impl Server {
                 self.send_music(host, uuid);
             }
             Ask::Photo(id) => {
-                if store.may_see(uuid, id)
-                    && let Some(file) = store.png(id)
-                {
-                    self.queue(uuid, proto::PHOTO, proto::write_photo(id, &file));
-                }
+                // Refused or missing, it is said: the phone stops waiting.
+                let file = if !store.may_see(uuid, id) {
+                    let name = store.name(uuid);
+                    log::warn!("smartphone: photo {id} refused to {name}: not theirs to see");
+                    Vec::new()
+                } else if let Some(file) = store.png(id) {
+                    file
+                } else {
+                    log::warn!("smartphone: photo {id}: its file is missing");
+                    Vec::new()
+                };
+                self.queue(uuid, proto::PHOTO, proto::write_photo(id, &file));
                 return;
             }
             Ask::Seen(id) => {
@@ -695,6 +763,14 @@ impl Server {
             }
             Ask::Pose(hold) => {
                 self.hold(&*host, uuid, hold);
+                return;
+            }
+            Ask::Screen(glance) => {
+                if glance.app == Glance::LOCKED {
+                    self.glances.remove(&uuid);
+                } else {
+                    self.glances.insert(uuid, glance);
+                }
                 return;
             }
             Ask::Poster(clip) => {
@@ -1697,6 +1773,9 @@ impl Server {
         }
 
         self.screens(host);
+        if self.ticks.is_multiple_of(GLANCES_EVERY) {
+            self.send_glances(host);
+        }
         if self.ticks.is_multiple_of(SOURCES_EVERY) {
             self.follow_phones(host);
         }
@@ -1869,6 +1948,28 @@ fn carries_phone(host: &dyn Host, player: PlayerRef) -> bool {
     in_inventory || carried()
 }
 
+/// Whether one whose eyes are at `eye`, looking `yaw` and `pitch` (the
+/// game's degrees), looks at `at`, within `distance`: less than 50
+/// degrees from where they look.
+fn looks_at(eye: [f64; 3], yaw: f64, pitch: f64, at: [f64; 3], distance: f64) -> bool {
+    let to = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
+    let far = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    if far > distance {
+        return false;
+    }
+    if far < 0.5 {
+        return true;
+    }
+    let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+    let look = [
+        -yaw.sin() * pitch.cos(),
+        -pitch.sin(),
+        yaw.cos() * pitch.cos(),
+    ];
+    let dot = (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / far;
+    dot >= 50f64.to_radians().cos()
+}
+
 /// Where `who` is, if they are on.
 fn spot(host: &dyn ServerHost, who: u128, name: String) -> Option<Spot> {
     let player = host.player(who)?;
@@ -1912,4 +2013,23 @@ fn save(store: &Store) {
 
 fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
     let _ = player.tell(host, Text::literal(line));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_is_seen_by_who_looks_at_it_close_enough() {
+        let eye = [0.0, 65.62, 0.0];
+        // Yaw 0 looks south, +z.
+        assert!(looks_at(eye, 0.0, 0.0, [0.0, 65.2, 5.0], 16.0));
+        assert!(looks_at(eye, 0.0, 0.0, [3.0, 65.2, 5.0], 16.0));
+        assert!(!looks_at(eye, 0.0, 0.0, [0.0, 65.2, -5.0], 16.0), "behind");
+        assert!(!looks_at(eye, 0.0, 0.0, [8.0, 65.2, 2.0], 16.0), "aside");
+        assert!(!looks_at(eye, 0.0, 0.0, [0.0, 65.2, 20.0], 16.0), "too far");
+        // Yaw 90 looks west, -x; looking down at one's feet.
+        assert!(looks_at(eye, 90.0, 0.0, [-6.0, 65.2, 0.0], 16.0));
+        assert!(looks_at(eye, 0.0, 80.0, [0.0, 63.0, 0.5], 16.0));
+    }
 }

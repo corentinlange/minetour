@@ -34,7 +34,12 @@ impl Tube {
     /// `yt-dlp` (seconds): call it off the server's tick. Frames come once
     /// [`Tube::start`] is called.
     pub fn open(yt_dlp: &str, ffmpeg: &str, url: &str) -> Result<Tube, String> {
+        let since = Instant::now();
         let stream = find_stream(yt_dlp, url)?;
+        log::info!(
+            "smartphone: video stream found in {:.1} s",
+            since.elapsed().as_secs_f32()
+        );
         let (w, h) = video::TUBE;
         let filter = format!(
             "fps={},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2",
@@ -56,6 +61,10 @@ impl Tube {
             let _ = child.wait();
             return Err("la vidéo ne se lit pas".into());
         }
+        log::info!(
+            "smartphone: first video frame decoded after {:.1} s",
+            since.elapsed().as_secs_f32()
+        );
         let control = Arc::new(Control::default());
         let (sender, frames) = mpsc::sync_channel(4);
         let thread_control = control.clone();
@@ -134,6 +143,7 @@ fn run(mut child: Child, first: Vec<u8>, control: &Control, sender: &SyncSender<
     let step = Duration::from_secs(1) / video::TUBE_FPS;
     let mut frame = first;
     let mut due: Option<Instant> = None;
+    let mut sent = false;
     loop {
         if control.stop.load(Ordering::Relaxed) {
             break;
@@ -164,6 +174,13 @@ fn run(mut child: Child, first: Vec<u8>, control: &Control, sender: &SyncSender<
                 .collect(),
         };
         if let Some(bytes) = video::encode(&image, video::MAX_SENT) {
+            if !sent {
+                sent = true;
+                log::info!(
+                    "smartphone: video's first frame goes, {} bytes",
+                    bytes.len()
+                );
+            }
             // A player that doesn't keep up misses frames, not time.
             let _ = sender.try_send(bytes);
         }

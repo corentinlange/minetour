@@ -304,8 +304,9 @@ impl Hub {
         out
     }
 
-    /// A frame played at `source`, on `channel`: heard by everyone in voice
-    /// range of that place, fading like a voice.
+    /// A frame played at `source`, on `channel` (a phone's music or video
+    /// message): heard by everyone within `phone_distance` of that place,
+    /// full beside it and fading to nothing there, sooner than a voice.
     pub fn location(
         &mut self,
         source: &Source,
@@ -316,7 +317,7 @@ impl Hub {
         let Some(at) = self.place_of(source) else {
             return Vec::new();
         };
-        let range = self.config.distance;
+        let range = self.config.phone_distance;
         let sound = Out::LocationSound {
             source: channel,
             at: at.pos,
@@ -392,4 +393,42 @@ impl Hub {
 
 fn is_authentication(packet: &In) -> bool {
     matches!(packet, In::Authenticate { .. } | In::Authenticate27)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hub with players listening at these distances along x.
+    fn hub_with(distances: &[f64]) -> Hub {
+        let mut hub = Hub::default();
+        for (i, &x) in distances.iter().enumerate() {
+            let uuid = i as u128 + 1;
+            hub.open(uuid, "p", 0);
+            let p = hub.players.get_mut(&uuid).unwrap();
+            p.connected = true;
+            p.addr = Some(([127, 0, 0, 1], 20000 + i as u16).into());
+            p.place = Some(Place {
+                dimension: DimensionKey::OVERWORLD,
+                pos: [x, 64.0, 0.0],
+            });
+        }
+        hub
+    }
+
+    #[test]
+    fn a_phone_is_heard_closer_than_a_voice() {
+        let mut hub = hub_with(&[3.0, 9.5, 12.0, 40.0]);
+        let phone = Source::At {
+            dimension: "minecraft:overworld".into(),
+            pos: [0.0, 64.0, 0.0],
+        };
+        let heard = hub.location(&phone, 99, &[0; 10], 0);
+        let ports: Vec<u16> = heard.iter().map(|(addr, _)| addr.port()).collect();
+        assert_eq!(ports.len(), 2);
+        assert!(ports.contains(&20000) && ports.contains(&20001));
+        // A voice from there still carries 48 blocks.
+        hub.config.phone_distance = 48.0;
+        assert_eq!(hub.location(&phone, 99, &[0; 10], 1).len(), 4);
+    }
 }

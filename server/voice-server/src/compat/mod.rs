@@ -354,7 +354,7 @@ fn music_plays_where_the_player_stands_on_its_own_channel() {
     connect(&mut hub, &steve, addr(2));
     connect(&mut hub, &sam, addr(3));
     hub.set_place(ALEX, at(100.0, DimensionKey::OVERWORLD));
-    hub.set_place(STEVE, at(120.0, DimensionKey::OVERWORLD));
+    hub.set_place(STEVE, at(108.0, DimensionKey::OVERWORLD));
     hub.set_place(0x5A, at(100.0, DimensionKey::NETHER));
 
     let source = crate::music::channel_of(ALEX);
@@ -374,7 +374,7 @@ fn music_plays_where_the_player_stands_on_its_own_channel() {
         own.kind,
         SoundKind::Location {
             at: [100.0, 64.0, 0.0],
-            distance: 48.0
+            distance: 10.0
         }
     );
     assert!(steve.read(&heard[1].1).unwrap().is_some());
@@ -412,7 +412,7 @@ fn a_sound_plays_where_the_phone_lies_once_its_dimension_is_known() {
         sound.kind,
         SoundKind::Location {
             at: [190.0, 64.0, 0.0],
-            distance: 48.0
+            distance: 10.0
         }
     );
 

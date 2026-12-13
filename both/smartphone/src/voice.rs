@@ -12,6 +12,7 @@ use crate::tube::Tube;
 use mod_api::ServerHost;
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
 
 /// The programs videos need on the server, found on its `PATH`, as the
 /// voice server finds them by default.
@@ -197,17 +198,49 @@ fn run(player: u128, job: Job) -> Done {
     result.unwrap_or_else(Done::Failed)
 }
 
-/// Finds the video, then starts its sound and its picture together.
+/// Finds the video, then starts its sound and its picture together. A
+/// link: its sound and its picture are looked for at once. Words: the
+/// sound finds the video (`ytsearch1`), then its picture is looked for.
+/// The sound waits, paused, for the picture's first frame.
 fn play_video(player: u128, query: &str) -> Result<Done, String> {
-    let url = if query.starts_with("http") {
-        query.to_owned()
+    let since = Instant::now();
+    log::info!("smartphone: video for {player:032x}: {query}");
+    let (track, tube) = if query.starts_with("http") {
+        std::thread::scope(|s| {
+            let tube = s.spawn(|| Tube::open(YT_DLP, FFMPEG, query));
+            let track = with::play_at(player, query).inspect(|_| with::pause(player, true));
+            let tube = tube
+                .join()
+                .unwrap_or_else(|_| Err("la vidéo a planté".into()));
+            (track, tube)
+        })
     } else {
-        let found = with::search(query)?;
-        found.first().ok_or("Rien trouvé.")?.url.clone()
+        let track = with::play_at(player, query)?;
+        with::pause(player, true);
+        log::info!(
+            "smartphone: video for {player:032x}: found « {} » in {:.1} s",
+            track.title,
+            since.elapsed().as_secs_f32()
+        );
+        let tube = Tube::open(YT_DLP, FFMPEG, &track.url);
+        (Ok(track), tube)
     };
-    let tube = Tube::open(YT_DLP, FFMPEG, &url)?;
-    let track = with::play_at(player, &url)?;
+    let (track, tube) = match (track, tube) {
+        (Ok(track), Ok(tube)) => (track, tube),
+        (track, tube) => {
+            with::stop(player);
+            let error = tube.err().or(track.err()).unwrap_or_default();
+            log::warn!("smartphone: video for {player:032x} failed: {error}");
+            return Err(format!("Vidéo impossible : {error}"));
+        }
+    };
+    with::pause(player, false);
     tube.start();
+    log::info!(
+        "smartphone: video for {player:032x} starts after {:.1} s: « {} »",
+        since.elapsed().as_secs_f32(),
+        track.title
+    );
     Ok(Done::PlayingVideo(track, tube))
 }
 

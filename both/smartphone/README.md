@@ -105,8 +105,17 @@ A phone for every player, GTA style. Installed on the server and on each player'
   each to listen to or to watch (the red button), what plays with how far it is, Pause, Stop and
   the volume. The server fetches it, sound and picture (`yt-dlp`, `ffmpeg`), and the sound comes
   from the phone (the `voice_server` mod, through the voice chat): from the player, or from where
-  the phone lies once thrown on the ground; picked up by someone else or gone, it stops. A video
-  plays on the phone (« Écran »), 10 frames a second, full screen with a click.
+  the phone lies once thrown on the ground; picked up by someone else or gone, it stops. It is
+  heard 10 blocks around, full beside the phone and fading fast (`phone_distance` of the voice
+  server; the players' voices keep their 48 blocks). A video plays on the phone (« Écran »), 10
+  frames a second, full screen with a click. For a link, the server looks for its sound and its
+  picture at once; for words, the sound's search finds the video (one result), then its picture.
+  The sound waits, paused, for the first frame, so both start together. A search or a video that
+  gets no answer in 75 seconds says « Le serveur ne répond pas : réessaie. », and a video that
+  plays with no picture after 15 seconds says « L'image ne vient pas ». Each step is in the
+  server's log (`smartphone: video for ...`, `video stream found in 1.4 s`, `first video frame
+  decoded`, `video's first frame goes`) and the game's (`first video frame of 0`, `video
+  smartphone:video/... shows`, or the texture refused).
 - **leboncoin** (a white house outline on orange): second-hand instruments for bottle caps.
   Three offers at a time, the same for everyone, new ones every 10 minutes (« Nouvelles annonces dans 7:42 »).
   The list has one row per offer: the instrument's icon (worn as it is) on a square in its
@@ -134,7 +143,15 @@ A phone for every player, GTA style. Installed on the server and on each player'
   game's font and the item icons as items (flat). Each layer is set a little in front of the
   one under it, and lit by itself; the phone tilts up as the player looks ahead, so that the
   game never shades its screen (the Nether's light may still dim it a little). Seen from
-  outside, a phone in a hand shows a lit screen with the time. Drawn in the hand by the mod
+  outside, a phone in a hand is drawn by the mod, the phone and its screen together (the game's
+  own held phone is hidden: one screen, on the phone): the screen of a player one looks at
+  within 16 blocks shows what their phone shows, drawn by the same pages (`ui::glance`): their
+  home screen, their music (title, how far) or their call (who, how long), the camera dark with
+  its button; any other app only by its name with grey lines, nothing of theirs. Each phone tells
+  the server its app when it changes (`Ask::Screen`, a few bytes), and the server tells each
+  player twice a second what the phones they look at show, when it changed, and nothing while
+  they look at none. Painted 4 times a second, 4 phones at most, 102 x 224 each. Others' phones
+  the server says nothing of show a lit screen with the time. Drawn in the hand by the mod
   (`render_hand`), lower than the game holds items so that all its screen shows, on the side of
   the hand holding it: the server tells each player's game which is their main hand
   (the game doesn't say it to mods while in the first person).
@@ -195,7 +212,15 @@ keeps it beside the world, in `smartphone/`:
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
 thumbnails 112 pixels on their longest side, the open photo 512, each in the photo's own shape
-(the photo just taken, on the caption page, 320). A photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
+(the photo just taken, on the caption page, 320). The open photo's texture is made once,
+512 x 512, and each photo opened goes in it: the game packs a mod's textures in one square,
+cutting it in rows, and after enough thumbnails no room as tall as a portrait photo was left,
+so a photo opened stayed « Chargement... » for good. A large texture the game still refuses
+frees the thumbnails and posters first (made again as they show). A photo that doesn't come is
+asked again after 8 seconds, three times; a photo the server refuses or has lost is answered
+empty (and written in the server's log). Either way the phone then says « Impossible de charger
+la photo », and tries again 30 seconds later. Each step is in the game's log (`smartphone:
+asking for photo 4`, `photo 4 received`, `photo 4 shown`, or what failed). A photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
 way up it is. Nothing is thrown away with time: photos, video and voice messages stay until the
 files are removed by hand.
 

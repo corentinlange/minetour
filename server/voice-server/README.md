@@ -47,8 +47,10 @@ mod_api::if_installed!(host, voice_server, {
 
 ## Sources
 
-Music and voice messages play from a `Source`, heard by everyone within `distance` of it in the
-same dimension, as a sound at that place (`LocationSoundPacket`):
+Music and voice messages play from a `Source`, heard by everyone within `phone_distance` of it
+(10 blocks by default, a phone's loudspeaker: the players' voices keep `distance`) in the same
+dimension, as a sound at that place (`LocationSoundPacket`): full beside it, fading to nothing
+there.
 
 ```rust
 use voice_server::Source;
@@ -125,6 +127,7 @@ Opus, 48 kHz mono; an empty frame plays as 20 ms of silence.
 port = 24454              # UDP, open it to the players
 distance = 48.0
 whisper_distance = 24.0
+phone_distance = 10.0     # music and voice messages from a phone; missing: 10
 voice_host = ""           # empty: the address players joined the game with
 yt_dlp = "yt-dlp"         # the programs music needs, by name on the PATH or full path
 ffmpeg = "ffmpeg"

@@ -1,7 +1,8 @@
 //! Music from YouTube for other mods (the smartphone), played from a
 //! [`Source`]: where the player stands by default, or where their phone lies.
-//! They and everyone in voice range hear it, fading with distance like a
-//! voice. It needs `yt-dlp` and `ffmpeg` on the server.
+//! They and everyone within `phone_distance` (10 blocks) hear it, fading
+//! with distance faster than a voice. It needs `yt-dlp` and `ffmpeg` on the
+//! server.
 //!
 //! One `yt-dlp` finds the track, prints what it is and streams its audio into
 //! `ffmpeg`, which decodes it to 48 kHz mono; a thread per player sends a 20 ms

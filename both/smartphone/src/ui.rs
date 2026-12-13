@@ -4,7 +4,7 @@
 use crate::clock::{GameTime, Local};
 use crate::field::{self, Field};
 use crate::proto::{
-    Album, Call, Dialed, Directory, Line, Locate, Lookup, Music, Person, Shop, Spot, Thread,
+    Album, Call, Dialed, Directory, Glance, Line, Locate, Lookup, Music, Person, Shop, Spot, Thread,
 };
 use crate::shop::{CONDITIONS, RARITIES, RARITY_COLOURS};
 use std::collections::HashMap;
@@ -66,6 +66,12 @@ pub enum Page {
     Print {
         id: u32,
         shape: [u32; 2],
+    },
+    /// Someone else's phone on an app of theirs: its name, and grey lines
+    /// where its content would be; the camera, dark with its button.
+    Seen {
+        title: String,
+        camera: bool,
     },
 }
 
@@ -266,6 +272,8 @@ pub struct View<'a> {
     pub thumbs: &'a HashMap<u32, [f32; 2]>,
     /// The size of the big picture texture: the shape of the photo in it.
     pub shown_size: [f32; 2],
+    /// Photos that could not be loaded or shown.
+    pub unloadable: &'a HashMap<u32, std::time::Instant>,
     /// The photo in the big picture texture.
     pub shown: Option<u32>,
     pub directory: &'a Directory,
@@ -547,6 +555,7 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Watch { .. } => watch(&mut b, content, view),
         Page::Caption => caption_page(&mut b, content, view),
         Page::Print { id, shape } => print_page(&mut b, content, view, *id, *shape),
+        Page::Seen { title, camera } => seen(&mut b, content, title, *camera),
     }
     b.push(screen, Paint::Unclip, None);
 
@@ -773,7 +782,11 @@ fn photo_area(content: Rect) -> Rect {
 fn shown_photo(b: &mut Builder, view: &View, area: Rect, id: u32) -> Rect {
     if view.shown != Some(id) {
         b.fill(area, 0x6000_0000);
-        b.text(area, "Chargement...", GREY, true);
+        if view.unloadable.contains_key(&id) {
+            b.text(area, "Impossible de charger la photo", 0xffff_b74d, true);
+        } else {
+            b.text(area, "Chargement...", GREY, true);
+        }
         return area;
     }
     b.fill(area, 0xff00_0000);
@@ -1641,6 +1654,147 @@ fn blocks_of(blocks: u32) -> String {
     }
 }
 
+/// The name of the app `page` is in, as someone else sees it on the phone.
+pub fn app_name(page: &Page) -> &'static str {
+    match page {
+        Page::Home => "Accueil",
+        Page::Gallery { .. } | Page::Photo { .. } | Page::Print { .. } => "Galerie",
+        Page::Caption => "Appareil photo",
+        Page::Contacts { .. } | Page::Contact(_) | Page::AddContact => "Contacts",
+        Page::Messages | Page::Chat(_) | Page::Picture { .. } => "Messages",
+        Page::Dialer | Page::Dialing(_) | Page::Call => "Téléphone",
+        Page::Locate => "Localiser",
+        Page::Music | Page::Watch { .. } => "Musique et vidéos",
+        Page::Shop | Page::Ad(_) => "leboncoin",
+        Page::Seen { .. } => "Téléphone",
+    }
+}
+
+/// Someone else's phone, from what it shows ([`Glance`]), drawn by the
+/// same pages as the player's own, `size` the GUI's: their home screen,
+/// their music or their call; only the name of another app.
+pub fn glance(glance: &Glance, size: [f32; 2], now: Local, unix: i64) -> Vec<Widget> {
+    let title = glance.title.clone();
+    let mut call = Call::Idle;
+    let mut music = Music::default();
+    let page = match glance.app {
+        Glance::MUSIC => {
+            music = Music {
+                available: true,
+                playing: Some(crate::proto::Track {
+                    title,
+                    url: String::new(),
+                    seconds: glance.total,
+                }),
+                paused: glance.paused,
+                volume: 100,
+                ..Music::default()
+            };
+            Page::Music
+        }
+        Glance::CALL => {
+            call = Call::On {
+                people: vec![crate::proto::Peer {
+                    uuid: 0,
+                    name: title,
+                    ringing: false,
+                }],
+                secs: Some(glance.secs),
+            };
+            Page::Call
+        }
+        Glance::RINGING => {
+            call = Call::Ringing {
+                from: 0,
+                name: title,
+                others: Vec::new(),
+            };
+            Page::Call
+        }
+        Glance::CAMERA => Page::Seen {
+            title: "Appareil photo".into(),
+            camera: true,
+        },
+        Glance::PRIVATE => Page::Seen {
+            title,
+            camera: false,
+        },
+        _ => Page::Home,
+    };
+    let none = HashMap::new();
+    let field = Field::default();
+    build(&View {
+        album: &Album::default(),
+        page: &page,
+        size,
+        slide: 1.0,
+        now,
+        unix,
+        thumbs: &HashMap::new(),
+        shown_size: [1.0, 1.0],
+        unloadable: &HashMap::new(),
+        shown: None,
+        directory: &Directory::default(),
+        thread: None,
+        lookup: None,
+        dialed: None,
+        draft: "",
+        message: &field,
+        search: &field,
+        caption: &field,
+        blink: false,
+        shot: None,
+        shot_to_chat: false,
+        call: &call,
+        call_secs: glance.secs,
+        locate: &Locate::default(),
+        music: &music,
+        here: None,
+        mouse: [-1.0, -1.0],
+        game: None,
+        videos: &none,
+        lens: Lens::Off,
+        elapsed: glance.secs,
+        posters: &HashMap::new(),
+        watching: None,
+        shop: &Shop::default(),
+        talks: &HashMap::new(),
+        shop_renew: 0,
+        speaking: None,
+        heard: None,
+        format: String::new(),
+    })
+}
+
+/// An app of someone else's: its name, and grey lines for what is theirs.
+fn seen(b: &mut Builder, content: Rect, title: &str, camera: bool) {
+    let [x, y, w, h] = content;
+    if camera {
+        b.fill(content, 0xff10_1216);
+        b.text([x, y + 4.0, w, 9.0], title, GREY, true);
+        let r = (w / 6.0).clamp(6.0, 14.0).floor();
+        let button = [x + w / 2.0 - r, y + h - 2.0 * r - 8.0, 2.0 * r, 2.0 * r];
+        b.push(button, Paint::Disc(WHITE), None);
+        b.push(button, Paint::Ring(0xff80_8080), None);
+        return;
+    }
+    header(b, content, title);
+    let mut line = y + HEADER + 6.0;
+    for i in 0.. {
+        if line + 14.0 > y + h {
+            break;
+        }
+        let long = [0.8, 0.55, 0.7, 0.45][i % 4];
+        b.fill([x + 4.0, line, 10.0, 10.0], 0x40ff_ffff);
+        b.fill([x + 18.0, line + 1.0, (w - 24.0) * long, 3.0], 0x50ff_ffff);
+        b.fill(
+            [x + 18.0, line + 6.0, (w - 24.0) * long * 0.6, 3.0],
+            0x30ff_ffff,
+        );
+        line += 16.0;
+    }
+}
+
 /// A bottle cap: a little gold disc with a dark rim.
 fn cap_icon(b: &mut Builder, at: [f32; 2]) {
     let [x, y] = at;
@@ -2168,10 +2322,19 @@ fn video(b: &mut Builder, view: &View, at: Rect, key: u128) {
         }
         None => {
             b.fill(at, 0xff10_1216);
-            b.text(at, "...", GREY, true);
+            // The sound plays and no picture came: it won't.
+            let late = key == PLAYER && view.music.video && view.elapsed >= NO_PICTURE;
+            if late {
+                b.text(at, "L'image ne vient pas", 0xffff_b74d, true);
+            } else {
+                b.text(at, "...", GREY, true);
+            }
         }
     }
 }
+
+/// Seconds of a video played with no picture before the phone says so.
+const NO_PICTURE: u32 = 15;
 
 /// The largest rect with the shape of `size` in the middle of `at`: a
 /// picture shown whole, portrait or landscape, with black bands.
@@ -2620,6 +2783,7 @@ mod tests {
             unix: 7200,
             thumbs: &thumbs,
             shown_size: [4.0, 3.0],
+            unloadable: &HashMap::new(),
             shown: None,
             directory,
             thread: None,
@@ -2675,6 +2839,7 @@ mod tests {
             unix: 7200,
             thumbs: &thumbs,
             shown_size: [4.0, 3.0],
+            unloadable: &HashMap::new(),
             shown: None,
             directory: &directory,
             thread: None,
@@ -3223,6 +3388,7 @@ mod tests {
         let talks = HashMap::new();
         let (locate, music) = (Locate::default(), Music::default());
         let empty = Field::default();
+        let unloadable = HashMap::new();
         let view = |page| View {
             album: &album,
             page,
@@ -3232,6 +3398,7 @@ mod tests {
             unix: 7200,
             thumbs: &thumbs,
             shown_size: [4.0, 3.0],
+            unloadable: &unloadable,
             shown: None,
             directory: &dir,
             thread: Some(&thread),
@@ -3446,5 +3613,43 @@ mod tests {
         assert_eq!(wrap("", 4), [""]);
         assert_eq!(cut("bonjour à tous", 8), "bonjo...");
         assert_eq!(cut("ok", 8), "ok");
+    }
+
+    #[test]
+    fn someone_elses_phone_shows_only_what_is_public() {
+        let size = crate::screen::OTHER_GUI;
+        let at = |glance: &Glance| {
+            let widgets = super::glance(glance, size, crate::clock::local(0), 0);
+            texts(&widgets)
+                .iter()
+                .map(|t| t.to_string())
+                .collect::<Vec<_>>()
+        };
+        let music = Glance {
+            app: Glance::MUSIC,
+            title: "Chanson".into(),
+            secs: 65,
+            total: 200,
+            paused: false,
+        };
+        let lines = at(&music);
+        assert!(lines.iter().any(|t| t.contains("Chanson")), "{lines:?}");
+        assert!(lines.iter().any(|t| t.starts_with("1:05")), "{lines:?}");
+        let private = Glance {
+            app: Glance::PRIVATE,
+            title: "Messages".into(),
+            ..Glance::default()
+        };
+        let lines = at(&private);
+        // The status bar, the back arrow and the app's name: nothing else.
+        assert!(lines.contains(&"Messages".to_string()), "{lines:?}");
+        assert!(lines.len() <= 5, "{lines:?}");
+        let call = Glance {
+            app: Glance::CALL,
+            title: "Musos".into(),
+            secs: 3,
+            ..Glance::default()
+        };
+        assert!(at(&call).iter().any(|t| t.contains("Musos")));
     }
 }

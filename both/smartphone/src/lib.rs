@@ -42,7 +42,7 @@ use mod_api::{
     Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent, EntityRenderLayer,
     EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent, GuiRenderPostEvent, Hand,
     Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt, InteractionKey,
-    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemStack, ItemTossEvent,
+    InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart, ItemTossEvent,
     KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelHost, LootDropsEvent, MainHand,
     MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
     PlayerLoggedOutEvent, PlayerModel, RegisterCommandsEvent, RegisterEntityLayersEvent, Registrar,
@@ -137,6 +137,7 @@ impl Hooks for Smartphone {
             proto::MEMO,
             proto::MEMO_LEVEL,
             proto::HAND,
+            proto::GLANCE,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -345,6 +346,7 @@ impl Hooks for Smartphone {
         let mut client = self.client.lock().unwrap();
         client.selfie_look(host);
         client.hand_frame(host);
+        client.others_frame(host);
     }
 
     fn camera_distance(&self, _: &dyn ClientHost, event: &mut CameraDistanceEvent<'_>) {
@@ -381,19 +383,10 @@ impl Hooks for Smartphone {
                 client.hand_is_left(event.render.hand),
             )
         };
-        // Its item icons, as stacks.
-        let icons: Vec<(ItemStack, [f32; 2])> = shown
-            .iter()
-            .flat_map(|s| &s.icons)
-            .filter_map(|icon| {
-                let key = server::item(host, &icon.item)?;
-                let mut stack = ItemStack::new(key, 1)?;
-                if let Some(damage) = icon.damage {
-                    stack.set_damage(damage);
-                }
-                Some((stack, icon.at))
-            })
-            .collect();
+        let icons = shown
+            .as_ref()
+            .map(|s| screen::icon_stacks(host, s))
+            .unwrap_or_default();
         screen::in_hand(
             event.render,
             stack,
@@ -426,10 +419,19 @@ impl Hooks for Smartphone {
         event: &mut RenderWornEquipmentEvent<'_>,
     ) {
         let me = host.local_player().map(|p| p.entity().id());
-        if me != Some(event.entity.id) {
-            return;
+        let client = self.client.lock().unwrap();
+        // The phones held are drawn with their screen, by the layer: in the
+        // same place, with nothing between them.
+        let mut offs: Vec<bool> = if client.phone_stack().is_some() {
+            let held = client.phones_out(event.entity.id);
+            held.into_iter().map(|(_, off)| off).collect()
+        } else {
+            Vec::new()
+        };
+        if me == Some(event.entity.id) {
+            offs.extend(client.hidden_phone());
         }
-        if let Some(off) = self.client.lock().unwrap().hidden_phone() {
+        for off in offs {
             let slot = if off {
                 EquipmentRenderSlot::OffHand
             } else {
@@ -677,6 +679,11 @@ impl IPayloadHandler for ToClient {
                 }
             }
             proto::HAND => client.main_hand_left(bytes.first() == Some(&1)),
+            proto::GLANCE => {
+                if let Some(glances) = proto::read_glances(bytes) {
+                    client.glances_received(glances);
+                }
+            }
             proto::MEMO_LEVEL => {
                 if let Some(level) = proto::MemoLevel::read(bytes) {
                     client.memo_level(level);
