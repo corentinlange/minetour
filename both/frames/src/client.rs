@@ -2,7 +2,7 @@
 //! textures ([`crate::slots`]), asks the server for still pictures, tells
 //! it which videos it shows, and runs the menus ([`crate::editor`]).
 
-use crate::body::{self, Corners, Held, Part, Person, Skin, Solid};
+use crate::body::{self, Corners, Held, Part, Person, Placed, Skin, Solid};
 use crate::display::{Display, Kind, MAX_DISTANCE, MediaKind, Settings};
 use crate::editor::{self, Editor};
 use crate::facing::{Dir, Facing};
@@ -272,10 +272,11 @@ impl Client {
         let upright = width <= 0.8 && height >= 2.4 * width;
         let yaw = entity.body_yaw(host).unwrap_or(0.0);
         let mut outer = [true; 6];
-        let (parts, yaw, scale) = match (animated(host, id), self.drawn.get(&id)) {
-            (Some(parts), drawn) => {
+        let placed = animated(host, id);
+        let (parts, yaw, scale) = match (&placed, self.drawn.get(&id)) {
+            (Some(_), drawn) => {
                 outer = drawn.map_or(outer, |d| d.outer);
-                (parts, yaw, body::PLAYER_SCALE)
+                (body::rest([0.0; 2], false), yaw, body::PLAYER_SCALE)
             }
             (None, Some(d)) => {
                 outer = d.outer;
@@ -317,6 +318,7 @@ impl Client {
                 cape: skin.is_some_and(|s| s.cape.is_some()),
             },
             held,
+            placed,
         };
         person.solids()
     }
@@ -651,15 +653,30 @@ fn fitted(image: Image, class: Class) -> Image {
     }
 }
 
-/// The level the player is in.
-/// The parts the animations mod drew `id` with at its last frame, this
-/// window's own player in the first person too; None without the mod, or
-/// for someone it didn't draw. The game's own pose is used then.
-fn animated(_host: &dyn ClientHost, _id: u32) -> Option<[Part; 6]> {
-    // To wire to animations 0.2.3's `drawn_parts` once it is out.
-    None
+/// The parts the animations mod drew `id` with at its last frame, in the
+/// world, this window's own player in the first person too (slim arms and
+/// bent elbows and knees as drawn); None without the mod, or for someone it
+/// didn't draw: the game's own pose is used then.
+#[cfg_attr(not(feature = "animations"), allow(unused_variables))]
+fn animated(host: &dyn ClientHost, id: u32) -> Option<[Placed; 6]> {
+    // Only set where the mod can be there: the plain build never changes it.
+    #[allow(unused_mut)]
+    let mut found = None;
+    mod_api::if_installed!(host, animations, {
+        found = animations::drawn_parts(id).map(|drawn| {
+            drawn.parts.map(|p| Placed {
+                from: p.from,
+                size: p.size,
+                bend: p.bend,
+                joint: p.joint,
+                to_world: p.to_world,
+            })
+        });
+    });
+    found
 }
 
+/// The level the player is in.
 fn local_level(host: &dyn ClientHost) -> Option<LevelRef> {
     let dimension = host.local_player()?.dimension(host)?;
     host.level(&dimension.to_string())

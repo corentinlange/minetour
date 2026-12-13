@@ -485,6 +485,7 @@ mod tests {
                 ..body::Skin::default()
             },
             held: vec![],
+            placed: None,
         }
     }
 

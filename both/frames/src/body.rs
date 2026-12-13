@@ -184,6 +184,44 @@ pub fn model_boxes(json: &str) -> Vec<Corners> {
     out
 }
 
+/// A part as the animations mod drew it, placed in the world
+/// (`animations::DrawnPart`): its box from its pivot in texels, an arm's or
+/// a leg's lower half folded about x at its joint, and the way from the
+/// part's frame (texels) to the world (blocks).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Placed {
+    pub from: [f32; 3],
+    pub size: [f32; 3],
+    pub bend: f32,
+    pub joint: [f32; 2],
+    pub to_world: [[f64; 4]; 3],
+}
+
+impl Placed {
+    /// Point `p` of the part (texels from its pivot) in the world: below
+    /// the joint folded by the bend, on it by half, as the model folds it.
+    pub fn point(&self, p: [f32; 3]) -> [f64; 3] {
+        let [jy, jz] = self.joint;
+        let angle = if self.bend == 0.0 || p[1] < jy - 1e-3 {
+            0.0
+        } else if p[1] > jy + 1e-3 {
+            self.bend
+        } else {
+            self.bend / 2.0
+        };
+        let (sin, cos) = angle.sin_cos();
+        let (y, z) = (p[1] - jy, p[2] - jz);
+        let p = if angle == 0.0 {
+            p
+        } else {
+            [p[0], jy + y * cos - z * sin, jz + y * sin + z * cos]
+        };
+        self.to_world.map(|r| {
+            r[0] * f64::from(p[0]) + r[1] * f64::from(p[1]) + r[2] * f64::from(p[2]) + r[3]
+        })
+    }
+}
+
 /// A person to cast a shadow of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
@@ -198,6 +236,9 @@ pub struct Person {
     /// each part (hat, jacket, sleeves, trousers), a cape.
     pub skin: Skin,
     pub held: Vec<Held>,
+    /// Their parts as the animations mod drew them, in the world, when it
+    /// did: in place of `parts`, `feet`, `yaw` and `scale`.
+    pub placed: Option<[Placed; 6]>,
 }
 
 /// What a person's skin adds to their shape.
@@ -311,14 +352,34 @@ impl Person {
         ]
     }
 
-    /// Their boxes in the world: each part, larger by its outer layer,
-    /// their cape, then what they hold.
+    /// Point `p` of part `i` (texels from its pivot), in the world: as
+    /// placed when it was drawn, or from the part's pose.
+    fn at(&self, i: usize, p: [f32; 3]) -> [f64; 3] {
+        match &self.placed {
+            Some(placed) => placed[i].point(p),
+            None => self.world(on_part(&self.parts[i], p.map(|v| v / 16.0))),
+        }
+    }
+
+    /// Their boxes in the world: each part, larger by its outer layer (an
+    /// arm or a leg bent in two halves), their cape, then what they hold.
     pub fn solids(&self) -> Vec<Solid> {
         let mut out = Vec::new();
-        for (i, part) in self.parts.iter().enumerate() {
-            let mut b = match i {
-                RIGHT_ARM | LEFT_ARM if self.skin.slim => SLIM_ARMS[i - RIGHT_ARM],
-                _ => BOXES[i],
+        for i in 0..6 {
+            let (mut b, bend) = match &self.placed {
+                Some(placed) => {
+                    let p = &placed[i];
+                    let [x, y, z] = p.from;
+                    let [w, h, d] = p.size;
+                    (
+                        [x, y, z, x + w, y + h, z + d],
+                        (p.bend != 0.0).then_some(p.joint[0]),
+                    )
+                }
+                None if self.skin.slim && (i == RIGHT_ARM || i == LEFT_ARM) => {
+                    (SLIM_ARMS[i - RIGHT_ARM], None)
+                }
+                None => (BOXES[i], None),
             };
             if self.skin.outer[i] {
                 let grow = if i == 0 { HAT } else { OUTER };
@@ -326,16 +387,23 @@ impl Person {
                     *v += if k < 3 { -grow } else { grow };
                 }
             }
-            out.push(corners(&b, 16.0).map(|p| self.world(on_part(part, p))));
-        }
-        let body = &self.parts[BODY];
-        if self.skin.cape {
-            let cape = Part {
-                turn: [CAPE_TILT, 0.0, 0.0],
-                ..Part::default()
+            let halves = match bend {
+                Some(joint) => {
+                    let mut upper = b;
+                    let mut lower = b;
+                    upper[4] = joint;
+                    lower[1] = joint;
+                    vec![upper, lower]
+                }
+                None => vec![b],
             };
-            let on_body = |p| self.world(on_part(body, on_part(&cape, p)));
-            out.push(corners(&CAPE, 16.0).map(on_body));
+            for b in halves {
+                out.push(corners(&b, 1.0).map(|p| self.at(i, p)));
+            }
+        }
+        if self.skin.cape {
+            let on_body = |p| self.at(BODY, turned(p, [CAPE_TILT, 0.0, 0.0]));
+            out.push(corners(&CAPE, 1.0).map(on_body));
         }
         for held in &self.held {
             match held {
@@ -343,10 +411,7 @@ impl Person {
                     // On the chest, as the instruments mod hangs it: two
                     // texels ahead of the body, the item turned half round
                     // about x, its centre there.
-                    let to_body = |q: [f32; 3]| {
-                        let l = [q[0] / 16.0 - 0.5, 0.5 - q[1] / 16.0, 0.375 - q[2] / 16.0];
-                        self.world(on_part(body, l))
-                    };
+                    let to_body = |q: [f32; 3]| self.at(BODY, [q[0] - 8.0, 8.0 - q[1], 6.0 - q[2]]);
                     out.extend(boxes.iter().map(|c| c.map(to_body)));
                 }
                 &Held::Hand { left, size } => {
@@ -358,8 +423,7 @@ impl Person {
                     };
                     let h = size / 2.0;
                     let b = [x - h, 10.0 - h, -2.0 - h, x + h, 10.0 + h, -2.0 + h];
-                    let arm = &self.parts[arm];
-                    out.push(corners(&b, 16.0).map(|p| self.world(on_part(arm, p))));
+                    out.push(corners(&b, 1.0).map(|p| self.at(arm, p)));
                 }
             }
         }
@@ -384,6 +448,7 @@ mod tests {
                 ..Skin::default()
             },
             held,
+            placed: None,
         }
     }
 
@@ -436,6 +501,58 @@ mod tests {
         assert!(near(hi[1], 64.0 + 2.001 * 0.9375), "{hi:?}");
         assert!(lo[0] > 0.2, "on their left, east");
         assert!(bounds(&solids[RIGHT_ARM]).1[1] < 64.0 + 1.5);
+    }
+
+    /// The parts of `person` as the animations mod would hand them over.
+    fn placed_like(person: &Person) -> [Placed; 6] {
+        std::array::from_fn(|i| {
+            let o = person.at(i, [0.0; 3]);
+            let way: [[f64; 3]; 3] = std::array::from_fn(|k| {
+                let mut e = [0.0; 3];
+                e[k] = 1.0;
+                let p = person.at(i, e);
+                [p[0] - o[0], p[1] - o[1], p[2] - o[2]]
+            });
+            let b = BOXES[i];
+            Placed {
+                from: [b[0], b[1], b[2]],
+                size: [b[3] - b[0], b[4] - b[1], b[5] - b[2]],
+                to_world: std::array::from_fn(|r| [way[0][r], way[1][r], way[2][r], o[r]]),
+                ..Placed::default()
+            }
+        })
+    }
+
+    #[test]
+    fn parts_placed_by_the_animations_mod_stand_where_it_drew_them() {
+        let mut person = standing(30.0, vec![in_hand("minecraft:torch", true)]);
+        person.parts[LEFT_ARM].turn = [-2.0, 0.3, 0.4];
+        let posed = person.solids();
+        let placed = Person {
+            placed: Some(placed_like(&person)),
+            parts: rest([0.0, 0.0], true),
+            ..person.clone()
+        };
+        let drawn = placed.solids();
+        assert_eq!(posed.len(), drawn.len());
+        for (a, b) in posed.iter().zip(&drawn) {
+            for (p, q) in a.iter().zip(b) {
+                assert!((0..3).all(|k| (p[k] - q[k]).abs() < 1e-4), "{p:?} {q:?}");
+            }
+        }
+        // A knee bent: the leg in two halves, its foot back and up.
+        let mut parts = placed_like(&person);
+        parts[RIGHT_LEG].bend = 1.2;
+        parts[RIGHT_LEG].joint = [6.0, 0.0];
+        let bent = Person {
+            placed: Some(parts),
+            ..person.clone()
+        };
+        let solids = bent.solids();
+        assert_eq!(solids.len(), drawn.len() + 1);
+        let (low, _) = bounds(&solids[RIGHT_LEG + 1]);
+        let (straight, _) = bounds(&drawn[RIGHT_LEG]);
+        assert!(low[1] > straight[1] + 0.1, "{low:?} {straight:?}");
     }
 
     #[test]

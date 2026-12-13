@@ -39,10 +39,10 @@ A projector projects, as a real one does:
 - while it shows something, it is lit: its lens glows, it gives off light (10), a faint beam
   goes from it to its picture, and whoever stands in the beam casts their own shadow on the
   picture, seen from the lens: head, body, arms and legs as they were drawn this frame (a raised
-  arm, a stride, a crouch, side on or facing), larger nearer the lens, with their skin's outer
-  layer, slim arms and cape, and what they hold (a sousaphone, a bass or snare drum by its own
-  model's shape; anything else, a small cube in the hand). Its edge is a little soft. Each
-  player's game finds the wall and draws the shadows itself.
+  arm, a stride, a crouch, a dance with the animations mod, side on or facing), larger nearer
+  the lens, with their skin's outer layer, slim arms and cape, and what they hold (a sousaphone,
+  a bass or snare drum by its own model's shape; anything else, a small cube in the hand). Its
+  edge is a little soft. Each player's game finds the wall and draws the shadows itself.
 
 An operator tries a display without a link: `/cadres test grille` (or `barres`, `blanc`) shows
 a test card on the display looked at, made by the server; its corners (red at the top left,
@@ -153,9 +153,10 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
 - `src/light.rs`: a lit projector's beam and the shadows on its picture: each box of a person
   seen from the lens, filled together row by row, only where the picture shows; `client.rs`
   draws them in `render_level_stage`, after the translucent blocks.
-- `src/body.rs`: a person's boxes, from the parts the game posed (`render_living_post`), or
-  standing, swinging arms and legs as they walk, when it didn't draw them (oneself in the first
-  person); the skin's outer layer (`player_skin`); the instruments worn on the chest, by the
+- `src/body.rs`: a person's boxes: as the animations mod drew them, when it is installed
+  (`animations::drawn_parts`: bent elbows and knees, dances, oneself in the first person
+  too); otherwise from the parts the game posed (`render_living_post`), or standing, swinging
+  arms and legs as they walk, when it didn't draw them (oneself in the first person); the skin's outer layer (`player_skin`); the instruments worn on the chest, by the
   elements of their item models, read from the game's resources (`resource`).
 - `src/card.rs`: the test cards of `/cadres test`.
 - `src/voice.rs`: the sound, through `voice_server` (`music::play_file`, `play_for`,
