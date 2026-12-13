@@ -39,13 +39,13 @@ use mod_api::{
     ArmPoseTransformEvent, CameraDistanceEvent, CameraPoseEvent, ClientDisconnectingEvent,
     ClientHost, ClientTickPreEvent, Command, CommandSource, ComputeFovEvent,
     ContainerLootFilledEvent, EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent,
-    GuiRenderPostEvent, Hooks, HumanoidPart, IPayloadContext, IPayloadHandler, InteractionAttempt,
+    GuiRenderPostEvent, Hand, Hooks, IPayloadContext, IPayloadHandler, InteractionAttempt,
     InteractionKey, InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart,
     ItemTossEvent, KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent, PayloadBytes,
     PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
-    RegisterCommandsEvent, Registrar, RegistrationContext, RenderPlayerPreEvent,
-    RenderWornEquipmentEvent, RunModCommandEvent, ScreenCharTypedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    RegisterCommandsEvent, Registrar, RegistrationContext, RenderWornEquipmentEvent,
+    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
     ServerTickPhase, Text,
@@ -298,12 +298,22 @@ impl Hooks for Smartphone {
         if !server::is_phone(host, event.stack) {
             return None;
         }
-        self.client.lock().unwrap().arm_pose(event.entity_id)
+        // The arm holding it: the main arm, or the other one for the off hand.
+        let off = matches!(event.hand, Hand::Off);
+        let left = event.humanoid.main_arm_left != off;
+        self.client
+            .lock()
+            .unwrap()
+            .arm_pose(event.entity_id, left, off)
     }
 
     fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
-        if let Some((hold, step)) = pose::which(event.pose) {
-            let angles = pose::angles(hold, step, event.right_arm);
+        let angles = if let Some(step) = pose::my_selfie_step(event.pose) {
+            Some(self.client.lock().unwrap().my_selfie_arm(step))
+        } else {
+            pose::which(event.pose).map(|(hold, step)| pose::angles(hold, step, event.right_arm))
+        };
+        if let Some(angles) = angles {
             if event.right_arm {
                 event.angles.right = angles;
             } else {
@@ -324,31 +334,33 @@ impl Hooks for Smartphone {
         }
     }
 
-    fn camera_pose(&self, _: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
-        let client = self.client.lock().unwrap();
-        client.camera_pose(event.position, &mut event.yaw, &mut event.pitch);
+    fn camera_pose(&self, host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
+        let player = host.local_player().map(|p| p.entity());
+        let body_yaw = player
+            .and_then(|p| p.body_yaw(host))
+            .unwrap_or(event.yaw - 180.0);
+        let mut client = self.client.lock().unwrap();
+        client.camera_pose(body_yaw, event.position, &mut event.yaw, &mut event.pitch);
     }
 
-    /// The selfie camera is the phone: the player's own phone, and the arm
-    /// holding it out, aren't in its picture.
-    fn render_player_pre(&self, _: &dyn ClientHost, event: &mut RenderPlayerPreEvent<'_>) -> Flow {
-        if event.who.local && self.client.lock().unwrap().films_face() {
-            event.hidden.hide(HumanoidPart::RightArm);
-            event.hidden.hide(HumanoidPart::RightSleeve);
-        }
-        Flow::Continue
-    }
-
+    /// The selfie camera is the phone: the player's own phone isn't in its
+    /// picture (the arm holding it is, coming from below).
     fn render_worn_equipment(
         &self,
         host: &dyn ClientHost,
         event: &mut RenderWornEquipmentEvent<'_>,
     ) {
         let me = host.local_player().map(|p| p.entity().id());
-        if me == Some(event.entity.id) && self.client.lock().unwrap().films_face() {
-            event
-                .equipment
-                .hide(EquipmentRenderSlot::MainHand, EquipmentRenderPart::Base);
+        if me != Some(event.entity.id) {
+            return;
+        }
+        if let Some(off) = self.client.lock().unwrap().hidden_phone() {
+            let slot = if off {
+                EquipmentRenderSlot::OffHand
+            } else {
+                EquipmentRenderSlot::MainHand
+            };
+            event.equipment.hide(slot, EquipmentRenderPart::Base);
         }
     }
 

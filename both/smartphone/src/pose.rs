@@ -96,6 +96,9 @@ pub fn angles(hold: Hold, step: u8, right_arm: bool) -> [f32; 3] {
 
 /// The registered poses: each hold at each step up.
 static POSES: Mutex<Vec<(Hold, u8, CustomArmPose)>> = Mutex::new(Vec::new());
+/// This player's own selfie, at each step up: the arm points where they
+/// look, at the phone's camera ([`my_selfie_arm`]).
+static MINE: Mutex<Vec<(u8, CustomArmPose)>> = Mutex::new(Vec::new());
 
 /// Registers a pose for each hold and step, with `register(name, both
 /// arms, the other hand gives way)`.
@@ -109,6 +112,41 @@ pub fn register(mut register: impl FnMut(&str, bool, bool) -> CustomArmPose) {
         }
     }
     *POSES.lock().unwrap_or_else(|e| e.into_inner()) = poses;
+    let mine = (1..=STEPS)
+        .map(|step| {
+            (
+                step,
+                register(&format!("smartphone:my_selfie_{step}"), false, false),
+            )
+        })
+        .collect();
+    *MINE.lock().unwrap_or_else(|e| e.into_inner()) = mine;
+}
+
+/// This player's own selfie pose at `step`, once registered.
+pub fn my_selfie(step: u8) -> Option<ArmPose> {
+    let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+    mine.iter()
+        .find(|(s, _)| *s == step)
+        .map(|(_, pose)| ArmPose::Custom(*pose))
+}
+
+/// Which step of this player's selfie a registered pose is.
+pub fn my_selfie_step(pose: CustomArmPose) -> Option<u8> {
+    let mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+    mine.iter().find(|(_, p)| *p == pose).map(|(s, _)| *s)
+}
+
+/// The angles of the arm holding the phone in this player's own selfie,
+/// `step` of [`STEPS`] up to `arm` (pitch and yaw, `capture::selfie`).
+pub fn my_selfie_arm(step: u8, arm: [f32; 2]) -> [f32; 3] {
+    let t = f32::from(step.min(STEPS)) / f32::from(STEPS);
+    let target = [arm[0], arm[1], 0.0];
+    let mut out = [0.0; 3];
+    for i in 0..3 {
+        out[i] = REST[i] + (target[i] - REST[i]) * t;
+    }
+    out
 }
 
 /// The pose for `hold` at `step`, once registered.
@@ -180,6 +218,12 @@ impl Arm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn my_selfie_arm_comes_up_to_the_camera() {
+        assert_eq!(my_selfie_arm(STEPS, [-1.5, 0.2]), [-1.5, 0.2, 0.0]);
+        assert_eq!(my_selfie_arm(0, [-1.5, 0.2]), REST);
+    }
 
     #[test]
     fn holds_travel_as_bytes() {

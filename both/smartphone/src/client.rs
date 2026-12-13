@@ -218,6 +218,14 @@ pub struct Client {
     posters_in: Vec<(u32, Image)>,
     /// The video message played last.
     watching: Option<u32>,
+    /// This player's entity; whether the arm holding their phone is the
+    /// left one, and whether it's in the off hand, as the game draws them;
+    /// and the angles of the arm holding it out for a selfie, as the
+    /// selfie camera last placed it.
+    me: Option<u32>,
+    phone_left: bool,
+    phone_off: bool,
+    selfie_arm: [f32; 2],
     /// The voice message being recorded, and whether the mouse was on its
     /// button at the last frame.
     speaking: Option<Speaking>,
@@ -960,7 +968,7 @@ impl Client {
         let size = self.camera_size();
         let aim = match lens {
             Lens::Off => None,
-            _ => aim(host, lens == Lens::Face, size),
+            _ => aim(host, lens == Lens::Face, self.phone_left, size),
         };
         capture::aim(aim);
         if aim.is_none() {
@@ -1025,6 +1033,7 @@ impl Client {
             self.asks.push_back(Ask::Pose(mine));
         }
         let me = host.local_player().map(|p| p.entity().id());
+        self.me = me;
         let mut entities: HashSet<u32> = self.holds.keys().copied().collect();
         entities.extend(self.arms.keys().copied());
         entities.extend(me);
@@ -1053,8 +1062,18 @@ impl Client {
     }
 
     /// The pose of `entity`'s arm holding the phone.
-    pub fn arm_pose(&self, entity: u32) -> Option<mod_api::ArmPose> {
+    /// The pose of `entity`'s arm holding the phone (the left arm or the
+    /// right, in the off hand or not); this player's own selfie follows
+    /// where they look.
+    pub fn arm_pose(&mut self, entity: u32, left: bool, off: bool) -> Option<mod_api::ArmPose> {
         let arm = self.arms.get(&entity)?;
+        if Some(entity) == self.me {
+            self.phone_left = left;
+            self.phone_off = off;
+            if arm.hold == Hold::Selfie && self.films_face() {
+                return pose::my_selfie(arm.step);
+            }
+        }
         pose::pose(arm.hold, arm.step)
     }
 
@@ -1649,15 +1668,35 @@ impl Client {
     }
 
     /// The front camera, at the phone and turned to the face. The game's
+    /// The angles of this player's arm holding the phone out for a selfie,
+    /// `step` up: pointing where they look, so its hand is under the
+    /// camera.
+    pub fn my_selfie_arm(&self, step: u8) -> [f32; 3] {
+        pose::my_selfie_arm(step, self.selfie_arm)
+    }
+
+    /// The hand slot of this player's phone while the selfie camera films
+    /// them: their own phone isn't in its picture.
+    pub fn hidden_phone(&self) -> Option<bool> {
+        self.films_face().then_some(self.phone_off)
+    }
+
     /// front view has it at the eyes, turned back from where they look.
-    pub fn camera_pose(&self, position: &mut [f64; 3], yaw: &mut f32, pitch: &mut f32) {
+    pub fn camera_pose(
+        &mut self,
+        body_yaw: f32,
+        position: &mut [f64; 3],
+        yaw: &mut f32,
+        pitch: &mut f32,
+    ) {
         if !self.films_face() {
             return;
         }
-        let (at, turn, tilt) = capture::selfie(*position, *yaw - 180.0, -*pitch);
-        *position = at;
-        *yaw = turn;
-        *pitch = tilt;
+        let shot = capture::selfie(*position, *yaw - 180.0, -*pitch, body_yaw, self.phone_left);
+        self.selfie_arm = shot.arm;
+        *position = shot.at;
+        *yaw = shot.yaw;
+        *pitch = shot.pitch;
     }
 
     pub fn clicked(&mut self, at: [f32; 2], button: i32) -> bool {
@@ -2939,14 +2978,16 @@ fn draw_recording(
 
 /// Where the phone's camera is and looks: at the player's eyes, or in
 /// front of their face and turned to it.
-fn aim(host: &dyn ClientHost, face: bool, size: [u32; 2]) -> Option<Aim> {
+fn aim(host: &dyn ClientHost, face: bool, left: bool, size: [u32; 2]) -> Option<Aim> {
     let player = host.local_player()?;
     let entity = player.entity();
     let [x, y, z] = entity.position(host)?;
     let [yaw, pitch] = entity.rotation(host)?;
     let eye = [x, y + EYE_HEIGHT, z];
     let (camera, yaw, pitch) = if face {
-        capture::selfie(eye, yaw, pitch)
+        let body_yaw = entity.body_yaw(host).unwrap_or(yaw);
+        let shot = capture::selfie(eye, yaw, pitch, body_yaw, left);
+        (shot.at, shot.yaw, shot.pitch)
     } else {
         (eye, yaw, pitch)
     };

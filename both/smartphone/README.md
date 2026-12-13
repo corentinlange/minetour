@@ -16,9 +16,10 @@ A phone for every player, GTA style. Installed on the server and on each player'
 - **Photo**: the phone goes away, a viewfinder shows and the HUD hides; what the photo won't keep
   is dimmed. Left click takes a real screenshot (no file in `screenshots/`); right click goes to
   the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns to the
-  front camera: the picture is taken from the phone in the hand held out, about 0.85 block from
-  the face, a little to the right and below, turned to the face; the player's own phone and the
-  arm holding it aren't in it. There the wheel widens the view in 5 % steps (« grand angle »):
+  front camera: the picture is taken from the phone in the hand held out, about 0.8 block from
+  the face, to the side of the hand holding it (right or left) and a little below, turned to the
+  face. The player's own phone isn't in it, but the arm holding it is: it points at the camera
+  wherever the player looks and comes into the picture from below, on its side. There the wheel widens the view in 5 % steps (« grand angle »):
   the first steps mostly widen the field of view (up to 110 degrees), the last ones bend it
   more and more towards a fisheye, the middle swelling. The photo is always full: its corners
   are what the game drew there, never black, and a little darker at most. It is drawn over the
@@ -120,7 +121,8 @@ A phone for every player, GTA style. Installed on the server and on each player'
 - The phone stays in the main hand: the swap-hands key doesn't move it.
 - Everyone sees how a player holds the phone in their hand: half raised in front of the chest while
   the phone is out, the arm held out in front of the face for a selfie (camera, video message or
-  call), both hands up at eye height to film or photograph what is in front; the arm comes up and
+  call; in the player's own selfie the arm points at the camera, following their eyes), both
+  hands up at eye height to film or photograph what is in front; the arm comes up and
   goes down over three ticks. Each phone tells the server when its player's hold changes, the server
   tells the others (`src/pose.rs`). Only a phone held in a hand poses the arm (a phone taken out
   with the up arrow from the inventory doesn't), and the head doesn't bend: the game lets mods pose
@@ -199,7 +201,8 @@ fisheye over the frame) and copied off the GPU
 shows only when the game's camera is not in their eyes, for the whole frame (Horizon cannot draw
 it in one view alone). So filming the face turns the game's view to the selfie camera (the
 game's front view, moved to the phone in the hand: `camera_distance`, `camera_pose`; the phone
-and the arm holding it hidden for this player: `render_worn_equipment`, `render_player_pre`)
+hidden for this player: `render_worn_equipment`; the arm aimed at the camera:
+`arm_pose_transform`)
 while the phone is out or a video message records; phone away during a call, the view is
 the player's own again and the last picture of the face goes again every second. Frames are 192 x 108 (108 x 192 upright), in 16-bit colour, compressed (`src/video.rs`), under 30 KB
 each; the server passes each on to whoever is on the call, the latest only when a connection is
