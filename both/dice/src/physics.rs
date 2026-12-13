@@ -1,7 +1,7 @@
 //! How a die moves, one tick at a time: thrown, falling, bouncing off the
 //! blocks' collision boxes, rolling to a stop, tipping off an edge, running
 //! down a staircase and settling on a face; in water, sinking slowly, slowed,
-//! carried by the current (in lava, floating). Pure: the server hands it the
+//! carried by the current; in lava, burnt. Pure: the server hands it the
 //! boxes and the fluids around the die.
 //!
 //! The body is a cube of edge `2 * HALF`, tested against the boxes along
@@ -53,30 +53,11 @@ pub enum Medium {
     Lava,
 }
 
-impl Medium {
-    /// Its density, water's being 1.
-    fn density(self) -> f64 {
-        match self {
-            Medium::Water => 1.0,
-            Medium::Lava => 3.0,
-        }
-    }
-    /// How fast it takes a die's speed (relative to the fluid), per second.
-    fn drag(self) -> f64 {
-        match self {
-            Medium::Water => 7.0,
-            Medium::Lava => 18.0,
-        }
-    }
-    /// Its drag growing with the speed, per block: a fast die is braked hard
-    /// as it goes in.
-    fn brake(self) -> f64 {
-        match self {
-            Medium::Water => 3.0,
-            Medium::Lava => 8.0,
-        }
-    }
-}
+/// Water's drag on a die (relative to the water), per second.
+const WATER_DRAG: f64 = 7.0;
+/// Water's drag growing with the speed, per block: a fast die is braked hard
+/// as it goes in.
+const WATER_BRAKE: f64 = 3.0;
 
 /// The fluid in a block: what it is, how high it stands in the block (0 to
 /// 1) and the way it flows (the game's own push, about 1 long where it flows).
@@ -232,6 +213,8 @@ pub struct Report {
     pub rested: bool,
     /// It fell into a fluid this tick, this fast (blocks a second).
     pub splash: Option<f64>,
+    /// It fell into lava: it is gone.
+    pub burnt: bool,
 }
 
 fn norm(v: [f64; 3]) -> f64 {
@@ -387,12 +370,8 @@ fn region(pos: [f64; 3], reach: f64) -> Aabb {
 /// brink and not on a slope.
 pub fn stable(world: &dyn Boxes, pos: [f64; 3]) -> bool {
     if let Some(w) = wet(world, pos) {
-        let still = w.flow.iter().all(|c| c.abs() < 0.01);
-        // Floating, in still lava; or carried, or sinking further.
-        if w.medium.density() > DIE_DENSITY {
-            return still;
-        }
-        if !still {
+        // Burnt, or carried away.
+        if w.medium == Medium::Lava || w.flow.iter().any(|c| c.abs() >= 0.01) {
             return false;
         }
     }
@@ -419,6 +398,10 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
     die.vel[2] += pull[1] * TICK;
 
     let wet = wet(world, die.pos);
+    if wet.is_some_and(|w| w.medium == Medium::Lava) {
+        report.burnt = true;
+        return report;
+    }
     if wet.is_some() && !die.wet {
         report.splash = Some(die.speed());
     }
@@ -427,9 +410,9 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
     let (under, lift, drag, brake, current) = match wet {
         Some(w) => (
             w.under,
-            w.under * w.medium.density() / DIE_DENSITY,
-            w.medium.drag() * w.under,
-            w.medium.brake() * w.under,
+            w.under / DIE_DENSITY,
+            WATER_DRAG * w.under,
+            WATER_BRAKE * w.under,
             w.flow.map(|c| c * CURRENT),
         ),
         None => (0.0, 0.0, 0.0, 0.0, [0.0; 3]),
@@ -532,9 +515,7 @@ pub fn step(die: &mut Die, world: &dyn Boxes, rng: &mut Rng) -> Report {
 
     let carried = current[0].hypot(current[2]) > 0.05;
     let pulled = carried || pull != [0.0, 0.0] || ground_pull(&boxes, die.pos) != [0.0, 0.0];
-    // Floating (on lava): it rests where it bobs, once still enough.
-    let floating = !die.on_ground && weight < 0.0 && !carried && die.speed() < 0.15;
-    if (die.on_ground && speed < SETTLING && !pulled) || floating {
+    if die.on_ground && speed < SETTLING && !pulled {
         // Slowing to a stop: lean onto the nearest face.
         let target = orient::settled(die.rot);
         die.rot = die.rot.slerp(target, 0.4);
@@ -986,13 +967,13 @@ mod tests {
     }
 
     #[test]
-    fn on_lava_a_die_floats() {
+    fn a_die_falling_into_lava_burns() {
         let world = pool(Medium::Lava, [0.0; 3]);
         let mut rng = Rng(9);
         let mut die = Die::thrown([0.0, 3.0, 0.0], [0.0; 3], &mut rng);
-        let rested = (0..900).any(|_| step(&mut die, &world, &mut rng).rested);
-        assert!(rested, "it comes to rest");
-        assert!(die.pos[1] > 1.6, "afloat at the surface: {:?}", die.pos);
-        assert!(stable(&world, die.pos), "and stays");
+        let burnt = (0..60).find(|_| step(&mut die, &world, &mut rng).burnt);
+        assert!(burnt.is_some(), "it burns");
+        assert!(die.pos[1] > 1.5, "as it reaches the surface: {:?}", die.pos);
+        assert!(!stable(&world, die.pos));
     }
 }
