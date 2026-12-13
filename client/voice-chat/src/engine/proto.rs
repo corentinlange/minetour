@@ -357,6 +357,15 @@ pub struct Sound {
     pub category: Option<String>,
 }
 
+impl Sound {
+    /// A video's or music's rather than a voice's: played from a place (a
+    /// television, a phone's loudspeaker), or sent by a plugin under a
+    /// category of its own. Players' voices have neither.
+    pub fn is_media(&self) -> bool {
+        matches!(self.kind, SoundKind::Location { .. }) || self.category.is_some()
+    }
+}
+
 /// The connection's secret and the version both ends speak.
 pub struct Link {
     pub crypt: Crypt,
@@ -642,6 +651,30 @@ mod tests {
             }
         );
         assert_eq!(s.category.as_deref(), Some("music"));
+    }
+
+    #[test]
+    fn videos_and_music_are_told_from_voices() {
+        let sound = |kind, category: Option<&str>| Sound {
+            channel: 1,
+            sender: 1,
+            data: Vec::new(),
+            sequence: 0,
+            kind,
+            category: category.map(str::to_owned),
+        };
+        let voice = SoundKind::Entity {
+            distance: 48.0,
+            whispering: false,
+        };
+        let place = SoundKind::Location {
+            at: [0.0; 3],
+            distance: 10.0,
+        };
+        assert!(!sound(voice, None).is_media());
+        assert!(!sound(SoundKind::Group, None).is_media());
+        assert!(sound(place, None).is_media());
+        assert!(sound(voice, Some("music")).is_media());
     }
 
     #[test]

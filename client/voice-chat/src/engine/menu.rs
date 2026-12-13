@@ -200,6 +200,11 @@ impl Voice {
                 self.settings.volume = (self.settings.volume as i32 + d).clamp(0, 200) as u32;
                 self.save();
             }
+            A::MediaVolume(d) => {
+                self.settings.media_volume =
+                    (self.settings.media_volume as i32 + d).clamp(0, 100) as u32;
+                self.save();
+            }
             A::PlayerVolume(uuid, volume) => {
                 self.settings.player_volumes.insert(uuid, volume.min(200));
                 self.save();

@@ -16,6 +16,8 @@ pub struct Settings {
     pub muted: bool,
     pub disabled: bool,
     pub volume: u32,
+    /// Videos and music, 0 to 100: apart from the voices.
+    pub media_volume: u32,
     pub mic_gain: u32,
     pub threshold: i32,
     pub protocol: Protocol,
@@ -32,6 +34,7 @@ impl Default for Settings {
             muted: false,
             disabled: false,
             volume: 100,
+            media_volume: 100,
             mic_gain: 100,
             threshold: -50,
             protocol: Protocol::Auto,
@@ -125,6 +128,15 @@ const STORED_FIELDS: &[StoredField] = &[
         |settings| settings.volume.to_string(),
     ),
     StoredField::value(
+        "media_volume",
+        |settings, value| {
+            if let Ok(value) = value.parse::<i64>() {
+                settings.media_volume = value.clamp(0, 100) as u32;
+            }
+        },
+        |settings| settings.media_volume.to_string(),
+    ),
+    StoredField::value(
         "mic_gain",
         |settings, value| {
             if let Ok(value) = value.parse::<i64>() {
@@ -191,6 +203,7 @@ const STORED_FIELDS: &[StoredField] = &[
 ];
 
 const VOLUMES: [u32; 9] = [0, 25, 50, 75, 100, 125, 150, 175, 200];
+const MEDIA_VOLUMES: [u32; 5] = [0, 25, 50, 75, 100];
 const GAINS: [u32; 8] = [50, 75, 100, 125, 150, 200, 250, 300];
 const THRESHOLDS: [i32; 7] = [-70, -60, -50, -45, -40, -30, -20];
 
@@ -278,6 +291,7 @@ impl Settings {
             format!("{}: {}", strings().microphone, microphone),
             format!("{}: {}", strings().voice_chat, on_off(!self.disabled)),
             format!("{}: {}%", strings().voice_volume, self.volume),
+            format!("{}: {}%", strings().media_volume, self.media_volume),
             format!("{}: {}%", strings().mic_gain, self.mic_gain),
             format!("{}: {} dB", strings().activation_level, self.threshold),
             format!(
@@ -305,16 +319,17 @@ impl Settings {
             1 => self.muted = !self.muted,
             2 => self.disabled = !self.disabled,
             3 => self.volume = next(&VOLUMES, self.volume),
-            4 => self.mic_gain = next(&GAINS, self.mic_gain),
-            5 => self.threshold = next(&THRESHOLDS, self.threshold),
-            6 => {
+            4 => self.media_volume = next(&MEDIA_VOLUMES, self.media_volume),
+            5 => self.mic_gain = next(&GAINS, self.mic_gain),
+            6 => self.threshold = next(&THRESHOLDS, self.threshold),
+            7 => {
                 self.protocol = match self.protocol {
                     Protocol::Auto => Protocol::V26,
                     Protocol::V26 => Protocol::V27,
                     Protocol::V27 => Protocol::Auto,
                 }
             }
-            7 => self.hud = !self.hud,
+            8 => self.hud = !self.hud,
             _ => {}
         }
     }

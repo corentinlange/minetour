@@ -127,12 +127,15 @@ fn main_menu_and_sub_screens() {
         "Speakers",
         "Default",
         "Hotkeys",
-        "Push to talk",
+        "Voice volume",
+        "Videos and music",
         "Caps Lock",
         "not bound",
     ] {
         assert!(s.iter().any(|x| x == want), "{want} missing from {s:?}");
     }
+    assert!(s.iter().any(|x| x == "Push to talk"), "{s:?}");
+    assert!(m.hit_rect(&Action::MediaVolume(25)).is_some());
     assert!(
         m.widgets
             .iter()
@@ -259,7 +262,11 @@ fn volume_search_filters_immediately() {
 fn settings_cards_fit_regular_and_compact_screens() {
     crate::i18n::set_language("en_us");
     let measure = |t: &str| t.len() as f32 * 6.0;
-    for (screen_h, panel_h, gap) in [(270.0, 263.0, 3.0), (240.0, 235.0, 5.0)] {
+    for (screen_h, panel_h, gap) in [
+        (288.0, 276.0, 3.0),
+        (270.0, 263.0, 3.0),
+        (240.0, 235.0, 3.0),
+    ] {
         let mut m = Menu::default();
         m.open(Some('v'));
         m.screen = Screen::Settings;

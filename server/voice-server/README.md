@@ -50,7 +50,8 @@ mod_api::if_installed!(host, voice_server, {
 Music and voice messages play from a `Source`, heard by everyone within `phone_distance` of it
 (10 blocks by default, a phone's loudspeaker: the players' voices keep `distance`) in the same
 dimension, as a sound at that place (`LocationSoundPacket`): full beside it, fading to nothing
-there.
+there. Players who turned voice chat off still get these sounds (their Voice Chat client, from
+1.1.4, keeps its speakers for videos and music), but no voices.
 
 ```rust
 use voice_server::Source;
@@ -105,6 +106,9 @@ The server needs **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **ffmpeg**: 
 track and streams its audio, ffmpeg decodes it to 48 kHz mono, and the mod encodes it to Opus 20 ms
 at a time. Without them, `search` and `play` return an error saying which is missing. yt-dlp runs
 with `--no-cache-dir`; what it downloads goes to the media cache below.
+
+The Opus is full band (20 kHz), in music mode (CELT), at 96 kbit/s, with no filter on the way. Each
+listener in range receives about 19 KB/s per track playing: 12 KB/s of Opus, the rest headers.
 
 ## Media cache
 

@@ -48,11 +48,17 @@ impl AudioIo {
         _devices: Arc<Mutex<Devices>>,
         _input: Option<String>,
         _output: Option<String>,
+        _microphone: bool,
     ) -> Result<Self, String> {
         Err("audio is unavailable on wasm".into())
     }
 
-    pub fn restart(&self, _input: Option<String>, _output: Option<String>) -> Result<(), String> {
+    pub fn restart(
+        &self,
+        _input: Option<String>,
+        _output: Option<String>,
+        _microphone: bool,
+    ) -> Result<(), String> {
         Err("audio is unavailable on wasm".into())
     }
 }

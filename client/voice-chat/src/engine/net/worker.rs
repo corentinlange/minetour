@@ -1,6 +1,6 @@
 use super::{Activity, IDLE_LEVEL_DB, Mode, Redirect, SOURCE_IDLE, Shared, Status};
 use crate::audio::MicQueue;
-use crate::mix::{Frame, Mixer, spatial};
+use crate::mix::{Frame, Mixer, spatial, speaker};
 use crate::opus::{Decoder, Encoder, FRAME};
 use crate::proto::{In, Link, Out, Secret, Sound, SoundKind};
 use std::collections::HashMap;
@@ -122,8 +122,9 @@ pub(super) fn run(
                 send(&Out::KeepAlive);
             }
             In::Ping { id, timestamp } => send(&Out::Ping { id, timestamp }),
+            // Voice chat off still plays videos and music.
             In::Sound(sound) => {
-                if !shared.controls.lock().unwrap().disabled {
+                if sound.is_media() || !shared.controls.lock().unwrap().disabled {
                     play(sound, own, shared, mixer, &mut channels);
                 }
             }
@@ -211,19 +212,22 @@ fn play(
         ch.last = s.sequence;
     }
 
-    let (volume, listener) = {
+    // The voices' and the videos' own volumes are the mixer's.
+    let volume = {
         let c = shared.controls.lock().unwrap();
-        let v = c.volume * c.player_volumes.get(&s.sender).copied().unwrap_or(1.0);
-        (v, *shared.listener.lock().unwrap())
+        c.player_volumes.get(&s.sender).copied().unwrap_or(1.0)
     };
+    let listener = *shared.listener.lock().unwrap();
+    let media = s.is_media();
+    let reach = if media { speaker } else { spatial };
     let gain = match s.kind {
         SoundKind::Group => Some([1.0, 1.0]),
         SoundKind::Entity { .. } if s.sender == own => Some([1.0, 1.0]),
         SoundKind::Entity { distance, .. } => {
             let at = shared.players.lock().unwrap().get(&s.sender).copied();
-            at.and_then(|at| spatial(&listener, at, distance))
+            at.and_then(|at| reach(&listener, at, distance))
         }
-        SoundKind::Location { at, distance } => spatial(&listener, at, distance),
+        SoundKind::Location { at, distance } => reach(&listener, at, distance),
     };
     let Some(gain) = gain else { return };
     let gain = gain.map(|g| g * volume);
@@ -234,6 +238,7 @@ fn play(
             Frame {
                 pcm: f.iter().map(|&v| f32::from(v) / 32768.0).collect(),
                 gain,
+                media,
             },
         );
     }

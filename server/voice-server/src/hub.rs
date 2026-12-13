@@ -45,6 +45,15 @@ impl Player {
         self.connected && !self.disabled
     }
 
+    /// Videos and music still play for a player who turned voice chat off:
+    /// the client (1.1.4 on) keeps its speakers for them.
+    fn hears(&self, sound: &Out) -> bool {
+        match sound {
+            Out::LocationSound { .. } => self.connected,
+            _ => self.listening(),
+        }
+    }
+
     fn state(&self, uuid: u128) -> PlayerState {
         PlayerState {
             uuid,
@@ -379,7 +388,7 @@ impl Hub {
     /// `sound` for `p`, when they listen and stand within `range` of `at`.
     fn in_range(&self, p: &Player, at: &Place, range: f64, sound: &Out) -> Option<Datagram> {
         let near = p.place.is_some_and(|there| there.within(at, range));
-        if !near || !p.listening() {
+        if !near || !p.hears(sound) {
             return None;
         }
         Some((p.addr?, proto::write(&p.crypt, sound)))
@@ -444,6 +453,19 @@ mod tests {
         // A voice from there still carries 48 blocks.
         hub.config.phone_distance = 48.0;
         assert_eq!(hub.location(&phone, 99, &[0; 10], 1).len(), 4);
+    }
+
+    #[test]
+    fn voice_chat_off_still_hears_videos_but_no_voices() {
+        let mut hub = hub_with(&[3.0, 4.0]);
+        hub.set_flags(2, false, true);
+        let tv = Source::At {
+            dimension: "minecraft:overworld".into(),
+            pos: [0.0, 64.0, 0.0],
+        };
+        assert_eq!(hub.location(&tv, 99, &[0; 10], 0).len(), 2);
+        let voice = hub.relay(1, vec![0; 10], 0, false);
+        assert!(voice.is_empty(), "{voice:?}");
     }
 
     #[test]

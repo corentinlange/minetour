@@ -32,7 +32,6 @@ pub struct Controls {
     pub disabled: bool,
     pub threshold_db: f32,
     pub mic_gain: f32,
-    pub volume: f32,
     pub player_volumes: HashMap<u128, f32>,
 }
 
@@ -71,7 +70,6 @@ impl Default for Controls {
             disabled: false,
             threshold_db: -50.0,
             mic_gain: 1.0,
-            volume: 1.0,
             player_volumes: HashMap::new(),
         }
     }

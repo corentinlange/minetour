@@ -11,7 +11,7 @@
 ## Minetour version
 
 This copy comes from [JKearnsl/voice-chat](https://github.com/JKearnsl/voice-chat) (MIT), pinned to the
-Horizon build our server runs. Changes from upstream, version 1.1.3:
+Horizon build our server runs. Changes from upstream, version 1.1.4:
 
 - No heads of speaking players in the top-left corner.
 - Voice activation by default instead of push-to-talk on Caps Lock. A saved setting is kept.
@@ -23,6 +23,16 @@ Horizon build our server runs. Changes from upstream, version 1.1.3:
   phone's voice and video messages, crackled and stuttered.
 - A sound is never panned all the way to one ear: the far ear keeps about a third, so a voice or a
   video on the left is still heard with a single earbud or a mono headset.
+- Videos and music (sounds played from a place, such as a television or a phone, or sent under a
+  plugin's category) are apart from the voices. They have their own volume, "Videos and music" in
+  the settings (0 to 100 %, `media_volume` in `voice_chat-client.toml`). The voice volume, a
+  player's volume, the microphone and push to talk do not change them, and they do not change the
+  voices.
+- Turning voice chat off turns off the voices and the microphone only. The connection to the voice
+  server stays, and so do the speakers, for videos and music. The status on screen says so.
+- A video or music is heard like a loudspeaker in a room, not like a mouth: at full volume up to a
+  third of its range, then fading to nothing at the end (`SPEAKER_FULL` in `src/engine/mix.rs`), and
+  panned less than a voice (`SPEAKER_PAN`, 0.4 against 0.6).
 
 ## Features
 
@@ -72,7 +82,7 @@ The server's voice UDP port must be reachable. A server without Simple Voice Cha
 
 ## Privacy and local data
 
-While voice chat is enabled, the microphone remains open for the live level meter, including in push-to-talk mode. In push-to-talk mode, audio is sent only while PTT or Whisper is held, plus a short release tail. Captured audio is not written to disk. Disable Voice Chat closes the audio streams and clears queued microphone samples.
+While voice chat is enabled, the microphone remains open for the live level meter, including in push-to-talk mode. In push-to-talk mode, audio is sent only while PTT or Whisper is held, plus a short release tail. Captured audio is not written to disk. Disable Voice Chat closes the microphone and clears queued microphone samples; the speakers stay open for videos and music.
 
 Voice traffic uses client-server UDP only, with no peer-to-peer connections. The Simple Voice Chat server selects the voice host and port; an empty voice host falls back to the game server's address.
 

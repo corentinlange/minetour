@@ -40,7 +40,13 @@ impl Default for Devices {
 }
 
 pub trait AudioStream: Send {
-    fn restart(&self, input: Option<String>, output: Option<String>) -> Result<(), String>;
+    /// `microphone`: false opens the speakers alone (voice chat off).
+    fn restart(
+        &self,
+        input: Option<String>,
+        output: Option<String>,
+        microphone: bool,
+    ) -> Result<(), String>;
 }
 
 pub trait AudioBackend: Sync {
@@ -51,6 +57,7 @@ pub trait AudioBackend: Sync {
         devices: Arc<Mutex<Devices>>,
         input: Option<String>,
         output: Option<String>,
+        microphone: bool,
     ) -> Result<Box<dyn AudioStream>, String>;
 
     fn list_devices(&self) -> (Vec<String>, Vec<String>);
@@ -74,17 +81,23 @@ impl AudioIo {
         devices: Arc<Mutex<Devices>>,
         input: Option<String>,
         output: Option<String>,
+        microphone: bool,
     ) -> Result<Self, String> {
         let backend = BACKEND
             .get()
             .ok_or_else(|| "audio backend is unavailable".to_owned())?;
         Ok(Self {
-            inner: backend.start(mixer, mic, devices, input, output)?,
+            inner: backend.start(mixer, mic, devices, input, output, microphone)?,
         })
     }
 
-    pub fn restart(&self, input: Option<String>, output: Option<String>) -> Result<(), String> {
-        self.inner.restart(input, output)
+    pub fn restart(
+        &self,
+        input: Option<String>,
+        output: Option<String>,
+        microphone: bool,
+    ) -> Result<(), String> {
+        self.inner.restart(input, output, microphone)
     }
 }
 

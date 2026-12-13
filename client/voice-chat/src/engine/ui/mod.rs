@@ -12,6 +12,7 @@ mod settings;
 mod volumes;
 mod widgets;
 
+use settings::Fit;
 use widgets::{CARD_LIGHT, CARD_LINE, Out, draw_tooltip, inside, slider_fraction};
 
 #[cfg(test)]
@@ -48,6 +49,8 @@ pub enum Action {
     Disable,
     Mode,
     Volume(i32),
+    /// Videos and music, apart from the voices.
+    MediaVolume(i32),
     PlayerVolume(u128, u32),
     Gain(i32),
     /// Pointer on the level meter; the fraction along its handle track
@@ -389,13 +392,14 @@ impl Menu {
 
     fn draw_sub(&mut self, out: &mut Out<'_>, view: &View, size: [f32; 2]) {
         let settings = self.screen == Screen::Settings;
-        let compact = settings && size[1] < 270.0;
+        let fit = Fit::of(size[1]);
+        let compact = settings && fit == Fit::Small;
         let narrow = matches!(self.screen, Screen::Settings | Screen::Volumes);
         let w = (size[0] - 16.0)
             .min(if narrow { 320.0 } else { 340.0 })
             .max(if narrow { 220.0 } else { 240.0 });
         let h = if settings {
-            if compact { 235.0 } else { 263.0 }
+            fit.panel()
         } else {
             (size[1] - 16.0).clamp(216.0, 240.0)
         };
@@ -430,7 +434,7 @@ impl Menu {
                     cx,
                     y0 + if compact { 22.0 } else { 23.0 },
                     cw,
-                    compact,
+                    fit,
                 );
                 self.draw_dropdown(out, view);
             }

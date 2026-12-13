@@ -61,6 +61,7 @@ pub struct Strings {
     pub leaving: &'static str,
     pub left_group: &'static str,
     pub levels: &'static str,
+    pub media_volume: &'static str,
     pub mic_error: &'static str,
     pub mic_gain: &'static str,
     pub microphone: &'static str,
@@ -104,6 +105,7 @@ pub struct Strings {
     pub type_password_first: &'static str,
     pub voice_activation: &'static str,
     pub voice_chat: &'static str,
+    /// The HUD while voice chat is off: the videos' and music's volume.
     pub voice_chat_off: &'static str,
     pub voice_chat_on: &'static str,
     pub voice_chat_prefix: &'static str,

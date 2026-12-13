@@ -11,7 +11,9 @@ use voice_chat::engine::audio::{AudioBackend, AudioStream, Devices, MicQueue, in
 use voice_chat::engine::mix::{Mixer, Resampler};
 use voice_chat::engine::opus::SAMPLE_RATE;
 
-type DeviceChoice = (Option<String>, Option<String>);
+/// The microphone and speakers asked for, and whether to open the
+/// microphone at all (not while voice chat is off).
+type DeviceChoice = (Option<String>, Option<String>, bool);
 
 static BACKEND: CpalBackend = CpalBackend;
 
@@ -35,6 +37,7 @@ impl CpalAudio {
         devices: Arc<Mutex<Devices>>,
         input: Option<String>,
         output: Option<String>,
+        microphone: bool,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
@@ -43,7 +46,7 @@ impl CpalAudio {
             .name("voice_chat-audio".into())
             .spawn(move || {
                 let host = cpal::default_host();
-                let mut choice = (input, output);
+                let mut choice = (input, output, microphone);
                 let (mut input, mut output, mut active) =
                     open_streams(&host, &choice, &mixer, &mic);
                 if !flag.load(Ordering::Relaxed) {
@@ -86,16 +89,26 @@ impl CpalAudio {
         })
     }
 
-    pub fn restart(&self, input: Option<String>, output: Option<String>) -> Result<(), String> {
+    pub fn restart(
+        &self,
+        input: Option<String>,
+        output: Option<String>,
+        microphone: bool,
+    ) -> Result<(), String> {
         self.restart
-            .send((input, output))
+            .send((input, output, microphone))
             .map_err(|_| "audio thread stopped".into())
     }
 }
 
 impl AudioStream for CpalAudio {
-    fn restart(&self, input: Option<String>, output: Option<String>) -> Result<(), String> {
-        self.restart(input, output)
+    fn restart(
+        &self,
+        input: Option<String>,
+        output: Option<String>,
+        microphone: bool,
+    ) -> Result<(), String> {
+        self.restart(input, output, microphone)
     }
 }
 
@@ -107,8 +120,9 @@ impl AudioBackend for CpalBackend {
         devices: Arc<Mutex<Devices>>,
         input: Option<String>,
         output: Option<String>,
+        microphone: bool,
     ) -> Result<Box<dyn AudioStream>, String> {
-        CpalAudio::start(mixer, mic, devices, input, output)
+        CpalAudio::start(mixer, mic, devices, input, output, microphone)
             .map(|audio| Box::new(audio) as Box<dyn AudioStream>)
     }
 
@@ -139,12 +153,16 @@ fn open_streams(
         Ok((stream, name)) => (Some(stream), Ok(name)),
         Err(e) => (None, Err(e)),
     };
-    let (input, in_info) = match pick_device(host, &choice.0, true)
-        .ok_or_else(|| "no microphone".into())
-        .and_then(|d| open_input(&d, mic.clone()))
-    {
-        Ok((stream, name)) => (Some(stream), Ok(name)),
-        Err(e) => (None, Err(e)),
+    let (input, in_info) = if !choice.2 {
+        (None, Err("not open".into()))
+    } else {
+        match pick_device(host, &choice.0, true)
+            .ok_or_else(|| "no microphone".into())
+            .and_then(|d| open_input(&d, mic.clone()))
+        {
+            Ok((stream, name)) => (Some(stream), Ok(name)),
+            Err(e) => (None, Err(e)),
+        }
     };
     (
         input,
@@ -157,7 +175,7 @@ fn open_streams(
 }
 
 fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -> bool {
-    if active.input.is_err() || active.output.is_err() {
+    if (choice.2 && active.input.is_err()) || active.output.is_err() {
         return true;
     }
     let changed = |requested: &Option<String>, input: bool, current: &Result<String, String>| {
@@ -184,7 +202,8 @@ fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -
         };
         current.as_ref().ok() != default.as_ref()
     };
-    changed(&choice.0, true, &active.input) || changed(&choice.1, false, &active.output)
+    (choice.2 && changed(&choice.0, true, &active.input))
+        || changed(&choice.1, false, &active.output)
 }
 
 /// The device's config at 48 kHz when it has one, else its own rate.

@@ -659,11 +659,21 @@ thread_local! {
     static ENCODER: std::cell::RefCell<Option<OpusEncoder>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Opus for a 20 ms frame of music, at most 1000 bytes.
+/// Music's bit rate: 96 kbit/s (12 KB/s) for mono, past the 64 kbit/s
+/// default where Opus still smears cymbals and strings.
+pub const BITRATE: i32 = 96_000;
+
+/// Opus for a 20 ms frame of music, at most 1000 bytes: CELT, full band
+/// (20 kHz), as `Application::Audio` picks at this rate.
 pub fn encode(samples: &[i16; FRAME]) -> Option<Vec<u8>> {
     ENCODER.with_borrow_mut(|encoder| {
         if encoder.is_none() {
-            *encoder = OpusEncoder::new(48_000, 1, Application::Audio).ok();
+            *encoder = OpusEncoder::new(48_000, 1, Application::Audio)
+                .ok()
+                .map(|mut e| {
+                    e.bitrate_bps = BITRATE;
+                    e
+                });
         }
         let encoder = encoder.as_mut()?;
         let mut out = [0u8; 1000];
@@ -856,6 +866,57 @@ not a track line
         let settings = MUSIC.lock().unwrap().settings(ALEX);
         assert_eq!(*settings.source.lock().unwrap(), Source::Player(ALEX));
         detach();
+    }
+
+    /// How much of `freq` a block of samples holds (Goertzel), whatever its
+    /// phase.
+    fn strength(samples: &[f32], freq: f32) -> f32 {
+        let w = std::f32::consts::TAU * freq / 48_000.0;
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for &x in samples {
+            let s0 = x + 2.0 * w.cos() * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() / samples.len() as f32
+    }
+
+    #[test]
+    fn music_is_full_band_celt_at_its_bit_rate() {
+        // Two seconds of a chord with a 15 kHz partial, and some noise.
+        let mut seed = 1u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65_536.0 - 0.5
+        };
+        let mut decoder = opus_rs::OpusDecoder::new(48_000, 1).unwrap();
+        let (mut bytes, mut sent, mut heard) = (0, Vec::new(), Vec::new());
+        for f in 0..100 {
+            let pcm: [i16; FRAME] = std::array::from_fn(|i| {
+                let t = (f * FRAME + i) as f32 / 48_000.0;
+                let chord: f32 = [220.0, 277.2, 329.6, 440.0, 15_000.0]
+                    .iter()
+                    .map(|hz| (t * hz * std::f32::consts::TAU).sin())
+                    .sum();
+                ((chord * 0.15 + noise() * 0.05) * 32_767.0) as i16
+            });
+            let packet = encode(&pcm).unwrap();
+            // TOC config 31: CELT only, full band, 20 ms.
+            assert_eq!(packet[0] >> 3, 31, "frame {f}");
+            bytes += packet.len();
+            let mut out = vec![0.0f32; FRAME];
+            decoder.decode(&packet, FRAME, &mut out).unwrap();
+            if f >= 50 {
+                sent.extend(pcm.iter().map(|&s| f32::from(s) / 32_768.0));
+                heard.extend(out);
+            }
+        }
+        let kbits = bytes as f32 * 8.0 / 2.0 / 1000.0;
+        eprintln!("music: {kbits:.1} kbit/s, {:.1} KB/s", kbits / 8.0);
+        assert!((70.0..130.0).contains(&kbits), "{kbits} kbit/s");
+        // The 15 kHz partial comes through: nothing cuts the top off.
+        let kept = strength(&heard, 15_000.0) / strength(&sent, 15_000.0);
+        assert!(kept > 0.7, "15 kHz kept at {kept}");
     }
 
     #[test]

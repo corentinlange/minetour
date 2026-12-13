@@ -2,6 +2,37 @@ use super::widgets::{INK, INK_FAINT, INK_SOFT, inside};
 use super::{Action, Menu, Out, View, Widget};
 use crate::i18n::{fmt, game_translation, strings};
 
+/// How much height the settings screen has: below 270 GUI pixels, the
+/// hotkeys go in two columns; below 280, in one without the hint on where to
+/// change them; from 280, with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fit {
+    Small,
+    Medium,
+    Tall,
+}
+
+impl Fit {
+    pub(super) fn of(height: f32) -> Self {
+        if height < 270.0 {
+            Fit::Small
+        } else if height < 280.0 {
+            Fit::Medium
+        } else {
+            Fit::Tall
+        }
+    }
+
+    /// The settings panel's height.
+    pub(super) fn panel(self) -> f32 {
+        match self {
+            Fit::Small => 235.0,
+            Fit::Medium => 263.0,
+            Fit::Tall => 276.0,
+        }
+    }
+}
+
 impl Menu {
     pub(super) fn draw_controls(
         &mut self,
@@ -10,13 +41,14 @@ impl Menu {
         x: f32,
         top: f32,
         w: f32,
-        compact: bool,
+        fit: Fit,
     ) {
         let s = &view.settings;
-        let (devices_h, levels_h, hotkeys_h, gap) = if compact {
-            (53.0, 76.0, 71.0, 5.0)
-        } else {
-            (55.0, 76.0, 97.0, 3.0)
+        let compact = fit == Fit::Small;
+        let (devices_h, levels_h, hotkeys_h, gap) = match fit {
+            Fit::Small => (53.0, 90.0, 62.0, 3.0),
+            Fit::Medium => (55.0, 91.0, 86.0, 3.0),
+            Fit::Tall => (55.0, 91.0, 97.0, 3.0),
         };
         let ix = x + 8.0;
         let iw = w - 16.0;
@@ -63,7 +95,17 @@ impl Menu {
             Action::Volume(-25),
             Action::Volume(25),
         );
-        let gain_y = y + if compact { 34.0 } else { 36.0 };
+        // Videos and music right under the voices: one does not move the other.
+        let media_y = y + if compact { 34.0 } else { 36.0 };
+        out.stepper(
+            [ix, media_y],
+            iw,
+            strings().media_volume,
+            &format!("{}%", s.media_volume),
+            Action::MediaVolume(-25),
+            Action::MediaVolume(25),
+        );
+        let gain_y = y + if compact { 48.0 } else { 51.0 };
         out.stepper(
             [ix, gain_y],
             iw,
@@ -72,7 +114,7 @@ impl Menu {
             Action::Gain(-25),
             Action::Gain(25),
         );
-        let activation_y = y + if compact { 49.0 } else { 52.0 };
+        let activation_y = y + if compact { 63.0 } else { 67.0 };
         out.text(strings().activation_level, [ix, activation_y], INK);
         let value = format!("{} dB", s.threshold);
         out.text(
@@ -80,7 +122,7 @@ impl Menu {
             [ix + iw - out.width(&value), activation_y],
             INK_SOFT,
         );
-        let meter_y = y + if compact { 59.0 } else { 63.0 };
+        let meter_y = y + if compact { 73.0 } else { 78.0 };
         out.vu_meter(
             ix,
             meter_y,
@@ -92,7 +134,18 @@ impl Menu {
         y += levels_h + gap;
 
         out.settings_card([x, y, w, hotkeys_h], strings().hotkeys);
-        if compact {
+        if fit != Fit::Small {
+            for (i, (what, key)) in view.hotkeys.iter().enumerate() {
+                let ry = y + 21.0 + i as f32 * 13.0;
+                let bound = *key != strings().not_bound && key != "not bound";
+                let key_w = out.key_cap(ix + iw, ry, 90.0, key, bound);
+                out.text(
+                    &out.fit(&hotkey_desc(what), iw - key_w - 8.0),
+                    [ix, ry],
+                    INK_SOFT,
+                );
+            }
+        } else {
             let column_gap = 6.0;
             let column_w = (iw - column_gap) / 2.0;
             for (i, (what, key)) in view.hotkeys.iter().enumerate() {
@@ -108,21 +161,12 @@ impl Menu {
                     INK_SOFT,
                 );
             }
-        } else {
-            for (i, (what, key)) in view.hotkeys.iter().enumerate() {
-                let ry = y + 21.0 + i as f32 * 13.0;
-                let bound = *key != strings().not_bound && key != "not bound";
-                let key_w = out.key_cap(ix + iw, ry, 90.0, key, bound);
-                out.text(
-                    &out.fit(&hotkey_desc(what), iw - key_w - 8.0),
-                    [ix, ry],
-                    INK_SOFT,
-                );
-            }
         }
-        let hint_y = y + if compact { 60.0 } else { 86.0 };
-        let change_keys = fmt(strings().change_keys, &[crate::engine::NAME]);
-        out.text(&out.fit(&change_keys, iw), [ix, hint_y], INK_FAINT);
+        // Where to change them, when there is room.
+        if fit == Fit::Tall {
+            let change_keys = fmt(strings().change_keys, &[crate::engine::NAME]);
+            out.text(&out.fit(&change_keys, iw), [ix, y + 86.0], INK_FAINT);
+        }
     }
 
     /// The open device list: a dark popup under its picker with the OS

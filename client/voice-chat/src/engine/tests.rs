@@ -4,7 +4,7 @@ use crate::audio::{AudioBackend, AudioStream, Devices, install_backend};
 use crate::net::{IDLE_LEVEL_DB, Mode, Shared, Status};
 use crate::proto::{PlayerState, Secret};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,17 +23,26 @@ static SERIAL: Mutex<()> = Mutex::new(());
 struct AudioProbe {
     starts: AtomicUsize,
     live: AtomicUsize,
+    /// Whether the microphone was asked for last.
+    microphone: AtomicBool,
 }
 
 static AUDIO_PROBE: AudioProbe = AudioProbe {
     starts: AtomicUsize::new(0),
     live: AtomicUsize::new(0),
+    microphone: AtomicBool::new(false),
 };
 
 struct ProbeStream;
 
 impl AudioStream for ProbeStream {
-    fn restart(&self, _input: Option<String>, _output: Option<String>) -> Result<(), String> {
+    fn restart(
+        &self,
+        _input: Option<String>,
+        _output: Option<String>,
+        microphone: bool,
+    ) -> Result<(), String> {
+        AUDIO_PROBE.microphone.store(microphone, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -52,7 +61,9 @@ impl AudioBackend for AudioProbe {
         devices: Arc<Mutex<Devices>>,
         _input: Option<String>,
         _output: Option<String>,
+        microphone: bool,
     ) -> Result<Box<dyn AudioStream>, String> {
+        self.microphone.store(microphone, Ordering::Relaxed);
         self.starts.fetch_add(1, Ordering::Relaxed);
         self.live.fetch_add(1, Ordering::Relaxed);
         *devices.lock().unwrap() = Devices {
@@ -271,6 +282,15 @@ fn push_to_talk_toggle_and_hud_icons() {
     voice().settings.muted = false;
     voice().settings.disabled = true;
     assert!(icons().contains(&IC_DISABLED), "{:?}", icons());
+    // Voices only: the line says videos and music still play.
+    i18n::set_language("en_us");
+    voice().settings.media_volume = 75;
+    assert!(
+        hud()
+            .iter()
+            .any(|l| l.text == "Voices off · videos and music at 75%")
+    );
+    voice().settings.media_volume = 100;
     voice().settings.disabled = false;
     voice().shared.transmitting.store(true, Ordering::Relaxed);
     assert!(
@@ -389,7 +409,8 @@ fn settings_round_trip_and_cycle() {
     assert_eq!(s.mode, Mode::Voice, "voice activation is the default");
     s.click(0);
     s.click(3);
-    s.click(6);
+    s.click(4);
+    s.click(7);
     // Device choices survive the round trip (None stores as "").
     s.input_device = Some("USB Mic".into());
     s.output_device = Some("HDMI Out".into());
@@ -398,9 +419,13 @@ fn settings_round_trip_and_cycle() {
     let back = Settings::load(&|k| stored.get(k).cloned());
     assert_eq!(back, s);
     assert_eq!(
-        (back.mode, back.volume, back.protocol),
-        (Mode::PushToTalk, 125, Protocol::V26)
+        (back.mode, back.volume, back.media_volume, back.protocol),
+        (Mode::PushToTalk, 125, 0, Protocol::V26)
     );
+    // Missing or out of range, videos and music play at full volume at most.
+    assert_eq!(Settings::load(&|_| None).media_volume, 100);
+    let loud = Settings::load(&|k| (k == "media_volume").then(|| "250".into()));
+    assert_eq!(loud.media_volume, 100);
     // A None device loads back from its empty string.
     let mut bare = s.clone();
     bare.output_device = None;
@@ -641,21 +666,35 @@ fn pick_device_and_meter_click_update_settings_offline() {
 }
 
 #[test]
-fn disabling_voice_chat_closes_audio_for_every_control() {
+fn disabling_voice_chat_closes_the_microphone_but_not_the_speakers() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let none = |_: &str| None;
     tick(None, &none);
     tick(Some(world("audio-lifecycle.example.net")), &none);
     install_backend(&AUDIO_PROBE);
+    let starts = AUDIO_PROBE.starts.load(Ordering::Relaxed);
+    let microphone = || AUDIO_PROBE.microphone.load(Ordering::Relaxed);
+    let live = || AUDIO_PROBE.live.load(Ordering::Relaxed);
     {
         let mut v = voice();
         v.settings.disabled = false;
         v.apply_controls();
         v.restart_audio();
     }
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 1);
-    assert_eq!(AUDIO_PROBE.starts.load(Ordering::Relaxed), 1);
+    assert_eq!(live(), 1);
+    assert!(microphone());
+    assert_eq!(AUDIO_PROBE.starts.load(Ordering::Relaxed), starts + 1);
 
+    // A voice and a video waiting to play.
+    for _ in 0..3 {
+        let frame = |media| crate::mix::Frame {
+            pcm: vec![0.1; crate::opus::FRAME],
+            gain: [1.0, 1.0],
+            media,
+        };
+        voice().mixer.lock().unwrap().push(1, frame(false));
+        voice().mixer.lock().unwrap().push(2, frame(true));
+    }
     voice().mic.push(&[0.25; 32]);
     voice().shared.transmitting.store(true, Ordering::Relaxed);
     voice()
@@ -664,30 +703,64 @@ fn disabling_voice_chat_closes_audio_for_every_control() {
         .store((-20.0f32).to_bits(), Ordering::Relaxed);
     key(Key::Disable, true);
     assert!(voice().settings.disabled);
-    assert!(voice().session.as_ref().unwrap().audio.is_none());
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 0);
+    // The speakers stay open for videos and music; the microphone closes.
+    assert!(voice().session.as_ref().unwrap().audio.is_some());
+    assert_eq!(live(), 1);
+    assert!(!microphone());
     assert!(voice().mic.samples.lock().unwrap().is_empty());
     assert!(!voice().shared.transmitting.load(Ordering::Relaxed));
     assert_eq!(voice().shared.level(), IDLE_LEVEL_DB);
+    // The voice waiting is dropped, the video plays on.
+    let sample = voice().mixer.lock().unwrap().sample(48_000);
+    assert!((sample[0] - 0.1).abs() < 1e-6, "{sample:?}");
 
     key(Key::Disable, true);
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 1);
-    assert_eq!(AUDIO_PROBE.starts.load(Ordering::Relaxed), 2);
+    assert!(microphone());
     voice().menu_action(ui::Action::Disable);
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 0);
+    assert!(!microphone());
     voice().menu_action(ui::Action::Disable);
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 1);
-    assert_eq!(AUDIO_PROBE.starts.load(Ordering::Relaxed), 3);
+    assert!(microphone());
 
     reload(&|key| (key == "disabled").then(|| "true".into()));
     assert!(voice().settings.disabled);
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 0);
+    assert!(!microphone());
     reload(&|key| (key == "disabled").then(|| "false".into()));
     assert!(!voice().settings.disabled);
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 1);
-    assert_eq!(AUDIO_PROBE.starts.load(Ordering::Relaxed), 4);
+    assert!(microphone());
+    // Each change reopened the same streams.
+    assert_eq!(live(), 1);
+    assert_eq!(AUDIO_PROBE.starts.load(Ordering::Relaxed), starts + 1);
 
     tick(None, &none);
-    assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 0);
+    assert_eq!(live(), 0);
+    voice().mixer.lock().unwrap().clear();
     take_store();
+}
+
+#[test]
+fn the_media_volume_is_its_own_setting() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use_sound_card(false);
+    {
+        let mut v = voice();
+        v.settings.volume = 100;
+        v.settings.media_volume = 100;
+        v.menu_action(ui::Action::MediaVolume(-25));
+        v.menu_action(ui::Action::Volume(-25));
+        v.menu_action(ui::Action::Volume(-25));
+    }
+    assert_eq!(voice().settings.media_volume, 75);
+    assert_eq!(voice().settings.volume, 50);
+    let stored: HashMap<_, _> = take_store().into_iter().collect();
+    assert_eq!(stored.get("media_volume").map(String::as_str), Some("75"));
+    assert_eq!(stored.get("volume").map(String::as_str), Some("50"));
+    {
+        let mut v = voice();
+        v.menu_action(ui::Action::MediaVolume(50));
+        assert_eq!(v.settings.media_volume, 100);
+        v.settings.volume = 100;
+        v.apply_controls();
+    }
+    take_store();
+    use_sound_card(true);
 }

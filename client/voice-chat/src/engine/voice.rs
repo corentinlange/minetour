@@ -96,7 +96,6 @@ impl Voice {
         c.mode = s.mode;
         c.muted = s.muted;
         c.disabled = s.disabled;
-        c.volume = s.volume as f32 / 100.0;
         c.mic_gain = s.mic_gain as f32 / 100.0;
         c.threshold_db = s.threshold as f32;
         c.player_volumes = s
@@ -104,6 +103,11 @@ impl Voice {
             .iter()
             .map(|(uuid, volume)| (*uuid, *volume as f32 / 100.0))
             .collect();
+        drop(c);
+        self.mixer
+            .lock()
+            .unwrap()
+            .set_volumes(s.volume as f32 / 100.0, s.media_volume as f32 / 100.0);
     }
 
     pub(super) fn save(&mut self) {
@@ -118,22 +122,18 @@ impl Voice {
         self.apply_controls();
     }
 
-    /// Closes audio while voice chat is disabled, or applies the selected devices.
+    /// Opens the selected devices; while voice chat is disabled, the speakers
+    /// alone, for videos and music, and the microphone stays closed.
     pub(super) fn restart_audio(&mut self) {
         self.device_list = None;
         self.mic.clear();
-        if self.settings.disabled {
-            if let Some(session) = &mut self.session {
-                session.audio = None;
-            }
-            self.mic.clear();
+        let microphone = !self.settings.disabled;
+        if !microphone {
             self.shared.transmitting.store(false, Ordering::Relaxed);
             self.shared
                 .mic_level
                 .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
-            *self.devices.lock().unwrap() = Devices::default();
-            self.mixer.lock().unwrap().clear();
-            return;
+            self.mixer.lock().unwrap().clear_voices();
         }
         if !SOUND_CARD.load(Ordering::Relaxed) {
             return;
@@ -144,7 +144,9 @@ impl Voice {
         let input = self.settings.input_device.clone();
         let output = self.settings.output_device.clone();
         if let Some(audio) = &session.audio
-            && audio.restart(input.clone(), output.clone()).is_ok()
+            && audio
+                .restart(input.clone(), output.clone(), microphone)
+                .is_ok()
         {
             return;
         }
@@ -154,6 +156,7 @@ impl Voice {
             self.devices.clone(),
             input,
             output,
+            microphone,
         ) {
             Ok(audio) => Some(audio),
             Err(e) => {

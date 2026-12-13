@@ -85,7 +85,13 @@ pub fn hud() -> Vec<Line> {
         lines.push(line(fmt(strings().spk_error, &[e]), RED));
     }
     if v.settings.disabled {
-        lines.push(iline(strings().voice_chat_off.to_owned(), RED, IC_DISABLED));
+        // Voices only: say that videos and music still play, and how loud.
+        let media = v.settings.media_volume.to_string();
+        lines.push(iline(
+            fmt(strings().voice_chat_off, &[&media]),
+            RED,
+            IC_DISABLED,
+        ));
     } else if v.settings.muted {
         lines.push(iline(strings().microphone_muted.to_owned(), RED, IC_MUTE));
     } else if v.shared.transmitting.load(Ordering::Relaxed) {
