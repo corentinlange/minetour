@@ -36,15 +36,16 @@ mod voice;
 
 use client::Client;
 use mod_api::{
-    ArmPoseTransformEvent, CameraDistanceEvent, ClientDisconnectingEvent, ClientHost,
-    ClientTickPreEvent, Command, CommandSource, ComputeFovEvent, ContainerLootFilledEvent, Flow,
-    GetArmPoseEvent, GuiRenderPostEvent, Hooks, IPayloadContext, IPayloadHandler,
-    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent,
-    ItemPart, ItemTossEvent, KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent,
-    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent,
-    PlayerSwapHandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
-    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ArmPoseTransformEvent, CameraDistanceEvent, CameraPoseEvent, ClientDisconnectingEvent,
+    ClientHost, ClientTickPreEvent, Command, CommandSource, ComputeFovEvent,
+    ContainerLootFilledEvent, EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent,
+    GuiRenderPostEvent, Hooks, HumanoidPart, IPayloadContext, IPayloadHandler, InteractionAttempt,
+    InteractionKey, InteractionKeyMappingTriggeredEvent, ItemDecorationsEvent, ItemPart,
+    ItemTossEvent, KeyRegistration, LevelHost, LootDropsEvent, MouseScrollingEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerSwapHandsEvent,
+    RegisterCommandsEvent, Registrar, RegistrationContext, RenderPlayerPreEvent,
+    RenderWornEquipmentEvent, RunModCommandEvent, ScreenCharTypedPreEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     ScreenRenderPreEvent, ScreenshotEvent, ServerHost, ServerStartedEvent, ServerTickEvent,
     ServerTickPhase, Text,
@@ -320,6 +321,34 @@ impl Hooks for Smartphone {
     fn camera_distance(&self, _: &dyn ClientHost, event: &mut CameraDistanceEvent<'_>) {
         if let Some(distance) = self.client.lock().unwrap().camera_distance() {
             event.distance = distance;
+        }
+    }
+
+    fn camera_pose(&self, _: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
+        let client = self.client.lock().unwrap();
+        client.camera_pose(event.position, &mut event.yaw, &mut event.pitch);
+    }
+
+    /// The selfie camera is the phone: the player's own phone, and the arm
+    /// holding it out, aren't in its picture.
+    fn render_player_pre(&self, _: &dyn ClientHost, event: &mut RenderPlayerPreEvent<'_>) -> Flow {
+        if event.who.local && self.client.lock().unwrap().films_face() {
+            event.hidden.hide(HumanoidPart::RightArm);
+            event.hidden.hide(HumanoidPart::RightSleeve);
+        }
+        Flow::Continue
+    }
+
+    fn render_worn_equipment(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut RenderWornEquipmentEvent<'_>,
+    ) {
+        let me = host.local_player().map(|p| p.entity().id());
+        if me == Some(event.entity.id) && self.client.lock().unwrap().films_face() {
+            event
+                .equipment
+                .hide(EquipmentRenderSlot::MainHand, EquipmentRenderPart::Base);
         }
     }
 

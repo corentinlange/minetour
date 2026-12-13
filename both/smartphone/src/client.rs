@@ -8,7 +8,7 @@ use crate::capture::{self, Aim};
 use crate::clock::GameTime;
 use crate::field::Field;
 use crate::frame::{self, Walls};
-use crate::image::{self, PHOTO, Shape, THUMB};
+use crate::image::{self, PHOTO, SHOWN, Shape, THUMB};
 use crate::lens;
 use crate::png::{self, Image};
 use crate::pose::{self, Arm, Hold};
@@ -39,7 +39,7 @@ pub const ROTATE_KEY: &str = "rotate";
 /// In the camera: the next shape, 16:9, 3:2 or 1:1.
 pub const FORMAT_KEY: &str = "format";
 /// Thumbnails kept as textures at once: 36 KB each.
-const THUMBS: usize = 48;
+const THUMBS: usize = 32;
 /// PNG files kept in memory.
 const FILES: usize = 64;
 /// Photos asked for and not received yet.
@@ -56,12 +56,9 @@ const ARROWS: usize = 3;
 const FLASH: Duration = Duration::from_millis(250);
 const RING_EVERY: Duration = Duration::from_millis(1600);
 const MAX_ZOOM: f32 = 8.0;
-/// The front camera, close to the face, in blocks.
-const SELFIE_DISTANCE: f32 = 0.7;
-/// The fisheye widens the view up to this many degrees, at most
-/// [`MAX_FOV`]: more and the near ground goes see-through. The picture is
-/// then bent into a real fisheye ([`lens`]), on screen and in the photo.
-const FISHEYE_FOV: f32 = 40.0;
+/// The front camera's wheel widens the view up to this field of view:
+/// more and the near ground goes see-through. The picture is then bent
+/// towards a fisheye ([`lens`]), on screen and in the photo.
 const MAX_FOV: f32 = 110.0;
 /// Video messages' posters kept as textures.
 const POSTERS: usize = 12;
@@ -86,6 +83,8 @@ const RINGBACK_SOUND: &str = "minecraft:block.note_block.hat";
 const LOCATE_SOUND: &str = "minecraft:block.note_block.flute";
 /// What names a voice message as it plays (it has no sound file).
 const MEMO_SOUND: &str = "smartphone:voice_message";
+/// The longest side of the photo just taken, as the caption page shows it.
+const SHOT_SIDE: u32 = 320;
 /// Voice messages kept decoded, to play again.
 const MEMOS: usize = 4;
 /// Framed photos on the walls around with a texture.
@@ -165,10 +164,11 @@ pub struct Client {
     asked: HashSet<u32>,
     /// Photos with a thumbnail texture, oldest first.
     thumbs: VecDeque<u32>,
-    thumb_set: HashSet<u32>,
-    /// The photo in the big texture, and whether that texture exists.
+    /// Each thumbnail's size: a photo's shape.
+    thumb_sizes: HashMap<u32, [f32; 2]>,
+    /// The photo in the big texture, and that texture's size once made.
     shown: Option<u32>,
-    photo_made: bool,
+    photo_made: Option<[u32; 2]>,
     next_shot: u32,
     upload: Option<Upload>,
     /// The photo being sent, kept to show it once the server names it.
@@ -233,7 +233,7 @@ pub struct Client {
     /// The framed photos in view, as their blocks draw them.
     walls: Arc<Mutex<Walls>>,
     /// Framed photos with a texture, oldest first; the frame's wood.
-    framed: VecDeque<u32>,
+    framed: VecDeque<frame::Print>,
     wood_made: bool,
     /// A framed photo's texture was refused: none more for a while.
     framed_refused: Option<Instant>,
@@ -614,7 +614,7 @@ impl Client {
                 .into_iter()
                 .collect(),
             thumbs: std::mem::take(&mut self.thumbs),
-            thumb_set: std::mem::take(&mut self.thumb_set),
+            thumb_sizes: std::mem::take(&mut self.thumb_sizes),
             photo_made: self.photo_made,
             next_shot: self.next_shot,
             unread: self.unread.clone(),
@@ -639,7 +639,7 @@ impl Client {
             for id in std::mem::take(&mut self.thumbs) {
                 free(host, &ui::thumb_texture(id));
             }
-            self.thumb_set.clear();
+            self.thumb_sizes.clear();
             self.shown = None;
             for (key, _) in std::mem::take(&mut self.videos) {
                 free(host, &ui::video_texture(key));
@@ -647,8 +647,8 @@ impl Client {
             for (clip, _) in std::mem::take(&mut self.posters) {
                 free(host, &ui::poster_texture(clip));
             }
-            for id in std::mem::take(&mut self.framed) {
-                free(host, &frame::texture(id));
+            for print in std::mem::take(&mut self.framed) {
+                free(host, &frame::texture(print));
             }
             self.walls.lock().unwrap().ready.clear();
         }
@@ -858,7 +858,7 @@ impl Client {
             self.wood_made = upload_texture(host, frame::WOOD, &frame::wood(), false);
         }
         let wanted = &in_view[..in_view.len().min(FRAMED)];
-        for &id in wanted {
+        for &(id, _) in wanted {
             if !self.files.contains_key(&id)
                 && !self.asked.contains(&id)
                 && self.asked.len() < IN_FLIGHT
@@ -873,10 +873,10 @@ impl Client {
         {
             return;
         }
-        let Some((id, picture)) = wanted
+        let Some((print, picture)) = wanted
             .iter()
-            .filter(|id| !self.framed.contains(id))
-            .find_map(|&id| Some((id, png::read(self.files.get(&id)?)?)))
+            .filter(|print| !self.framed.contains(print))
+            .find_map(|&print| Some((print, png::read(self.files.get(&print.0)?)?)))
         else {
             return;
         };
@@ -884,15 +884,17 @@ impl Client {
             let Some(old) = self.framed.iter().position(|t| !wanted.contains(t)) else {
                 return;
             };
-            let old = self.framed.remove(old).unwrap_or_default();
+            let Some(old) = self.framed.remove(old) else {
+                return;
+            };
             self.walls.lock().unwrap().ready.remove(&old);
             free(host, &frame::texture(old));
         }
-        let [w, h] = frame::texture_size([picture.width, picture.height]);
+        let [w, h] = frame::texture_size(print.1);
         let small = image::fit(&picture, w, h);
-        if upload_texture(host, &frame::texture(id), &small, false) {
-            self.framed.push_back(id);
-            self.walls.lock().unwrap().ready.insert(id);
+        if upload_texture(host, &frame::texture(print), &small, false) {
+            self.framed.push_back(print);
+            self.walls.lock().unwrap().ready.insert(print);
         } else {
             self.framed_refused = Some(Instant::now());
         }
@@ -1336,7 +1338,8 @@ impl Client {
     fn textures(&mut self, host: &mut dyn ClientHost) {
         // The photo just taken, with its caption as it will go.
         if let Some(shot) = &self.shot {
-            let size = [shot.width, shot.height];
+            // Shown on the phone only: smaller than the photo.
+            let size = image::within([shot.width, shot.height], SHOT_SIDE);
             let now = (self.caption.text().to_owned(), self.band, size);
             if self.shot_shown.as_ref() != Some(&now) {
                 let made = self.shot_shown.as_ref().is_some_and(|s| s.2 == size);
@@ -1344,6 +1347,7 @@ impl Client {
                     free(host, ui::SHOT_TEXTURE);
                 }
                 let picture = caption::burn(shot, &now.0, now.1);
+                let picture = image::fit(&picture, size[0], size[1]);
                 self.shot_shown =
                     upload_texture(host, ui::SHOT_TEXTURE, &picture, made).then_some(now);
             }
@@ -1372,9 +1376,15 @@ impl Client {
             && self.shown != Some(id)
             && let Some(picture) = self.files.get(&id).and_then(|f| png::read(f))
         {
-            let picture = image::inside(&picture, PHOTO.0, PHOTO.1);
-            if upload_texture(host, ui::PHOTO_TEXTURE, &picture, self.photo_made) {
-                self.photo_made = true;
+            // In its own shape: the texture changes size with it.
+            let [w, h] = image::within([picture.width, picture.height], SHOWN);
+            let picture = image::fit(&picture, w, h);
+            let same = self.photo_made == Some([w, h]);
+            if !same && self.photo_made.take().is_some() {
+                free(host, ui::PHOTO_TEXTURE);
+            }
+            if upload_texture(host, ui::PHOTO_TEXTURE, &picture, same) {
+                self.photo_made = Some([w, h]);
                 self.shown = Some(id);
             }
         }
@@ -1385,7 +1395,7 @@ impl Client {
             if made == 4 {
                 break;
             }
-            if self.thumb_set.contains(&id) {
+            if self.thumb_sizes.contains_key(&id) {
                 continue;
             }
             let Some(picture) = self.files.get(&id).and_then(|f| png::read(f)) else {
@@ -1397,13 +1407,14 @@ impl Client {
                     break;
                 };
                 let old = self.thumbs.remove(old).unwrap_or_default();
-                self.thumb_set.remove(&old);
+                self.thumb_sizes.remove(&old);
                 free(host, &ui::thumb_texture(old));
             }
-            let thumb = image::inside(&picture, THUMB.0, THUMB.1);
+            let [w, h] = image::within([picture.width, picture.height], THUMB);
+            let thumb = image::fit(&picture, w, h);
             if upload_texture(host, &ui::thumb_texture(id), &thumb, false) {
                 self.thumbs.push_back(id);
-                self.thumb_set.insert(id);
+                self.thumb_sizes.insert(id, [w as f32, h as f32]);
             }
         }
     }
@@ -1613,7 +1624,10 @@ impl Client {
         let fisheye = if camera.selfie { camera.fisheye } else { 0.0 };
         lens::set(fisheye, self.photo_size());
         let fov = if camera.selfie {
-            (degrees + FISHEYE_FOV * camera.fisheye).min(MAX_FOV.max(degrees))
+            // Most of the widening comes with the first steps, most of
+            // the bending with the last ones.
+            let wide = 1.0 - (1.0 - camera.fisheye).powi(2);
+            degrees + (MAX_FOV - degrees).max(0.0) * wide
         } else {
             degrees / camera.zoom
         };
@@ -1622,10 +1636,28 @@ impl Client {
         Some(fov)
     }
 
-    /// How far the camera is from the player: close with the front camera.
+    /// The front camera films the face: from the phone in the hand held
+    /// out, the phone and that arm out of the picture.
+    pub fn films_face(&self) -> bool {
+        self.camera.as_ref().is_some_and(|c| c.selfie) || self.selfie_filming
+    }
+
+    /// How far the game's camera is from the player: at their eyes with
+    /// the front camera, [`Client::camera_pose`] moving it from there.
     pub fn camera_distance(&self) -> Option<f32> {
-        let selfie = self.camera.as_ref().is_some_and(|c| c.selfie);
-        (selfie || self.selfie_filming).then_some(SELFIE_DISTANCE)
+        self.films_face().then_some(0.0)
+    }
+
+    /// The front camera, at the phone and turned to the face. The game's
+    /// front view has it at the eyes, turned back from where they look.
+    pub fn camera_pose(&self, position: &mut [f64; 3], yaw: &mut f32, pitch: &mut f32) {
+        if !self.films_face() {
+            return;
+        }
+        let (at, turn, tilt) = capture::selfie(*position, *yaw - 180.0, -*pitch);
+        *position = at;
+        *yaw = turn;
+        *pitch = tilt;
     }
 
     pub fn clicked(&mut self, at: [f32; 2], button: i32) -> bool {
@@ -2286,7 +2318,8 @@ impl Client {
             slide,
             now: clock::local(clock::now_secs()),
             unix: clock::now_secs(),
-            thumbs: &self.thumb_set,
+            thumbs: &self.thumb_sizes,
+            shown_size: self.photo_made.map_or([1.0, 1.0], |s| s.map(|n| n as f32)),
             shown: self.shown,
             directory: &self.directory,
             thread: self.thread.as_ref(),
@@ -2440,10 +2473,12 @@ impl Client {
             let shown = 1.0 - (1.0 - slide).powi(3);
             let x = (right - POPUP_WIDTH + (1.0 - shown) * (w - right + POPUP_WIDTH + 4.0)).floor();
             let card = [x, (h - at - height).floor(), POPUP_WIDTH, height];
-            let thumb = (popup.photo != 0 && self.thumb_set.contains(&popup.photo))
-                .then(|| ui::thumb_texture(popup.photo));
+            let thumb = (popup.photo != 0)
+                .then(|| self.thumb_sizes.get(&popup.photo))
+                .flatten()
+                .map(|&size| (ui::thumb_texture(popup.photo), size));
             let popup = &self.popups[i];
-            card_with(draw, host, card, popup, thumb.as_deref());
+            card_with(draw, host, card, popup, thumb);
             rise += height + 4.0;
         }
     }
@@ -2561,7 +2596,7 @@ fn card_with(
     host: &dyn ClientHost,
     card: ui::Rect,
     popup: &Popup,
-    thumb: Option<&str>,
+    thumb: Option<(String, [f32; 2])>,
 ) {
     let [x, y, w, h] = card;
     rounded(draw, card, 0xf01c_1e24);
@@ -2570,10 +2605,9 @@ fn card_with(
     rounded(draw, tile, popup.colour);
     icon(draw, host, popup.icon, [tile[0] + 2.0, tile[1] + 2.0]);
     let mut room = w - 36.0;
-    if let Some(name) = thumb {
-        let at = [x + w - 52.0, y + 3.0, 48.0, 27.0];
-        let size = [THUMB.0 as f32, THUMB.1 as f32];
-        draw.sprite(name, [0.0, 0.0, size[0], size[1]], at, None);
+    if let Some((name, size)) = thumb {
+        let at = ui::letterbox([x + w - 52.0, y + 3.0, 48.0, h - 6.0], size);
+        draw.sprite(&name, [0.0, 0.0, size[0], size[1]], at, None);
         room -= 52.0;
     }
     let top = y + (h - 19.0) / 2.0;
@@ -2698,25 +2732,25 @@ fn viewfinder(draw: &mut dyn DrawContext, w: f32, h: f32, camera: &Camera, photo
     }
     draw.fill([mx + 4.0, my + 4.0, 5.0, 5.0], 0xffe5_3935);
     let mode = if camera.selfie {
-        format!("SELFIE   fisheye {} %", (camera.fisheye * 100.0).round())
+        format!(
+            "SELFIE   grand angle {} %",
+            (camera.fisheye * 100.0).round()
+        )
     } else {
         format!("PHOTO   x{:.1}", camera.zoom)
     };
     draw.text(&mode, [mx + 12.0, my + 3.0], white, true);
-    let wheel = if camera.selfie { "fisheye" } else { "zoom" };
-    let turn = if photo[0] < photo[1] {
-        "   O : paysage"
+    let wheel = if camera.selfie { "grand angle" } else { "zoom" };
+    let format = if photo[0] < photo[1] {
+        "3:4   O : paysage   G : carré"
     } else if photo[0] > photo[1] {
-        "   O : portrait"
+        "4:3   O : portrait   G : carré"
     } else {
-        ""
+        "1:1   G : 4:3"
     };
     let hints = [
         format!("Clic gauche : photo   Molette : {wheel}   R : selfie"),
-        format!(
-            "{}   G : format{turn}   Clic droit : galerie",
-            image::ratio(photo)
-        ),
+        format!("{format}   Clic droit : galerie"),
     ];
     for (i, hint) in hints.iter().enumerate() {
         let width = draw.text_width(hint);
@@ -2912,10 +2946,7 @@ fn aim(host: &dyn ClientHost, face: bool, size: [u32; 2]) -> Option<Aim> {
     let [yaw, pitch] = entity.rotation(host)?;
     let eye = [x, y + EYE_HEIGHT, z];
     let (camera, yaw, pitch) = if face {
-        let f = capture::forward(yaw, pitch);
-        let d = f64::from(SELFIE_DISTANCE);
-        let camera = [eye[0] + f[0] * d, eye[1] + f[1] * d, eye[2] + f[2] * d];
-        (camera, yaw + 180.0, -pitch)
+        capture::selfie(eye, yaw, pitch)
     } else {
         (eye, yaw, pitch)
     };

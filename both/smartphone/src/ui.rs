@@ -7,7 +7,7 @@ use crate::proto::{
     Album, Call, Dialed, Directory, Line, Locate, Lookup, Music, Person, Shop, Spot, Thread,
 };
 use crate::shop::{CONDITIONS, RARITIES, RARITY_COLOURS};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// `[x, y, width, height]` in GUI pixels.
 pub type Rect = [f32; 4];
@@ -259,7 +259,10 @@ pub struct View<'a> {
     /// The same, Unix time.
     pub unix: i64,
     /// Photos with a thumbnail ready.
-    pub thumbs: &'a HashSet<u32>,
+    /// Photos with a thumbnail ready, and its size.
+    pub thumbs: &'a HashMap<u32, [f32; 2]>,
+    /// The size of the big picture texture: the shape of the photo in it.
+    pub shown_size: [f32; 2],
     /// The photo in the big picture texture.
     pub shown: Option<u32>,
     pub directory: &'a Directory,
@@ -484,7 +487,7 @@ pub fn gallery_rows(screen: Rect, photos: usize) -> (usize, usize) {
 
 fn thumb_size(screen: Rect) -> (f32, f32) {
     let w = ((screen[2] - 9.0) / 2.0).floor();
-    (w, (w * 9.0 / 16.0).floor())
+    (w, (w * 3.0 / 4.0).floor())
 }
 
 pub fn build(view: &View) -> Vec<Widget> {
@@ -753,6 +756,33 @@ fn gallery(
     }
 }
 
+/// Where a page shows a photo large: as wide as the screen, as high, short
+/// of the room the page needs under it.
+fn photo_area(content: Rect) -> Rect {
+    let [x, y, w, h] = content;
+    let pw = w - 6.0;
+    let high = pw.min(h - HEADER - 130.0).max((pw * 0.5).floor());
+    [x + 3.0, y + HEADER + 4.0, pw, high.floor()]
+}
+
+/// The photo in the big texture, in its own shape in the middle of
+/// `area`, or a dark box while it comes. Where it is drawn.
+fn shown_photo(b: &mut Builder, view: &View, area: Rect, id: u32) -> Rect {
+    if view.shown != Some(id) {
+        b.fill(area, 0x6000_0000);
+        b.text(area, "Chargement...", GREY, true);
+        return area;
+    }
+    b.fill(area, 0xff00_0000);
+    let picture = letterbox(area, view.shown_size);
+    let paint = Paint::Sprite {
+        name: PHOTO_TEXTURE.into(),
+        size: view.shown_size,
+    };
+    b.push(picture, paint, None);
+    picture
+}
+
 fn photo(b: &mut Builder, content: Rect, view: &View, id: u32, confirm: bool) {
     let album = &view.album.photos;
     let Some(at) = album.iter().position(|p| p.id == id) else {
@@ -762,23 +792,10 @@ fn photo(b: &mut Builder, content: Rect, view: &View, id: u32, confirm: bool) {
     let entry = &album[at];
     header(b, content, &entry.author);
     let [x, y, w, h] = content;
-    let pw = w - 6.0;
-    let picture = [x + 3.0, y + HEADER + 4.0, pw, (pw * 9.0 / 16.0).floor()];
-    if view.shown == Some(id) {
-        let size = [crate::image::PHOTO.0 as f32, crate::image::PHOTO.1 as f32];
-        b.push(
-            picture,
-            Paint::Sprite {
-                name: PHOTO_TEXTURE.into(),
-                size,
-            },
-            Some(Click::Full),
-        );
-    } else {
-        b.fill(picture, 0x6000_0000);
-        b.text(picture, "Chargement...", GREY, true);
-    }
-    let mut line = picture[1] + picture[3] + 4.0;
+    let area = photo_area(content);
+    let picture = shown_photo(b, view, area, id);
+    b.click(picture, Click::Full);
+    let mut line = area[1] + area[3] + 4.0;
     let when = crate::clock::local(entry.taken).short();
     b.text([x + 3.0, line, w - 6.0, 9.0], &when, GREY, false);
     line += 11.0;
@@ -1212,7 +1229,9 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
             continue;
         }
         if line.photo != 0 {
-            let (tw, th) = (64.0, 36.0);
+            // In the photo's shape, once its thumbnail says it.
+            let shape = view.thumbs.get(&line.photo).copied().unwrap_or([4.0, 3.0]);
+            let [_, _, tw, th] = letterbox([0.0, 0.0, 64.0, 64.0], shape);
             let at_y = bottom - th - 4.0;
             if at_y < top {
                 break;
@@ -2194,25 +2213,19 @@ fn recording_bar(b: &mut Builder, bar: Rect, speaking: &Speaking) {
 fn print_page(b: &mut Builder, content: Rect, view: &View, id: u32, shape: [u32; 2]) {
     header(b, content, "Imprimer");
     let [x, y, w, h] = content;
-    let pw = w - 6.0;
-    let picture = [x + 3.0, y + HEADER + 4.0, pw, (pw * 9.0 / 16.0).floor()];
-    if view.shown == Some(id) {
-        let size = [crate::image::PHOTO.0 as f32, crate::image::PHOTO.1 as f32];
-        let paint = Paint::Sprite {
-            name: PHOTO_TEXTURE.into(),
-            size,
-        };
-        b.push(picture, paint, None);
-    } else {
-        b.fill(picture, 0x6000_0000);
-    }
-    let mut line = picture[1] + picture[3] + 4.0;
+    let area = photo_area(content);
+    shown_photo(b, view, area, id);
+    let mut line = area[1] + area[3] + 4.0;
     let sizes = crate::frame::sizes(shape[0], shape[1]);
-    if sizes.is_empty() {
-        b.text([x, line, w, 9.0], "Ce format ne s'imprime pas.", GREY, true);
-        return;
+    let mut texts = vec!["Une photo encadrée à accrocher,", "1 papier par bloc."];
+    // A photo of a shape it doesn't print at loses a little of its edges.
+    let fits = sizes
+        .first()
+        .is_some_and(|s| u32::from(s[0]) * shape[1] == u32::from(s[1]) * shape[0]);
+    if !fits {
+        texts.push("Bords un peu recadrés.");
     }
-    for text in ["Une photo encadrée à accrocher,", "1 papier par bloc."] {
+    for text in texts {
         b.text([x, line, w, 9.0], text, GREY, true);
         line += 10.0;
     }
@@ -2247,10 +2260,11 @@ fn play_sign(b: &mut Builder, at: [f32; 2], colour: u32) {
 
 /// A photo's thumbnail, or a dark box while it comes.
 fn thumbnail(b: &mut Builder, view: &View, at: Rect, id: u32) {
-    if view.thumbs.contains(&id) {
-        let size = [crate::image::THUMB.0 as f32, crate::image::THUMB.1 as f32];
+    if let Some(&size) = view.thumbs.get(&id) {
+        // In its own shape, on black.
+        b.fill(at, 0xff00_0000);
         let name = thumb_texture(id);
-        b.push(at, Paint::Sprite { name, size }, None);
+        b.push(letterbox(at, size), Paint::Sprite { name, size }, None);
     } else {
         b.fill(at, 0x6000_0000);
         b.text(at, "...", GREY, true);
@@ -2309,30 +2323,9 @@ fn full_screen(b: &mut Builder, view: &View, id: u32, click: Click) {
     let [sw, sh] = view.size;
     let all = [0.0, 0.0, sw, sh];
     b.fill(all, 0xf00a_0a0c);
-    let width = (sw - 40.0).min((sh - 40.0) * 16.0 / 9.0).floor();
-    let height = (width * 9.0 / 16.0).floor();
-    let at = [
-        ((sw - width) / 2.0).floor(),
-        ((sh - height) / 2.0).floor(),
-        width,
-        height,
-    ];
-    if view.shown == Some(id) {
-        let size = [crate::image::PHOTO.0 as f32, crate::image::PHOTO.1 as f32];
-        b.push(
-            at,
-            Paint::Sprite {
-                name: PHOTO_TEXTURE.into(),
-                size,
-            },
-            None,
-        );
-    } else {
-        b.fill(at, 0xff20_2228);
-        b.text(at, "Chargement...", GREY, true);
-    }
+    let at = shown_photo(b, view, [20.0, 20.0, sw - 40.0, sh - 40.0], id);
     b.text(
-        [0.0, at[1] + height + 6.0, sw, 9.0],
+        [0.0, at[1] + at[3] + 6.0, sw, 9.0],
         "Clic pour revenir",
         GREY,
         true,
@@ -2502,7 +2495,7 @@ mod tests {
         music: &Music,
         dialed: Option<&Dialed>,
     ) -> Vec<Widget> {
-        let thumbs = HashSet::new();
+        let thumbs = HashMap::new();
         let here = Here {
             dimension: "minecraft:overworld".into(),
             pos: [0.0, 64.0, 0.0],
@@ -2516,6 +2509,7 @@ mod tests {
             now: crate::clock::local(0),
             unix: 7200,
             thumbs: &thumbs,
+            shown_size: [4.0, 3.0],
             shown: None,
             directory,
             thread: None,
@@ -2561,7 +2555,7 @@ mod tests {
     ) -> Vec<Widget> {
         let (album, directory) = (Album::default(), directory());
         let (locate, music) = (Locate::default(), Music::default());
-        let thumbs = HashSet::new();
+        let thumbs = HashMap::new();
         build(&View {
             album: &album,
             page,
@@ -2570,6 +2564,7 @@ mod tests {
             now: crate::clock::local(0),
             unix: 7200,
             thumbs: &thumbs,
+            shown_size: [4.0, 3.0],
             shown: None,
             directory: &directory,
             thread: None,
@@ -3111,7 +3106,7 @@ mod tests {
                 ..crate::proto::Line::default()
             }],
         };
-        let thumbs = HashSet::new();
+        let thumbs = HashMap::new();
         let videos = HashMap::new();
         let posters = HashMap::new();
         let shop = Shop::default();
@@ -3126,6 +3121,7 @@ mod tests {
             now: crate::clock::local(0),
             unix: 7200,
             thumbs: &thumbs,
+            shown_size: [4.0, 3.0],
             shown: None,
             directory: &dir,
             thread: Some(&thread),

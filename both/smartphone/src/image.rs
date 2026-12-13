@@ -2,41 +2,41 @@
 //! photo's shape, scaled down by averaging the pixels each new pixel covers.
 use crate::png::Image;
 
-/// A photo's size.
-pub const PHOTO: (u32, u32) = (640, 360);
-/// The shapes the camera takes photos in, each landscape or upright
-/// (the camera turns).
+/// A photo's size, landscape: 4:3.
+pub const PHOTO: (u32, u32) = (640, 480);
+/// The longest side of the open photo's texture, and of a thumbnail's.
+pub const SHOWN: u32 = 512;
+pub const THUMB: u32 = 112;
+
+/// The shapes the camera takes photos in: 4:3, landscape or upright (the
+/// camera turns), or square.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shape {
     #[default]
-    Wide,
-    Classic,
+    Standard,
     Square,
 }
 
 impl Shape {
-    /// The shape after this one, as the camera's format key goes round.
+    /// The other shape, as the camera's format key goes.
     pub fn next(self) -> Shape {
         match self {
-            Shape::Wide => Shape::Classic,
-            Shape::Classic => Shape::Square,
-            Shape::Square => Shape::Wide,
+            Shape::Standard => Shape::Square,
+            Shape::Square => Shape::Standard,
         }
     }
 
-    /// A photo's size in this shape: 16:9, 3:2 or 1:1, upright or not.
-    /// About as many pixels each.
+    /// A photo's size in this shape: 4:3, 3:4 upright, or 1:1.
     pub fn size(self, upright: bool) -> [u32; 2] {
-        let [w, h] = match self {
-            Shape::Wide => [PHOTO.0, PHOTO.1],
-            Shape::Classic => [600, 400],
-            Shape::Square => [480, 480],
-        };
-        if upright { [h, w] } else { [w, h] }
+        match (self, upright) {
+            (Shape::Standard, false) => [PHOTO.0, PHOTO.1],
+            (Shape::Standard, true) => [PHOTO.1, PHOTO.0],
+            (Shape::Square, _) => [PHOTO.1, PHOTO.1],
+        }
     }
 }
 
-/// `16:9` for a photo of 640 x 360.
+/// `4:3` for a photo of 640 x 480.
 pub fn ratio(size: [u32; 2]) -> String {
     let (mut a, mut b) = (size[0].max(1), size[1].max(1));
     while b != 0 {
@@ -45,8 +45,19 @@ pub fn ratio(size: [u32; 2]) -> String {
     format!("{}:{}", size[0] / a, size[1] / a)
 }
 
-/// A gallery thumbnail's size.
-pub const THUMB: (u32, u32) = (128, 72);
+/// `size` made smaller, if it must, to fit `side` x `side`, its shape kept.
+pub fn within(size: [u32; 2], side: u32) -> [u32; 2] {
+    let [w, h] = size.map(|n| u64::from(n.max(1)));
+    let side = u64::from(side);
+    if w <= side && h <= side {
+        return [w as u32, h as u32];
+    }
+    if w >= h {
+        [side as u32, (side * h / w).max(1) as u32]
+    } else {
+        [(side * w / h).max(1) as u32, side as u32]
+    }
+}
 
 /// The middle of `image` with the shape of `width` x `height`, scaled to it.
 pub fn fit(image: &Image, width: u32, height: u32) -> Image {
@@ -82,36 +93,6 @@ pub fn fit(image: &Image, width: u32, height: u32) -> Image {
             }
             rgba.push(255);
         }
-    }
-    Image {
-        width,
-        height,
-        rgba,
-    }
-}
-
-/// All of `image` in a picture of `width` x `height`, with black bands
-/// where their shapes differ: a portrait photo in a landscape frame.
-pub fn inside(image: &Image, width: u32, height: u32) -> Image {
-    let (w, h) = (
-        u64::from(image.width.max(1)),
-        u64::from(image.height.max(1)),
-    );
-    let (iw, ih) = if w * u64::from(height) > h * u64::from(width) {
-        (u64::from(width), (u64::from(width) * h / w).max(1))
-    } else {
-        ((u64::from(height) * w / h).max(1), u64::from(height))
-    };
-    let picture = fit(image, iw as u32, ih as u32);
-    let mut rgba = [0, 0, 0, 255].repeat(width as usize * height as usize);
-    let (left, top) = (
-        (u64::from(width) - iw) as usize / 2,
-        (u64::from(height) - ih) as usize / 2,
-    );
-    let row = iw as usize * 4;
-    for y in 0..ih as usize {
-        let to = ((top + y) * width as usize + left) * 4;
-        rgba[to..to + row].copy_from_slice(&picture.rgba[y * row..(y + 1) * row]);
     }
     Image {
         width,
@@ -164,39 +145,23 @@ mod tests {
 
     #[test]
     fn each_shape_has_its_ratio() {
-        assert_eq!(ratio(Shape::Wide.size(false)), "16:9");
-        assert_eq!(ratio(Shape::Wide.size(true)), "9:16");
-        assert_eq!(ratio(Shape::Classic.size(false)), "3:2");
-        assert_eq!(ratio(Shape::Classic.size(true)), "2:3");
+        assert_eq!(ratio(Shape::Standard.size(false)), "4:3");
+        assert_eq!(ratio(Shape::Standard.size(true)), "3:4");
+        assert_eq!(ratio(Shape::Square.size(false)), "1:1");
         assert_eq!(ratio(Shape::Square.size(true)), "1:1");
-        let mut shape = Shape::Wide;
-        for _ in 0..3 {
-            shape = shape.next();
-            let [w, h] = shape.size(false);
+        assert_eq!(Shape::Standard.next().next(), Shape::Standard);
+        for upright in [false, true] {
+            let [w, h] = Shape::Standard.size(upright);
             assert!(w <= 1024 && h <= 1024);
-            assert!(!crate::frame::sizes(w, h).is_empty());
-            assert!(!crate::frame::sizes(h, w).is_empty());
         }
-        assert_eq!(shape, Shape::Wide);
     }
 
     #[test]
-    fn a_portrait_photo_shows_whole_between_bands() {
-        let tall = plain(90, 160, [0, 255, 0]);
-        let frame = inside(&tall, 32, 18);
-        assert_eq!((frame.width, frame.height), (32, 18));
-        let at = |x: usize, y: usize| &frame.rgba[(y * 32 + x) * 4..(y * 32 + x) * 4 + 3];
-        // Ten pixels wide in the middle, black on both sides.
-        assert_eq!(at(0, 9), &[0, 0, 0]);
-        assert_eq!(at(31, 9), &[0, 0, 0]);
-        assert_eq!(at(16, 0), &[0, 255, 0]);
-        assert_eq!(at(16, 17), &[0, 255, 0]);
-        assert_eq!((0..32).filter(|&x| at(x, 9)[1] == 255).count(), 10);
-        // A landscape one fills a landscape frame.
-        assert_eq!(
-            inside(&plain(64, 36, [1, 2, 3]), 32, 18),
-            fit(&plain(64, 36, [1, 2, 3]), 32, 18)
-        );
+    fn a_size_fits_within_its_shape_kept() {
+        assert_eq!(within([640, 480], 512), [512, 384]);
+        assert_eq!(within([480, 640], 112), [84, 112]);
+        assert_eq!(within([360, 640], 512), [288, 512]);
+        assert_eq!(within([100, 50], 512), [100, 50]);
     }
 
     #[test]

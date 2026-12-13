@@ -16,27 +16,31 @@ A phone for every player, GTA style. Installed on the server and on each player'
 - **Photo**: the phone goes away, a viewfinder shows and the HUD hides; what the photo won't keep
   is dimmed. Left click takes a real screenshot (no file in `screenshots/`); right click goes to
   the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns to the
-  front camera (the game's front third-person view, close to the face): there the wheel adds a
-  fisheye in 5 % steps, a field of view up to 40 degrees wider (110 at most) bent into a real
-  fisheye lens (equidistant: the middle swells, the edges bend, the corners go dark past what the
-  game drew), drawn over the game as the viewfinder shows it: the photo is what was on screen.
-  O (Options > Controls > Smartphone) turns the camera upright or back: photos and video messages
-  are then 9:16. G changes the photo's shape: 16:9 (640 x 360), 3:2 (600 x 400), 1:1
-  (480 x 480), and back; upright, 9:16 and 2:3 (a square stays square). The viewfinder dims what
-  the photo won't keep and says the format (`3:2   G : format   O : portrait`); the button beside
-  « Reprendre » on the caption page changes it too, for the next photo. Once taken, the photo shows on the phone with a field for a caption (80
+  front camera: the picture is taken from the phone in the hand held out, about 0.85 block from
+  the face, a little to the right and below, turned to the face; the player's own phone and the
+  arm holding it aren't in it. There the wheel widens the view in 5 % steps (« grand angle »):
+  the first steps mostly widen the field of view (up to 110 degrees), the last ones bend it
+  more and more towards a fisheye, the middle swelling. The photo is always full: its corners
+  are what the game drew there, never black, and a little darker at most. It is drawn over the
+  game as the viewfinder shows it: the photo is what was on screen.
+  Photos are 4:3 (640 x 480). O (Options > Controls > Smartphone) turns the camera upright or
+  back: photos are then 3:4, video messages 9:16. G makes them square (1:1, 480 x 480), and 4:3
+  again. The viewfinder dims what the photo won't keep and says the format
+  (`4:3   O : portrait   G : carré`); the button beside « Reprendre » on the caption page
+  changes it too, for the next photo. Once taken, the photo shows on the phone with a field for a caption (80
   characters at most): white letters on a dark band across the photo, as on Snapchat, moved with
   the mouse (click or drag on the photo) or the arrows up and down. « Enregistrer » (« Envoyer »
   from a conversation) keeps it, the caption written into the picture; « Reprendre » takes another;
   right click throws it away.
-- **Galerie**: the player's photos, taken and received, newest first; upright ones between black
-  bands, here as everywhere a photo or a video shows. A photo opens large; click it
+- **Galerie**: the player's photos, taken and received, newest first, each in its own shape
+  (upright, square, or the 16:9 and 3:2 of earlier versions) on black, here as everywhere a photo
+  shows: thumbnails, the photo opened, full screen, conversations, notifications. A photo opens large; click it
   for full screen. Envoyer, Supprimer (only from one's own phone), arrows for the next ones,
   and « Imprimer » (below).
 - **Imprimer**: a photo printed is a « Photo encadrée » to hang on a wall, as a painting. The
-  sizes, in blocks, keep its shape: 1:1 from 1 x 1 to 4 x 4, 3:2 at 3 x 2, 6 x 4 or 9 x 6, 2:3 at
-  2 x 3, 4 x 6 or 6 x 9, 16:9 at 16 x 9 and 9:16 at 9 x 16. A sheet of paper a block (a 3 x 2
-  takes 6), taken from the main inventory; without enough, « Il te manque 4 feuilles de papier »
+  sizes, in blocks, keep its shape: 1:1 from 1 x 1 to 4 x 4, 4:3 at 4 x 3 or 8 x 6, 3:4 at 3 x 4 or
+  6 x 8. A photo of another shape (from an earlier version) prints at the nearest one, its edges
+  cut a little (« Bords un peu recadrés »). A sheet of paper a block (a 4 x 3 takes 12), taken from the main inventory; without enough, « Il te manque 4 feuilles de papier »
   and nothing is taken. The item says its size. Used on the side of a block, it hangs there,
   centred on the block clicked and going up from it: every block it covers must be free (air,
   grass...) with a full face of wall behind it, or « Pas assez de place sur ce mur. ». Each block
@@ -158,8 +162,8 @@ and connect silently, and the music app says the server can't play.
 
 ## How it works
 
-The client takes the screenshot, keeps the middle of it in the photo's shape (16:9 at 640 x 360,
-3:2 at 600 x 400, 1:1 at 480 x 480; turned upright), writes the caption into it, and sends it as a PNG in 30 KB pieces (vanilla's limit for what a client sends). The server checks it reads as a picture and
+The client takes the screenshot, keeps the middle of it in the photo's shape (4:3 at 640 x 480,
+3:4 at 480 x 640, 1:1 at 480 x 480), writes the caption into it, and sends it as a PNG in 30 KB pieces (vanilla's limit for what a client sends). The server checks it reads as a picture and
 keeps it beside the world, in `smartphone/`:
 
 - `photos/<id>.png`, the photos, readable anywhere;
@@ -168,8 +172,8 @@ keeps it beside the world, in `smartphone/`:
   number, contacts, unread messages and when they were last on; the messages.
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
-thumbnails 128 x 72, the open photo 640 x 360, an upright photo whole between black bands. A
-photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
+thumbnails 112 pixels on their longest side, the open photo 512, each in the photo's own shape
+(the photo just taken, on the caption page, 320). A photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
 way up it is. Nothing is thrown away with time: photos, video and voice messages stay until the
 files are removed by hand.
 
@@ -193,8 +197,10 @@ from where the phone is (two mixins on Horizon's world views, `src/mixins/`; a t
 fisheye over the frame) and copied off the GPU
 (`src/capture.rs`). Such a view has no sun, moon, clouds or particles, and the player's own body
 shows only when the game's camera is not in their eyes, for the whole frame (Horizon cannot draw
-it in one view alone). So filming the face turns the game's view to the selfie camera (front,
-close) while the phone is out or a video message records; phone away during a call, the view is
+it in one view alone). So filming the face turns the game's view to the selfie camera (the
+game's front view, moved to the phone in the hand: `camera_distance`, `camera_pose`; the phone
+and the arm holding it hidden for this player: `render_worn_equipment`, `render_player_pre`)
+while the phone is out or a video message records; phone away during a call, the view is
 the player's own again and the last picture of the face goes again every second. Frames are 192 x 108 (108 x 192 upright), in 16-bit colour, compressed (`src/video.rs`), under 30 KB
 each; the server passes each on to whoever is on the call, the latest only when a connection is
 slow. A video message is its frames and the voice the voice server kept
@@ -213,7 +219,7 @@ in it plays shorter than the picture. YouTube videos are read by the server (`sr
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
   messages. `src/memo.rs`: voice messages. `src/frame.rs`: printed photos on the walls.
   `src/tube.rs`: YouTube's picture.
-- `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the fisheye, a
+- `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the wide angle, a
   pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
   frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.
 - `src/field.rs`: text fields. `src/pose.rs`: how players hold the phone.

@@ -188,9 +188,59 @@ pub fn forward(yaw: f32, pitch: f32) -> [f64; 3] {
     ]
 }
 
+/// Where the phone is in a selfie, from the eyes, as the player looks:
+/// ahead, to their right and down. The arm held out ends about there.
+const SELFIE_REACH: [f64; 3] = [0.8, 0.28, 0.12];
+
+/// The selfie camera of a player whose eyes are at `eye`, looking `yaw`
+/// and `pitch`: at the phone in their hand, turned to their face. Its
+/// place, yaw and pitch.
+pub fn selfie(eye: [f64; 3], yaw: f32, pitch: f32) -> ([f64; 3], f32, f32) {
+    let ahead = forward(yaw, pitch);
+    let turn = f64::from(yaw).to_radians();
+    // Their right hand, level: west when they face south.
+    let right = [-turn.cos(), 0.0, -turn.sin()];
+    let [a, r, d] = SELFIE_REACH;
+    let at = [
+        eye[0] + ahead[0] * a + right[0] * r,
+        eye[1] + ahead[1] * a - d,
+        eye[2] + ahead[2] * a + right[2] * r,
+    ];
+    let to = [eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]];
+    let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2])
+        .sqrt()
+        .max(1e-6);
+    let yaw = (-to[0]).atan2(to[2]).to_degrees() as f32;
+    let pitch = (-to[1] / length).asin().to_degrees() as f32;
+    (at, yaw, pitch)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_selfie_camera_is_in_the_hand_and_looks_at_the_face() {
+        let eye = [10.0, 65.0, -3.0];
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 20.0), (-135.0, -40.0)] {
+            let (at, cam_yaw, cam_pitch) = selfie(eye, yaw, pitch);
+            let away =
+                ((at[0] - eye[0]).powi(2) + (at[1] - eye[1]).powi(2) + (at[2] - eye[2]).powi(2))
+                    .sqrt();
+            assert!((0.7..1.0).contains(&away), "{away}");
+            // Looking from there, the face is straight ahead.
+            let look = forward(cam_yaw, cam_pitch);
+            for i in 0..3 {
+                assert!(
+                    (at[i] + look[i] * away - eye[i]).abs() < 1e-3,
+                    "{yaw} {pitch}"
+                );
+            }
+        }
+        // Facing south, the phone is in front (south) and to the west.
+        let (at, _, _) = selfie([0.0; 3], 0.0, 0.0);
+        assert!(at[2] > 0.7 && at[0] < -0.2);
+    }
 
     #[test]
     fn halves_read_as_floats() {

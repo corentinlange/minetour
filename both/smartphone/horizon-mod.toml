@@ -1,7 +1,7 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.7.0"
-description = "A phone for every player: photos with zoom, selfie and fisheye, in 16:9, 3:2 or 1:1, portrait or landscape, with captions, a gallery, photos printed and hung on walls, contacts, messages with photos, video and voice messages, video calls, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
+version = "0.7.1"
+description = "A phone for every player: photos with zoom, selfie and wide angle, in 4:3, 3:4 or 1:1, with captions, a gallery, photos printed and hung on walls, contacts, messages with photos, video and voice messages, video calls, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"

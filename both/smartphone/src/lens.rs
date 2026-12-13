@@ -1,5 +1,11 @@
-//! The selfie camera's fisheye, drawn over the game's picture while the
+//! The selfie camera's wide angle, drawn over the game's picture while the
 //! camera is out, so the viewfinder shows the photo it will take.
+//!
+//! The game draws the world wider as the wheel turns (`Client::fov`); the
+//! lens then bends it, a little at first and more towards the end, so the
+//! middle swells as in a fisheye. The photo's corners stay where the game
+//! drew them: every pixel of the photo reads the frame inside it, and no
+//! black edge ever shows.
 //!
 //! The lens is radial: how far out a pixel reads the frame, and how dark
 //! it gets, depend only on its distance from the middle. [`Lens::new`]
@@ -12,6 +18,11 @@ use std::sync::{Mutex, MutexGuard};
 
 /// Distances in the table, from the middle to the frame's corners.
 pub const STEPS: usize = 256;
+/// How bent the lens is at full strength: 1 is no bend (the game's
+/// picture), 0.5 a stereographic fisheye, 0 an equidistant one.
+const MOST_BENT: f64 = 0.35;
+/// The light lost in the photo's corners at full strength.
+const VIGNETTE: f64 = 0.15;
 
 /// The lens at one setting, for a frame of one size.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,30 +40,35 @@ impl Lens {
     /// The lens for a frame of `size` pixels, drawn with a vertical field
     /// of view whose half has the tangent `tan_half_fov`, at `strength` 0
     /// (none) to 1. The photo is the middle of the frame with the shape
-    /// `photo`: at full strength the lens is an equidistant fisheye whose
-    /// left and right edges are the photo's, as the game drew them; the
-    /// distance from the middle grows with the angle to the view's axis,
-    /// not its tangent. Past what the game drew, the frame is black.
+    /// `photo`.
+    ///
+    /// A point at the angle `a` from the view's axis lands at a distance
+    /// from the middle that grows as `tan(b a) / b`: the game's own picture
+    /// for `b` 1, a fisheye as `b` goes down, [`MOST_BENT`] at full
+    /// strength. The distances are scaled so the photo's corners stay
+    /// where the game drew them; inside, the lens reads nearer the middle,
+    /// never past the photo.
     pub fn new(size: [u32; 2], tan_half_fov: f64, strength: f32, photo: [u32; 2]) -> Lens {
         let strength = f64::from(strength.clamp(0.0, 1.0));
         let (w, h) = (f64::from(size[0].max(1)), f64::from(size[1].max(1)));
         let (half_w, half_h) = crop([w, h], photo);
         // The frame's focal length in pixels, and the angle the photo's
-        // sides see.
+        // corners see.
         let focal = h / 2.0 / tan_half_fov.clamp(0.01, 100.0);
-        let edge = (half_w / focal).atan();
-        let fish = half_w / edge;
         let corner = half_w.hypot(half_h);
+        let corner_angle = (corner / focal).atan();
+        // Bent little at first: the wheel's first steps mostly widen.
+        let bend = 1.0 - (1.0 - MOST_BENT) * strength * strength;
+        let reach = corner / ((bend * corner_angle).tan() / bend);
         let step = (w / 2.0).hypot(h / 2.0) / (STEPS - 1) as f64;
         let table = (0..STEPS)
             .map(|i| {
                 let rho = (i as f64 * step).max(1e-6);
-                let angle = (rho / focal).atan() * (1.0 - strength) + rho / fish * strength;
-                // Near a right angle the frame is read far past its edge:
-                // black, without the tangent going to infinity.
+                let angle = (bend * rho / reach).atan() / bend;
+                // Past the photo's corners, short of a right angle.
                 let scale = focal * angle.min(1.55).tan() / rho;
-                let shade = 1.0 - 0.3 * strength * (rho / corner).powi(4);
-                [scale as f32, shade.max(0.0) as f32]
+                let shade = 1.0 - VIGNETTE * strength * (rho / corner).min(1.0).powi(4);
+                [scale as f32, shade as f32]
             })
             .collect();
         Lens {
@@ -81,13 +97,12 @@ impl Lens {
             for x in 0..image.width {
                 let (dx, dy) = (x as f32 + 0.5 - w / 2.0, y as f32 + 0.5 - h / 2.0);
                 let [scale, shade] = self.at(f64::from(dx).hypot(f64::from(dy)) as f32);
+                // Outside the photo (dimmed in the viewfinder) it may read
+                // past the frame: its edge, stretched.
                 let (sx, sy) = (w / 2.0 + dx * scale - 0.5, h / 2.0 + dy * scale - 0.5);
-                // Past the frame's edge: black, through a soft rim.
-                let out = (-sx).max(sx - (w - 1.0)).max(-sy).max(sy - (h - 1.0));
-                let light = (1.0 - out / 3.0).clamp(0.0, 1.0) * shade;
                 let p = sample(image, sx, sy);
                 for c in &p[..3] {
-                    rgba.push((c * light).round().clamp(0.0, 255.0) as u8);
+                    rgba.push((c * shade).round().clamp(0.0, 255.0) as u8);
                 }
                 rgba.push(255);
             }
@@ -182,8 +197,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let k = min(u32(i), 254u);
     let t = mix(lens.table[k].xy, lens.table[k + 1u].xy, i - f32(k));
     let s = size / 2.0 + d * t.x - 0.5;
-    let out = max(max(-s.x, s.x - (size.x - 1.0)), max(-s.y, s.y - (size.y - 1.0)));
-    let light = clamp(1.0 - out / 3.0, 0.0, 1.0) * t.y;
+    let light = t.y;
     let c = clamp(s, vec2<f32>(0.0), size - 1.0);
     let f = c - floor(c);
     let top = mix(pixel(floor(c), size), pixel(floor(c) + vec2<f32>(1.0, 0.0), size), f.x);
@@ -285,7 +299,7 @@ mod tests {
 
     #[test]
     fn no_strength_leaves_the_frame_alone() {
-        let lens = Lens::new([64, 36], TAN_45, 0.0, [16, 9]);
+        let lens = Lens::new([64, 36], TAN_45, 0.0, [4, 3]);
         assert!(
             lens.table
                 .iter()
@@ -299,10 +313,10 @@ mod tests {
     }
 
     #[test]
-    fn swells_the_middle_and_darkens_the_corners() {
-        // A white bar down the middle, on black: through the lens it gets wider.
-        let (w, h) = (64u32, 36u32);
-        let mut image = plain(w, h, [0, 0, 0]);
+    fn swells_the_middle_and_keeps_the_corners_lit() {
+        // A white bar down the middle, on grey: through the lens it gets wider.
+        let (w, h) = (64u32, 48u32);
+        let mut image = plain(w, h, [128, 128, 128]);
         for y in 0..h {
             for x in 30..34 {
                 let p = ((y * w + x) * 4) as usize;
@@ -312,37 +326,59 @@ mod tests {
         let width = |img: &Image| {
             let row = (h / 2 * w * 4) as usize;
             (0..w as usize)
-                .filter(|x| img.rgba[row + x * 4] > 128)
+                .filter(|x| img.rgba[row + x * 4] > 200)
                 .count()
         };
-        let lens = Lens::new([w, h], TAN_45, 1.0, [16, 9]).apply(&image);
+        let lens = Lens::new([w, h], TAN_45, 1.0, [4, 3]).apply(&image);
         assert!(width(&lens) > width(&image));
-        // Past what the frame saw, the corners are black.
-        assert_eq!(&lens.rgba[..3], &[0, 0, 0]);
+        // The corners keep the picture, a little darker at most.
+        assert!(lens.rgba[0] >= 100, "{}", lens.rgba[0]);
         assert_eq!((lens.width, lens.height), (w, h));
     }
 
     #[test]
-    fn keeps_the_photos_sides_where_they_were() {
-        // A 16:10 frame, a 16:9 photo: its full width. At full strength the
-        // pixel at its side reads the frame's side.
-        let lens = Lens::new([1600, 1000], 1.4, 1.0, [16, 9]);
-        let [scale, _] = lens.at(800.0);
-        assert!((scale - 1.0).abs() < 2e-3, "{scale}");
-        // A 21:9 frame: the photo is narrower than the frame.
-        let lens = Lens::new([2100, 900], 1.4, 1.0, [16, 9]);
-        let [scale, _] = lens.at(800.0);
-        assert!((scale - 1.0).abs() < 2e-3, "{scale}");
-        // The middle comes closer: read from nearer the middle.
-        assert!(lens.at(10.0)[0] < 1.0);
+    fn the_photo_never_reads_past_the_frame() {
+        let frames = [[1920, 1080], [1600, 1000], [2560, 1080], [1000, 1000]];
+        let photos = [[4, 3], [3, 4], [1, 1]];
+        for size in frames {
+            for photo in photos {
+                for tan in [0.5, 1.0, 1.43] {
+                    for strength in [0.1, 0.5, 1.0] {
+                        let lens = Lens::new(size, tan, strength, photo);
+                        let (half_w, half_h) =
+                            crop([f64::from(size[0]), f64::from(size[1])], photo);
+                        let corner = half_w.hypot(half_h) as f32;
+                        // Inside the photo it reads nearer the middle...
+                        let mut rho = 0.0;
+                        while rho < corner {
+                            assert!(lens.at(rho)[0] <= 1.0 + 1e-3, "{size:?} {photo:?} {rho}");
+                            rho += 7.0;
+                        }
+                        // ...and its corners where they were, barely darker.
+                        let [scale, shade] = lens.at(corner);
+                        assert!((scale - 1.0).abs() < 1e-2, "{scale}");
+                        assert!(shade >= 1.0 - VIGNETTE as f32 - 1e-4);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn a_portrait_photo_has_its_own_sides() {
-        let (half_w, half_h) = crop([1600.0, 900.0], [9, 16]);
-        assert!((half_w - 253.125).abs() < 1e-9 && half_h == 450.0);
-        let lens = Lens::new([1600, 900], 1.0, 1.0, [9, 16]);
-        assert!((lens.at(253.125)[0] - 1.0).abs() < 2e-3);
+    fn a_little_strength_bends_a_little() {
+        // The middle swells more as the wheel turns.
+        let middle = |strength| Lens::new([1600, 900], 1.0, strength, [4, 3]).at(1.0)[0];
+        let (weak, half, full) = (middle(0.2), middle(0.5), middle(1.0));
+        assert!(weak > 0.95, "{weak}");
+        assert!(weak > half && half > full, "{weak} {half} {full}");
+    }
+
+    #[test]
+    fn a_portrait_photo_has_its_own_corners() {
+        let (half_w, half_h) = crop([1600.0, 900.0], [3, 4]);
+        assert!((half_w - 337.5).abs() < 1e-9 && half_h == 450.0);
+        let lens = Lens::new([1600, 900], 1.0, 1.0, [3, 4]);
+        assert!((lens.at(562.5)[0] - 1.0).abs() < 1e-2);
     }
 
     #[test]
@@ -350,7 +386,7 @@ mod tests {
         assert!(SHADER.contains(&format!("array<vec4<f32>, {STEPS}>")));
         assert!(SHADER.contains(&format!("0.0, {}.0)", STEPS - 1)));
         assert!(SHADER.contains(&format!("min(u32(i), {}u)", STEPS - 2)));
-        let lens = Lens::new([8, 8], TAN_45, 0.5, [16, 9]);
+        let lens = Lens::new([8, 8], TAN_45, 0.5, [4, 3]);
         assert_eq!(lens.uniform().len(), 16 * (STEPS + 1));
     }
 }

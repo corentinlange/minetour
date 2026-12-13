@@ -29,23 +29,35 @@ pub const WOOD: &str = "smartphone:frame/wood";
 pub const TEXTURE_SIDE: u32 = 160;
 
 /// The sizes, in blocks, a photo of `width` x `height` pixels prints at:
-/// its own shape, 16 blocks a side at most.
+/// those of the shape nearest its own, 1:1, 4:3 or 3:4. A photo of another
+/// shape (taken before) loses a little of its sides, or of its top and
+/// bottom.
 pub fn sizes(width: u32, height: u32) -> Vec<[u8; 2]> {
-    let shapes: [([u8; 2], &[u8]); 5] = [
-        ([16, 9], &[1]),
-        ([9, 16], &[1]),
+    let shapes: [([u8; 2], &[u8]); 3] = [
         ([1, 1], &[1, 2, 3, 4]),
-        ([3, 2], &[1, 2, 3]),
-        ([2, 3], &[1, 2, 3]),
+        ([4, 3], &[1, 2]),
+        ([3, 4], &[1, 2]),
     ];
-    let (w, h) = (u64::from(width), u64::from(height));
-    for ([sw, sh], times) in shapes {
-        if w * u64::from(sh) == h * u64::from(sw) && w > 0 {
-            return times.iter().map(|k| [sw * k, sh * k]).collect();
-        }
-    }
-    Vec::new()
+    let ratio = (f64::from(width.max(1)) / f64::from(height.max(1))).ln();
+    let distance = |[w, h]: [u8; 2]| (ratio - (f64::from(w) / f64::from(h)).ln()).abs();
+    let (shape, times) = shapes
+        .into_iter()
+        .min_by(|a, b| distance(a.0).total_cmp(&distance(b.0)))
+        .unwrap_or(shapes[0]);
+    times.iter().map(|k| [shape[0] * k, shape[1] * k]).collect()
 }
+
+/// A picture's shape, from its size in blocks: `[4, 3]` for 8 x 6.
+pub fn shape(size: [u8; 2]) -> [u8; 2] {
+    let (mut a, mut b) = (size[0].max(1), size[1].max(1));
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    [size[0].max(1) / a, size[1].max(1) / a]
+}
+
+/// A photo as pictures show it: its id and the pictures' shape.
+pub type Print = (u32, [u8; 2]);
 
 /// Which way a picture faces: away from its wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,30 +439,31 @@ impl ItemPart for FramedItem {
 /// which of those have a texture.
 #[derive(Default)]
 pub struct Walls {
-    /// When each photo was last drawn on a wall.
-    pub wanted: HashMap<u32, Instant>,
-    pub ready: HashSet<u32>,
+    /// When each photo was last drawn on a wall, in the shape it has there.
+    pub wanted: HashMap<Print, Instant>,
+    pub ready: HashSet<Print>,
 }
 
 impl Walls {
     /// The photos drawn in the last few seconds, most recent first.
-    pub fn in_view(&mut self) -> Vec<u32> {
+    pub fn in_view(&mut self) -> Vec<Print> {
         self.wanted
             .retain(|_, t| t.elapsed() < Duration::from_secs(5));
-        let mut ids: Vec<(u32, Instant)> = self.wanted.iter().map(|(&i, &t)| (i, t)).collect();
-        ids.sort_by_key(|&(id, t)| (std::cmp::Reverse(t), id));
-        ids.into_iter().map(|(id, _)| id).collect()
+        let mut prints: Vec<(Print, Instant)> = self.wanted.iter().map(|(&p, &t)| (p, t)).collect();
+        prints.sort_by_key(|&(print, t)| (std::cmp::Reverse(t), print));
+        prints.into_iter().map(|(print, _)| print).collect()
     }
 }
 
-/// The texture of a framed photo.
-pub fn texture(photo: u32) -> String {
-    format!("smartphone:frame/photo/{photo}")
+/// The texture of a framed photo: the middle of the photo in the shape of
+/// its pictures.
+pub fn texture((photo, shape): Print) -> String {
+    format!("smartphone:frame/photo/{photo}/{}x{}", shape[0], shape[1])
 }
 
-/// The size of a framed photo's texture, for a photo of `size` pixels.
-pub fn texture_size(size: [u32; 2]) -> [u32; 2] {
-    let [w, h] = size.map(|n| u64::from(n.max(1)));
+/// The size of a framed photo's texture, for pictures of `shape`.
+pub fn texture_size(shape: [u8; 2]) -> [u32; 2] {
+    let [w, h] = shape.map(|n| u64::from(n.max(1)));
     let side = u64::from(TEXTURE_SIDE);
     if w >= h {
         [TEXTURE_SIDE, (side * h / w).max(1) as u32]
@@ -523,10 +536,11 @@ impl BlockEntityPart for FramePart {
         let Some(cell) = Cell::from_nbt(&event.entity.nbt) else {
             return;
         };
+        let print = (cell.photo, shape(cell.size));
         let ready = {
             let mut walls = self.walls.lock().unwrap();
-            walls.wanted.insert(cell.photo, Instant::now());
-            walls.ready.contains(&cell.photo)
+            walls.wanted.insert(print, Instant::now());
+            walls.ready.contains(&print)
         };
         draw_cell(&mut *event.draw, &cell, ready);
     }
@@ -555,7 +569,12 @@ fn draw_cell(draw: &mut dyn mod_api::BlockEntityDrawContext, cell: &Cell, ready:
             (col + 1.0) * 16.0 / w,
             (row + 1.0) * 16.0 / h,
         ];
-        draw.quad(&texture(cell.photo), corners, uv, 0xFF_FFFF);
+        draw.quad(
+            &texture((cell.photo, shape(cell.size))),
+            corners,
+            uv,
+            0xFF_FFFF,
+        );
     } else {
         draw.quad(WOOD, corners, [0.0, 0.0, 16.0, 16.0], 0x40_3830);
     }
@@ -585,16 +604,18 @@ mod tests {
 
     #[test]
     fn a_photo_prints_at_its_own_shape() {
-        assert_eq!(sizes(640, 360), [[16, 9]]);
-        assert_eq!(sizes(360, 640), [[9, 16]]);
         assert_eq!(sizes(480, 480), [[1, 1], [2, 2], [3, 3], [4, 4]]);
-        assert_eq!(sizes(600, 400), [[3, 2], [6, 4], [9, 6]]);
-        assert_eq!(sizes(400, 600), [[2, 3], [4, 6], [6, 9]]);
-        assert!(sizes(500, 400).is_empty());
-        assert!(sizes(0, 0).is_empty());
-        for size in [[640, 360], [480, 480], [600, 400], [400, 600]] {
-            assert!(sizes(size[0], size[1]).iter().flatten().all(|&n| n <= 16));
-        }
+        assert_eq!(sizes(640, 480), [[4, 3], [8, 6]]);
+        assert_eq!(sizes(480, 640), [[3, 4], [6, 8]]);
+        // Photos of the shapes before: the nearest one.
+        assert_eq!(sizes(640, 360), [[4, 3], [8, 6]]);
+        assert_eq!(sizes(400, 600), [[3, 4], [6, 8]]);
+        assert_eq!(sizes(360, 640), [[3, 4], [6, 8]]);
+        assert_eq!(sizes(500, 480), sizes(1, 1));
+        assert!(!sizes(0, 0).is_empty());
+        assert_eq!(shape([8, 6]), [4, 3]);
+        assert_eq!(shape([3, 3]), [1, 1]);
+        assert_eq!(shape([16, 9]), [16, 9]);
     }
 
     #[test]
@@ -667,9 +688,10 @@ mod tests {
 
     #[test]
     fn textures_keep_the_photo_shape() {
-        assert_eq!(texture_size([640, 360]), [160, 90]);
-        assert_eq!(texture_size([400, 600]), [106, 160]);
-        assert_eq!(texture_size([480, 480]), [160, 160]);
+        assert_eq!(texture_size([4, 3]), [160, 120]);
+        assert_eq!(texture_size([3, 4]), [120, 160]);
+        assert_eq!(texture_size([1, 1]), [160, 160]);
+        assert_ne!(texture((7, [4, 3])), texture((7, [1, 1])));
         assert_eq!(wood().rgba.len(), 16 * 16 * 4);
     }
 }
