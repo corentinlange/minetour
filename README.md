@@ -124,6 +124,7 @@ source first if you don't know us.
 | `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons; also a delivery courier and a brass band | both |
 | `both/instruments` | Instruments: a brass band's seven instruments to play alone or together in time, in five qualities, for an audience that dances and tips in bottle caps; they also make fine clubs | both |
 | `both/screens` | Screens: screen blocks that join into big screens on a wall or a floor, showing a leaderboard of the players' stats (and the instruments' ones), a title and lines of text, who is online or the time, in colours chosen with a right click | both |
+| `both/vehicles` | Vehicles: a five-seat car and a nine-seat minibus to drive together, off-road (they climb a block or two), with keys to lock, unlock and start them, a horn, and an engine that may cough on a bad day, more often the worse the vehicle (one to five stars) | both |
 
 `both` mods are checked when you join: a player without the server's version is refused, with the
 mod's name. `resourcepacks/mamapack` is the resource pack the server offers on join.

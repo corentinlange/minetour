@@ -1,0 +1,82 @@
+{
+  "engine": {
+    "sounds": [
+      {
+        "name": "vehicles:engine"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.engine"
+  },
+  "engine.stop": {
+    "sounds": [
+      {
+        "name": "vehicles:engine_stop"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.engine_stop"
+  },
+  "starter": {
+    "sounds": [
+      {
+        "name": "vehicles:starter"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.starter"
+  },
+  "starter.fail": {
+    "sounds": [
+      {
+        "name": "vehicles:starter_fail"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.starter"
+  },
+  "horn.car": {
+    "sounds": [
+      {
+        "name": "vehicles:horn_car"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.horn"
+  },
+  "horn.minibus": {
+    "sounds": [
+      {
+        "name": "vehicles:horn_minibus"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.horn"
+  },
+  "lock": {
+    "sounds": [
+      {
+        "name": "vehicles:lock"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.lock"
+  },
+  "unlock": {
+    "sounds": [
+      {
+        "name": "vehicles:unlock"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.unlock"
+  },
+  "locked": {
+    "sounds": [
+      {
+        "name": "vehicles:locked"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.locked"
+  },
+  "door": {
+    "sounds": [
+      {
+        "name": "vehicles:door"
+      }
+    ],
+    "subtitle": "subtitles.vehicles.door"
+  }
+}

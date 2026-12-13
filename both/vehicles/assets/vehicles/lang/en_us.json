@@ -1,0 +1,20 @@
+{
+  "entity.vehicles.car": "Car",
+  "entity.vehicles.minibus": "Minibus",
+  "entity.vehicles.seat": "Seat",
+  "item.vehicles.car": "Car",
+  "item.vehicles.key": "Key",
+  "item.vehicles.minibus": "Minibus",
+  "itemGroup.vehicles.vehicles": "Vehicles",
+  "key.category.vehicles": "Vehicles",
+  "key.vehicles.engine": "Start or stop the engine",
+  "key.vehicles.horn": "Horn",
+  "subtitles.vehicles.door": "Door shuts",
+  "subtitles.vehicles.engine": "Engine runs",
+  "subtitles.vehicles.engine_stop": "Engine stops",
+  "subtitles.vehicles.horn": "Horn honks",
+  "subtitles.vehicles.lock": "Vehicle locks",
+  "subtitles.vehicles.locked": "Door is locked",
+  "subtitles.vehicles.starter": "Starter cranks",
+  "subtitles.vehicles.unlock": "Vehicle unlocks"
+}

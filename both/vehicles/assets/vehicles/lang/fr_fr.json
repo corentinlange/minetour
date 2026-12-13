@@ -1,0 +1,20 @@
+{
+  "entity.vehicles.car": "Voiture",
+  "entity.vehicles.minibus": "Minibus",
+  "entity.vehicles.seat": "Place",
+  "item.vehicles.car": "Voiture",
+  "item.vehicles.key": "Clé",
+  "item.vehicles.minibus": "Minibus",
+  "itemGroup.vehicles.vehicles": "Véhicules",
+  "key.category.vehicles": "Véhicules",
+  "key.vehicles.engine": "Démarrer ou couper le moteur",
+  "key.vehicles.horn": "Klaxon",
+  "subtitles.vehicles.door": "Portière",
+  "subtitles.vehicles.engine": "Moteur",
+  "subtitles.vehicles.engine_stop": "Moteur coupé",
+  "subtitles.vehicles.horn": "Klaxon",
+  "subtitles.vehicles.lock": "Véhicule verrouillé",
+  "subtitles.vehicles.locked": "Portière verrouillée",
+  "subtitles.vehicles.starter": "Démarreur",
+  "subtitles.vehicles.unlock": "Véhicule déverrouillé"
+}

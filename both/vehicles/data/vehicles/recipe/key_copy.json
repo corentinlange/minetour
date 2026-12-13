@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "vehicles:key",
+    "minecraft:iron_ingot"
+  ],
+  "result": {
+    "id": "vehicles:key",
+    "count": 2
+  }
+}

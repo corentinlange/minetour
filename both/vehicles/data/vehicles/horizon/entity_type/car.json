@@ -1,0 +1,22 @@
+{
+  "template": "minecraft:cat",
+  "attributes": {
+    "minecraft:scale": 3.2,
+    "minecraft:max_health": 100.0,
+    "minecraft:knockback_resistance": 1.0
+  },
+  "sounds": {
+    "ambient": "none",
+    "hurt": "none",
+    "death": "none",
+    "step": "none"
+  },
+  "shadow_radius": 0.3,
+  "passenger_attachments": [
+    [0.146484375, 0.17578125, 0.05859375],
+    [-0.146484375, 0.17578125, 0.05859375],
+    [0.15625, 0.17578125, -0.33203125],
+    [0.0, 0.17578125, -0.33203125],
+    [-0.15625, 0.17578125, -0.33203125]
+  ]
+}

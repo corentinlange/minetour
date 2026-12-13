@@ -1,0 +1,16 @@
+{
+  "template": "minecraft:cat",
+  "attributes": {
+    "minecraft:scale": 1.5
+  },
+  "sounds": {
+    "ambient": "none",
+    "hurt": "none",
+    "death": "none",
+    "step": "none"
+  },
+  "shadow_radius": 0.0,
+  "passenger_attachments": [
+    [0.0, 0.0, 0.0]
+  ]
+}

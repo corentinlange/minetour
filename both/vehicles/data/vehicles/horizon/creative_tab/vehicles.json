@@ -1,0 +1,9 @@
+{
+  "title": "itemGroup.vehicles.vehicles",
+  "icon": "vehicles:car",
+  "items": [
+    "vehicles:car",
+    "vehicles:minibus",
+    "vehicles:key"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "GGG",
+    "BRB",
+    "WBW"
+  ],
+  "key": {
+    "G": "minecraft:glass_pane",
+    "B": "minecraft:iron_block",
+    "R": "minecraft:redstone_block",
+    "W": "minecraft:black_wool"
+  },
+  "result": {
+    "id": "vehicles:minibus",
+    "count": 1
+  }
+}
