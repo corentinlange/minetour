@@ -169,10 +169,14 @@ pub fn part_poses(bones: &[BonePose; 8], slim: bool) -> [PartPose; 6] {
     })
 }
 
-/// A part's box and its outer layer's, as the game's player model has them.
-fn limb(bone: Bone, slim: bool) -> Limb {
+/// Where a part's texture and its outer layer's start, its box from its
+/// pivot (corner, size, in texels) and how much the outer layer grows, as
+/// the game's player model has them.
+type Shape = ([i32; 2], [i32; 2], [f32; 3], [f32; 3], f32);
+
+fn shape(bone: Bone, slim: bool) -> Shape {
     let arm = if slim { 3.0 } else { 4.0 };
-    let (base, outer, origin, size, grow) = match bone {
+    match bone {
         Bone::Head => ([0, 0], [32, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0], 0.5),
         Bone::Body => (
             [16, 16],
@@ -198,7 +202,21 @@ fn limb(bone: Bone, slim: bool) -> Limb {
         Bone::RightLeg => ([0, 16], [0, 32], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], 0.25),
         Bone::LeftLeg => ([16, 48], [0, 48], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], 0.25),
         Bone::Torso | Bone::Root => unreachable!("not a part"),
-    };
+    }
+}
+
+/// A part's box from its pivot (corner, size), and the height and depth of
+/// the joint an arm or a leg bends at (none for the head and body).
+pub fn part_box(bone: Bone, slim: bool) -> ([f32; 3], [f32; 3], Option<[f32; 2]>) {
+    let (_, _, origin, size, _) = shape(bone, slim);
+    let bends = !matches!(bone, Bone::Head | Bone::Body);
+    let joint = [origin[1] + size[1] / 2.0, origin[2] + size[2] / 2.0];
+    (origin, size, bends.then_some(joint))
+}
+
+/// A part's box and its outer layer's, as the game's player model has them.
+fn limb(bone: Bone, slim: bool) -> Limb {
+    let (base, outer, origin, size, grow) = shape(bone, slim);
     let joint = [origin[1] + size[1] / 2.0, origin[2] + size[2] / 2.0];
     let layer = |tex: [i32; 2], grow: f32| {
         let mut mesh = MeshDefinition::new();
@@ -254,18 +272,23 @@ fn flat(a: &ModelVertex, b: &ModelVertex) -> f32 {
 }
 
 /// Turns a corner below the joint by `bend` about x, one on it by half.
-fn bent(v: &mut ModelVertex, [jy, jz]: [f32; 2], bend: f32) {
-    let angle = if v.pos[1] > jy + 1e-3 {
+fn bent(v: &mut ModelVertex, joint: [f32; 2], bend: f32) {
+    v.pos = bent_point(v.pos, joint, bend);
+}
+
+/// Where a corner of a limb's box goes, bent: below the joint turned by
+/// `bend` about x, on it by half.
+pub fn bent_point(p: [f32; 3], [jy, jz]: [f32; 2], bend: f32) -> [f32; 3] {
+    let angle = if p[1] > jy + 1e-3 {
         bend
-    } else if v.pos[1] > jy - 1e-3 {
+    } else if p[1] > jy - 1e-3 {
         bend / 2.0
     } else {
-        return;
+        return p;
     };
     let (sin, cos) = angle.sin_cos();
-    let (y, z) = (v.pos[1] - jy, v.pos[2] - jz);
-    v.pos[1] = jy + y * cos - z * sin;
-    v.pos[2] = jz + y * sin + z * cos;
+    let (y, z) = (p[1] - jy, p[2] - jz);
+    [p[0], jy + y * cos - z * sin, jz + y * sin + z * cos]
 }
 
 fn retexture(v: &mut ModelVertex, skin: AtlasRegion, sheet: AtlasRegion) {

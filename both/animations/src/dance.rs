@@ -19,6 +19,9 @@ pub const DANCES: [&str; 8] = [
 pub const DANCE_BEAT: f32 = 0.5;
 
 pub const DANCE: &str = "animations:dance";
+/// What `/animer moi` makes a player dance when standing still: a `Forced`
+/// on that player alone.
+pub const OWN: &str = "animations:own";
 
 /// The dance a person does when left to choose, a little behind or ahead
 /// of the beat (up to a tenth of one), maybe the other way round: from its

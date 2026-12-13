@@ -10,7 +10,10 @@
 use crate::model::part_poses;
 use crate::motion::Motion;
 use crate::pose::{self, Laid};
-use crate::{Bone, BonePose, Bones, DANCE_BEAT, DANCES, FORCED_PRIORITY, State, clip_pose};
+use crate::{
+    Bone, BonePose, Bones, DANCE_BEAT, DANCE_FADE, DANCES, FORCED_PRIORITY, State, clip_pose,
+    eased, may_dance, own_dance_laid, toward,
+};
 use mod_api::serde_json::{Map, Value, json};
 use std::f32::consts::TAU;
 
@@ -86,15 +89,18 @@ struct Scene {
     /// What the player does on tick `n`, counted from the first frame (the
     /// warm-up's are negative).
     input: fn(i64) -> Input,
+    /// The dance a mod says the player does when standing still.
+    dance: Option<&'static str>,
 }
 
-const SCENES: [Scene; 7] = [
+const SCENES: [Scene; 8] = [
     Scene {
         name: "repos",
         warm: 40,
         // One breath (`locomotion`: a sine of 0.075 a tick).
         until: Until::Seconds(TAU / 0.075 / 20.0),
         input: |_| Input::default(),
+        dance: None,
     },
     Scene {
         name: "marche",
@@ -104,6 +110,7 @@ const SCENES: [Scene; 7] = [
             speed: WALK,
             ..Input::default()
         },
+        dance: None,
     },
     Scene {
         name: "course",
@@ -113,6 +120,7 @@ const SCENES: [Scene; 7] = [
             speed: RUN,
             ..Input::default()
         },
+        dance: None,
     },
     Scene {
         name: "accroupi",
@@ -123,6 +131,7 @@ const SCENES: [Scene; 7] = [
             sneak: true,
             ..Input::default()
         },
+        dance: None,
     },
     Scene {
         name: "depart-arret",
@@ -133,6 +142,7 @@ const SCENES: [Scene; 7] = [
             speed: if (10..50).contains(&n) { WALK } else { 0.0 },
             ..Input::default()
         },
+        dance: None,
     },
     Scene {
         name: "saut",
@@ -142,6 +152,7 @@ const SCENES: [Scene; 7] = [
             jump: n == 8,
             ..Input::default()
         },
+        dance: None,
     },
     Scene {
         name: "saut-course",
@@ -152,6 +163,18 @@ const SCENES: [Scene; 7] = [
             jump: n == 10,
             ..Input::default()
         },
+        dance: None,
+    },
+    Scene {
+        name: "teuf",
+        warm: 40,
+        until: Until::Seconds(4.0),
+        // Dancing still for two seconds, then walking off.
+        input: |n| Input {
+            speed: if n >= 40 { WALK } else { 0.0 },
+            ..Input::default()
+        },
+        dance: Some("animations:vagues"),
     },
 ];
 
@@ -190,6 +213,8 @@ fn play(scene: &Scene) -> Vec<Value> {
     let mut frames = Vec::new();
     let mut ticks = 0;
     let mut turns = 0.0;
+    // How much of the dance shows, as `fade` has it, starting in.
+    let mut dancing = 1.0;
     for f in 0.. {
         let seconds = f as f32 / FPS as f32;
         let at_tick = seconds * 20.0;
@@ -223,7 +248,14 @@ fn play(scene: &Scene) -> Vec<Value> {
             crouching: (scene.input)(ticks - 1).sneak,
             ..State::default()
         };
-        let (bones, _) = pose::mix([BonePose::default(); 8], layered(&state));
+        let mut laid = layered(&state);
+        if let Some(name) = scene.dance {
+            let to = if may_dance(&state, false) { 1.0 } else { 0.0 };
+            dancing = toward(dancing, to, 1.0 / FPS as f32, DANCE_FADE);
+            let beats = seconds * BPM / 60.0;
+            laid.extend(own_dance_laid(name, beats, eased(dancing)));
+        }
+        let (bones, _) = pose::mix([BonePose::default(); 8], laid);
         let (last, at) = (seen.last, seen.body.at);
         let mut at: [f64; 3] =
             std::array::from_fn(|i| last[i] + (at[i] - last[i]) * partial as f64);

@@ -14,6 +14,7 @@
 //! left to the game, which draws those where it posed it.
 mod clip;
 mod dance;
+mod drawn;
 mod locomotion;
 mod model;
 mod motion;
@@ -23,6 +24,7 @@ mod pose;
 mod preview;
 
 pub use dance::{DANCE_BEAT, DANCES, own_dance};
+pub use drawn::{DrawnPart, DrawnPose};
 pub use pose::{Bone, BonePose, Bones, Layer, State, add_layer, rest, stride};
 
 use clip::Clip;
@@ -32,8 +34,9 @@ use mod_api::{
     Flow, GameMode, GetArmPoseEvent, Hand, Hooks, HumanoidPart, IPayloadContext, IPayloadHandler,
     Identifier, LivingRef, ModelPart, PartPose, PayloadBytes, PayloadHandleError, PayloadId,
     PlayerLoggedOutEvent, PlayerRef, PlayerSkin, RegisterCommandsEvent, Registrar,
-    RegistrationContext, RenderPlayerPostEvent, RenderPlayerPreEvent, RunModCommandEvent,
-    ServerAboutToStartEvent, ServerHost, ServerTickEvent, ServerTickPhase, Text,
+    RegistrationContext, RenderFramePreEvent, RenderPlayerPostEvent, RenderPlayerPreEvent,
+    RunModCommandEvent, ServerAboutToStartEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+    Text,
 };
 use motion::Motion;
 use play::Play;
@@ -57,8 +60,25 @@ const REPEAT: u64 = 40;
 const FORGET: f32 = 5.0;
 /// A client stops following someone it hasn't drawn for this long.
 const UNSEEN: Duration = Duration::from_secs(2);
-/// How long a layer takes to come and go (seconds, to about two thirds).
-const FADE: f32 = 0.12;
+/// How long a layer takes to come and go (seconds).
+const FADE: f32 = 0.3;
+/// How long a dance takes to come in, to go, or to give way to another.
+const DANCE_FADE: f32 = 0.5;
+/// A player's own dance (`set_dance_source`), as a layer that fades.
+const OWN_DANCE: &str = "animations:own_dance";
+/// What a player's own dance moves: all but the head, which keeps looking
+/// around.
+const DANCING: [Bone; 7] = [
+    Bone::Body,
+    Bone::RightArm,
+    Bone::LeftArm,
+    Bone::RightLeg,
+    Bone::LeftLeg,
+    Bone::Torso,
+    Bone::Root,
+];
+/// How long the pose a person was drawn in is kept (`drawn_parts`).
+const DRAWN_KEPT: Duration = Duration::from_secs(1);
 
 // ---- Clips ----
 
@@ -100,6 +120,44 @@ pub fn dance_pose(name: Option<&str>, state: &State, beats: f32) -> Option<Bones
     head.rotation[1] += state.look[0];
     bones.set(Bone::Head, head);
     Some(bones)
+}
+
+/// What a player dances when standing still, as a mod says: one of
+/// `DANCES` (its index) and how many beats into the music it is now, with
+/// the fraction (the dances' moves land on whole beats; from a tempo alone,
+/// `seconds * bpm / 60`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dancing {
+    pub dance: usize,
+    pub beats: f32,
+}
+
+/// Asked each frame, for each player drawn (the window's own too, in the
+/// first person as well): the dance that player does if they stand still,
+/// or None.
+pub type DanceSource = fn(&dyn ClientHost, u32) -> Option<Dancing>;
+
+static DANCE_SOURCE: Mutex<Option<DanceSource>> = Mutex::new(None);
+
+/// Client: makes players dance when they stand still, on the ground, not
+/// sneaking, riding or using an item, while `source` says so: the dance
+/// fades in over their standing pose, and out as soon as they move. The
+/// head keeps looking where they look. In place of the last source set.
+pub fn set_dance_source(source: DanceSource) {
+    *DANCE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+}
+
+/// Client: the pose `entity` (a player, the window's own included, or a
+/// mod's person) was drawn in at the last frame, its parts placed in the
+/// world; None if it wasn't drawn for a second. Each part is the box the
+/// model drew: its corners come out of `DrawnPart::point` where they were.
+/// The window's own player is posed in the first person too, though not
+/// drawn. A part the game drew itself (wearing armour, holding something)
+/// is where the game posed it.
+pub fn drawn_parts(entity: u32) -> Option<DrawnPose> {
+    let client = client();
+    let (pose, at) = client.drawn.get(&entity)?;
+    (at.elapsed() < DRAWN_KEPT).then_some(*pose)
 }
 
 fn has_clip(name: &str) -> bool {
@@ -169,6 +227,8 @@ struct Server {
     hidden: Vec<u32>,
     /// The dance an operator started on the people around them.
     forced: Option<(PlayerRef, dance::Forced)>,
+    /// What `/animer moi` made a player dance, standing still.
+    own: HashMap<u32, (PlayerRef, dance::Forced)>,
 }
 
 static SERVER: LazyLock<Mutex<Server>> = LazyLock::new(Default::default);
@@ -207,7 +267,10 @@ fn force_dance(host: &mut dyn ServerHost, op: PlayerRef, name: &str, bpm: u16) -
         return 0;
     };
     let entities = if name.is_empty() {
-        previous.map(|(_, f)| f.entities).unwrap_or_default()
+        previous
+            .as_ref()
+            .map(|(_, f)| f.entities.clone())
+            .unwrap_or_default()
     } else {
         let players: HashSet<u32> = host
             .players()
@@ -233,6 +296,13 @@ fn force_dance(host: &mut dyn ServerHost, op: PlayerRef, name: &str, bpm: u16) -
         bpm,
         entities,
     };
+    // The people the last one was on stop, wherever its operator is now.
+    if let Some((before, mut last)) = previous
+        && !name.is_empty()
+    {
+        last.name.clear();
+        send(host, before, dance::DANCE, dance::write(&last));
+    }
     send(host, op, dance::DANCE, dance::write(&forced));
     let count = forced.entities.len();
     if !name.is_empty() {
@@ -252,6 +322,12 @@ fn server_tick(host: &mut dyn ServerHost) {
         && tick.is_multiple_of(REPEAT)
     {
         send(host, op, dance::DANCE, dance::write(&forced));
+    }
+    if tick.is_multiple_of(REPEAT) {
+        let own: Vec<_> = server().own.values().cloned().collect();
+        for (player, own) in own {
+            send(host, player, dance::OWN, dance::write(&own));
+        }
     }
     let plays: Vec<(PlayerRef, Play)> = server().plays.values().cloned().collect();
     for (player, play) in plays {
@@ -305,8 +381,27 @@ struct Client {
     fades: HashMap<(u32, &'static str), (f32, Instant)>,
     left_handed: HashMap<u32, bool>,
     shown: HashMap<u32, Shown>,
-    /// What an operator made a person dance, and when it was last heard.
-    forced: HashMap<u32, (dance::Forced, Instant)>,
+    /// What an operator made a person dance.
+    forced: HashMap<u32, Danced>,
+    /// The dance an operator stopped or replaced on a person, going, and
+    /// since when.
+    left: HashMap<u32, (dance::Forced, Instant)>,
+    /// What `/animer moi` made a player dance, and when it was last heard.
+    own: HashMap<u32, (dance::Forced, Instant)>,
+    /// The last dance each player's own source gave, kept while it goes.
+    last_dance: HashMap<u32, (&'static str, f32)>,
+    /// Where each player drawn stands and faces this frame, and whether
+    /// their skin has slim arms, for `render_player_post`.
+    placed: HashMap<u32, ([f64; 3], f32, bool)>,
+    /// The pose each person was drawn in last, and when.
+    drawn: HashMap<u32, (DrawnPose, Instant)>,
+}
+
+struct Danced {
+    forced: dance::Forced,
+    /// When it was last heard, and when it started here.
+    heard: Instant,
+    since: Instant,
 }
 
 struct Heard {
@@ -351,17 +446,14 @@ impl Client {
         (weight > 0.0).then_some((bones, weight))
     }
 
-    /// Layer `layer`'s weight on `entity`, eased toward `to`.
-    fn fade(&mut self, entity: u32, layer: &'static str, to: f32) -> f32 {
+    /// Layer `layer`'s weight on `entity`, going toward `to` in `over`
+    /// seconds, eased at both ends.
+    fn fade(&mut self, entity: u32, layer: &'static str, to: f32, over: f32) -> f32 {
         let now = Instant::now();
         let (weight, at) = self.fades.entry((entity, layer)).or_insert((0.0, now));
-        let dt = now.duration_since(*at).as_secs_f32().min(0.5);
-        *weight += (to - *weight) * (1.0 - (-dt / FADE).exp());
-        if (to - *weight).abs() < 0.01 {
-            *weight = to;
-        }
+        *weight = toward(*weight, to, now.duration_since(*at).as_secs_f32(), over);
         *at = now;
-        *weight
+        eased(*weight)
     }
 
     /// Every layer of `entity` fading out, while the game poses it alone.
@@ -373,7 +465,7 @@ impl Client {
             .copied()
             .collect();
         for (_, layer) in layers {
-            self.fade(entity, layer, 0.0);
+            self.fade(entity, layer, 0.0, FADE);
         }
     }
 
@@ -406,8 +498,21 @@ impl Client {
             !ended && h.at.elapsed().as_secs_f32() < FORGET
         });
         drop(clips);
-        self.forced
+        // A dance not heard of for a while goes, as one stopped.
+        let forgotten: Vec<u32> = self
+            .forced
+            .iter()
+            .filter(|(_, d)| d.heard.elapsed().as_secs_f32() >= FORGET)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in forgotten {
+            self.leave(id);
+        }
+        self.left
+            .retain(|_, (_, at)| at.elapsed().as_secs_f32() < DANCE_FADE);
+        self.own
             .retain(|_, (_, heard)| heard.elapsed().as_secs_f32() < FORGET);
+        self.drawn.retain(|_, (_, at)| at.elapsed() < DRAWN_KEPT);
         self.motion.retain(|_, m| m.seen.elapsed() < UNSEEN);
         for (id, motion) in &mut self.motion {
             motion.tick(host.entity(*id).and_then(|e| e.position(host)));
@@ -415,8 +520,92 @@ impl Client {
         let motion = &self.motion;
         self.fades.retain(|(id, _), _| motion.contains_key(id));
         self.left_handed.retain(|id, _| motion.contains_key(id));
+        self.last_dance.retain(|id, _| motion.contains_key(id));
         self.shown.clear();
     }
+
+    /// The operator's dance on `id` goes, fading out.
+    fn leave(&mut self, id: u32) {
+        if let Some(d) = self.forced.remove(&id) {
+            self.left.insert(id, (d.forced, Instant::now()));
+        }
+    }
+
+    /// An operator's dance heard: it replaces the last one on every person
+    /// (one at a time), or stops it when it has no name.
+    fn heard_dance(&mut self, forced: dance::Forced) {
+        let now = Instant::now();
+        let ids: Vec<u32> = self.forced.keys().copied().collect();
+        for id in ids {
+            let d = &self.forced[&id];
+            let same = d.forced.name == forced.name
+                && d.forced.start == forced.start
+                && d.forced.bpm == forced.bpm
+                && forced.entities.contains(&id);
+            if !same {
+                self.leave(id);
+            }
+        }
+        if forced.name.is_empty() {
+            return;
+        }
+        for id in &forced.entities {
+            match self.forced.get_mut(id) {
+                Some(d) => d.heard = now,
+                None => {
+                    let d = Danced {
+                        forced: forced.clone(),
+                        heard: now,
+                        since: now,
+                    };
+                    self.forced.insert(*id, d);
+                }
+            }
+        }
+    }
+
+    /// Keeps the pose `id` was drawn in.
+    fn keep_drawn(&mut self, id: u32, pose: DrawnPose) {
+        self.drawn.insert(id, (pose, Instant::now()));
+    }
+}
+
+/// A weight `seconds` on toward `to`, the whole way taking `over` seconds.
+fn toward(weight: f32, to: f32, seconds: f32, over: f32) -> f32 {
+    let step = seconds.min(0.5) / over;
+    if to > weight {
+        (weight + step).min(to)
+    } else {
+        (weight - step).max(to)
+    }
+}
+
+/// Whether a player stands still enough for their own dance.
+fn may_dance(state: &State, using: bool) -> bool {
+    state.speed < 0.02
+        && state.on_ground
+        && state.air < 0.05
+        && !state.crouching
+        && !state.riding
+        && !using
+}
+
+/// A player's own dance `beats` into the music, showing `weight` of it:
+/// all but the head, over the layers and under a clip.
+fn own_dance_laid(name: &str, beats: f32, weight: f32) -> Option<Laid<'static>> {
+    Some(Laid {
+        priority: FORCED_PRIORITY,
+        bones: &DANCING,
+        pose: clip_pose(name, beats * DANCE_BEAT, false)?,
+        weight,
+        head_adds: false,
+    })
+}
+
+/// 0 to 1, eased at both ends.
+fn eased(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }
 
 /// The layers' poses for `state`, each eased in and out.
@@ -438,7 +627,7 @@ fn layered(state: &State) -> Vec<Laid<'static>> {
             priority: l.priority,
             bones: l.bones,
             pose,
-            weight: client.fade(state.entity, l.id, to),
+            weight: client.fade(state.entity, l.id, to, FADE),
             head_adds: false,
         })
         .filter(|l| l.weight > 0.0)
@@ -459,9 +648,10 @@ pub fn person_pose(state: &EntityRenderState) -> Option<[BonePose; 8]> {
         mod_api::Pose::Crouching => true,
         _ => return None,
     };
+    let partial = state.partial;
     let now = client()
         .follow(state.id, living.body_rot, Some(true))
-        .now(state.partial);
+        .now(partial);
     let state = State {
         entity: state.id,
         player: false,
@@ -479,25 +669,45 @@ pub fn person_pose(state: &EntityRenderState) -> Option<[BonePose; 8]> {
         look: [living.y_rot.to_radians(), living.x_rot.to_radians()],
     };
     let mut laid = layered(&state);
-    let forced = {
+    // The operator's dance comes in over the last one as that one goes.
+    let (dances, now) = {
         let client = client();
-        let forced = client.forced.get(&state.entity).map(|(f, _)| f.clone());
-        forced.zip(client.now())
+        let going = client.left.get(&state.entity).map(|(f, at)| {
+            let w = 1.0 - eased(at.elapsed().as_secs_f32() / DANCE_FADE);
+            (f.clone(), w, FORCED_PRIORITY)
+        });
+        let coming = client.forced.get(&state.entity).map(|d| {
+            let w = eased(d.since.elapsed().as_secs_f32() / DANCE_FADE);
+            (d.forced.clone(), w, FORCED_PRIORITY + 1)
+        });
+        ([going, coming], client.now())
     };
-    if let Some((forced, now)) = forced {
+    for (forced, weight, priority) in dances.into_iter().flatten() {
+        let Some(now) = now else {
+            break;
+        };
         let beats = (now - forced.start as f32) / 20.0 * f32::from(forced.bpm) / 60.0;
         let name = (forced.name != "*").then_some(forced.name.as_str());
         if let Some(pose) = dance_pose(name, &state, beats) {
             laid.push(Laid {
-                priority: FORCED_PRIORITY,
+                priority,
                 bones: &Bone::ALL,
                 pose,
-                weight: client().fade(state.entity, dance::DANCE, 1.0),
+                weight,
                 head_adds: false,
             });
         }
     }
     let (bones, _) = pose::mix([BonePose::default(); 8], laid);
+    let mut client = client();
+    let at = client
+        .motion
+        .get(&state.entity)
+        .and_then(|m| m.drawn_at(partial));
+    if let Some(at) = at {
+        let pose = drawn::drawn(&bones, false, at, living.body_rot, living.scale);
+        client.keep_drawn(state.entity, pose);
+    }
     Some(bones)
 }
 
@@ -554,6 +764,112 @@ fn covered(
     ]
 }
 
+/// A player drawn this frame, as the game tells.
+struct Seen {
+    id: u32,
+    /// Degrees: the way the body faces, the head's turn from it and pitch.
+    body_yaw: f32,
+    look: [f32; 2],
+    /// Ticks lived, with the partial tick.
+    age: f32,
+    partial: f32,
+    /// None when the game can't say (the window's own player).
+    on_ground: Option<bool>,
+    dying: bool,
+}
+
+/// What poses a player this frame: the state the layers are asked with,
+/// their poses, a clip's and the player's own dance on top, and whether a
+/// hand swings. None while the game poses them alone: dying, asleep,
+/// lying, gliding, or unseen.
+fn player_layers(host: &dyn ClientHost, seen: &Seen) -> Option<(State, Vec<Laid<'static>>, bool)> {
+    let id = seen.id;
+    let entity = host.entity(id);
+    let living = entity.and_then(|e| host.living(e));
+    let (lying, crouching) = entity.map_or((false, false), |e| stance(host, e));
+    let gliding = living.and_then(|l| l.is_gliding(host)) == Some(true);
+    let sleeping = living.and_then(|l| l.is_sleeping(host)) == Some(true);
+    let (now, busy, left_handed) = {
+        let mut client = client();
+        let motion = client.follow(id, seen.body_yaw, seen.on_ground);
+        let busy = motion.busy.is_some_and(|until| Instant::now() < until);
+        let now = motion.now(seen.partial);
+        let left = client.left_handed.get(&id).copied().unwrap_or(false);
+        if seen.dying || sleeping || lying || gliding || client.hidden.contains(&id) {
+            client.calm(id);
+            return None;
+        }
+        (now, busy, left)
+    };
+    let hand = |h| living.and_then(|l| l.hand_item(host, h)).is_some();
+    let (main, off) = (hand(Hand::Main), hand(Hand::Off));
+    let state = State {
+        entity: id,
+        player: true,
+        ticks: seen.age,
+        speed: now.speed,
+        accel: now.accel,
+        turn: now.turn,
+        step: now.step,
+        on_ground: seen.on_ground.unwrap_or(now.air < 0.5),
+        air: now.air,
+        rise: now.rise,
+        crouching,
+        riding: entity.and_then(|e| e.vehicle(host)).is_some(),
+        holding: if left_handed {
+            [off, main]
+        } else {
+            [main, off]
+        },
+        look: seen.look.map(f32::to_radians),
+    };
+    let mut laid = layered(&state);
+
+    // Their own dance, standing still.
+    let using = living.and_then(|l| l.used_item_hand(host)).is_some();
+    let still = may_dance(&state, using);
+    let cue = player_dance(host, id);
+    let (weight, cue) = {
+        let mut client = client();
+        if let Some(cue) = cue {
+            client.last_dance.insert(id, cue);
+        }
+        let to = if cue.is_some() && still { 1.0 } else { 0.0 };
+        let weight = client.fade(id, OWN_DANCE, to, DANCE_FADE);
+        (weight, cue.or_else(|| client.last_dance.get(&id).copied()))
+    };
+    if weight > 0.0
+        && let Some((name, beats)) = cue
+    {
+        laid.extend(own_dance_laid(name, beats, weight));
+    }
+    if let Some((pose, weight)) = client().clip(id) {
+        laid.push(Laid {
+            priority: CLIP_PRIORITY,
+            bones: &Bone::ALL,
+            pose,
+            weight,
+            head_adds: true,
+        });
+    }
+    Some((state, laid, busy))
+}
+
+/// The dance player `id` does when standing still, if a mod (or
+/// `/animer moi`) says so: its clip and the beats into the music.
+fn player_dance(host: &dyn ClientHost, id: u32) -> Option<(&'static str, f32)> {
+    let source = *DANCE_SOURCE.lock().unwrap_or_else(|e| e.into_inner());
+    // Asked with nothing locked: it may call back into the library.
+    if let Some(dancing) = source.and_then(|f| f(host, id)) {
+        return DANCES.get(dancing.dance).map(|name| (*name, dancing.beats));
+    }
+    let client = client();
+    let (own, _) = client.own.get(&id)?;
+    let name = DANCES.iter().find(|n| **n == own.name)?;
+    let beats = (client.now()? - own.start as f32) / 20.0 * f32::from(own.bpm) / 60.0;
+    Some((name, beats))
+}
+
 #[derive(Default)]
 struct Animations;
 
@@ -562,7 +878,13 @@ impl Hooks for Animations {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
-        for id in [play::PLAY, play::STOP, play::HIDDEN, dance::DANCE] {
+        for id in [
+            play::PLAY,
+            play::STOP,
+            play::HIDDEN,
+            dance::DANCE,
+            dance::OWN,
+        ] {
             channels.play_to_client(PayloadId(id.into()), Some(Arc::new(ToClient(id))));
         }
     }
@@ -584,6 +906,13 @@ impl Hooks for Animations {
         event
             .commands
             .push(Command::op("animer pnj <danse:word> <bpm:integer>", 2));
+        event.commands.push(Command::op("animer moi stop", 2));
+        event
+            .commands
+            .push(Command::op("animer moi <danse:word>", 2));
+        event
+            .commands
+            .push(Command::op("animer moi <danse:word> <bpm:integer>", 2));
     }
 
     fn run_mod_command(
@@ -599,8 +928,12 @@ impl Hooks for Animations {
         };
         let player = *player;
         let second = event.command.literals.get(1).map(String::as_str);
-        if second == Some("pnj") {
-            let answer = people_dance(host, player, event);
+        if second == Some("pnj") || second == Some("moi") {
+            let answer = if second == Some("pnj") {
+                people_dance(host, player, event)
+            } else {
+                dance_still(host, player, event)
+            };
             let _ = player.tell(host, Text::literal(&answer));
             return Flow::Cancel;
         }
@@ -639,6 +972,7 @@ impl Hooks for Animations {
     fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
         let mut server = server();
         server.plays.retain(|_, (p, _)| p.uuid() != event.player);
+        server.own.retain(|_, (p, _)| p.uuid() != event.player);
         if server
             .forced
             .as_ref()
@@ -673,6 +1007,54 @@ impl Hooks for Animations {
         None
     }
 
+    fn render_frame_pre(&self, host: &mut dyn ClientHost, event: &mut RenderFramePreEvent) {
+        let host = &*host;
+        {
+            let mut client = client();
+            for (id, motion) in &mut client.motion {
+                motion.here = host.entity(*id).and_then(|e| e.position(host));
+            }
+        }
+        // The window's own player in the first person: not drawn, but posed
+        // all the same, for `drawn_parts`.
+        if !host.camera_type().is_first_person() {
+            return;
+        }
+        let Some(entity) = host.local_player().map(|p| p.entity()) else {
+            return;
+        };
+        let (Some(body_yaw), Some([yaw, pitch]), Some(age)) = (
+            entity.body_yaw(host),
+            entity.rotation(host),
+            entity.tick_count(host),
+        ) else {
+            return;
+        };
+        let partial = event.world_partial_tick;
+        let seen = Seen {
+            id: entity.id(),
+            body_yaw,
+            look: [(yaw - body_yaw + 180.0).rem_euclid(360.0) - 180.0, pitch],
+            age: age as f32 + partial,
+            partial,
+            on_ground: None,
+            dying: false,
+        };
+        let Some((_, laid, _)) = player_layers(host, &seen) else {
+            return;
+        };
+        let (bones, _) = pose::mix([BonePose::default(); 8], laid);
+        let slim = host.player_skin(entity).is_some_and(|s| s.slim);
+        let mut client = client();
+        let at = client
+            .motion
+            .get(&seen.id)
+            .and_then(|m| m.drawn_at(partial));
+        if let Some(at) = at {
+            client.keep_drawn(seen.id, drawn::drawn(&bones, slim, at, body_yaw, 1.0));
+        }
+    }
+
     fn render_player_pre(
         &self,
         host: &dyn ClientHost,
@@ -682,58 +1064,29 @@ impl Hooks for Animations {
         let id = r.id;
         let entity = host.entity(id);
         let living = entity.and_then(|e| host.living(e));
-        let (lying, crouching) = entity.map_or((false, false), |e| stance(host, e));
-        let gliding = living.and_then(|l| l.is_gliding(host)) == Some(true);
-        let sleeping = living.and_then(|l| l.is_sleeping(host)) == Some(true);
-        // The game's model of this window's own player is never on the
-        // ground (`on_ground` false): the motion tells, from its height.
-        let on_ground = (!event.who.local).then_some(r.on_ground);
-        let (now, busy, left_handed) = {
-            let mut client = client();
-            let motion = client.follow(id, r.body_yaw, on_ground);
-            let busy = motion.busy.is_some_and(|until| Instant::now() < until);
-            let now = motion.now(r.partial);
-            let left = client.left_handed.get(&id).copied().unwrap_or(false);
-            // The game's own: dying, asleep, lying, gliding, and unseen.
-            if r.death_time > 0 || sleeping || lying || gliding || client.hidden.contains(&id) {
-                client.calm(id);
-                return Flow::Continue;
-            }
-            (now, busy, left)
+        let seen = Seen {
+            id,
+            body_yaw: r.body_yaw,
+            look: [r.head_yaw, r.pitch],
+            age: r.age,
+            partial: r.partial,
+            // The game's model of this window's own player is never on the
+            // ground (`on_ground` false): the motion tells, from its height.
+            on_ground: (!event.who.local).then_some(r.on_ground),
+            dying: r.death_time > 0,
         };
-        let hand = |h| living.and_then(|l| l.hand_item(host, h)).is_some();
-        let (main, off) = (hand(Hand::Main), hand(Hand::Off));
-        let state = State {
-            entity: id,
-            player: true,
-            ticks: r.age,
-            speed: now.speed,
-            accel: now.accel,
-            turn: now.turn,
-            step: now.step,
-            on_ground: on_ground.unwrap_or(now.air < 0.5),
-            air: now.air,
-            rise: now.rise,
-            crouching,
-            riding: entity.and_then(|e| e.vehicle(host)).is_some(),
-            holding: if left_handed {
-                [off, main]
-            } else {
-                [main, off]
-            },
-            look: [r.head_yaw.to_radians(), r.pitch.to_radians()],
-        };
-        let mut laid = layered(&state);
-        if let Some((pose, weight)) = client().clip(id) {
-            laid.push(Laid {
-                priority: CLIP_PRIORITY,
-                bones: &Bone::ALL,
-                pose,
-                weight,
-                head_adds: true,
-            });
-        }
         let skin = entity.and_then(|e| host.player_skin(e));
+        {
+            let mut client = client();
+            let at = client.motion.get(&id).and_then(|m| m.drawn_at(r.partial));
+            let slim = skin.as_ref().is_some_and(|s| s.slim);
+            if let Some(at) = at {
+                client.placed.insert(id, (at, r.body_yaw, slim));
+            }
+        }
+        let Some((state, laid, busy)) = player_layers(host, &seen) else {
+            return Flow::Continue;
+        };
         let sheet = Identifier::parse(&format!("minecraft:{}", model::SHEET))
             .ok()
             .and_then(|s| host.gui_sprite(&s));
@@ -783,7 +1136,13 @@ impl Hooks for Animations {
         if swinging && let Some(motion) = client.motion.get_mut(&id) {
             motion.busy = Some(Instant::now() + Duration::from_millis(300));
         }
+        let placed = client.placed.remove(&id);
         let Some(shown) = client.shown.remove(&id) else {
+            // All the game's own.
+            if let Some((at, yaw, slim)) = placed {
+                let bones = model::vanilla(event.parts, slim);
+                client.keep_drawn(id, drawn::drawn(&bones, slim, at, yaw, 1.0));
+            }
             return;
         };
         drop(client);
@@ -793,6 +1152,16 @@ impl Hooks for Animations {
         if !shown.joints {
             bones[Bone::Torso as usize] = BonePose::default();
             bones[Bone::Root as usize] = BonePose::default();
+        }
+        if let Some((at, yaw, slim)) = placed {
+            // The parts the game drew stay where it posed them.
+            let mut seen = bones;
+            for (i, bone) in Bone::PARTS.into_iter().enumerate() {
+                if !shown.drawn[i] {
+                    seen[bone as usize] = base[bone as usize];
+                }
+            }
+            self::client().keep_drawn(id, drawn::drawn(&seen, slim, at, yaw, 1.0));
         }
         let outer = Bone::PARTS.map(|b| model::outer(event.parts, b));
         let (skin, sheet) = (shown.skin.skin, shown.sheet);
@@ -848,6 +1217,48 @@ fn people_dance(
     )
 }
 
+/// `/animer moi …`: the operator dances whenever they stand still, as a
+/// mod's `set_dance_source` would make them; answers in French.
+fn dance_still(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    event: &RunModCommandEvent<'_>,
+) -> String {
+    let entity = player.entity().id();
+    let mut own = dance::Forced {
+        name: String::new(),
+        start: player
+            .level(&*host)
+            .and_then(|l| l.game_time(&*host))
+            .unwrap_or(0),
+        bpm: 120,
+        entities: vec![entity],
+    };
+    if event.command.literals.get(2).map(String::as_str) == Some("stop") {
+        server().own.remove(&entity);
+        send(host, player, dance::OWN, dance::write(&own));
+        return "Danse arrêtée.".into();
+    }
+    let Some(CommandArgumentValue::String(asked)) = event.command.argument("danse") else {
+        return "Danse manquante.".into();
+    };
+    if let Some(CommandArgumentValue::Integer(bpm)) = event.command.argument("bpm") {
+        own.bpm = (*bpm).clamp(40, 240) as u16;
+    }
+    own.name = format!("animations:{asked}");
+    if !DANCES.contains(&own.name.as_str()) {
+        let names: Vec<&str> = DANCES
+            .iter()
+            .map(|d| d.trim_start_matches("animations:"))
+            .collect();
+        return format!("Danse inconnue. Danses : {}.", names.join(", "));
+    }
+    send(host, player, dance::OWN, dance::write(&own));
+    let bpm = own.bpm;
+    server().own.insert(entity, (player, own));
+    format!("{asked} à {bpm} BPM dès que tu restes immobile ; /animer moi stop pour arrêter.")
+}
+
 /// What the server sends.
 struct ToClient(&'static str);
 
@@ -861,14 +1272,19 @@ impl IPayloadHandler for ToClient {
         let mut client = client();
         let now = Instant::now();
         if self.0 == dance::DANCE {
-            let Some(forced) = dance::read(bytes) else {
-                return Ok(());
-            };
-            for id in &forced.entities {
-                if forced.name.is_empty() {
-                    client.forced.remove(id);
-                } else {
-                    client.forced.insert(*id, (forced.clone(), now));
+            if let Some(forced) = dance::read(bytes) {
+                client.heard_dance(forced);
+            }
+            return Ok(());
+        }
+        if self.0 == dance::OWN {
+            if let Some(own) = dance::read(bytes) {
+                for id in &own.entities {
+                    if own.name.is_empty() {
+                        client.own.remove(id);
+                    } else {
+                        client.own.insert(*id, (own.clone(), now));
+                    }
                 }
             }
             return Ok(());
@@ -990,6 +1406,55 @@ mod tests {
         }
         let path = std::env::var("ANIMATIONS_SHEET").unwrap_or("cycles.json".into());
         std::fs::write(path, Value::Object(out).to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_new_operator_dance_replaces_the_last_on_everyone() {
+        let mut client = Client::default();
+        let dance = |name: &str, start, entities| dance::Forced {
+            name: name.into(),
+            start,
+            bpm: 120,
+            entities,
+        };
+        client.heard_dance(dance("animations:disco", 10, vec![1, 2]));
+        // Said again: nothing changes.
+        client.heard_dance(dance("animations:disco", 10, vec![1, 2]));
+        assert!(client.left.is_empty());
+        // Another, around someone else: the first two stop, fading out.
+        client.heard_dance(dance("animations:robot", 50, vec![3]));
+        let mut dancing: Vec<_> = client.forced.keys().copied().collect();
+        dancing.sort();
+        assert_eq!(dancing, [3]);
+        assert!(client.left.contains_key(&1) && client.left.contains_key(&2));
+        // A stop ends it.
+        client.heard_dance(dance("", 50, vec![3]));
+        assert!(client.forced.is_empty() && client.left.contains_key(&3));
+    }
+
+    #[test]
+    fn players_dance_only_standing_still() {
+        let still = State {
+            on_ground: true,
+            ..State::default()
+        };
+        assert!(may_dance(&still, false));
+        assert!(!may_dance(&still, true));
+        let walking = State {
+            speed: 0.2,
+            ..still
+        };
+        let sneaking = State {
+            crouching: true,
+            ..still
+        };
+        assert!(!may_dance(&walking, false) && !may_dance(&sneaking, false));
+        // Fading in over `DANCE_FADE`, eased.
+        let half = toward(0.0, 1.0, DANCE_FADE / 2.0, DANCE_FADE);
+        assert!((eased(half) - 0.5).abs() < 1e-6);
+        own_clips();
+        let laid = own_dance_laid(DANCES[0], 1.0, 0.5).unwrap();
+        assert!(laid.pose.get(Bone::Head).is_some() && !laid.bones.contains(&Bone::Head));
     }
 
     #[test]

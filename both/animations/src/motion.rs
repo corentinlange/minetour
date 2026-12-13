@@ -13,6 +13,8 @@ pub struct Motion {
     pub on_ground: Option<bool>,
     /// Until when the game moves the arms itself (a swing).
     pub busy: Option<Instant>,
+    /// Where it is this frame, at the last tick (drawn between that and `at`).
+    pub here: Option<[f64; 3]>,
     at: Option<[f64; 3]>,
     last_yaw: Option<f32>,
     speed: [f32; 2],
@@ -41,6 +43,7 @@ impl Motion {
             yaw: 0.0,
             on_ground: Some(true),
             busy: None,
+            here: None,
             at: None,
             last_yaw: None,
             speed: [0.0; 2],
@@ -92,6 +95,16 @@ impl Motion {
         if self.step[0] > 64.0 * TAU {
             self.step = self.step.map(|s| s - 64.0 * TAU);
         }
+    }
+
+    /// Where it's drawn, `partial` of the way from where it stood at the
+    /// start of the tick to where it is now.
+    pub fn drawn_at(&self, partial: f32) -> Option<[f64; 3]> {
+        let here = self.here?;
+        let from = self.at.unwrap_or(here);
+        Some(std::array::from_fn(|i| {
+            from[i] + (here[i] - from[i]) * f64::from(partial)
+        }))
     }
 
     pub fn now(&self, partial: f32) -> Now {

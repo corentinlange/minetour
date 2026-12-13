@@ -15,18 +15,24 @@ Installed on the server and on each player's game (`side = "both"`).
 - Starting leans forward, stopping leans back and the legs settle over a few ticks; a turn leans
   the whole body in.
 - Sneaking: the game's crouch, with shorter steps and bent knees.
-- A jump: one leg up and bent, the arms out a little, more while falling.
+- A jump: one leg up and bent, the arms out a little, more while falling; the knees take the
+  landing.
 - Eight dances, for the people of other mods (the instruments' audience dances them to the band)
-  and, later, for players: `balancement` (swaying from foot to foot), `claquements` (claps over
-  the head, stepping side to side), `sauts` (jumps on the beat, fists up), `chasses` (side steps
-  there and back), `disco` (one arm pointing up and down across, the other on the hip), `robot`
-  (stiff poses, snapped from one to the next), `vagues` (both arms up, swaying) and `fanfare`
-  (marching on the spot, knees high, an imaginary horn). All of them bounce on the beat, bend
-  knees and elbows and move hips and shoulders. Original moves: none copies a known dance or
+  and for players standing still when a mod says so (below): `balancement` (swaying from foot
+  to foot), `claquements` (claps in front of the face, stepping side to side), `sauts` (small hops
+  on the beat, knees bending to take off and to land, fists up), `chasses` (side steps there and
+  back, turning round over a beat), `disco` (one arm pointing up and down across, the other on
+  the hip), `robot` (stiff poses, snapped from one to the next with a little overshoot, then
+  held), `vagues` (both arms up, swaying) and `fanfare` (a parade step on the spot, knee up to the
+  hip, the arms swinging against the legs). All of them bounce on the beat, bend knees and elbows
+  and move hips and shoulders. Original moves: none copies a known dance or
   another game's emote.
 - Operators can try them: `/animer` lists the clips, `/animer <name>` plays one on themselves
   (a dance at 120 BPM), `/animer stop` stops it. `/animer pnj <dance> [bpm]` makes the mods' people
-  within 16 blocks dance (`toutes`: each their own), `/animer pnj stop` stops them.
+  within 16 blocks dance (`toutes`: each their own), in place of the last such dance wherever it
+  was, `/animer pnj stop` stops them. A dance comes in, goes, and gives way to the next over half
+  a second. `/animer moi <dance> [bpm]` makes the operator dance whenever they stand still, as a
+  mod's dance source would (`/animer moi stop`).
 
 ### What stays the game's
 
@@ -81,7 +87,8 @@ negative x turn takes an arm or a leg forward, a positive one leans the torso fo
 
 Version 0.2 (`animations = "^0.2"`): additions bump the minor version, changes the major one.
 0.2 added `clip_pose`, the dances, `part_poses` and `person_model`; clips of a namespace now
-replace only those of the same name.
+replace only those of the same name. 0.2.4 added `set_dance_source` and `drawn_parts`, within
+0.2 so that the mods depending on `^0.2` keep it.
 
 | | |
 |---|---|
@@ -95,6 +102,8 @@ replace only those of the same name.
 | `person_pose(&EntityRenderState) -> Option<[BonePose; 8]>` | client: the layers' bones for a mod's own person, for its renderer; an operator's `/animer pnj` dance on top |
 | `person_model(&[BonePose; 8]) -> ModelPart` | client: a person's model posed by them, arms and legs bending, on a 64x64 player skin: draw it with the person's sprite |
 | `part_poses(&[BonePose; 8]) -> [PartPose; 6]` | client: where each part stands, waist and root folded in: to hang what a person carries, or pose a model of one's own |
+| `set_dance_source(fn(&dyn ClientHost, u32) -> Option<Dancing>)` | client: what a player (by entity id) dances when standing still; asked each frame for each player drawn, the window's own too. `Dancing { dance, beats }`: an index into `DANCES` and the beats into the music now, with the fraction (from a tempo alone, `seconds * bpm / 60`). The dance fades in over half a second on a player standing on the ground, not sneaking, riding or using an item, and out as soon as they move; the head keeps looking around. The last source set is the one asked |
+| `drawn_parts(entity_id: u32) -> Option<DrawnPose>` | client: the pose a player (the window's own included, in the first person too) or a mod's person was drawn in at the last frame, None after a second without. `DrawnPose { parts: [DrawnPart; 6], bones, slim }`, parts in `Bone::PARTS`' order; `DrawnPart { from, size, bend, joint, to_world }`: the box from its pivot (texels), the fold of its lower half about x at `joint` (height and depth from the pivot), and the 3x4 matrix from the part's frame to the world (blocks); `point([x, y, z])` gives where a point of the box was drawn, a corner bent as the model bent it. A part the game drew itself (armour, an item in hand) is where the game posed it |
 | `Bone`, `BonePose`, `Bones`, `rest`, `stride`, `CLIP_PRIORITY` | the types above |
 
 ### Adding an animation from another mod
@@ -208,6 +217,25 @@ key every quarter beat: open them in Blockbench to touch them up.
 - Emotes: a wheel that plays the dances (and other clips) on the player, with `play`.
 - Music: people who dance when a speaker or a phone plays music near them need the phone mod to
   tell the server what plays where, and how fast if it knows.
+- A party: players standing still near a band dance (`set_dance_source`), the dance and tempo
+  from the band, for the instruments mod to say:
+
+  ```rust
+  #[cfg(feature = "animations")]
+  fn dancing(host: &dyn ClientHost, player: u32) -> Option<animations::Dancing> {
+      let (dance, beats) = band_near(host, player)?;
+      Some(animations::Dancing { dance, beats })
+  }
+
+  // In client_setup:
+  mod_api::if_installed!(host, animations, {
+      animations::set_dance_source(dancing);
+  });
+  ```
+
+- A shadow or a reflection of people: `drawn_parts` gives each part as drawn; its box's eight
+  corners are `part.point([x, y, z])` for x in `from[0]` and `from[0] + size[0]`, and so on (an
+  arm or a leg bent: the halves above and below `joint[0]`).
 
 ## Previewing
 
@@ -220,7 +248,8 @@ scripts/animations-gifs.sh OUT
 From the repository's root, with cargo and python3 (and ffmpeg, if there, for an MP4 of each
 scene). An ignored test (`src/preview.rs`) plays each scene through the mod's own code, as a client
 sees another player (walking at 4.3 blocks a second, running at 5.6, sneaking, jumping, standing,
-the dances at 120 BPM), and writes the poses of each frame, 30 a second, to `OUT/poses.json`.
+the dances at 120 BPM, a player dancing still then walking off), and writes the poses of each
+frame, 30 a second, to `OUT/poses.json`.
 `scripts/animations-gifs.py` then draws, with a plain skin of its own:
 
 - `OUT/<scene>.gif`: the scene from three-quarters front and from the side, on a floor of

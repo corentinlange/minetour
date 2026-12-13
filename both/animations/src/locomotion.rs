@@ -27,14 +27,27 @@ fn pose(s: &State, out: &mut Bones) -> f32 {
     let breath = (s.ticks * 0.075).sin();
     let still = 1.0 - walk;
 
-    // The legs swing to the phase, the knee folding as a leg passes forward.
-    let reach = lerp(0.5, 0.85, run) * walk * (1.0 - 0.4 * crouch);
-    let fold = lerp(0.8, 1.5, run) * walk;
+    // The legs swing to the phase, the knee folding and the thigh lifting
+    // as a leg passes forward, so that the foot clears the ground.
+    let reach = lerp(0.5, 0.6, run) * walk * (1.0 - 0.4 * crouch);
+    let fold = lerp(1.1, 1.5, run) * walk;
+    let lift = lerp(0.3, 0.45, run) * walk;
     let knee = lerp(0.12, 0.3, run) * walk + 0.35 * crouch + 0.04 * still;
+    // Just landed: the knees take the fall and the body sinks, most as the
+    // jump's pose has half gone.
+    let landing = if s.on_ground {
+        4.0 * s.air * (1.0 - s.air)
+    } else {
+        0.0
+    };
     for (bone, side) in [(Bone::RightLeg, 1.0), (Bone::LeftLeg, -1.0)] {
         let swinging = (-sin * side).max(0.0);
-        let mut leg = BonePose::turned(-reach * cos * side - 0.3 * run * swinging, 0.0, 0.0);
-        leg.bend = knee + fold * swinging;
+        let mut leg = BonePose::turned(
+            -reach * cos * side - lift * swinging - 0.6 * landing,
+            0.0,
+            0.0,
+        );
+        leg.bend = knee + fold * swinging + 1.2 * landing;
         leg.offset[2] = 4.0 * crouch;
         out.set(bone, airborne(bone, leg, s));
     }
@@ -82,7 +95,8 @@ fn pose(s: &State, out: &mut Bones) -> f32 {
     // Each step lowers the body as the legs part and lifts it as they pass;
     // a turn leans the whole player in.
     let ground = 1.0 - s.air;
-    let bounce = lerp(0.5, 1.1, run) * walk * ground * (cos * cos - 0.5);
+    let bounce = lerp(0.5, 1.1, run) * walk * ground * (cos * cos - 0.5)
+        + 2.0 * (1.0 - (0.6 * landing).cos());
     let mut root = BonePose::turned(0.0, 0.0, (4.0 * s.speed * s.turn).clamp(-0.25, 0.25));
     root.offset = [-0.3 * walk * sin * (1.0 - run), bounce, 0.0];
     out.set(Bone::Root, root);
@@ -117,7 +131,13 @@ fn airborne(bone: Bone, ground: BonePose, s: &State) -> BonePose {
         offset: ground.offset,
         ..air
     };
-    ground.lerp(air_pose, s.air)
+    // Back on the ground, the legs leave it sooner for the landing's.
+    let weight = if s.on_ground {
+        s.air * (0.5 + 0.5 * s.air)
+    } else {
+        s.air
+    };
+    ground.lerp(air_pose, weight)
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
