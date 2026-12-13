@@ -24,7 +24,7 @@ Base URL of the files: `https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9
 | [Brass/Trumpet/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Trumpet/stac) | `Sum_SHTrumpet_stac_F2_v3_rr1.wav` |
 | [Brass/Tenor Trombone/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tenor%20Trombone/sus) | `tenortbn_sus_{D#1,F1,A#1,D2,F2,C3,D#3,F3}_v3_1.wav` |
 | [Brass/Tenor Trombone/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tenor%20Trombone/stac) | `tenortbn_stac_F1_v4_rr1.wav` |
-| [Brass/F Horn/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/F%20Horn/sus) | `MOHorn_sus_{A#1,F2,A2}_v3_1.wav`, `MOHorn_sus_{D2,C3}_v4_1.wav` |
+| [Brass/F Horn/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/F%20Horn/sus) | `MOHorn_sus_{A#1,F2,A2}_v3_1.wav`, `MOHorn_sus_{D2,C3}_v4_1.wav`, `MOHorn_sus_{D4,F4}_v1_1.wav` |
 | [Brass/F Horn/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/F%20Horn/stac) | `MOHorn_stac_A#1_v3_rr1.wav` |
 | [Brass/Tuba/sus](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tuba/sus) | `Tuba3_sus_{A#0,D#1,F1,A#1,D2,F2,A#2}_v3_rr1_Mid.wav`, `Tuba3_sus_{F0,D3}_v1_rr1_Mid.wav` |
 | [Brass/Tuba/stac](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Brass/Tuba/stac) | `Tuba3_stac_A#0_v2_rr1_Sum.wav` |
@@ -59,14 +59,14 @@ Each pitched instrument has several samples ("roots") across its range; the
 game plays a note from the nearest root, resampled: at most 5 semitones in the
 instrument's usual range. The octaves the Octave enchantment adds past it go
 further, as the libraries have no lower or higher notes: 7 semitones at the
-bottom of the trumpet, trombone, sax, euphonium and sousaphone, 9 at the top of
-the sousaphone, 11 at the top of the trumpet.
+bottom of the trumpet, trombone, sax and sousaphone, 6 at the top of the
+euphonium, 9 at the top of the sousaphone, 11 at the top of the trumpet.
 
 | Instrument | Range | Roots and where they come from |
 | --- | --- | --- |
 | trumpet | 46–95 | 53 57 60 63 67 70 74 77 81 84: VSCO trumpet, loudest layer |
 | trombone | 34–83 | 39 41 46 50 53 60 63 65: VSCO tenor trombone; 74 77: VSCO trumpet, soft layer, slightly darkened (VSCO has no trombone sample above F4, and its soft trumpet is closer to a high trombone than its horn) |
-| euphonium | 22–71 | 29 34 39 41: VSCO tuba (29 from the soft layer); 46 50 53 57 60: VSCO horn; 63 65: VSCO tenor trombone |
+| euphonium | 34–83 | 34 39 41: VSCO tuba; 46 50 53 57 60: VSCO horn; 63 65: VSCO tenor trombone; 74 77: VSCO horn, soft layer (the only one recorded) |
 | sousaphone | 22–71 | 29 34 39 41 46 50 53 58 62: VSCO tuba (29 and 62 from the soft layer, the only one recorded) |
 | alto_sax | 46–95 | 46 50 54 58 62: VCSL tenor saxophone; 66 70 74 78 88: VCSL saxello (a soprano saxophone) |
 

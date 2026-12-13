@@ -44,7 +44,7 @@ III its farthest (Shift). As sounding (concert) pitch, each octave from its B fl
 | Trompette | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
 | Saxophone alto | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
 | Trombone | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
-| Euphonium | B♭2 | B♭3 | B♭1 | B♭0 | ↓, ↑, Shift |
+| Euphonium | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
 | Soubassophone | B♭2 | B♭3 | B♭1 | B♭0 | ↓, ↑, Shift |
 
 Each octave plays B flat major from its B flat up to the next one (B with Alt). An octave the

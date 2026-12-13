@@ -815,14 +815,6 @@
     ],
     "subtitle": "subtitles.instruments.trombone"
   },
-  "euphonium.g0.29": {
-    "sounds": [
-      {
-        "name": "instruments:euphonium/g0/29"
-      }
-    ],
-    "subtitle": "subtitles.instruments.euphonium"
-  },
   "euphonium.g0.34": {
     "sounds": [
       {
@@ -903,10 +895,18 @@
     ],
     "subtitle": "subtitles.instruments.euphonium"
   },
-  "euphonium.g1.29": {
+  "euphonium.g0.74": {
     "sounds": [
       {
-        "name": "instruments:euphonium/g1/29"
+        "name": "instruments:euphonium/g0/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g0.77": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/77"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"
@@ -991,10 +991,18 @@
     ],
     "subtitle": "subtitles.instruments.euphonium"
   },
-  "euphonium.g2.29": {
+  "euphonium.g1.74": {
     "sounds": [
       {
-        "name": "instruments:euphonium/g2/29"
+        "name": "instruments:euphonium/g1/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.77": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/77"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"
@@ -1079,10 +1087,18 @@
     ],
     "subtitle": "subtitles.instruments.euphonium"
   },
-  "euphonium.g3.29": {
+  "euphonium.g2.74": {
     "sounds": [
       {
-        "name": "instruments:euphonium/g3/29"
+        "name": "instruments:euphonium/g2/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g2.77": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/77"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"
@@ -1167,10 +1183,18 @@
     ],
     "subtitle": "subtitles.instruments.euphonium"
   },
-  "euphonium.g4.29": {
+  "euphonium.g3.74": {
     "sounds": [
       {
-        "name": "instruments:euphonium/g4/29"
+        "name": "instruments:euphonium/g3/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g3.77": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/77"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"
@@ -1251,6 +1275,22 @@
     "sounds": [
       {
         "name": "instruments:euphonium/g4/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.74": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/74"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.77": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/77"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"

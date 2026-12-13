@@ -190,7 +190,7 @@ impl Instrument {
         match self {
             Instrument::Trumpet => (46, 95),    // Bb2 to B6
             Instrument::Trombone => (34, 83),   // Bb1 to B5
-            Instrument::Euphonium => (22, 71),  // Bb0 to B4
+            Instrument::Euphonium => (34, 83),  // Bb1 to B5
             Instrument::Sousaphone => (22, 71), // Bb0 to B4
             Instrument::AltoSax => (46, 95),    // Bb2 to B6
             Instrument::BassDrum | Instrument::SnareDrum => (0, 0),
@@ -203,7 +203,7 @@ impl Instrument {
         match self {
             Instrument::Trumpet => &[53, 57, 60, 63, 67, 70, 74, 77, 81, 84],
             Instrument::Trombone => &[39, 41, 46, 50, 53, 60, 63, 65, 74, 77],
-            Instrument::Euphonium => &[29, 34, 39, 41, 46, 50, 53, 57, 60, 63, 65],
+            Instrument::Euphonium => &[34, 39, 41, 46, 50, 53, 57, 60, 63, 65, 74, 77],
             Instrument::Sousaphone => &[29, 34, 39, 41, 46, 50, 53, 58, 62],
             Instrument::AltoSax => &[46, 50, 54, 58, 62, 66, 70, 74, 78, 88],
             Instrument::BassDrum | Instrument::SnareDrum => &[],
@@ -236,8 +236,11 @@ impl Instrument {
     /// the high ones, two down for the low ones; 0 for the drums.
     pub fn extreme(self) -> i8 {
         match self {
-            Instrument::Trumpet | Instrument::AltoSax | Instrument::Trombone => 2,
-            Instrument::Euphonium | Instrument::Sousaphone => -2,
+            Instrument::Trumpet
+            | Instrument::AltoSax
+            | Instrument::Trombone
+            | Instrument::Euphonium => 2,
+            Instrument::Sousaphone => -2,
             Instrument::BassDrum | Instrument::SnareDrum => 0,
         }
     }
@@ -555,8 +558,9 @@ mod tests {
         assert_eq!(Trumpet.octave_within(-1, 1), 0);
         assert_eq!(Trumpet.octave_within(-1, 2), -1);
         assert_eq!(Trumpet.octave_within(2, 3), 2);
-        assert_eq!(Euphonium.octave_within(-2, 1), -1);
-        assert_eq!(Euphonium.octave_within(1, 1), 0);
+        assert_eq!(Sousaphone.octave_within(-2, 1), -1);
+        assert_eq!(Sousaphone.octave_within(1, 1), 0);
+        assert_eq!(levels(Euphonium), levels(Trombone));
     }
 
     #[test]

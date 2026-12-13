@@ -119,7 +119,6 @@ PITCHED = {
     "euphonium": {
         "level": -18,
         "roots": {
-            29: (tuba("F0", 1), EUPHONIUM_TUBA),
             34: (tuba("A#0"), EUPHONIUM_TUBA),
             39: (tuba("D#1"), EUPHONIUM_TUBA),
             41: (tuba("F1"), EUPHONIUM_TUBA),
@@ -130,6 +129,8 @@ PITCHED = {
             60: (horn("C3", 4), MELLOW),
             63: (trombone("D#3"), EUPHONIUM_TROMBONE),
             65: (trombone("F3"), EUPHONIUM_TROMBONE),
+            74: (horn("D4", 1), MELLOW),
+            77: (horn("F4", 1), MELLOW),
         },
         "crack": 53,
     },
