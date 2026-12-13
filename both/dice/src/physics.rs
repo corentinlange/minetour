@@ -159,6 +159,28 @@ pub fn look(yaw: f64, pitch: f64) -> [f64; 3] {
     ]
 }
 
+/// Where a ray from `from` along `dir` enters the box `min`..`max`: how far
+/// along, in lengths of `dir`; 0 when it starts inside. None when it misses.
+pub fn ray_box(from: [f64; 3], dir: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option<f64> {
+    let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+    for a in 0..3 {
+        if dir[a].abs() < 1e-12 {
+            if from[a] < min[a] || from[a] > max[a] {
+                return None;
+            }
+            continue;
+        }
+        let t1 = (min[a] - from[a]) / dir[a];
+        let t2 = (max[a] - from[a]) / dir[a];
+        near = near.max(t1.min(t2));
+        far = far.min(t1.max(t2));
+        if near > far {
+            return None;
+        }
+    }
+    Some(near)
+}
+
 /// How fast a throw held for `ticks` goes.
 pub fn throw_speed(ticks: u32) -> f64 {
     let held = f64::from(ticks.min(CHARGE_TICKS)) / f64::from(CHARGE_TICKS);
@@ -743,5 +765,18 @@ mod tests {
         assert!(near(look(90.0, 0.0), [-1.0, 0.0, 0.0]), "west");
         assert!(near(look(0.0, 90.0), [0.0, -1.0, 0.0]), "looking down");
         assert!(near(look(0.0, -90.0), [0.0, 1.0, 0.0]), "looking up");
+    }
+
+    #[test]
+    fn a_ray_finds_the_box_it_points_at() {
+        let (min, max) = ([-0.5, -0.5, 2.0], [0.5, 0.5, 3.0]);
+        let t = ray_box([0.0; 3], [0.0, 0.0, 1.0], min, max).unwrap();
+        assert!((t - 2.0).abs() < 1e-9);
+        assert_eq!(ray_box([0.0; 3], [0.0, 0.0, -1.0], min, max), None);
+        assert_eq!(ray_box([0.0; 3], [1.0, 0.0, 0.0], min, max), None);
+        assert_eq!(
+            ray_box([0.0, 0.0, 2.5], [1.0, 0.0, 0.0], min, max),
+            Some(0.0)
+        );
     }
 }

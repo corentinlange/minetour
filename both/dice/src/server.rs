@@ -375,8 +375,16 @@ impl Server {
         }
     }
 
-    /// A right click with the cup in the air: its last die comes out, into the inventory.
-    pub fn take_out(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
+    /// A right click with the cup: the die aimed at goes in, else the last one comes out.
+    pub fn right_clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
+        match aimed_die(&*host, player) {
+            Some(die) => self.clicked(host, player, die),
+            None => self.take_out(host, player, hand),
+        }
+    }
+
+    /// The cup's last die comes out, into the inventory.
+    fn take_out(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
         let Some(stack) = LivingRef::new(player.entity()).hand_item(&*host, hand) else {
             return;
         };
@@ -398,6 +406,43 @@ impl Server {
             }
         }
     }
+}
+
+/// How far a player reaches for a die, in blocks.
+const REACH: f64 = 4.5;
+
+/// The die `player` looks at within reach, the nearest.
+fn aimed_die(host: &dyn ServerHost, player: PlayerRef) -> Option<EntityRef> {
+    let me = player.entity();
+    let eye = me.eye_position(host)?;
+    let [yaw, pitch] = me.rotation(host)?;
+    let level = me.level(host)?;
+    let dir = physics::look(f64::from(yaw), f64::from(pitch));
+    let ids: Vec<u32> = tracked()
+        .iter()
+        .filter(|(_, t)| t.level == level)
+        .map(|(id, _)| *id)
+        .collect();
+    let mut best: Option<(f64, EntityRef)> = None;
+    for id in ids {
+        let Some(die) = host.entity(id) else {
+            continue;
+        };
+        let Some(at) = die.position(host) else {
+            continue;
+        };
+        // Its box, from its bottom centre, a little wider to be easy to point at.
+        let grow = HALF + 0.05;
+        let min = [at[0] - grow, at[1] - 0.05, at[2] - grow];
+        let max = [at[0] + grow, at[1] + 2.0 * HALF + 0.05, at[2] + grow];
+        if let Some(t) = physics::ray_box(eye, dir, min, max)
+            && t <= REACH
+            && best.as_ref().is_none_or(|(b, _)| t < *b)
+        {
+            best = Some((t, die));
+        }
+    }
+    best.map(|(_, die)| die)
 }
 
 /// A die that was already there (loaded with its chunk): at rest as it was saved.

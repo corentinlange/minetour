@@ -23,12 +23,12 @@ use client::Client;
 use mod_api::{
     AttackEntityEvent, ClientDisconnectingEvent, ClientHost, ClientTickPostEvent,
     ComputeFovModifierEvent, EntityInteractEvent, EntityInteractSpecificEvent,
-    EntityJoinLevelEvent, EntityLeaveLevelEvent, Flow, GeneralEntityCategory, GeneralSavePolicy,
-    Hand, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionKey,
+    EntityJoinLevelEvent, EntityLeaveLevelEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
+    HostSide, IPayloadContext, IPayloadHandler, InteractionKey,
     InteractionKeyMappingTriggeredEvent, InteractionResult, ItemKey, ItemModelRangePropertyEvent,
     ItemStackedOnOtherEvent, ItemTintSourceEvent, ItemTooltipEvent, LevelTickPostEvent,
     LoopContext, PayloadBytes, PayloadHandleError, PayloadId, PrepareItemCraftEvent,
-    RegisterEntityRenderersEvent, RegisterItemTintSourcesEvent,
+    ProjectileImpactEvent, RegisterEntityRenderersEvent, RegisterItemTintSourcesEvent,
     RegisterRangeSelectItemModelPropertyEvent, Registrar, RegistrationContext,
     RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag,
 };
@@ -68,27 +68,33 @@ impl Hooks for Dice {
             die: r.item_key("dice:die"),
             cup: r.item_key("dice:cup"),
         });
-        // A quarter of a block wide, tracked from afar and moved every tick.
-        if let Err(e) = r.declare_general_entity(
-            "die",
-            GeneralEntityCategory::Misc,
-            2.0 * physics::HALF,
-            2.0 * physics::HALF,
-            GeneralSavePolicy::Save,
-            true,
-            4,
-            1,
-            1,
-            &[],
-        ) {
-            log::error!("dice: the die's entity type is refused: {e:?}");
-        }
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         channels.play_to_server(PayloadId(proto::THROW.into()), Arc::new(ToServer));
     }
 
     // ---- Server ----
+
+    /// The dice are thrown items moved by this mod: they never hit anything themselves.
+    fn hears_projectile_impacts(
+        &self,
+        _: &dyn mod_api::Host,
+        event: &mut HearsProjectileImpactsEvent,
+    ) {
+        event.hears = true;
+    }
+
+    fn projectile_impact(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut ProjectileImpactEvent<'_>,
+    ) -> Flow {
+        if event.kind == server::KIND {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
 
     fn level_tick_post(&self, host: HostSide, event: &mut LevelTickPostEvent) {
         if let HostSide::Server(host) = host {
@@ -187,7 +193,7 @@ impl Hooks for Dice {
         if let HostSide::Server(host) = host
             && let Some(player) = host.player(click.player)
         {
-            server().take_out(host, player, click.hand);
+            server().right_clicked(host, player, click.hand);
         }
         *event.cancellation_result = InteractionResult::Success;
         Flow::Cancel
@@ -202,7 +208,7 @@ impl Hooks for Dice {
         if let HostSide::Server(host) = host
             && let Some(player) = host.player(click.player)
         {
-            server().take_out(host, player, click.hand);
+            server().right_clicked(host, player, click.hand);
         }
         *event.cancellation_result = InteractionResult::Success;
         Flow::Cancel

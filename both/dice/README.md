@@ -46,8 +46,10 @@ the server how long the click was held.
 
 ## How it works
 
-- A die is a general entity type of the mod (`dice:die`, declared in `register`: a quarter of a
-  block wide, saved with the world, tracked every tick), with no AI and no gravity of the game's. Each
+- A die is a thrown entity type of the mod (`dice:die`, `data/dice/horizon/entity_type/die.json`
+  on the `minecraft:snowball` template, so that the game draws it with the mod's renderer; its item
+  `dice:rolling_die` is never given), with no gravity of the game's, no speed of its own and its
+  impacts cancelled (`projectile_impact`). Each
   tick, after its level's tick, the server works out where it goes (`src/physics.rs`) and sets its
   position, which the game sends to the players who see it. Dice at rest cost nothing, and look
   every half second whether their floor is still there.
@@ -66,8 +68,8 @@ the server how long the click was held.
 - `src/cup.rs`, `src/colors.rs`: what the cup and the dice items keep (`minecraft:custom_data`),
   the sixteen dyes' colours.
 - `src/dye.rs`: what a crafting grid makes of a die and its dyes (the grid read into cells; tested).
-  The shapeless recipes `data/dice/recipe/dye_1..4.json` (a die and one to four of any dyes) make
-  the game prepare a result; `prepare_item_craft` replaces it with the die in its new colours.
+  No recipe matches a die with dyes, so the game asks `prepare_item_craft`, which gives the die in its
+  new colours (the game only asks it when no recipe made a result).
 - `src/server.rs`: the throws, the dice's ticks, picking up, the crafting, the inventory.
 - `src/client.rs`, `src/render.rs`, `src/proto.rs`: the held click (`key.attack` read each tick, its hit
   and dig cancelled while the cup holds a die), its charge drawn on the cup's model and in the view, the one message
@@ -80,10 +82,10 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 
 | What | Where |
 |---|---|
-| The die's entity type: `Registrar::declare_general_entity` | `parts/entity_types.rs` |
+| The die's entity type: `data/dice/horizon/entity_type/die.json`; impacts: `hears_projectile_impacts`, `projectile_impact` | `docs/modding/src/how-to/content-mods.md`, `hooks/hears_projectile_impacts.rs` |
 | Moving the dice after each level's tick: `level_tick_post`, `LevelRef::collision_boxes`, `has_collisions`, `EntityRef::teleport_to` | `hooks/level_tick_post.rs`, `host/levels.rs`, `host/entities.rs` |
 | Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
-| Picking up: `entity_interact_specific`, `entity_interact`; hits refused: `attack_entity` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `hooks/attack_entity.rs` |
+| Picking up: the die aimed at on a right click with the cup (`right_click_item`, `right_click_block`), also `entity_interact_specific`, `entity_interact`; hits refused: `attack_entity` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `hooks/attack_entity.rs` |
 | The cup's right click: `right_click_item`, `right_click_block` | `hooks/right_click_item.rs`, `hooks/right_click_block.rs` |
 | The inventory: `item_stacked_on_other` (the cursor and the clicked slot) | `hooks/item_stacked_on_other.rs` |
 | Dyeing: `prepare_item_craft`, the grid read with `PlayerRef::container_menu`, `MenuRef::slot` | `hooks/prepare_item_craft.rs`, `host/players.rs` |
@@ -112,6 +114,5 @@ cd both/dice && cargo test
   would be a lot, a handful is nothing.
 - Stairs are slopes because they are two steps going down; a single step down is a ledge, not a slope.
 - Dice picked up in the inventory by drag and drop, not by shift-click.
-- Dyeing relies on `prepare_item_craft` replacing the result of the placeholder recipes; if the game
-  doesn't call it for them, a die and a dye give a plain die.
+- The recipe book shows no dyeing recipe: the die's colours are the mod's, not a recipe's.
 - The cup's drawn-back model follows the charge for every cup shown, not only the one in hand.
