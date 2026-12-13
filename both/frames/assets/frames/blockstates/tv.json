@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "facing=north,mount=stand": {
+      "model": "frames:block/tv_stand",
+      "y": 180
+    },
+    "facing=north,mount=wall": {
+      "model": "frames:block/tv_wall",
+      "y": 180
+    },
+    "facing=south,mount=stand": {
+      "model": "frames:block/tv_stand"
+    },
+    "facing=south,mount=wall": {
+      "model": "frames:block/tv_wall"
+    },
+    "facing=east,mount=stand": {
+      "model": "frames:block/tv_stand",
+      "y": 270
+    },
+    "facing=east,mount=wall": {
+      "model": "frames:block/tv_wall",
+      "y": 270
+    },
+    "facing=west,mount=stand": {
+      "model": "frames:block/tv_stand",
+      "y": 90
+    },
+    "facing=west,mount=wall": {
+      "model": "frames:block/tv_wall",
+      "y": 90
+    }
+  }
+}

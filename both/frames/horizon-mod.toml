@@ -1,0 +1,19 @@
+id = "frames"
+name = "Frames"
+version = "0.1.0"
+description = "Picture frames, televisions and projectors that show a picture or a video from a link (PNG, JPEG, GIF, WebP, YouTube, MP4, WebM), sized, turned and lit as you like, with a remote, the same for every player. Inspired by WaterFrames; none of its code or assets."
+authors = ["Corentin Lange"]
+license = "MIT"
+credits = "The idea comes from WaterFrames by SrRapero720; nothing of it is copied."
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[dependencies]
+# Videos' sound, from the screen, through the voice chat, when it is installed.
+voice_server = { version = "^0.4.2", optional = true }
+
+[native]
+game = "26.3"
+horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

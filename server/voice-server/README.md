@@ -76,17 +76,24 @@ use voice_server::{music, Source};
 music::search("daft punk")?;                 // up to 8 Track { title, url, seconds }
 music::play(player, "https://youtu.be/…")?;  // or words to search for
 music::play_at(player, "https://youtu.be/…", 83.5)?; // from 83.5 s in, to follow a video
+music::play_for(player, "https://youtu.be/…", 0.0, 7200)?; // a film: 2 hours at most (4 at most)
+music::play_file(player, &path, 12.0, 600)?; // a file on the server's disk, from 12 s in
 music::now_playing(player);                  // Some(track) while it plays
 music::pause(player);                        // paused(player) is then true
 music::resume(player);
 music::set_volume(player, 0.3);              // 0.0 to 1.0 (default) of music_volume
+music::set_distance(player, 24.0);          // heard 24 blocks away (1 to 64; 0: phone_distance)
 music::set_source(player, Source::At { dimension, pos }); // the phone was dropped
 music::set_source(player, Source::Player(player));        // picked up again
 music::stop(player);
 ```
 
-The volume and the source stay from one track to the next until the player logs out. Set the
-source again as a dropped phone moves: each 20 ms frame goes out from the latest one.
+The volume, the distance and the source stay from one track to the next until the player logs
+out. Set the source again as a dropped phone moves: each 20 ms frame goes out from the latest one.
+
+`player` is any `u128`: the frames mod gives each television a channel of its own, its id never a
+player's. `play_file` reads that one file and nothing else (`ffmpeg -protocol_whitelist file`):
+the sound of a video another mod downloaded.
 
 `search` and `play` wait for yt-dlp: call them from a thread of your own, not from a tick. `play`
 starts a single yt-dlp, which says what it found and then streams the audio; `play` returns the

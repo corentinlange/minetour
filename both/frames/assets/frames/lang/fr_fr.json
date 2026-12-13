@@ -1,0 +1,7 @@
+{
+  "block.frames.frame": "Cadre",
+  "block.frames.tv": "Télé",
+  "block.frames.projector": "Projecteur",
+  "item.frames.remote": "Télécommande",
+  "itemGroup.frames.frames": "Cadres et télés"
+}

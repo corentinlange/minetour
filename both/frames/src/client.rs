@@ -1,0 +1,611 @@
+//! A player's side: draws the displays, keeps what they show in the mod's
+//! textures ([`crate::slots`]), asks the server for still pictures, tells
+//! it which videos it shows, and runs the menus ([`crate::editor`]).
+
+use crate::display::{Display, Kind, MediaKind};
+use crate::editor::{self, Editor};
+use crate::facing::{Dir, Facing};
+use crate::geometry::{self, FRAME_DEPTH, FRAME_EDGE, Mount, TV_DEPTH, TV_EDGE};
+use crate::picture::{self, Image};
+use crate::proto::{self, Open, Piece, State};
+use crate::slots::{self, Candidate, Class, SLOTS};
+use mod_api::{
+    BlockEntityDrawContext, BlockEntityRenderBoundingBoxEvent, BlockEntitySubmitEvent, BlockState,
+    ClientHost, CubeFace, DynamicTextureError, Identifier, PayloadBytes, PayloadId, Text,
+};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// Sky and block light both at 15, as `BlockEntityDrawContext::light` packs them.
+const FULL_BRIGHT: u32 = 0xF0 | 0xF0 << 8;
+const WHITE: &str = "frames:block/white";
+const WOOD: &str = "frames:block/frame_wood";
+const BACK: &str = "frames:block/frame_back";
+const CASE: &str = "frames:block/tv_case";
+/// Still pictures kept decoded, at most.
+const PICTURES: usize = 24;
+/// The most pieces a picture comes in.
+const MAX_PIECES: u16 = 32;
+
+/// Property `key` of a block state as the game writes it:
+/// `frames:tv[facing=east,mount=wall]` has `wall` for `mount`.
+fn property<'a>(state: &'a str, key: &str) -> Option<&'a str> {
+    let (_, properties) = state.split_once('[')?;
+    properties
+        .trim_end_matches(']')
+        .split(',')
+        .filter_map(|p| p.split_once('='))
+        .find_map(|(k, v)| (k == key).then_some(v))
+}
+
+fn facing_of(host: &dyn ClientHost, state: BlockState) -> (Facing, Mount) {
+    let state = host.block_state_string(state).unwrap_or_default();
+    let dir = |key| property(&state, key).and_then(Dir::parse);
+    let facing = Facing::new(
+        dir("facing").unwrap_or(Dir::North),
+        dir("top").unwrap_or(Dir::North),
+    );
+    (
+        facing,
+        Mount::parse(property(&state, "mount").unwrap_or_default()),
+    )
+}
+
+/// What a slot holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Content {
+    Picture(u64),
+    /// The frames of the video `media`.
+    Video(u64),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    usable: bool,
+    /// What it holds now, and in what size.
+    shows: Option<(Content, [u32; 2])>,
+}
+
+/// A display drawn lately: what it wants and how large it looks.
+struct Shown {
+    content: Option<Content>,
+    centre: [f64; 3],
+    side: f32,
+    at: Instant,
+}
+
+#[derive(Default)]
+pub struct Client {
+    to_open: Option<Open>,
+    editor: Option<Editor>,
+    ticks: u64,
+    shown: HashMap<[i32; 3], Shown>,
+    slots: Vec<Slot>,
+    held: HashMap<[i32; 3], usize>,
+    pictures: HashMap<u64, (Image, Instant)>,
+    pieces: HashMap<u64, Vec<Option<Vec<u8>>>>,
+    asked: HashMap<u64, Instant>,
+    /// The latest frame each video sent, not shown yet.
+    frames: HashMap<[i32; 3], Vec<u8>>,
+    watched: Vec<([i32; 3], u8)>,
+    watched_at: Option<Instant>,
+}
+
+impl Client {
+    pub fn received(&mut self, open: Open) {
+        self.to_open = Some(open);
+    }
+
+    pub fn state(&mut self, state: State) {
+        if let Some(editor) = &mut self.editor {
+            editor.state(state);
+        }
+    }
+
+    pub fn piece(&mut self, piece: Piece) {
+        if piece.count > MAX_PIECES || !self.asked.contains_key(&piece.media) {
+            return;
+        }
+        let pieces = self
+            .pieces
+            .entry(piece.media)
+            .or_insert_with(|| vec![None; usize::from(piece.count)]);
+        if pieces.len() != usize::from(piece.count) {
+            *pieces = vec![None; usize::from(piece.count)];
+        }
+        pieces[usize::from(piece.index)] = Some(piece.bytes);
+        if pieces.iter().any(Option::is_none) {
+            return;
+        }
+        let bytes: Vec<u8> = pieces.drain(..).flatten().flatten().collect();
+        self.pieces.remove(&piece.media);
+        let Some(image) = picture::unpack(&bytes) else {
+            log::warn!("frames: picture {:x} unreadable", piece.media);
+            return;
+        };
+        self.pictures.insert(piece.media, (image, Instant::now()));
+        while self.pictures.len() > PICTURES {
+            let oldest = self
+                .pictures
+                .iter()
+                .min_by_key(|(_, (_, t))| *t)
+                .map(|(id, _)| *id);
+            if let Some(id) = oldest {
+                self.pictures.remove(&id);
+            }
+        }
+    }
+
+    pub fn frame(&mut self, frame: proto::Frame) {
+        if self.held.contains_key(&frame.pos) {
+            self.frames.insert(frame.pos, frame.bytes);
+        }
+    }
+
+    pub fn disconnected(&mut self) {
+        *self = Client::default();
+    }
+
+    pub fn editor(&mut self) -> Option<&mut Editor> {
+        self.editor.as_mut()
+    }
+
+    pub fn tick(&mut self, host: &mut dyn ClientHost) {
+        self.ticks += 1;
+        self.run_editor(host);
+        let Some(camera) = host.camera() else {
+            return;
+        };
+        if self.slots.is_empty() && self.ticks % 20 == 1 {
+            self.make_slots(host);
+        }
+        if self.slots.is_empty() {
+            return;
+        }
+        if self.ticks.is_multiple_of(5) {
+            self.assign(camera.position);
+        }
+        self.upload(host);
+        let watched = self.watched_now();
+        let due = self
+            .watched_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
+        if watched != self.watched || (due && !watched.is_empty()) {
+            let watch = proto::Watch {
+                displays: watched.clone(),
+            };
+            send(host, proto::WATCH, watch.write());
+            self.watched = watched;
+            self.watched_at = Some(Instant::now());
+        }
+    }
+
+    fn run_editor(&mut self, host: &mut dyn ClientHost) {
+        if let Some(open) = self.to_open.take()
+            && host.mod_screen_open(editor::ID)
+        {
+            self.editor = Some(Editor::new(open));
+        }
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        for (id, bytes) in editor.outbox.drain(..) {
+            send(host, id, bytes);
+        }
+        if !editor.done && host.mod_screen() == Some(editor::ID) {
+            return;
+        }
+        if editor.done {
+            host.mod_screen_close(editor::ID);
+        }
+        self.editor = None;
+    }
+
+    /// The mod's textures, made once, each in its largest size. A slot the
+    /// game finds no room for is left out.
+    fn make_slots(&mut self, host: &mut dyn ClientHost) {
+        let mut slots = Vec::new();
+        for (i, class) in SLOTS.iter().enumerate() {
+            let [w, h] = class.size();
+            let blank = Image::blank(w, h);
+            let Ok(id) = Identifier::parse(&slots::texture(i)) else {
+                return;
+            };
+            let made = match host.create_dynamic_texture(&id, w, h, &blank.rgba) {
+                // Made in an earlier session: the game keeps them.
+                Err(DynamicTextureError::NameTaken) => {
+                    host.update_dynamic_texture(&id, w, h, &blank.rgba)
+                }
+                other => other,
+            };
+            match made {
+                Ok(()) => slots.push(Slot {
+                    usable: true,
+                    shows: None,
+                }),
+                // No atlas yet: tried again later.
+                Err(DynamicTextureError::Unavailable) => return,
+                Err(e) => {
+                    log::warn!("frames: texture {i} ({w} x {h}): {e:?}");
+                    slots.push(Slot::default());
+                }
+            }
+        }
+        self.slots = slots;
+    }
+
+    /// Which display has which slot, the largest on screen first.
+    fn assign(&mut self, camera: [f64; 3]) {
+        self.shown
+            .retain(|_, s| s.at.elapsed() < Duration::from_secs(2));
+        let candidates: Vec<Candidate<[i32; 3]>> = self
+            .shown
+            .iter()
+            .filter(|(_, s)| s.content.is_some() && s.at.elapsed() < Duration::from_secs(1))
+            .map(|(pos, s)| {
+                let d = (0..3)
+                    .map(|i| (s.centre[i] - camera[i]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+                    .max(1.0);
+                Candidate {
+                    key: *pos,
+                    apparent: s.side / d as f32,
+                }
+            })
+            .collect();
+        let usable: Vec<bool> = self.slots.iter().map(|s| s.usable).collect();
+        let given = slots::assign(&candidates, &self.held, &usable);
+        for (pos, i) in &given {
+            if self.held.get(pos) != Some(i) {
+                self.slots[*i].shows = None;
+            }
+        }
+        self.held = given;
+        self.frames.retain(|pos, _| self.held.contains_key(pos));
+    }
+
+    /// What each slot should show, put in it when it came.
+    fn upload(&mut self, host: &mut dyn ClientHost) {
+        let held: Vec<([i32; 3], usize)> = self.held.iter().map(|(p, i)| (*p, *i)).collect();
+        for (pos, i) in held {
+            let Some(want) = self.shown.get(&pos).and_then(|s| s.content) else {
+                continue;
+            };
+            let class = SLOTS[i];
+            let image = match want {
+                Content::Picture(id) => {
+                    if self.slots[i].shows.map(|(c, _)| c) == Some(want) {
+                        continue;
+                    }
+                    match self.pictures.get_mut(&id) {
+                        Some((image, used)) => {
+                            *used = Instant::now();
+                            image.clone()
+                        }
+                        None => {
+                            self.ask(host, pos, id);
+                            continue;
+                        }
+                    }
+                }
+                Content::Video(_) => {
+                    let Some(bytes) = self.frames.remove(&pos) else {
+                        continue;
+                    };
+                    let Some(image) = picture::decode_frame(&bytes) else {
+                        continue;
+                    };
+                    image
+                }
+            };
+            let image = fitted(image, class);
+            let Ok(id) = Identifier::parse(&slots::texture(i)) else {
+                continue;
+            };
+            match host.update_dynamic_texture(&id, image.width, image.height, &image.rgba) {
+                Ok(()) => self.slots[i].shows = Some((want, [image.width, image.height])),
+                Err(e) => log::debug!("frames: texture {i}: {e:?}"),
+            }
+        }
+    }
+
+    /// Asks the server for a still picture, again after 10 seconds.
+    fn ask(&mut self, host: &mut dyn ClientHost, pos: [i32; 3], media: u64) {
+        if self
+            .asked
+            .get(&media)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
+        {
+            return;
+        }
+        self.asked.insert(media, Instant::now());
+        self.pieces.remove(&media);
+        send(host, proto::WANT, proto::Want { pos, media }.write());
+    }
+
+    /// The videos shown now, each with the size of its slot.
+    fn watched_now(&self) -> Vec<([i32; 3], u8)> {
+        let mut list: Vec<([i32; 3], u8)> = self
+            .held
+            .iter()
+            .filter(|(pos, _)| {
+                let content = self.shown.get(*pos).and_then(|s| s.content);
+                matches!(content, Some(Content::Video(_)))
+            })
+            .map(|(pos, i)| (*pos, SLOTS[*i].level()))
+            .collect();
+        list.sort();
+        list.truncate(proto::MAX_WATCHED);
+        list
+    }
+
+    /// A display is drawn: noted, and the texture to draw it with, if
+    /// its slot holds what it shows (with that picture's size).
+    fn shows(&mut self, pos: [i32; 3], shown: Shown) -> Option<(String, [u32; 2])> {
+        let want = shown.content;
+        self.shown.insert(pos, shown);
+        let i = *self.held.get(&pos)?;
+        let (content, size) = self.slots.get(i)?.shows?;
+        (Some(content) == want).then(|| (slots::texture(i), size))
+    }
+}
+
+/// `image` made small enough for a slot of `class`.
+fn fitted(image: Image, class: Class) -> Image {
+    let [w, h] = picture::within([image.width, image.height], class.size());
+    if [w, h] == [image.width, image.height] {
+        image
+    } else {
+        picture::scale(&image, w, h)
+    }
+}
+
+fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) {
+    if let Err(e) = host.send_payload_to_server(&PayloadId(id.into()), PayloadBytes(bytes)) {
+        log::debug!("frames: sending {id}: {e:?}");
+    }
+}
+
+/// What a display shows, as its slot should hold it.
+fn content_of(display: &Display) -> Option<Content> {
+    let media = &display.media;
+    match media.kind {
+        MediaKind::Picture => Some(Content::Picture(media.id)),
+        MediaKind::Video => Some(Content::Video(media.id)),
+        MediaKind::None => None,
+    }
+}
+
+/// Draws a display: its frame or case, and its picture, or what it says
+/// instead.
+pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    let Some(kind) = Kind::of_block(event.block) else {
+        return;
+    };
+    let display = Display::read(&event.entity.nbt, kind);
+    let (facing, mount) = facing_of(host, event.state);
+    let place = geometry::place(&display, mount);
+    let centre = facing.apply(place.centre);
+    let shown = Shown {
+        content: content_of(&display),
+        centre: [0, 1, 2].map(|i| f64::from(event.pos[i]) + f64::from(centre[i])),
+        side: place.size[0].max(place.size[1]),
+        at: Instant::now(),
+    };
+    let texture = crate::client().shows(event.pos, shown);
+    let draw = &mut *event.draw;
+    draw.push();
+    let (yaw, pitch) = facing.turns();
+    if yaw != 0.0 {
+        draw.rotate_about([0.0, 1.0, 0.0], yaw, [0.5; 3]);
+    }
+    if pitch != 0.0 {
+        draw.rotate_about([1.0, 0.0, 0.0], pitch, [0.5; 3]);
+    }
+    // From here, the picture's centre is at 0, its right +x, its top +y,
+    // its front +z.
+    draw.translate(place.centre);
+    if kind == Kind::Projector {
+        draw.rotate_about([0.0, 1.0, 0.0], 180.0, [0.0; 3]);
+    }
+    let [w, h] = place.size;
+    match kind {
+        Kind::Frame => draw_frame(draw, w, h),
+        Kind::Tv => draw_case(draw, w, h),
+        Kind::Projector => {}
+    }
+    if display.settings.lit {
+        draw.set_light(FULL_BRIGHT);
+    }
+    let grey = u32::from(display.settings.brightness.min(100)) * 255 / 100;
+    let tint = grey << 16 | grey << 8 | grey;
+    match texture {
+        Some((name, size)) => {
+            let s = &display.settings;
+            let [fw, fh] = geometry::fit([w, h], size, s.rotation);
+            let corners = geometry::turned(rect(fw, fh, 0.0), s.rotation);
+            let uv = if s.mirror {
+                [16.0, 0.0, 0.0, 16.0]
+            } else {
+                [0.0, 0.0, 16.0, 16.0]
+            };
+            draw.quad(&name, corners, uv, tint);
+        }
+        None => {
+            let empty = display.settings.url.is_empty();
+            let background = match kind {
+                // A blank canvas, waiting for its picture.
+                Kind::Frame if empty => Some(0xD8_CFB8),
+                Kind::Projector => None,
+                _ => Some(0x0C_0D10),
+            };
+            if let Some(rgb) = background {
+                draw.quad(WHITE, rect(w, h, 0.0), [4.0, 4.0, 12.0, 12.0], rgb);
+            }
+            let line = match display.media.status.as_str() {
+                "" if empty => "",
+                "" if display.paused && display.media.kind == MediaKind::Video => "En pause",
+                "" => "Chargement…",
+                status => status,
+            };
+            if !line.is_empty() {
+                label(draw, line, w);
+            }
+        }
+    }
+    draw.pop();
+}
+
+/// A rectangle `w` by `h` at the centre, at depth `z`, in a quad's order.
+fn rect(w: f32, h: f32, z: f32) -> [[f32; 3]; 4] {
+    let (x, y) = (w / 2.0, h / 2.0);
+    [[-x, y, z], [-x, -y, z], [x, -y, z], [x, y, z]]
+}
+
+/// A line of text across the middle of a picture `width` wide.
+fn label(draw: &mut dyn BlockEntityDrawContext, line: &str, width: f32) {
+    let text = Text::literal(line);
+    let line_width = draw.text_width(&text).unwrap_or(0.0).max(1.0);
+    // Its width at most 90% of the picture's, its height at most a fifth of a block.
+    let scale = (width * 0.9 / line_width).min(0.2 / 9.0);
+    draw.push();
+    draw.translate([-line_width * scale / 2.0, 4.5 * scale, 0.003]);
+    draw.scale([scale, -scale, scale]);
+    let _ = draw.text(&text, [0.0, 0.0], 0xE0_E0E0, false, None);
+    draw.pop();
+}
+
+/// A box, in blocks, drawn with `sprite` on every face.
+fn cube(draw: &mut dyn BlockEntityDrawContext, from: [f32; 3], to: [f32; 3], sprite: &str) {
+    let face = Some(CubeFace::new(sprite));
+    draw.cube(
+        from.map(|n| n * 16.0),
+        to.map(|n| n * 16.0),
+        [face; 6],
+        0xFF_FFFF,
+    );
+}
+
+/// A frame's board behind the picture and its wooden edge.
+fn draw_frame(draw: &mut dyn BlockEntityDrawContext, w: f32, h: f32) {
+    let (x, y, e) = (w / 2.0, h / 2.0, FRAME_EDGE);
+    let (back, front) = (-FRAME_DEPTH, 0.5 / 16.0);
+    cube(draw, [-x, -y, back], [x, y, -0.002], BACK);
+    cube(draw, [-x - e, y, back], [x + e, y + e, front], WOOD);
+    cube(draw, [-x - e, -y - e, back], [x + e, -y, front], WOOD);
+    cube(draw, [-x - e, -y, back], [-x, y, front], WOOD);
+    cube(draw, [x, -y, back], [x + e, y, front], WOOD);
+}
+
+/// A television's case around the picture.
+fn draw_case(draw: &mut dyn BlockEntityDrawContext, w: f32, h: f32) {
+    let (x, y) = (w / 2.0 + TV_EDGE, h / 2.0 + TV_EDGE);
+    cube(draw, [-x, -y, -TV_DEPTH], [x, y, -0.002], CASE);
+    let (x, y) = (w / 2.0, h / 2.0);
+    // The bezel, a little in front of the screen's glass.
+    let t = TV_EDGE;
+    cube(draw, [-x - t, y, -0.002], [x + t, y + t, 0.004], CASE);
+    cube(draw, [-x - t, -y - t, -0.002], [x + t, -y, 0.004], CASE);
+    cube(draw, [-x - t, -y, -0.002], [-x, y, 0.004], CASE);
+    cube(draw, [x, -y, -0.002], [x + t, y, 0.004], CASE);
+}
+
+/// The whole picture counts for culling, not only its block.
+pub fn bounds(host: &dyn ClientHost, event: &mut BlockEntityRenderBoundingBoxEvent<'_>) {
+    let Some(kind) = Kind::of_block(event.block) else {
+        return;
+    };
+    let display = Display::read(&event.entity.nbt, kind);
+    let (facing, mount) = facing_of(host, event.state);
+    let local = geometry::place(&display, mount).bounds(TV_EDGE.max(FRAME_EDGE));
+    for x in [local[0], local[3]] {
+        for y in [local[1], local[4]] {
+            for z in [local[2], local[5]] {
+                for (i, n) in facing.apply([x, y, z]).into_iter().enumerate() {
+                    event.bounds[i] = event.bounds[i].min(n);
+                    event.bounds[i + 3] = event.bounds[i + 3].max(n);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn properties_are_read_from_the_state() {
+        let state = "frames:tv[facing=east,mount=wall]";
+        assert_eq!(property(state, "facing"), Some("east"));
+        assert_eq!(property(state, "mount"), Some("wall"));
+        assert_eq!(property(state, "top"), None);
+        assert_eq!(property("frames:tv", "facing"), None);
+    }
+
+    #[test]
+    fn a_picture_comes_in_pieces_and_only_when_asked() {
+        let mut client = Client::default();
+        let image = crate::picture::tests::plain(40, 30, [1, 2, 3, 255]);
+        let packed = picture::pack(&image);
+        let pieces: Vec<&[u8]> = packed.chunks(packed.len() / 3 + 1).collect();
+        let piece = |i: usize| Piece {
+            media: 9,
+            index: i as u16,
+            count: pieces.len() as u16,
+            bytes: pieces[i].to_vec(),
+        };
+        client.piece(piece(0));
+        assert!(client.pieces.is_empty(), "never asked for");
+        client.asked.insert(9, Instant::now());
+        client.piece(piece(2));
+        client.piece(piece(0));
+        assert!(client.pictures.is_empty());
+        client.piece(piece(1));
+        assert_eq!(client.pictures[&9].0, image);
+        assert!(client.pieces.is_empty());
+    }
+
+    #[test]
+    fn a_large_picture_shrinks_into_a_small_slot() {
+        let image = crate::picture::tests::plain(512, 512, [9, 9, 9, 255]);
+        let small = fitted(image.clone(), Class::Small);
+        assert_eq!([small.width, small.height], [180, 180]);
+        assert_eq!(fitted(image, Class::Large).width, 512);
+    }
+
+    #[test]
+    fn a_display_draws_its_slot_only_once_it_holds_its_picture() {
+        let mut client = Client {
+            slots: vec![
+                Slot {
+                    usable: true,
+                    shows: None
+                };
+                SLOTS.len()
+            ],
+            ..Client::default()
+        };
+        let shown = |content| Shown {
+            content,
+            centre: [0.5, 1.5, 0.5],
+            side: 2.0,
+            at: Instant::now(),
+        };
+        let pos = [0, 1, 0];
+        assert_eq!(client.shows(pos, shown(Some(Content::Picture(5)))), None);
+        client.assign([0.5, 1.5, 3.0]);
+        let i = client.held[&pos];
+        assert_eq!(SLOTS[i], Class::Large, "two blocks wide, three blocks away");
+        assert_eq!(client.shows(pos, shown(Some(Content::Picture(5)))), None);
+        client.slots[i].shows = Some((Content::Picture(5), [64, 32]));
+        let drawn = client.shows(pos, shown(Some(Content::Picture(5))));
+        assert_eq!(drawn, Some((slots::texture(i), [64, 32])));
+        // Its link changed: the old picture isn't drawn any more.
+        assert_eq!(client.shows(pos, shown(Some(Content::Picture(6)))), None);
+        // A video is watched in its slot's size.
+        client.shows(pos, shown(Some(Content::Video(7))));
+        assert_eq!(client.watched_now(), [(pos, 0)]);
+    }
+}

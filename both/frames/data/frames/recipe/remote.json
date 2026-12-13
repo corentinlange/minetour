@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "B",
+    "R",
+    "N"
+  ],
+  "key": {
+    "B": "minecraft:stone_button",
+    "R": "minecraft:redstone",
+    "N": "minecraft:iron_nugget"
+  },
+  "result": {
+    "id": "frames:remote",
+    "count": 1
+  }
+}

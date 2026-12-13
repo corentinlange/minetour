@@ -145,6 +145,7 @@ source first if you don't know us.
 | `both/screens` | Screens: screen blocks that join into big screens on a wall or a floor, showing a leaderboard of the players' stats (and the instruments' ones), a title and lines of text, who is online or the time, in colours chosen with a right click | both |
 | `both/vehicles` | Vehicles: a five-seat car and a nine-seat minibus to drive together, off-road (they climb a block or two), with keys to lock, unlock and start them, a horn, and an engine that may cough on a bad day, more often the worse the vehicle (one to five stars) | both |
 | `both/dice` | Dice: a cup holds up to five dice, thrown the way you look (hold the left click to throw harder, never past six blocks); they roll and bounce on the terrain, bounce off walls and run down stairs; a cup picks them up, dyes colour them | both |
+| `both/frames` | Frames: picture frames, televisions and projectors that show a picture or a video (YouTube or a direct link) for every player, sized, moved, turned and lit from their menu, with a remote; the sound through the voice chat. Inspired by WaterFrames, none of its code or assets | both |
 
 `both` mods are checked when you join: a player without the server's version is refused, with the
 mod's name. `resourcepacks/mamapack` is the resource pack the server offers on join.

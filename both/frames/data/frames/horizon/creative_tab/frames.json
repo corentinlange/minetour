@@ -1,0 +1,10 @@
+{
+  "title": "itemGroup.frames.frames",
+  "icon": "frames:tv",
+  "items": [
+    "frames:frame",
+    "frames:tv",
+    "frames:projector",
+    "frames:remote"
+  ]
+}

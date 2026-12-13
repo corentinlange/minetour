@@ -1,0 +1,76 @@
+{
+  "variants": {
+    "facing=north,top=north": {
+      "model": "frames:block/frame"
+    },
+    "facing=north,top=south": {
+      "model": "frames:block/frame"
+    },
+    "facing=north,top=east": {
+      "model": "frames:block/frame"
+    },
+    "facing=north,top=west": {
+      "model": "frames:block/frame"
+    },
+    "facing=south,top=north": {
+      "model": "frames:block/frame"
+    },
+    "facing=south,top=south": {
+      "model": "frames:block/frame"
+    },
+    "facing=south,top=east": {
+      "model": "frames:block/frame"
+    },
+    "facing=south,top=west": {
+      "model": "frames:block/frame"
+    },
+    "facing=east,top=north": {
+      "model": "frames:block/frame"
+    },
+    "facing=east,top=south": {
+      "model": "frames:block/frame"
+    },
+    "facing=east,top=east": {
+      "model": "frames:block/frame"
+    },
+    "facing=east,top=west": {
+      "model": "frames:block/frame"
+    },
+    "facing=west,top=north": {
+      "model": "frames:block/frame"
+    },
+    "facing=west,top=south": {
+      "model": "frames:block/frame"
+    },
+    "facing=west,top=east": {
+      "model": "frames:block/frame"
+    },
+    "facing=west,top=west": {
+      "model": "frames:block/frame"
+    },
+    "facing=up,top=north": {
+      "model": "frames:block/frame"
+    },
+    "facing=up,top=south": {
+      "model": "frames:block/frame"
+    },
+    "facing=up,top=east": {
+      "model": "frames:block/frame"
+    },
+    "facing=up,top=west": {
+      "model": "frames:block/frame"
+    },
+    "facing=down,top=north": {
+      "model": "frames:block/frame"
+    },
+    "facing=down,top=south": {
+      "model": "frames:block/frame"
+    },
+    "facing=down,top=east": {
+      "model": "frames:block/frame"
+    },
+    "facing=down,top=west": {
+      "model": "frames:block/frame"
+    }
+  }
+}

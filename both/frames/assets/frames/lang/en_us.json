@@ -1,0 +1,7 @@
+{
+  "block.frames.frame": "Picture Frame",
+  "block.frames.tv": "Television",
+  "block.frames.projector": "Projector",
+  "item.frames.remote": "Remote",
+  "itemGroup.frames.frames": "Frames and TVs"
+}

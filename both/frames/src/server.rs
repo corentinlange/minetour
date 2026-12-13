@@ -1,0 +1,1098 @@
+//! The server's side. It keeps each display's settings and what its link
+//! gave in the block (so they last and reach every player), loads links,
+//! plays videos for the players who see them, and opens menus and
+//! remotes. It alone writes the blocks; players' games draw what it sent.
+//!
+//! A display's block entity ticks; the server notes it, and at the end of
+//! its level's tick, where blocks may be written, does what it needs: a
+//! link to load, a video to start or stop, a menu's settings to keep.
+
+use crate::cache::Cache;
+use crate::config::Config;
+use crate::decode::Player;
+use crate::display::{Display, Kind, Media, MediaKind, Settings, clock};
+use crate::facing::{Dir, Facing};
+use crate::geometry::{self, Mount};
+use crate::media::{self, Content, Loader, Request, Start, Video, media_id};
+use crate::proto::{self, Action};
+use crate::{slots, voice};
+use mod_api::{
+    BlockClick, BlockEntityTickEvent, BlockEntityTickReply, ClipBlock, ClipFluid, Compound, Hand,
+    Host, Identifier, ItemStack, LevelRef, PayloadBytes, PayloadId, PlayerRef, ServerHost, Tag,
+    Text,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+pub const REMOTE: &str = "frames:remote";
+/// Players this close see a display's video: it plays while one is there.
+const NEAR: f64 = 64.0;
+/// How far a remote reaches its display.
+const REMOTE_REACH: f64 = 48.0;
+/// What a still picture's bytes in the server's memory may weigh.
+const PICTURES_BYTES: usize = 64 << 20;
+/// What the server sends of still pictures each tick, at most.
+const PIECES_PER_TICK: usize = 1 << 20;
+const LOADING: &str = "Chargement…";
+
+/// Server ticks since it started.
+pub static TICKS: AtomicU64 = AtomicU64::new(0);
+
+fn ticks() -> u64 {
+    TICKS.load(Ordering::Relaxed)
+}
+
+/// A display: its level and where it is.
+type Key = (String, [i32; 3]);
+
+/// A video started, or why not.
+type Started = (Start, Result<Player, String>);
+
+enum Job {
+    Save(Settings),
+    Control(Action),
+}
+
+/// A video playing on a display.
+struct Session {
+    id: u64,
+    player: Player,
+    sound: Option<voice::Sound>,
+    /// When its position was last written in the block.
+    written: Instant,
+}
+
+/// A player's menu or remote, open on a display: what they may change.
+struct Opened {
+    key: Key,
+    at: Instant,
+}
+
+/// The videos a player shows, as they said last.
+struct Watching {
+    dimension: String,
+    displays: Vec<([i32; 3], u8)>,
+    at: Instant,
+}
+
+/// What the server runs once started.
+struct Running {
+    config: Config,
+    cache: Arc<Cache>,
+    loader: Loader,
+}
+
+pub struct Server {
+    running: Option<Running>,
+    /// The level ticking now: its block entities' ticks are its.
+    level: Option<&'static str>,
+    ticked: Vec<(&'static str, [i32; 3], Display)>,
+    /// When each display last ticked.
+    seen: HashMap<Key, u64>,
+    jobs: Vec<(Key, Job)>,
+    loading: HashSet<(Key, u64)>,
+    /// Links loaded for displays of other levels, kept for their tick.
+    loaded: Vec<(Request, media::Loaded)>,
+    contents: HashMap<u64, (Content, Instant)>,
+    sessions: HashMap<Key, Session>,
+    starting: HashSet<Key>,
+    started: (Sender<Started>, Receiver<Started>),
+    /// Videos started for displays of other levels, kept for their tick.
+    begun: Vec<Started>,
+    opened: HashMap<u128, Opened>,
+    watching: HashMap<u128, Watching>,
+    /// When each player last changed a link.
+    changed: HashMap<u128, Instant>,
+    /// Pieces of pictures on their way: to whom, and the message.
+    outbox: VecDeque<(u128, Vec<u8>)>,
+    /// What each player was sent, and when: not again too soon.
+    sent: HashMap<(u128, u64), Instant>,
+}
+
+impl Default for Server {
+    fn default() -> Server {
+        Server {
+            running: None,
+            level: None,
+            ticked: Vec::new(),
+            seen: HashMap::new(),
+            jobs: Vec::new(),
+            loading: HashSet::new(),
+            loaded: Vec::new(),
+            contents: HashMap::new(),
+            sessions: HashMap::new(),
+            starting: HashSet::new(),
+            started: mpsc::channel(),
+            begun: Vec::new(),
+            opened: HashMap::new(),
+            watching: HashMap::new(),
+            changed: HashMap::new(),
+            outbox: VecDeque::new(),
+            sent: HashMap::new(),
+        }
+    }
+}
+
+/// The kind of display the block at `pos` is; None for any other block.
+pub fn kind_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Kind> {
+    let block = level.block(host, pos)?;
+    Kind::ALL.into_iter().find(|kind| {
+        Identifier::parse(kind.block())
+            .ok()
+            .and_then(|id| host.block_key(id.to_string().as_str()))
+            == Some(block)
+    })
+}
+
+/// How the display at `pos` is turned, and a television's stand.
+pub fn facing_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> (Facing, Mount) {
+    let property = |key| level.block_property(host, pos, key);
+    let dir = |key| property(key).and_then(|d| Dir::parse(&d));
+    let facing = Facing::new(
+        dir("facing").unwrap_or(Dir::North),
+        dir("top").unwrap_or(Dir::North),
+    );
+    let mount = Mount::parse(&property("mount").unwrap_or_default());
+    (facing, mount)
+}
+
+fn read(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Display> {
+    let kind = kind_at(host, level, pos)?;
+    let data = host.block_entity(level, pos)?.data(host)?;
+    Some(Display::read(&data, kind))
+}
+
+fn write(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], display: &Display) {
+    if let Some(entity) = host.block_entity(level, pos)
+        && let Err(e) = entity.replace_data(host, display.write())
+    {
+        log::warn!("frames: writing the display at {pos:?}: {e:?}");
+    }
+}
+
+fn send(host: &mut dyn ServerHost, player: PlayerRef, id: &str, bytes: Vec<u8>) {
+    if let Err(e) = player.send_payload(host, &PayloadId(id.into()), PayloadBytes(bytes)) {
+        log::debug!("frames: sending {id}: {e:?}");
+    }
+}
+
+fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
+    let _ = player.action_bar(host, Text::literal(line));
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// Where the picture of the display at `pos` is, in the world.
+fn picture_at(display: &Display, pos: [i32; 3], facing: Facing, mount: Mount) -> [f64; 3] {
+    let centre = facing.apply(geometry::place(display, mount).centre);
+    [0, 1, 2].map(|i| f64::from(pos[i]) + f64::from(centre[i]))
+}
+
+/// The display's link is loaded as it says: what clients see is what it
+/// points at now.
+fn loaded(display: &Display) -> bool {
+    display.media.id == media_id(&display.settings.url, display.reload)
+}
+
+impl Server {
+    pub fn start(&mut self, dir: &Path) {
+        let config = Config::load(&dir.join("config.toml"));
+        let cache = Arc::new(Cache::new(dir.join("cache"), config.cache_mb * 1_000_000));
+        cache.trim(None);
+        let loader = Loader::start(config.clone(), cache.clone());
+        self.running = Some(Running {
+            config,
+            cache,
+            loader,
+        });
+    }
+
+    /// Everything stops: the videos, their sound.
+    pub fn stop(&mut self) {
+        for (_, session) in self.sessions.drain() {
+            if let Some(sound) = session.sound {
+                voice::stop(sound.channel);
+            }
+        }
+        *self = Server::default();
+    }
+
+    pub fn level_started(&mut self, level: LevelRef) {
+        self.level = Some(level.dimension_id());
+    }
+
+    /// A display's block entity ticked: noted, for the end of its level's tick.
+    pub fn ticked(&mut self, event: &mut BlockEntityTickEvent<'_>) {
+        *event.reply = BlockEntityTickReply::Unchanged;
+        let display = Display::read(&event.entity.nbt, Kind::Frame);
+        if let Some(level) = self.level {
+            self.ticked.push((level, event.pos, display));
+        }
+    }
+
+    /// The end of a level's tick: what its displays need is done.
+    pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        self.level = None;
+        let dimension = level.dimension_id();
+        if self.running.is_none() {
+            return;
+        }
+        let now = ticks();
+        let near = players_in(&*host, level);
+        let mut ticked = Vec::new();
+        self.ticked.retain(|(d, pos, display)| {
+            if *d == dimension {
+                ticked.push((*pos, display.clone()));
+            }
+            *d != dimension
+        });
+        for (pos, display) in ticked {
+            let key = (dimension.to_owned(), pos);
+            self.seen.insert(key.clone(), now);
+            self.check(host, level, key, display, &near);
+        }
+        let jobs: Vec<(Key, Job)> = {
+            let (mine, others) = std::mem::take(&mut self.jobs)
+                .into_iter()
+                .partition(|((d, _), _)| d == dimension);
+            self.jobs = others;
+            mine
+        };
+        for ((_, pos), job) in jobs {
+            self.run(host, level, pos, job);
+        }
+        self.take_loaded(host, level);
+        self.take_started(host, level);
+        self.play(host, level);
+        if now.is_multiple_of(20) {
+            self.tell_states(host, level);
+        }
+    }
+
+    /// What one display needs, on each of its ticks.
+    fn check(
+        &mut self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        key: Key,
+        mut display: Display,
+        near: &[[f64; 3]],
+    ) {
+        let pos = key.1;
+        let url = display.settings.url.clone();
+        let id = media_id(&url, display.reload);
+        if url.is_empty() {
+            if display.media != Media::default() {
+                display.media = Media::default();
+                write(host, level, pos, &display);
+            }
+        } else if !loaded(&display) {
+            if !self.loading.contains(&(key.clone(), id)) {
+                self.load(key.clone(), id, &url);
+                display.media = Media {
+                    status: LOADING.into(),
+                    ..Media::default()
+                };
+                write(host, level, pos, &display);
+            }
+        } else if display.media.kind != MediaKind::None
+            && !self.contents.contains_key(&id)
+            && !self.loading.contains(&(key.clone(), id))
+        {
+            // Loaded before a restart, or forgotten: loaded again, quietly
+            // (from the cache on disk).
+            self.load(key.clone(), id, &url);
+        }
+        if display.kind == Kind::Projector && turn(pos, 40) {
+            let (facing, _) = facing_at(&*host, level, pos);
+            let reach = reach(&*host, level, pos, facing.front);
+            if reach != display.reach {
+                display.reach = reach;
+                write(host, level, pos, &display);
+            }
+        }
+        let video = match self.contents.get_mut(&display.media.id) {
+            Some((Content::Video(video), used)) if loaded(&display) => {
+                *used = Instant::now();
+                Some(video.clone())
+            }
+            _ => None,
+        };
+        let (facing, mount) = facing_at(&*host, level, pos);
+        let at = picture_at(&display, pos, facing, mount);
+        let someone = near.iter().any(|p| distance(*p, at) <= NEAR);
+        let wanted = video.filter(|_| !display.paused && someone);
+        let playing = self.sessions.get(&key).map(|s| s.id);
+        match (wanted, playing) {
+            (Some(_), Some(id)) if id == display.media.id => {}
+            (Some(video), _) => {
+                self.end(host, level, &key, false);
+                if !self.starting.contains(&key) {
+                    self.begin(&*host, key, &display, video, at);
+                }
+            }
+            (None, Some(_)) => self.end(host, level, &key, true),
+            (None, None) => {}
+        }
+    }
+
+    fn load(&mut self, key: Key, id: u64, url: &str) {
+        let Some(running) = &self.running else {
+            return;
+        };
+        self.loading.insert((key.clone(), id));
+        running.loader.ask(Request {
+            key,
+            id,
+            url: url.to_owned(),
+        });
+    }
+
+    /// What the loaders found: kept, and written in the blocks that wait for it.
+    fn take_loaded(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let Some(running) = &self.running else {
+            return;
+        };
+        let dimension = level.dimension_id();
+        self.loaded.extend(running.loader.done());
+        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.loaded)
+            .into_iter()
+            .partition(|(request, _)| request.key.0 == dimension);
+        self.loaded = others
+            .into_iter()
+            .filter(|(r, _)| host.level(&r.key.0).is_some())
+            .collect();
+        for (request, loaded) in mine {
+            self.loading.remove(&(request.key.clone(), request.id));
+            if let Some(content) = loaded.content {
+                self.keep(request.id, content);
+            }
+            let pos = request.key.1;
+            let Some(mut display) = read(&*host, level, pos) else {
+                continue;
+            };
+            if media_id(&display.settings.url, display.reload) != request.id {
+                continue;
+            }
+            if display.media != loaded.media {
+                display.media = loaded.media;
+                display.dimension = dimension.to_owned();
+                write(host, level, pos, &display);
+            }
+        }
+    }
+
+    /// Keeps what a link gave, forgetting the pictures used longest ago.
+    fn keep(&mut self, id: u64, content: Content) {
+        self.contents.insert(id, (content, Instant::now()));
+        let weight = |c: &Content| match c {
+            Content::Picture(bytes) => bytes.len(),
+            Content::Video(_) => 0,
+        };
+        loop {
+            let total: usize = self.contents.values().map(|(c, _)| weight(c)).sum();
+            if total <= PICTURES_BYTES {
+                break;
+            }
+            let oldest = self
+                .contents
+                .iter()
+                .filter(|(_, (c, _))| weight(c) > 0)
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(id, _)| *id);
+            match oldest {
+                Some(id) => self.contents.remove(&id),
+                None => break,
+            };
+        }
+    }
+
+    /// Starts the video of `display`, on a thread.
+    fn begin(
+        &mut self,
+        host: &dyn ServerHost,
+        key: Key,
+        display: &Display,
+        video: Video,
+        at: [f64; 3],
+    ) {
+        let Some(running) = &self.running else {
+            return;
+        };
+        let s = &display.settings;
+        let size = slots::video_box(s.width, s.height, s.rotation);
+        let sound = (display.media.sound && voice::installed(host)).then(|| voice::Sound {
+            channel: voice::channel(&key.0, key.1),
+            dimension: key.0.clone(),
+            at,
+            volume: s.volume,
+            range: s.range,
+        });
+        self.starting.insert(key.clone());
+        let start = Start {
+            key,
+            id: display.media.id,
+            video,
+            position_ms: display.position,
+            size,
+            levels: slots::video_sizes(size),
+            sound,
+        };
+        media::start(&running.config, start, self.started.0.clone());
+    }
+
+    /// Videos that started: they play if they are still wanted.
+    fn take_started(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let dimension = level.dimension_id();
+        self.begun.extend(self.started.1.try_iter());
+        let (mine, mut others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.begun)
+            .into_iter()
+            .partition(|(s, _)| s.key.0 == dimension);
+        // A level gone: what started for it stops.
+        others.retain(|(s, _)| {
+            let kept = host.level(&s.key.0).is_some();
+            if !kept && let Some(sound) = &s.sound {
+                voice::stop(sound.channel);
+            }
+            kept
+        });
+        self.begun = others;
+        for (start, result) in mine {
+            self.starting.remove(&start.key);
+            let pos = start.key.1;
+            let still = read(&*host, level, pos)
+                .filter(|d| d.media.id == start.id && !d.paused && loaded(d));
+            match (result, still) {
+                (Ok(player), Some(_)) => {
+                    let session = Session {
+                        id: start.id,
+                        player,
+                        sound: start.sound,
+                        written: Instant::now(),
+                    };
+                    self.sessions.insert(start.key, session);
+                }
+                (Ok(_), None) => {
+                    if let Some(sound) = start.sound {
+                        voice::stop(sound.channel);
+                    }
+                }
+                (Err(why), Some(mut display)) => {
+                    log::info!("frames: video at {pos:?}: {why}");
+                    display.paused = true;
+                    display.media.status = why;
+                    write(host, level, pos, &display);
+                }
+                (Err(_), None) => {}
+            }
+        }
+    }
+
+    /// Stops the video of `key`; `keep` writes where it was in the block.
+    fn end(&mut self, host: &mut dyn ServerHost, level: LevelRef, key: &Key, keep: bool) {
+        let Some(session) = self.sessions.remove(key) else {
+            return;
+        };
+        if let Some(sound) = &session.sound {
+            voice::stop(sound.channel);
+        }
+        if keep && let Some(mut display) = read(&*host, level, key.1) {
+            display.position = session.player.position();
+            write(host, level, key.1, &display);
+        }
+    }
+
+    /// The videos of this level: their frames to the players who show
+    /// them, their position kept, their end.
+    fn play(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let dimension = level.dimension_id();
+        let now = ticks();
+        let keys: Vec<Key> = self
+            .sessions
+            .keys()
+            .filter(|k| k.0 == dimension)
+            .cloned()
+            .collect();
+        for key in keys {
+            // Broken, or its chunk unloaded: it ticks no more.
+            let gone = self.seen.get(&key).is_none_or(|t| now - t > 40);
+            if gone {
+                self.end(host, level, &key, false);
+                continue;
+            }
+            let session = &self.sessions[&key];
+            if session.player.ended() {
+                let position = session.player.position();
+                self.end(host, level, &key, false);
+                if let Some(mut display) = read(&*host, level, key.1) {
+                    // Over and over, or back to its start, waiting.
+                    display.position = 0;
+                    display.paused = !display.settings.looped;
+                    if position < 1000 {
+                        // It played nothing: it would only fail again.
+                        display.paused = true;
+                        display.media.status = "La vidéo ne se lit pas".into();
+                    }
+                    write(host, level, key.1, &display);
+                }
+                continue;
+            }
+            if let Some(frame) = session.player.latest() {
+                for (uuid, watching) in &self.watching {
+                    if watching.dimension != dimension {
+                        continue;
+                    }
+                    let Some(&(_, level_index)) =
+                        watching.displays.iter().find(|(p, _)| *p == key.1)
+                    else {
+                        continue;
+                    };
+                    let Some(bytes) = frame
+                        .get(usize::from(level_index))
+                        .filter(|b| !b.is_empty())
+                    else {
+                        continue;
+                    };
+                    let Some(player) = host.player(*uuid) else {
+                        continue;
+                    };
+                    let message = proto::Frame {
+                        pos: key.1,
+                        level: level_index,
+                        bytes: bytes.clone(),
+                    };
+                    send(host, player, proto::FRAME, message.write());
+                }
+            }
+            let session = self.sessions.get_mut(&key).expect("checked above");
+            if session.written.elapsed() >= Duration::from_secs(5) {
+                session.written = Instant::now();
+                let position = session.player.position();
+                if let Some(mut display) = read(&*host, level, key.1) {
+                    display.position = position;
+                    write(host, level, key.1, &display);
+                }
+            }
+        }
+    }
+
+    /// Where the video of the menus and remotes open in this level is.
+    fn tell_states(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let dimension = level.dimension_id();
+        self.opened
+            .retain(|_, o| o.at.elapsed() < Duration::from_secs(300));
+        let open: Vec<(u128, [i32; 3])> = self
+            .opened
+            .iter()
+            .filter(|(_, o)| o.key.0 == dimension)
+            .map(|(uuid, o)| (*uuid, o.key.1))
+            .collect();
+        for (uuid, pos) in open {
+            let Some(player) = host.player(uuid) else {
+                continue;
+            };
+            let Some(display) = read(&*host, level, pos) else {
+                continue;
+            };
+            if display.media.kind != MediaKind::Video {
+                continue;
+            }
+            let state = self.state(&display, &(dimension.to_owned(), pos));
+            send(host, player, proto::STATE, state.write());
+        }
+    }
+
+    fn state(&self, display: &Display, key: &Key) -> proto::State {
+        let position = match self.sessions.get(key) {
+            Some(session) => session.player.position(),
+            None => display.position,
+        };
+        proto::State {
+            pos: key.1,
+            paused: display.paused,
+            position,
+            duration: display.media.duration,
+            status: display.media.status.clone(),
+        }
+    }
+
+    /// A player's settings or button, now that the block may be written.
+    fn run(&mut self, host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], job: Job) {
+        let Some(mut display) = read(&*host, level, pos) else {
+            return;
+        };
+        let key = (level.dimension_id().to_owned(), pos);
+        let live = self.sessions.get(&key).map(|s| s.player.position());
+        match job {
+            Job::Save(settings) => {
+                let old = std::mem::replace(&mut display.settings, settings);
+                let s = &display.settings;
+                if old.url != s.url {
+                    display.media = Media::default();
+                    display.position = 0;
+                    display.paused = false;
+                    self.end(host, level, &key, false);
+                } else if (old.width, old.height, old.rotation) != (s.width, s.height, s.rotation) {
+                    // Its frames change shape: started again where it was.
+                    display.position = live.unwrap_or(display.position);
+                    self.end(host, level, &key, false);
+                } else {
+                    self.place_sound(&*host, level, &key, &display);
+                }
+            }
+            Job::Control(action) => {
+                let position = live.unwrap_or(display.position);
+                match action {
+                    Action::Toggle => {
+                        display.paused = !display.paused;
+                        display.position = position;
+                        // A video that couldn't play tries again.
+                        if !display.paused && display.media.kind == MediaKind::Video {
+                            display.media.status.clear();
+                        }
+                    }
+                    Action::Restart => display.position = 0,
+                    Action::Seek(seconds) => {
+                        display.position = seek(position, seconds, display.media.duration);
+                    }
+                    Action::Volume(step) => {
+                        let volume = i16::from(display.settings.volume) + i16::from(step);
+                        display.settings.volume = volume.clamp(0, 100) as u8;
+                        self.place_sound(&*host, level, &key, &display);
+                    }
+                    Action::Reload => {
+                        display.reload = display.reload.wrapping_add(1);
+                        display.position = 0;
+                        if let Some(running) = &self.running {
+                            running.cache.forget(&display.settings.url);
+                        }
+                    }
+                }
+                if !matches!(action, Action::Volume(_)) {
+                    self.end(host, level, &key, false);
+                }
+            }
+        }
+        display.dimension = key.0.clone();
+        write(host, level, pos, &display);
+    }
+
+    /// A playing video's sound follows its display's settings.
+    fn place_sound(
+        &mut self,
+        host: &dyn ServerHost,
+        level: LevelRef,
+        key: &Key,
+        display: &Display,
+    ) {
+        let (facing, mount) = facing_at(host, level, key.1);
+        if let Some(sound) = self.sessions.get_mut(key).and_then(|s| s.sound.as_mut()) {
+            sound.volume = display.settings.volume;
+            sound.range = display.settings.range;
+            sound.at = picture_at(display, key.1, facing, mount);
+            voice::update(sound);
+        }
+    }
+
+    // ---- What players do ----
+
+    /// A right click on a display: its menu, or a remote linked to it.
+    /// True when the click was the display's.
+    pub fn clicked(&mut self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> bool {
+        let dimension = click.dimension.key().id();
+        let Some(level) = host.level(dimension) else {
+            return false;
+        };
+        let Some(player) = host.player(click.player) else {
+            return false;
+        };
+        match what_it_does(&*host, level, click) {
+            Some(Use::Menu) => {
+                self.open(host, player, level, click.pos, false);
+                true
+            }
+            Some(Use::Link(kind)) => {
+                link(host, player, click.hand, dimension, click.pos, kind);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn open(
+        &mut self,
+        host: &mut dyn ServerHost,
+        player: PlayerRef,
+        level: LevelRef,
+        pos: [i32; 3],
+        remote: bool,
+    ) {
+        let Some(display) = read(&*host, level, pos) else {
+            return;
+        };
+        let key = (level.dimension_id().to_owned(), pos);
+        let open = proto::Open {
+            kind: display.kind,
+            remote,
+            settings: display.settings.clone(),
+            state: self.state(&display, &key),
+        };
+        send(host, player, proto::OPEN, open.write());
+        let opened = Opened {
+            key,
+            at: Instant::now(),
+        };
+        self.opened.insert(player.uuid(), opened);
+    }
+
+    /// The display a player's menu or remote is open on, if it is `pos`
+    /// and they are still in its level.
+    fn allowed(&mut self, host: &dyn ServerHost, player: PlayerRef, pos: [i32; 3]) -> Option<Key> {
+        let opened = self.opened.get_mut(&player.uuid())?;
+        if opened.key.1 != pos || player.level(host) != host.level(&opened.key.0) {
+            return None;
+        }
+        opened.at = Instant::now();
+        Some(opened.key.clone())
+    }
+
+    pub fn save(&mut self, host: &mut dyn ServerHost, player: PlayerRef, save: proto::Save) {
+        let Some(key) = self.allowed(&*host, player, save.pos) else {
+            return;
+        };
+        let Some(level) = host.level(&key.0) else {
+            return;
+        };
+        let Some(display) = read(&*host, level, key.1) else {
+            return;
+        };
+        let mut settings = save.settings.tidy(display.kind);
+        if settings.url != display.settings.url {
+            let last = self.changed.get(&player.uuid());
+            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                settings.url = display.settings.url.clone();
+                tell(
+                    host,
+                    player,
+                    "Attends un peu avant de changer encore de lien",
+                );
+            } else {
+                self.changed.insert(player.uuid(), Instant::now());
+            }
+        }
+        self.jobs.push((key, Job::Save(settings)));
+    }
+
+    pub fn control(&mut self, host: &dyn ServerHost, player: PlayerRef, control: proto::Control) {
+        if let Some(key) = self.allowed(host, player, control.pos) {
+            self.jobs.push((key, Job::Control(control.action)));
+        }
+    }
+
+    /// A player asks for a still picture: its pieces go, a few each tick.
+    pub fn want(&mut self, player: PlayerRef, want: proto::Want) {
+        let Some((Content::Picture(bytes), used)) = self.contents.get_mut(&want.media) else {
+            return;
+        };
+        *used = Instant::now();
+        let sent = self.sent.get(&(player.uuid(), want.media));
+        if sent.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.sent
+            .insert((player.uuid(), want.media), Instant::now());
+        let pieces: Vec<&[u8]> = bytes.chunks(crate::picture::PIECE).collect();
+        let count = pieces.len() as u16;
+        for (index, piece) in pieces.into_iter().enumerate() {
+            let message = proto::Piece {
+                media: want.media,
+                index: index as u16,
+                count,
+                bytes: piece.to_vec(),
+            };
+            self.outbox.push_back((player.uuid(), message.write()));
+        }
+    }
+
+    pub fn watch(&mut self, host: &dyn ServerHost, player: PlayerRef, watch: proto::Watch) {
+        let Some(level) = player.level(host) else {
+            return;
+        };
+        let watching = Watching {
+            dimension: level.dimension_id().to_owned(),
+            displays: watch.displays,
+            at: Instant::now(),
+        };
+        self.watching.insert(player.uuid(), watching);
+    }
+
+    /// The remote in a player's hand, used: its display's remote panel.
+    pub fn use_remote(&mut self, host: &mut dyn ServerHost, uuid: u128, stack: &ItemStack) {
+        let Some(player) = host.player(uuid) else {
+            return;
+        };
+        let Some((dimension, pos)) = linked(stack) else {
+            tell(
+                host,
+                player,
+                "Clic droit sur un cadre, une télé ou un projecteur pour relier la télécommande",
+            );
+            return;
+        };
+        let Some(level) = host
+            .level(&dimension)
+            .filter(|l| player.level(&*host) == Some(*l))
+        else {
+            tell(host, player, "La télécommande est reliée à un autre monde");
+            return;
+        };
+        let Some(display) = read(&*host, level, pos) else {
+            tell(
+                host,
+                player,
+                "Il n'y a plus rien au bout de cette télécommande",
+            );
+            return;
+        };
+        let (facing, mount) = facing_at(&*host, level, pos);
+        let here = player.entity().position(&*host).unwrap_or([f64::MAX; 3]);
+        if distance(here, picture_at(&display, pos, facing, mount)) > REMOTE_REACH {
+            let line = format!("{} trop loin pour la télécommande", display.kind.label());
+            tell(host, player, &line);
+            return;
+        }
+        self.open(host, player, level, pos, true);
+    }
+
+    pub fn left(&mut self, player: u128) {
+        self.opened.remove(&player);
+        self.watching.remove(&player);
+        self.changed.remove(&player);
+        self.sent.retain(|(p, _), _| *p != player);
+        self.outbox.retain(|(p, _)| *p != player);
+    }
+
+    /// The end of each server tick: pieces of pictures on their way, and
+    /// what is old forgotten.
+    pub fn tick(&mut self, host: &mut dyn ServerHost) {
+        let mut budget = PIECES_PER_TICK;
+        while let Some((uuid, bytes)) = self.outbox.pop_front() {
+            budget = budget.saturating_sub(bytes.len());
+            if let Some(player) = host.player(uuid) {
+                send(host, player, proto::PIECE, bytes);
+            }
+            if budget == 0 {
+                break;
+            }
+        }
+        if ticks().is_multiple_of(100) {
+            let now = ticks();
+            self.seen.retain(|_, t| now - *t < 200);
+            self.watching
+                .retain(|_, w| w.at.elapsed() < Duration::from_secs(8));
+            self.sent
+                .retain(|_, t| t.elapsed() < Duration::from_secs(60));
+            self.changed
+                .retain(|_, t| t.elapsed() < Duration::from_secs(60));
+        }
+    }
+}
+
+/// True once every `every` ticks for the block at `pos`: not all of them
+/// on the same tick.
+fn turn(pos: [i32; 3], every: u64) -> bool {
+    let [x, y, z] = pos.map(i64::from);
+    let offset = (x * 31 + y * 17 + z * 7).rem_euclid(every as i64) as u64;
+    (ticks() + offset).is_multiple_of(every)
+}
+
+/// Where the players of `level` are.
+fn players_in(host: &dyn ServerHost, level: LevelRef) -> Vec<[f64; 3]> {
+    host.players()
+        .server_players()
+        .into_iter()
+        .filter(|p| p.level(host) == Some(level))
+        .filter_map(|p| p.entity().position(host))
+        .collect()
+}
+
+/// How many blocks ahead of a projector the first block it meets is; 0
+/// for none within reach.
+fn reach(host: &dyn Host, level: LevelRef, pos: [i32; 3], front: Dir) -> u8 {
+    let v = front.vec().map(f64::from);
+    let centre = pos.map(|n| f64::from(n) + 0.5);
+    let from = [0, 1, 2].map(|i| centre[i] + v[i] * 0.51);
+    let far = f64::from(crate::display::MAX_DISTANCE);
+    let to = [0, 1, 2].map(|i| centre[i] + v[i] * far);
+    let Some(hit) = level.clip(host, from, to, ClipBlock::Collider, ClipFluid::None) else {
+        return 0;
+    };
+    if hit.miss {
+        return 0;
+    }
+    let ahead: i32 = (0..3)
+        .map(|i| (hit.block[i] - pos[i]) * front.vec()[i])
+        .sum();
+    ahead.clamp(0, i32::from(crate::display::MAX_DISTANCE)) as u8
+}
+
+/// What a right click on a block does to a display.
+pub enum Use {
+    Menu,
+    /// A remote in hand: linked to this display.
+    Link(Kind),
+}
+
+/// What `click` does, on either side: a click with a display in hand
+/// places it, one sneaking does what it would anywhere, but a remote
+/// always links.
+pub fn what_it_does(host: &dyn Host, level: LevelRef, click: &BlockClick<'_>) -> Option<Use> {
+    if click.hand != Hand::Main {
+        return None;
+    }
+    let kind = kind_at(host, level, click.pos)?;
+    let item = click.stack.map(|s| s.item());
+    let key = |id: &str| Identifier::parse(id).ok().and_then(|id| host.item_key(&id));
+    if item.is_some() && item == key(REMOTE) {
+        return Some(Use::Link(kind));
+    }
+    if item.is_some() && Kind::ALL.iter().any(|k| item == key(k.block())) {
+        return None;
+    }
+    let sneaking = host
+        .player(click.player)
+        .and_then(|p| p.is_secondary_use_active(host))
+        .unwrap_or(false);
+    (!sneaking).then_some(Use::Menu)
+}
+
+/// The display a remote is linked to: its level and where it is.
+pub fn linked(stack: &ItemStack) -> Option<(String, [i32; 3])> {
+    let patch = stack.components()?.as_nbt();
+    let Some(Tag::Compound(data)) = patch.get(&"minecraft:custom_data".into()) else {
+        return None;
+    };
+    let int = |key: &str| match data.get(&key.into()) {
+        Some(Tag::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let dimension = match data.get(&"dimension".into()) {
+        Some(Tag::String(s)) => s.to_string_lossy(),
+        _ => return None,
+    };
+    Some((dimension, [int("x")?, int("y")?, int("z")?]))
+}
+
+/// Links the remote in `player`'s hand to the display at `pos`.
+fn link(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    hand: Hand,
+    dimension: &str,
+    pos: [i32; 3],
+    kind: Kind,
+) {
+    let Some(living) = host.living(player.entity()) else {
+        return;
+    };
+    let Some(stack) = living.hand_item(&*host, hand) else {
+        return;
+    };
+    let data = Compound::from([
+        ("dimension".into(), Tag::String(dimension.into())),
+        ("x".into(), Tag::Int(pos[0])),
+        ("y".into(), Tag::Int(pos[1])),
+        ("z".into(), Tag::Int(pos[2])),
+    ]);
+    let patch = Compound::from([("minecraft:custom_data".into(), Tag::Compound(data))]);
+    let mut stack = stack;
+    if stack.apply_components(&patch).is_err() {
+        return;
+    }
+    let _ = living.set_hand_item(host, hand, Some(stack));
+    let line = format!(
+        "Télécommande reliée : {} en {} {} {}",
+        kind.label(),
+        pos[0],
+        pos[1],
+        pos[2]
+    );
+    tell(host, player, &line);
+}
+
+/// Where a video `duration` long goes from `position` (milliseconds),
+/// `seconds` on or back: never before its start, nor past its last second.
+fn seek(position: u64, seconds: i16, duration: u64) -> u64 {
+    let to = position as i64 + i64::from(seconds) * 1000;
+    let end = match duration {
+        0 => u64::MAX,
+        d => d.saturating_sub(1000),
+    };
+    (to.max(0) as u64).min(end)
+}
+
+/// `« 1:02 / 3:15 »`, or what a display says instead.
+pub fn progress(state: &proto::State) -> String {
+    if !state.status.is_empty() {
+        return state.status.clone();
+    }
+    match state.duration {
+        0 => clock(state.position),
+        d => format!("{} / {}", clock(state.position.min(d)), clock(d)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_display_shows_its_link_once_loaded() {
+        let mut d = Display::new(Kind::Tv);
+        d.settings.url = "https://example.com/a.png".into();
+        assert!(!loaded(&d));
+        d.media.id = media_id(&d.settings.url, 0);
+        assert!(loaded(&d));
+        d.reload = 1;
+        assert!(!loaded(&d), "loaded again");
+    }
+
+    #[test]
+    fn a_video_seeks_within_its_length() {
+        assert_eq!(seek(30_000, 10, 120_000), 40_000);
+        assert_eq!(seek(5_000, -10, 120_000), 0);
+        assert_eq!(seek(115_000, 10, 120_000), 119_000, "its last second");
+        assert_eq!(seek(115_000, 10, 0), 125_000, "a length unknown");
+    }
+
+    #[test]
+    fn progress_reads_as_a_clock() {
+        let mut state = proto::State {
+            position: 62_000,
+            duration: 195_000,
+            ..Default::default()
+        };
+        assert_eq!(progress(&state), "1:02 / 3:15");
+        state.duration = 0;
+        assert_eq!(progress(&state), "1:02");
+        state.status = "Chargement…".into();
+        assert_eq!(progress(&state), "Chargement…");
+    }
+
+    #[test]
+    fn displays_take_turns() {
+        let count = (0..40u64)
+            .filter(|t| {
+                TICKS.store(*t, Ordering::Relaxed);
+                turn([3, 64, -7], 40)
+            })
+            .count();
+        assert_eq!(count, 1);
+    }
+}

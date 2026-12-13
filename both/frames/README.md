@@ -1,0 +1,159 @@
+# Frames
+
+Picture frames, televisions and projectors that show a picture or a video from a link, the same
+for every player, kept across restarts. Installed on the server and on each player's game
+(`side = "both"`): the server fetches the links, keeps each display's settings in its block and
+plays the videos; each game draws them and shows their menu.
+
+Inspired by [WaterFrames](https://www.curseforge.com/minecraft/mc-mods/waterframes) by
+SrRapero720, whose code and assets are all rights reserved: nothing of it is reused here (no
+code, texture, model, sound or translation). Everything was written from scratch, from what the
+mod does as its page describes it.
+
+> inspiré de WaterFrames (SrRapero720), aucun code ni asset repris
+
+## In the game
+
+Three blocks and an item, in the creative tab *Cadres et télés*:
+
+| | Crafted from | Placed |
+|---|---|---|
+| **Cadre** | 2 from 8 sticks around a glass pane (`SSS / SGS / SSS`) | flat against the face clicked, wall, floor or ceiling; on a floor its top is away from the player |
+| **Télé** | 5 iron ingots, a glass pane, a redstone dust (`III / IGI / _R_`) | on a wall clicked: hung there; anywhere else: on its stand, facing the player |
+| **Projecteur** | 6 iron ingots, a glass pane, a glowstone block, a redstone dust (`III / GLR / III`) | pointing where the player looks (ahead, or the floor or the ceiling past 50°) |
+| **Télécommande** | a stone button, a redstone dust, an iron nugget, one above the other | |
+
+A display shows a picture (PNG, JPEG, GIF, WebP, BMP), an animated GIF or WebP (played in a
+loop), or a video: a YouTube link (`youtube.com/watch`, `youtu.be`, `shorts`, `live`) or a
+direct link to a file (MP4, MOV, WebM, MKV, Ogg, AVI). A projector's picture lands on the first
+block in front of it (up to 48 blocks), or at the distance chosen.
+
+**Right click** a display (empty hand or anything but a display block or a remote; sneak to
+place a block against it) opens its menu, for everybody:
+
+- the link (Ctrl+V pastes);
+- *Lecture/Pause*, *Début*, *-10 s*, *+10 s*, *Recharger* (fetched again): they act at once, on
+  the link saved;
+- *Largeur*, *Hauteur*: a quarter of a block at a time up to 4 blocks, then a whole block (16
+  blocks at most, 32 for a projector). The picture fits inside, its shape kept;
+- *Décalage x, y, z*: moved right, up and out, by eighths of a block (16 blocks at most);
+- *Rotation* (quarter turns), *Miroir*, *Boucle* (a video starts again at its end), *Éclairé*
+  (as bright by night as by day; a frame isn't by default);
+- *Luminosité* (10 to 100 %), *Volume* (0 to 100 %), *Portée son* (1 to 48 blocks), and a
+  projector's *Distance* (*auto*: on the first block it meets);
+- *Enregistrer* sends it all to the server; *Annuler* or Escape closes the menu.
+
+**The remote**: right click a display with it to link it. Used in the air, within 48 blocks of
+its display, it opens a small panel: play/pause, start, ±10 s, volume.
+
+A video plays while a player is within 64 blocks of it, and holds where it was otherwise; its
+position is kept in the block every 5 seconds, so a restart picks it up there. Its sound plays
+from the picture, through the voice chat, as far as the display's range (needs `voice_server`
+0.4.2 or later on the server and `voice-chat` on the players' games; without them videos are
+silent).
+
+## On the server
+
+The server needs `curl`, `ffmpeg` and, for YouTube, `yt-dlp` (the same ones the voice server
+uses). `frames/config.toml`, beside the world, is written with the defaults the first time:
+
+| Key | Default | |
+|---|---|---|
+| `curl`, `ffmpeg`, `yt_dlp` | on the `PATH` | the programs |
+| `picture_mb`, `video_mb` | 20, 300 | the largest picture and video downloaded |
+| `download_seconds` | 120 | how long a download may take |
+| `cache_mb` | 2000 | what the files kept in `frames/cache/` may weigh; the ones used longest ago go first |
+| `video_minutes`, `fps` | 180, 10 | the longest a video plays, its frames a second |
+| `blocked` | none | sites never fetched, comma separated (`example.com` and its subdomains, or an address) |
+
+What a link may reach, checked by the server before anything is fetched (`src/address.rs`,
+`src/fetch.rs`):
+
+- `http://` and `https://` only, on ports 80, 443, 8080 or 8443, without a name or password;
+- never the server itself or the home network: names like `localhost`, `*.local`, `*.lan`,
+  `*.home`, `*.internal`, single-label names; addresses that are private, loopback, link-local,
+  shared (CGNAT), multicast, reserved or documentation, in IPv4 and IPv6 (and IPv4 inside IPv6);
+  a name must point at public addresses only;
+- `curl` connects to the address checked and no other (`--resolve`), follows no redirect itself
+  (each one is checked the same way, 5 at most), uses no proxy and no `.curlrc`, and stops past
+  the size and the time;
+- what comes is refused at once unless its first bytes are a picture's or a video's (a web
+  page, an archive, a script are dropped), or when it passes its size;
+- a failure that may pass (a timeout, a server error, a 429) is tried again after 2 then
+  6 seconds; a 404 is not;
+- `ffmpeg` reads only the file downloaded (`-protocol_whitelist file`), or for YouTube only the
+  address `yt-dlp` gave; `yt-dlp` is given YouTube links only;
+- a player changes a link at most once every 3 seconds, and only on the display whose menu they
+  opened, in their own dimension.
+
+## Limits
+
+- **Textures.** The game gives each mod's own textures one square of 1056 × 1056 texels and
+  4 MiB of pixels. Frames makes its textures once, filling it exactly: 2 large ones of 512 × 512
+  and 9 small ones of 320 × 180. The displays that look largest on screen (their longest side
+  over their distance) get the large ones, the others the small ones; past 11 displays in view
+  the farthest show a dark screen until one goes. A display keeps its slot while it can, so
+  nothing is sent again as the player walks about.
+- **Resolution.** A still picture: 512 pixels on its longest side (320 × 180 at most in a small
+  slot). A video: the screen's shape, as many pixels as 384 × 216 (192 × 108 in a small slot),
+  10 frames a second, in 16-bit colour. Each player is sent the size their slot shows, only for
+  the videos they see: about 0.5 to 1 MB/s for a video in a large slot.
+- Videos are decoded on the server, once, whoever watches: about one core's tenth each.
+- A YouTube video is found again (a few seconds) each time it starts, unless the voice server's
+  cache has it.
+- Pistons can't move displays. A picture larger than its block hangs past it, but only its
+  block can be clicked.
+
+## How it works
+
+- `src/display.rs`: what a block keeps (its settings, what its link gave, where its video is).
+- `src/address.rs`, `src/fetch.rs`, `src/cache.rs`: links checked, downloaded with `curl`, kept.
+- `src/media.rs`: the server's slow work, on its own threads: a link loaded (downloaded or found
+  on YouTube, then decoded), a video started. `Content` and `Video` are what a display can show:
+  the place to add a new source (see below).
+- `src/decode.rs`: `ffmpeg` and `yt-dlp`: a picture, what a file holds, a video's frames.
+- `src/picture.rs`: pictures and frames as they travel (zlib, 16-bit colour for frames).
+- `src/server.rs`: at the end of each level's tick, what its displays need: a link to load, a
+  video to start or stop, its frames to the players who show it, a menu's settings.
+- `src/slots.rs`, `src/client.rs`: the textures and which display has which; the drawing.
+- `src/geometry.rs`, `src/facing.rs`: where a picture lies, turned with its block.
+- `src/editor.rs`: the menu and the remote's panel. `src/proto.rs`: the messages.
+- `src/voice.rs`: the sound, through `voice_server` (`music::play_file`, `play_for`,
+  `set_source`, `set_volume`, `set_distance`), each display on a channel of its own.
+
+Messages (`proto.rs`): `frames:open`, `frames:state`, `frames:piece` (a still picture in pieces of
+192 KB), `frames:frame` (server to client); `frames:save`, `frames:control`, `frames:want`,
+`frames:watch` (client to server). The server takes a save or a button only for the display
+whose menu or remote it last opened for that player.
+
+Textures are drawn by `scripts/dessiner-cadres.py`.
+
+```sh
+scripts/sdk.sh both/frames
+cd both/frames && cargo test
+```
+
+## Next: a phone's screen on a television
+
+Not built yet. The plan, so the smartphone mod can stream its screen to a display:
+
+- Frames gains a public API, on the server, which smartphone calls through `if_installed!`
+  (frames an optional dependency of smartphone, `frames = { version = "^0.2", optional = true }`):
+
+  ```rust
+  pub mod feeds {
+      /// `owner` starts showing their phone's screen; displays may choose it.
+      pub fn publish(owner: u128, title: &str);
+      /// A frame of it, RGB565 and zlib as smartphone already sends its video calls.
+      pub fn frame(owner: u128, width: u16, height: u16, bytes: Vec<u8>);
+      pub fn end(owner: u128);
+  }
+  ```
+
+- A third kind of video, `Video::Feed(owner)` in `media.rs`, beside `File` and `YouTube`: its
+  frames come from `feeds::frame` rather than from `ffmpeg`, and go to the players who show it
+  exactly as a video's do (`server.rs`, `play`), scaled to their slot.
+- In the menu, a *Téléphone* button lists the phones published nearby; the phone's owner says
+  yes on their phone first, and can stop it there.
+- The sound stays the phone's own (smartphone already plays it through `voice_server`), with the
+  television as its source while it is shown there.
