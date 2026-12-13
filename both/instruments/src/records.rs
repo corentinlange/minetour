@@ -3,9 +3,9 @@
 //! everyone, else each player's own record to them alone.
 
 /// A teuf below this is no record worth telling.
-const RECORD_FROM: u8 = 20;
+const RECORD_FROM: u32 = 20;
 /// Told once the teuf falls this far below its best.
-const FALL: u8 = 10;
+const FALL: u32 = 10;
 
 /// What a band beat while playing a tune.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,9 +13,9 @@ pub struct Feat {
     pub session: u32,
     pub tune: String,
     /// The band's best teuf on it.
-    pub teuf: u8,
+    pub teuf: u32,
     /// The players who beat their own best: their UUID and new best.
-    pub personal: Vec<(u128, u8)>,
+    pub personal: Vec<(u128, u32)>,
     /// The players, when the tune's record fell.
     pub band: Option<Vec<String>>,
 }
@@ -34,7 +34,7 @@ impl Records {
         &mut self,
         session: u32,
         tune: &str,
-        teuf: u8,
+        teuf: u32,
         personal: &[u128],
         band: Option<Vec<String>>,
     ) {
@@ -70,7 +70,7 @@ impl Records {
 
     /// The feats to tell now, given the sessions `playing` (id, teuf): those
     /// of the sessions that ended, and those whose teuf fell back.
-    pub fn due(&mut self, playing: &[(u32, u8)]) -> Vec<Feat> {
+    pub fn due(&mut self, playing: &[(u32, u32)]) -> Vec<Feat> {
         let now = |session| playing.iter().find(|(id, _)| *id == session).map(|p| p.1);
         let (due, pending) = std::mem::take(&mut self.pending)
             .into_iter()

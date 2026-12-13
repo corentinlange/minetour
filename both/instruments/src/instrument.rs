@@ -867,6 +867,14 @@ impl Quality {
 
     /// The same instrument, played by someone reading a tune they don't
     /// know yet: many more wrong notes.
+    /// With `extra` more chance of a wrong note (a beer too many).
+    pub fn tipsy(self, extra: f64) -> Quality {
+        Quality {
+            wrong: self.wrong + (1.0 - self.wrong) * extra,
+            ..self
+        }
+    }
+
     pub fn reading(self) -> Quality {
         Quality {
             wrong: self.wrong + (1.0 - self.wrong) * READING_WRONG,

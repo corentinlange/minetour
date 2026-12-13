@@ -23,6 +23,17 @@ const BUTTON: u32 = 0xc02a_2218;
 const HOVER: u32 = 0xe05a_4428;
 const CHOSEN: u32 = 0xff8a_6a2a;
 const LINE: f32 = 10.0;
+/// The teuf bar fills this much at a time.
+const STEP: u32 = 50;
+/// Its colours, step after step: blue, green, orange, red, pink, then gold.
+const STEPS: [u32; 6] = [
+    0xff6a_9bd8,
+    0xff7a_d36b,
+    0xffff_b030,
+    0xffff_4040,
+    0xffff_50c8,
+    0xffff_e040,
+];
 
 fn inside([x, y, w, h]: [f32; 4], [mx, my]: [f32; 2]) -> bool {
     mx >= x && mx < x + w && my >= y && my < y + h
@@ -457,7 +468,7 @@ pub fn draw_panel(
                 &format!("« {} », mesure {bar}/{bars}", session.tune().name),
                 TEXT,
             );
-            let teuf = session.teuf.round() as u8;
+            let teuf = teuf::whole(session.teuf);
             line(
                 draw,
                 &format!(
@@ -569,26 +580,27 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
             .members
             .iter()
             .any(|m| Some(m.entity) == me && m.reading);
-        let teuf = c.teuf.round().clamp(0.0, 100.0) as u8;
+        let teuf = teuf::whole(c.teuf);
         let label = teuf::label(teuf);
-        let width = 128.0;
+        let value = format!("Teuf {teuf}");
+        let width = 3.0 + draw.text_width(&value) + 50.0 + draw.text_width(label) + 4.0;
         let height = if reading { 24.0 } else { 14.0 };
         let (x, y) = corners.place(Corner::BottomRight, width, height);
         draw.fill([x, y, width, height], 0x7800_0000);
-        draw.text("Teuf", [x + 3.0, y + 3.0], TITLE, true);
-        let bar = [x + 30.0, y + 5.0, 50.0, 4.0];
-        draw.fill(bar, 0xff30_3030);
-        let color = match teuf {
-            0..25 => 0xff6a_9bd8,
-            25..50 => 0xff7a_d36b,
-            50..75 => 0xffff_b030,
-            _ => 0xffff_4040,
+        draw.text(&value, [x + 3.0, y + 3.0], TITLE, true);
+        // No top: the bar fills a step of `STEP` at a time, each step its
+        // colour over the last one's.
+        let bar = [x + 7.0 + draw.text_width(&value), y + 5.0, 40.0, 4.0];
+        let step = (teuf / STEP) as usize;
+        let back = match step {
+            0 => 0xff30_3030,
+            n => STEPS[(n - 1).min(STEPS.len() - 1)],
         };
-        draw.fill(
-            [bar[0], bar[1], bar[2] * f32::from(teuf) / 100.0, bar[3]],
-            color,
-        );
-        draw.text(label, [x + 84.0, y + 3.0], TEXT, true);
+        draw.fill(bar, back);
+        let filled = (teuf % STEP) as f32 / STEP as f32;
+        let color = STEPS[step.min(STEPS.len() - 1)];
+        draw.fill([bar[0], bar[1], bar[2] * filled, bar[3]], color);
+        draw.text(label, [bar[0] + bar[2] + 4.0, y + 3.0], TEXT, true);
         if reading {
             draw.text("tu déchiffres", [x + 3.0, y + 13.0], GREY, true);
         }

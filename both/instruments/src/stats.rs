@@ -30,8 +30,8 @@ pub struct PlayerStats {
     pub beers: u64,
     /// Notes played, all instruments together.
     pub notes: u64,
-    /// The best teuf of a band they played in, 0 to 100.
-    pub best_teuf: u8,
+    /// The best teuf of a band they played in (no top).
+    pub best_teuf: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,7 +42,7 @@ struct Entry {
     /// Notes played, by instrument.
     notes: [u64; Instrument::COUNT],
     /// The best teuf played in, by instrument.
-    best: [u8; Instrument::COUNT],
+    best: [u32; Instrument::COUNT],
     beers: u64,
 }
 
@@ -50,7 +50,7 @@ struct Entry {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Record {
     name: String,
-    teuf: u8,
+    teuf: u32,
     players: Vec<String>,
 }
 
@@ -94,7 +94,7 @@ impl Stats {
     }
 
     /// Player `uuid` plays `instrument` in a band at `teuf`.
-    pub fn teuf(&mut self, uuid: u128, instrument: Instrument, teuf: u8) {
+    pub fn teuf(&mut self, uuid: u128, instrument: Instrument, teuf: u32) {
         let entry = self.players.entry(uuid).or_default();
         let best = &mut entry.best[usize::from(instrument.index())];
         if teuf > *best {
@@ -104,7 +104,7 @@ impl Stats {
     }
 
     /// A band plays tune `id` at `teuf`: its record if none was better.
-    pub fn tune_teuf(&mut self, id: &str, name: &str, teuf: u8, players: Vec<String>) {
+    pub fn tune_teuf(&mut self, id: &str, name: &str, teuf: u32, players: Vec<String>) {
         let record = self.tunes.entry(id.to_owned()).or_default();
         if teuf > record.teuf || record.name != name {
             if teuf > record.teuf {
@@ -205,14 +205,14 @@ impl Stats {
     }
 
     /// `uuid`'s best teuf, all instruments together.
-    pub fn best_teuf(&self, uuid: u128) -> u8 {
+    pub fn best_teuf(&self, uuid: u128) -> u32 {
         self.players
             .get(&uuid)
             .map_or(0, |e| e.best.iter().copied().max().unwrap_or(0))
     }
 
     /// Tune `id`'s record: its name, teuf and who played it.
-    pub fn tune_record(&self, id: &str) -> Option<(&str, u8, &[String])> {
+    pub fn tune_record(&self, id: &str) -> Option<(&str, u32, &[String])> {
         let r = self.tunes.get(id)?;
         Some((&r.name, r.teuf, &r.players))
     }
@@ -288,6 +288,7 @@ pub fn ranking_text(
     };
     for (n, (uuid, name, value)) in all.iter().enumerate().take(TOP) {
         let you = if Some(*uuid) == me { " (toi)" } else { "" };
+        let name = if name.is_empty() { "?" } else { name };
         lines.push(format!("  {}. {name} — {}{you}", n + 1, said(*value)));
     }
     if let Some(me) = me {
@@ -446,7 +447,7 @@ fn read(text: &str) -> Option<Read> {
             entry.ticks[n] = seconds * TICKS_PER_SECOND;
             entry.notes[n] = p["notes"][instrument.id()].as_u64().unwrap_or(0);
             let best = p["best_teuf_by_instrument"][instrument.id()].as_u64();
-            entry.best[n] = best.unwrap_or(0).min(100) as u8;
+            entry.best[n] = best.unwrap_or(0).min(u64::from(u32::MAX)) as u32;
         }
         players.insert(uuid, entry);
     }
@@ -457,7 +458,10 @@ fn read(text: &str) -> Option<Read> {
             id.clone(),
             Record {
                 name: r["name"].as_str().unwrap_or_default().to_owned(),
-                teuf: r["best_teuf"].as_u64().unwrap_or(0).min(100) as u8,
+                teuf: r["best_teuf"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(u64::from(u32::MAX)) as u32,
                 players: players
                     .filter_map(|p| p.as_str().map(str::to_owned))
                     .collect(),
@@ -561,7 +565,7 @@ mod tests {
         for n in 0..12u128 {
             let entry = stats.players.entry(n).or_default();
             entry.name = format!("P{n}");
-            entry.best[0] = 10 + n as u8;
+            entry.best[0] = 10 + n as u32;
             entry.notes[1] = 100 * n as u64;
         }
         let text = ranking_text(&stats, Measure::Teuf, None, Some(0));

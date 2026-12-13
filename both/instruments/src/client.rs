@@ -87,6 +87,8 @@ pub enum Screen {
 #[derive(Default)]
 pub struct Client {
     pub(crate) now: i64,
+    /// When the last tick was.
+    ticked: Option<std::time::Instant>,
     /// Keys held down that play a note: the mapping and the note's number.
     held: Vec<(String, u32, Sound)>,
     seq: u32,
@@ -132,6 +134,7 @@ impl Client {
             return;
         }
         self.now = now;
+        self.ticked = Some(std::time::Instant::now());
         let holding = held(&*host).map(|(i, _, _)| i);
         if holding != self.holding {
             self.release_all(host);
@@ -197,8 +200,6 @@ impl Client {
             })
             .collect();
         crate::looks::tick(now, me, me.is_some_and(|me| self.playing(me)), &bands);
-        #[cfg(feature = "animations")]
-        crate::dancing::set(self.dancers(&*host, now));
     }
 
     fn play_sessions(&mut self, host: &dyn ClientHost) {
@@ -504,7 +505,7 @@ impl Client {
     }
 
     /// The teuf of the band playing closest to `at`, within 32 blocks.
-    pub fn teuf_near(&self, host: &dyn ClientHost, at: [f64; 3]) -> Option<u8> {
+    pub fn teuf_near(&self, host: &dyn ClientHost, at: [f64; 3]) -> Option<u32> {
         self.band_near(host, at).map(teuf_of)
     }
 
@@ -526,22 +527,25 @@ impl Client {
             .map(|(_, session)| session)
     }
 
-    /// The players in sight who dance by a band: not in one, near one
-    /// whose teuf is high enough.
+    /// Whether player `entity` dances by a band, standing still: the band's
+    /// teuf and how many beats into its tune it is. Not while they play.
     #[cfg(feature = "animations")]
-    fn dancers(&self, host: &dyn ClientHost, now: i64) -> Vec<crate::dancing::Dancer> {
-        crate::dancing::in_sight()
-            .into_iter()
-            .filter(|id| !self.sessions.iter().any(|k| k.session.has(*id)))
-            .filter_map(|id| {
-                let at = host.entity(id)?.position(host)?;
-                let band = self.band_near(host, at)?;
-                let teuf = teuf_of(band);
-                let beat = band.tune().beat;
-                (teuf >= crate::dancing::DANCE_FROM)
-                    .then(|| crate::dancing::Dancer::new(id, now - band.start, beat, teuf))
-            })
-            .collect()
+    pub(crate) fn dancing(&self, host: &dyn ClientHost, entity: u32) -> Option<(u32, f64)> {
+        if self.playing(entity) {
+            return None;
+        }
+        let at = host.entity(entity)?.position(host)?;
+        let band = self.band_near(host, at)?;
+        let teuf = teuf_of(band);
+        if teuf < crate::teuf::DANCE_FROM {
+            return None;
+        }
+        // The ticks since the tune started, with the time since the last one.
+        let since = self
+            .ticked
+            .map_or(0.0, |t| (t.elapsed().as_secs_f64() * 20.0).min(1.0));
+        let ticks = (self.now - band.start) as f64 + since;
+        Some((teuf, ticks / f64::from(band.tune().beat.max(1))))
     }
 
     /// Whether the player knows tune number `tune` on `instrument`.
@@ -753,7 +757,7 @@ impl Client {
             true,
         );
         let note = "Il a déjà bien servi… à toi de le réparer et de le faire briller.";
-        for (n, line) in wrap(draw, note, width).iter().take(2).enumerate() {
+        for (n, line) in wrap(draw, note, w - 16.0).iter().take(2).enumerate() {
             let x = (w - draw.text_width(line)) / 2.0;
             draw.text(line, [x, top + 13.0 + n as f32 * 10.0], 0xffc8_c0b0, false);
         }
@@ -1036,9 +1040,9 @@ pub fn highlight(stack: &ItemStack, name: &mut Text) {
     }
 }
 
-/// A band's teuf, 0 to 100.
-fn teuf_of(session: &Session) -> u8 {
-    session.teuf.round().clamp(0.0, 100.0) as u8
+/// A band's teuf.
+fn teuf_of(session: &Session) -> u32 {
+    crate::teuf::whole(session.teuf)
 }
 
 #[cfg(test)]

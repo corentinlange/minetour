@@ -49,7 +49,7 @@ pub struct Session {
     /// The game tick of the tune's first step.
     pub start: i64,
     pub members: Vec<Member>,
-    /// How hot the band is, 0 to 100 (`teuf`).
+    /// How hot the band is, from 0 and with no top (`teuf`).
     pub teuf: f64,
 }
 
@@ -60,6 +60,11 @@ impl Session {
 
     fn length(&self) -> i64 {
         i64::from(self.music.ticks()).max(1)
+    }
+
+    /// A bar's length, on average, in ticks.
+    pub fn bar_ticks(&self) -> i64 {
+        (self.length() / self.music.bars.len().max(1) as i64).max(1)
     }
 
     /// The tick it stops on, for a tune that doesn't loop.
@@ -327,16 +332,22 @@ impl Band {
     }
 
     /// Once a second: each session's teuf, a little closer to what its
-    /// players make of it.
-    pub fn warm_up(&mut self, now: i64) {
+    /// players make of it (`musician`) and its dancers (`dancers`).
+    pub fn warm_up(
+        &mut self,
+        now: i64,
+        musician: impl Fn(&Session, &Member) -> teuf::Musician,
+        dancers: impl Fn(&Session) -> usize,
+    ) {
         for session in &mut self.sessions {
-            let playing: Vec<Quality> = session
+            let playing: Vec<teuf::Musician> = session
                 .members
                 .iter()
                 .filter(|m| m.joined <= now)
-                .map(|m| m.quality)
+                .map(|m| musician(session, m))
                 .collect();
-            session.teuf = teuf::eased(session.teuf, teuf::target(&playing));
+            let target = teuf::target(&playing, dancers(session));
+            session.teuf = teuf::eased(session.teuf, target);
         }
     }
 
@@ -654,10 +665,16 @@ mod tests {
         for p in &players {
             ask(&mut band, p, MARCH, 0);
         }
-        for second in 1..40 {
-            band.warm_up(second * 20);
+        let perfect = |_: &Session, m: &Member| teuf::Musician {
+            accuracy: 1.0,
+            drunk: 0,
+            tier: m.quality.tier,
+        };
+        for second in 1..60 {
+            band.warm_up(second * 20, perfect, |_| 0);
         }
+        // Four perfect musicians with the best trumpets: 10 × 4 × 1.4 × 1.05.
         let teuf = band.session_of(0).unwrap().teuf;
-        assert!((75.0..=80.0).contains(&teuf), "{teuf}");
+        assert!((58.3..=58.8).contains(&teuf), "{teuf}");
     }
 }

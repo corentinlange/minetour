@@ -577,6 +577,16 @@ impl Audience {
     }
 
     /// The server stops: everyone goes.
+    /// How many listeners dance where `near` says.
+    pub fn dancing(&self, host: &dyn ServerHost, near: impl Fn([f64; 3]) -> bool) -> usize {
+        self.listeners
+            .iter()
+            .filter(|l| l.role == Role::Dancer && matches!(l.state, State::Staying { .. }))
+            .filter_map(|l| l.entity.position(host))
+            .filter(|at| near(*at))
+            .count()
+    }
+
     pub fn stop(&mut self, host: &mut dyn ServerHost) {
         for l in self.listeners.drain(..) {
             l.entity.discard(host);

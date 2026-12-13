@@ -1,6 +1,6 @@
 id = "instruments"
 name = "Instruments"
-version = "0.1.11"
+version = "0.1.12"
 description = "A brass band's instruments: trumpet, trombone, euphonium, sousaphone, alto sax, bass drum and snare drum. Play notes in a scale of your choice and band tunes, in time with the players around, learned from scores or by reading them, the band's teuf rising; a server adds its own tunes. Five qualities, wear, and a good bonk on the head."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -10,7 +10,8 @@ capabilities = ["registries"]
 
 [dependencies]
 # The audience walks and dances the animations mod's way when it is installed.
-animations = { version = "^0.2", optional = true }
+# Players standing by a band with the teuf dance its dances (`set_dance_source`).
+animations = { version = "^0.2.4", optional = true }
 
 [native]
 game = "26.3"

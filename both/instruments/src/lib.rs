@@ -47,13 +47,13 @@ pub use looks::{Person, draw_person, person_arms};
 pub use percussion::{Accessory, Slot, accessories};
 pub use stats::PlayerStats;
 
-/// A band playing, for other mods: its tune, its teuf (0 to 100) and its
+/// A band playing, for other mods: its tune, its teuf (from 0, no top) and its
 /// players' UUIDs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BandTeuf {
     /// The tune's name.
     pub tune: String,
-    pub teuf: u8,
+    pub teuf: u32,
     pub players: Vec<u128>,
 }
 
@@ -150,9 +150,9 @@ pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf> {
     })
 }
 
-/// On a client: the teuf (0 to 100) of the band it hears that plays
+/// On a client: the teuf (from 0, no top) of the band it hears that plays
 /// closest to `at`, within 32 blocks; None when none plays there.
-pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u8> {
+pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32> {
     client().teuf_near(host, at)
 }
 
@@ -474,6 +474,12 @@ impl Hooks for Instruments {
                 Some(CommandArgumentValue::String(s)) => Some(s.as_str()),
                 _ => None,
             };
+            // Names as they are now: the stats note them once a minute.
+            for p in host.players().server_players() {
+                if let Some(name) = p.name(&*host) {
+                    server().stats.seen(p.uuid(), name);
+                }
+            }
             ranking_answer(me.map(|p| p.uuid()), word("what"), word("of"))
         } else if words.get(1) == Some(&"stats") {
             stats_answer(&*host, me, event.command.argument("player"))

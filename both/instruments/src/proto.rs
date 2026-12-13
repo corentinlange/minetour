@@ -1,6 +1,7 @@
 //! The messages between the clients and the server, little-endian.
 use crate::instrument::{Instrument, Quality, Sound};
 use crate::session::{Member, Session};
+use crate::teuf;
 use crate::tunes::{self, Dynamic, Tune, Tunes};
 
 /// Client to server: a note of free play starts or stops.
@@ -90,7 +91,7 @@ pub fn write_session(session: &Session) -> Vec<u8> {
     let mut out = session.id.to_le_bytes().to_vec();
     out.extend_from_slice(&(session.tune as u16).to_le_bytes());
     out.extend_from_slice(&session.start.to_le_bytes());
-    out.push(session.teuf.round().clamp(0.0, 100.0) as u8);
+    out.extend_from_slice(&teuf::whole(session.teuf).to_le_bytes());
     out.push(session.members.len().min(255) as u8);
     for member in session.members.iter().take(255) {
         out.extend_from_slice(&member.entity.to_le_bytes());
@@ -105,7 +106,7 @@ pub fn write_session(session: &Session) -> Vec<u8> {
 /// A session that ended: no players.
 pub fn write_ended(id: u32) -> Vec<u8> {
     let mut out = id.to_le_bytes().to_vec();
-    out.extend_from_slice(&[0; 12]);
+    out.extend_from_slice(&[0; 15]);
     out
 }
 
@@ -116,9 +117,9 @@ pub fn read_session(bytes: &[u8], tunes: &Tunes) -> Option<Session> {
     let id = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?);
     let tune = usize::from(u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?));
     let start = i64::from_le_bytes(bytes.get(6..14)?.try_into().ok()?);
-    let teuf = f64::from(*bytes.get(14)?);
-    let count = usize::from(*bytes.get(15)?);
-    let rest = bytes.get(16..)?;
+    let teuf = f64::from(u32::from_le_bytes(bytes.get(14..18)?.try_into().ok()?));
+    let count = usize::from(*bytes.get(18)?);
+    let rest = bytes.get(19..)?;
     if rest.len() != count * MEMBER {
         return None;
     }
@@ -322,12 +323,12 @@ pub fn read_known(bytes: &[u8]) -> Option<(u8, bool, Vec<[u8; Instrument::COUNT]
 pub struct Mine {
     pub seconds: u32,
     pub notes: u32,
-    pub best_teuf: u8,
+    pub best_teuf: u32,
 }
 
 /// The server's teuf record on the tune a player's band plays: the teuf, and
 /// who played it.
-pub type TuneRecord = (u8, Vec<String>);
+pub type TuneRecord = (u32, Vec<String>);
 
 /// Each instrument's stats, then the record of the tune played, if any.
 pub fn write_mine(all: &[Mine; Instrument::COUNT], record: Option<&TuneRecord>) -> Vec<u8> {
@@ -335,31 +336,35 @@ pub fn write_mine(all: &[Mine; Instrument::COUNT], record: Option<&TuneRecord>) 
     for m in all {
         out.extend_from_slice(&m.seconds.to_le_bytes());
         out.extend_from_slice(&m.notes.to_le_bytes());
-        out.push(m.best_teuf);
+        out.extend_from_slice(&m.best_teuf.to_le_bytes());
     }
     if let Some((teuf, players)) = record {
-        out.push(*teuf);
+        out.extend_from_slice(&teuf.to_le_bytes());
         out.extend_from_slice(players.join("\n").as_bytes());
     }
     out
 }
 
 pub fn read_mine(bytes: &[u8]) -> Option<([Mine; Instrument::COUNT], Option<TuneRecord>)> {
-    let (stats, record) = bytes.split_at_checked(9 * Instrument::COUNT)?;
-    let record = match record.split_first() {
+    let (stats, record) = bytes.split_at_checked(12 * Instrument::COUNT)?;
+    let record = match record.split_first_chunk::<4>() {
         Some((teuf, names)) => {
             let names = std::str::from_utf8(names).ok()?;
             let players = names.split('\n').filter(|n| !n.is_empty());
-            Some(((*teuf).min(100), players.map(str::to_owned).collect()))
+            Some((
+                u32::from_le_bytes(*teuf),
+                players.map(str::to_owned).collect(),
+            ))
         }
-        None => None,
+        None if record.is_empty() => None,
+        None => return None,
     };
     let mut all = [Mine::default(); Instrument::COUNT];
-    for (m, c) in all.iter_mut().zip(stats.as_chunks::<9>().0) {
+    for (m, c) in all.iter_mut().zip(stats.as_chunks::<12>().0) {
         *m = Mine {
             seconds: u32::from_le_bytes(c[0..4].try_into().ok()?),
             notes: u32::from_le_bytes(c[4..8].try_into().ok()?),
-            best_teuf: c[8].min(100),
+            best_teuf: u32::from_le_bytes(c[8..12].try_into().ok()?),
         };
     }
     Some((all, record))
@@ -404,7 +409,7 @@ mod tests {
                 joined: 44,
                 reading: true,
             }],
-            teuf: 42.0,
+            teuf: 342.0,
         };
         assert_eq!(
             read_session(&write_session(&session), &tunes),
@@ -418,10 +423,10 @@ mod tests {
         let mine = [Mine {
             seconds: 70,
             notes: 400,
-            best_teuf: 81,
+            best_teuf: 381,
         }; Instrument::COUNT];
         assert_eq!(read_mine(&write_mine(&mine, None)), Some((mine, None)));
-        let record = (72, vec!["Kero".to_owned(), "JackMacGaloche".to_owned()]);
+        let record = (272, vec!["Kero".to_owned(), "JackMacGaloche".to_owned()]);
         assert_eq!(
             read_mine(&write_mine(&mine, Some(&record))),
             Some((mine, Some(record)))

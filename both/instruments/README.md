@@ -180,18 +180,32 @@ someone learns, the reading's progress once a minute).
 
 ### The teuf
 
-While a band plays, the server works out its **teuf**, 0 to 100, once a second, and sends it with the
-band: its players see a little bar with it ("calme", "ambiance", "ça chauffe", "TEUF !"). It heads
-for
+While a band plays, the server works out its **teuf** once a second, with no top, and sends it with
+the band: its players see it with a little bar that fills 50 at a time, a colour each step, and a
+word ("calme", "ambiance", "ça chauffe", "TEUF !", "TEUF DE OUF !"). It heads for
 
 ```text
-100 × (1 − e^(−n / 2.5)) × max(0, 1 − w / 0.5) × (0.7 + 0.075 × t)
+10 × Σ musicians [ accuracy² × drunk ] × (1 + 0.1 × musicians) × (1 + 0.05 × dancers) × (0.85 + 0.05 × t)
 ```
 
-with `n` the players playing, `w` their mean chance of a wrong note (reading raises it a lot) and `t`
-their instruments' mean tone tier (0 Normal to 4 Legendary), and moves 15 % of the way there each
-second. Four players with the best instruments get 80, six with Normal ones about 48. The best teuf
-of each player and each tune goes to `stats.json`.
+- `accuracy`, 0 to 1: the share of a musician's notes that came out right over the last 8 bars
+  (until they played any, what their instrument gives). Squared, so precision pays.
+- `drunk`: each beer is a level of drunkenness, one less every 5 minutes (kept in memory). Level 0
+  ×1, 1 ×1.25, 2 ×1.4, 3 ×1.3, 4 and more ×1.1; from level 3 each level also adds 5 % of wrong
+  notes, which the accuracy then feels.
+- `musicians`: the band's size, no limit.
+- `dancers`: the players dancing by the band (standing still, hands free, within 16 blocks, once
+  the teuf reaches 20) and the audience's dancers.
+- `t`: the instruments' mean tone tier, 0 Normal to 4 Legendary.
+
+It moves 15 % of the way there each second. One perfect sober musician with a Rare instrument makes
+11, four make 56, eight a little tipsy with ten dancers about 300. Every number is at the top of
+`src/teuf.rs`. The best teuf of each player and each tune goes to `stats.json`.
+
+**Dancing.** With the `animations` mod, players standing still by a band (within 32 blocks) whose
+teuf reaches 20 dance, on the tune's beat: a calm sway up to 30, each their own dance up to 100, a
+lively one past it (`src/dancing.rs`, through the animations mod's `set_dance_source`). Not while
+they play.
 
 ### How the band keeps time
 
@@ -405,10 +419,10 @@ pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bo
 // Every player's stats, the most played first (uuid, name, play_seconds,
 // instruments: [(id, seconds)], beers, notes, best_teuf).
 pub fn player_stats(host: &dyn ServerHost) -> Vec<PlayerStats>;
-// The bands playing: tune name, teuf (0 to 100), players' UUIDs.
+// The bands playing: tune name, teuf (from 0, no top), players' UUIDs.
 pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf>;
 // On a client: the teuf of the band it hears closest to `at` (32 blocks at most).
-pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u8>;
+pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32>;
 // A snare or bass drum's five slots, in order: Mounted(Accessory), Free or Locked
 // (needs Panoplie); empty for anything else.
 pub fn accessories(stack: &ItemStack) -> Vec<Slot>;

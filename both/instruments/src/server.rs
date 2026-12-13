@@ -8,13 +8,15 @@ use crate::play;
 use crate::proto::{self, Note};
 use crate::records::Records;
 use crate::repertoire::{Progress, Repertoire};
-use crate::session::{self, Band, Outcome, Place, Player};
+use crate::session::{self, Band, Outcome, Place, Player, Session};
 use crate::stats::Stats;
+use crate::teuf::{self, Drinks};
 use crate::tunes::{Tune, Tunes};
 use mod_api::{
     Compound, EntityRef, Hand, Host, Identifier, ItemKey, ItemStack, LevelRef, LivingRef,
     PayloadBytes, PayloadId, PlayerRef, ServerHost, SoundSource, Tag, Text,
 };
+use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -87,6 +89,12 @@ pub struct Server {
     pub audience: Audience,
     pub stats: Stats,
     records: Records,
+    /// How drunk each player is.
+    drinks: Drinks,
+    /// Each player entity's notes in a band lately: when, and whether right.
+    notes: HashMap<u32, VecDeque<(i64, bool)>>,
+    /// Where each player entity was a second ago, to tell who stands still.
+    was: HashMap<u32, [f64; 3]>,
     /// The last note each player entity started, and on what.
     last_note: HashMap<u32, (i64, Instrument)>,
     pub tunes: Tunes,
@@ -223,10 +231,11 @@ impl Server {
         else {
             return;
         };
+        let drunk = self.drinks.level(player.uuid(), self.now);
         let asking = Player {
             entity: player.entity().id(),
             instrument,
-            quality,
+            quality: quality.tipsy(teuf::drunk_wrong(drunk)),
             level: level.to_string(),
             at,
         };
@@ -308,14 +317,17 @@ impl Server {
             players.iter().map(|p| (p.entity().id(), *p)).collect();
         let ticked = {
             let host = &*host;
+            let drinks = &self.drinks;
             self.band.tick(now, |entity| {
                 let player = by_entity.get(&entity)?;
+                // A beer too many makes wrong notes.
+                let extra = teuf::drunk_wrong(drinks.level(player.uuid(), now));
                 Some(Place {
                     level: player.dimension(host)?.to_string(),
                     at: player.entity().position(host)?,
                     holding: holding(host, *player)
                         .filter(|(_, _, wear)| *wear != Wear::Broken)
-                        .map(|(i, q, _)| (i, q)),
+                        .map(|(i, q, _)| (i, q.tipsy(extra))),
                 })
             })
         };
@@ -350,6 +362,12 @@ impl Server {
                     let wrong = play::goes_wrong(member.quality, luck);
                     self.audience
                         .played(*player, now, member.quality.wrong, wrong);
+                    let notes = self.notes.entry(member.entity).or_default();
+                    notes.push_back((now, !wrong));
+                    let kept = teuf::ACCURACY_BARS * session.bar_ticks();
+                    while notes.front().is_some_and(|(at, _)| now - at > kept) {
+                        notes.pop_front();
+                    }
                     self.stats.noted(player.uuid(), member.instrument);
                 }
                 // A rest is still playing.
@@ -358,7 +376,7 @@ impl Server {
         }
         if now % 20 == 0 {
             self.audience.regroup(&*host, now);
-            self.band.warm_up(now);
+            self.warm_up(&*host, &by_entity, now);
             self.keep_teufs(&*host, &by_entity);
             self.tell_records(host);
             self.repertoire.save_if_due();
@@ -438,6 +456,7 @@ impl Server {
     /// `player` finished drinking a beer.
     pub fn drank(&mut self, host: &dyn ServerHost, player: PlayerRef) {
         self.stats.drank(player.uuid(), player.name(host));
+        self.drinks.drank(player.uuid(), self.now);
     }
 
     /// The bands playing: tune, teuf, players (`uuid` of a player entity).
@@ -447,7 +466,7 @@ impl Server {
             .iter()
             .map(|s| crate::BandTeuf {
                 tune: s.tune().name.clone(),
-                teuf: s.teuf.round().clamp(0.0, 100.0) as u8,
+                teuf: teuf::whole(s.teuf),
                 players: s.members.iter().filter_map(|m| uuid(m.entity)).collect(),
             })
             .collect()
@@ -457,7 +476,7 @@ impl Server {
     /// beat, to tell.
     fn keep_teufs(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
         for session in &self.band.sessions {
-            let teuf = session.teuf.round() as u8;
+            let teuf = teuf::whole(session.teuf);
             let mut names = Vec::new();
             let mut beaten = Vec::new();
             for member in session.members.iter().filter(|m| m.joined <= self.now) {
@@ -481,14 +500,81 @@ impl Server {
         }
     }
 
-    /// The records beaten by the bands that just finished, or whose teuf
-    /// fell back: the tune's to everyone, else each player's to them.
-    fn tell_records(&mut self, host: &mut dyn ServerHost) {
-        let playing: Vec<(u32, u8)> = self
+    /// Once a second: each band's teuf, from how right its musicians play,
+    /// how drunk they are and who dances around it.
+    fn warm_up(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>, now: i64) {
+        self.notes
+            .retain(|entity, _| self.band.session_of(*entity).is_some());
+        let here: HashMap<u32, [f64; 3]> = by_entity
+            .iter()
+            .filter_map(|(e, p)| Some((*e, p.entity().position(host)?)))
+            .collect();
+        // Players standing still with their hands free dance by a band.
+        let dancing: Vec<[f64; 3]> = by_entity
+            .iter()
+            .filter(|(e, _)| self.band.session_of(**e).is_none())
+            .filter_map(|(e, p)| {
+                let at = *here.get(e)?;
+                let was = self.was.get(e)?;
+                let still = session::distance(at, *was) < 0.3;
+                let living = LivingRef::new(p.entity());
+                let free = [Hand::Main, Hand::Off]
+                    .iter()
+                    .all(|h| living.hand_item(host, *h).is_none_or(|s| s.count() == 0));
+                (still && free).then_some(at)
+            })
+            .collect();
+        self.was = here;
+        let (notes, drinks, audience) = (&self.notes, &self.drinks, &self.audience);
+        let musician = |_: &Session, member: &session::Member| {
+            let right = notes.get(&member.entity).map_or((0, 0), |n| {
+                let right = n.iter().filter(|(_, r)| *r).count();
+                (right, n.len())
+            });
+            let accuracy = match right {
+                (_, 0) => 1.0 - member.quality.wrong,
+                (r, n) => r as f64 / n as f64,
+            };
+            let drunk = by_entity
+                .get(&member.entity)
+                .map_or(0, |p| drinks.level(p.uuid(), now));
+            teuf::Musician {
+                accuracy,
+                drunk,
+                tier: member.quality.tier,
+            }
+        };
+        let positions: Vec<(u32, [f64; 3])> = self
             .band
             .sessions
             .iter()
-            .map(|s| (s.id, s.teuf.round() as u8))
+            .flat_map(|s| s.members.iter().map(|m| (m.entity, s.id)))
+            .filter_map(|(e, id)| Some((id, *self.was.get(&e)?)))
+            .collect();
+        let dancers = |session: &Session| {
+            let near = |at: [f64; 3]| {
+                positions.iter().any(|(id, m)| {
+                    *id == session.id && session::distance(*m, at) <= teuf::DANCE_RANGE
+                })
+            };
+            let players = if teuf::whole(session.teuf) >= teuf::DANCE_FROM {
+                dancing.iter().filter(|at| near(**at)).count()
+            } else {
+                0
+            };
+            players + audience.dancing(host, near)
+        };
+        self.band.warm_up(now, musician, dancers);
+    }
+
+    /// The records beaten by the bands that just finished, or whose teuf
+    /// fell back: the tune's to everyone, else each player's to them.
+    fn tell_records(&mut self, host: &mut dyn ServerHost) {
+        let playing: Vec<(u32, u32)> = self
+            .band
+            .sessions
+            .iter()
+            .map(|s| (s.id, teuf::whole(s.teuf)))
             .collect();
         for feat in self.records.due(&playing) {
             match &feat.band {

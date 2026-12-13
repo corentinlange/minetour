@@ -1131,8 +1131,6 @@ impl EntityRenderLayer for Layer {
         parts: Option<&PosedParts>,
         draw: &mut dyn BlockEntityDrawContext,
     ) -> Result<(), String> {
-        #[cfg(feature = "animations")]
-        crate::dancing::seen(entity.id);
         let Some(posed) = parts.and_then(Posed::of) else {
             return Ok(());
         };

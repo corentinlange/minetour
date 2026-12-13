@@ -1,38 +1,86 @@
-//! The "teuf": how hot a band is, 0 to 100, worked out by the server once a
-//! second and shown to its players as a little bar.
+//! The "teuf": how hot a band is, with no top, worked out by the server
+//! once a second and shown to its players.
 //!
-//! What it heads for, with `n` players playing, their mean chance of a
-//! wrong note `w` (reading a tune makes it much higher) and their
-//! instruments' mean tone tier `t` (0 Normal to 4 Legendary):
+//! What it heads for:
 //!
 //! ```text
-//! 100 × (1 − e^(−n / 2.5)) × max(0, 1 − w / 0.5) × (0.7 + 0.075 × t)
+//! 10 × Σ musicians [ accuracy² × drunk ] × (1 + 0.1 × musicians)
+//!    × (1 + 0.05 × dancers) × (0.85 + 0.05 × mean tone tier)
 //! ```
 //!
-//! More players warm it up the most (1: 33, 2: 55, 3: 70, 4: 80, 6: 91
-//! with the best instruments); wrong notes and poor instruments cool it.
-//! Each second it moves 15 % of the way to that, so it never jumps.
-use crate::instrument::Quality;
+//! - `accuracy`, 0 to 1: the share of a musician's notes that came out right
+//!   over the last 8 bars (what their instrument gives until they played
+//!   any). Squared: precision pays.
+//! - `drunk`: a little tipsy plays better, too drunk worse ([`DRUNK`]).
+//! - `musicians`: the bigger the band, the more each one counts.
+//! - `dancers`: players and listeners dancing within 16 blocks.
+//! - tone tier: the instruments, 0 Normal to 4 Legendary.
+//!
+//! One perfect sober musician with a Rare instrument makes 11, four make 56,
+//! eight a little tipsy with ten dancers about 300. Each second it moves 15 %
+//! of the way to that, so it never jumps.
+use std::collections::HashMap;
 
-/// Players at which the band gets 63 % of what more of them would give.
-const SIZE: f64 = 2.5;
-/// A rate of wrong notes this high leaves nothing.
-const WRONG: f64 = 0.5;
+/// What one musician is worth, perfect and sober.
+pub const BASE: f64 = 10.0;
+/// What each musician adds to the band's worth, as a share.
+pub const PER_MUSICIAN: f64 = 0.1;
+/// What each dancer adds, as a share.
+pub const PER_DANCER: f64 = 0.05;
+/// From this teuf on, the players standing by a band dance.
+pub const DANCE_FROM: u32 = 20;
+/// Dancers this close to a musician count.
+pub const DANCE_RANGE: f64 = 16.0;
+/// The instruments' factor: this, plus `PER_TIER` for each tone tier.
+pub const TONE: f64 = 0.85;
+pub const PER_TIER: f64 = 0.05;
 /// Each second, the share of the way to the target it moves.
-const EASE: f64 = 0.15;
+pub const EASE: f64 = 0.15;
+/// How many bars a musician's accuracy looks back.
+pub const ACCURACY_BARS: i64 = 8;
+/// The factor of each drunkenness level, from sober; past the last, the last.
+pub const DRUNK: [f64; 5] = [1.0, 1.25, 1.4, 1.3, 1.1];
+/// One beer more is one level up; it goes down a level after this many
+/// ticks (5 minutes).
+pub const SOBERING: i64 = 5 * 60 * 20;
+/// From this level on, each level more adds this chance of a wrong note.
+pub const DRUNK_WRONG_FROM: u32 = 2;
+pub const DRUNK_WRONG: f64 = 0.05;
+
+/// A musician as the teuf counts them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Musician {
+    /// Their share of right notes lately, 0 to 1.
+    pub accuracy: f64,
+    pub drunk: u32,
+    /// Their instrument's tone tier, 0 to 4.
+    pub tier: u8,
+}
 
 /// The teuf a band heads for.
-pub fn target(players: &[Quality]) -> f64 {
-    if players.is_empty() {
+pub fn target(musicians: &[Musician], dancers: usize) -> f64 {
+    if musicians.is_empty() {
         return 0.0;
     }
-    let n = players.len() as f64;
-    let wrong = players.iter().map(|q| q.wrong).sum::<f64>() / n;
-    let tier = players.iter().map(|q| f64::from(q.tier)).sum::<f64>() / n;
-    let size = 1.0 - (-n / SIZE).exp();
-    let accuracy = (1.0 - wrong / WRONG).max(0.0);
-    let tone = 0.7 + 0.075 * tier;
-    (100.0 * size * accuracy * tone).clamp(0.0, 100.0)
+    let n = musicians.len() as f64;
+    let played: f64 = musicians
+        .iter()
+        .map(|m| m.accuracy.clamp(0.0, 1.0).powi(2) * drunk_factor(m.drunk))
+        .sum();
+    let tier = musicians.iter().map(|m| f64::from(m.tier)).sum::<f64>() / n;
+    let band = 1.0 + PER_MUSICIAN * n;
+    let crowd = 1.0 + PER_DANCER * dancers as f64;
+    BASE * played * band * crowd * (TONE + PER_TIER * tier)
+}
+
+/// How drunkenness `level` changes how a musician plays.
+pub fn drunk_factor(level: u32) -> f64 {
+    DRUNK[(level as usize).min(DRUNK.len() - 1)]
+}
+
+/// The chance of a wrong note drunkenness `level` adds.
+pub fn drunk_wrong(level: u32) -> f64 {
+    f64::from(level.saturating_sub(DRUNK_WRONG_FROM)) * DRUNK_WRONG
 }
 
 /// One second later.
@@ -40,45 +88,104 @@ pub fn eased(teuf: f64, target: f64) -> f64 {
     teuf + (target - teuf) * EASE
 }
 
+/// The teuf as shown and kept: a whole number.
+pub fn whole(teuf: f64) -> u32 {
+    teuf.round().clamp(0.0, f64::from(u32::MAX)) as u32
+}
+
 /// What the bar says.
-pub fn label(teuf: u8) -> &'static str {
+pub fn label(teuf: u32) -> &'static str {
     match teuf {
-        0..25 => "calme",
-        25..50 => "ambiance",
-        50..75 => "ça chauffe",
-        _ => "TEUF !",
+        0..20 => "calme",
+        20..50 => "ambiance",
+        50..100 => "ça chauffe",
+        100..200 => "TEUF !",
+        _ => "TEUF DE OUF !",
+    }
+}
+
+/// How drunk each player is, by UUID: up a level with each beer, down one
+/// every `SOBERING` ticks. Kept in memory only.
+#[derive(Default)]
+pub struct Drinks {
+    /// Their level and the tick it was last set.
+    levels: HashMap<u128, (u32, i64)>,
+}
+
+impl Drinks {
+    pub fn drank(&mut self, uuid: u128, now: i64) {
+        let level = self.level(uuid, now);
+        self.levels.insert(uuid, (level + 1, now));
+    }
+
+    pub fn level(&self, uuid: u128, now: i64) -> u32 {
+        let Some((level, at)) = self.levels.get(&uuid) else {
+            return 0;
+        };
+        let gone = ((now - at) / SOBERING).clamp(0, i64::from(u32::MAX)) as u32;
+        level.saturating_sub(gone)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instrument::{Rarity, Wear};
 
-    fn band(n: usize, rarity: Rarity) -> Vec<Quality> {
-        vec![Quality::of(rarity, 0, 0, Wear::Fine); n]
+    fn band(n: usize, accuracy: f64, drunk: u32, tier: u8) -> Vec<Musician> {
+        let one = Musician {
+            accuracy,
+            drunk,
+            tier,
+        };
+        vec![one; n]
     }
 
     #[test]
-    fn more_and_better_players_make_more_teuf() {
-        let best = |n| target(&band(n, Rarity::Legendary)).round() as u8;
-        assert_eq!(
-            [best(1), best(2), best(3), best(4), best(6)],
-            [33, 55, 70, 80, 91]
-        );
-        assert_eq!(label(best(4)), "TEUF !");
-        let normal = target(&band(6, Rarity::Normal));
-        assert!((45.0..50.0).contains(&normal), "{normal}");
-        assert_eq!(target(&[]), 0.0);
+    fn the_sizes_corentin_asked_for() {
+        // One perfect sober musician with a Rare instrument.
+        assert_eq!(whole(target(&band(1, 1.0, 0, 3), 0)), 11);
+        // Four of them.
+        assert_eq!(whole(target(&band(4, 1.0, 0, 3), 0)), 56);
+        // Eight a little tipsy, ten dancing.
+        let party = target(&band(8, 1.0, 2, 3), 10);
+        assert!(party > 250.0, "{party}");
+        assert_eq!(target(&[], 5), 0.0);
     }
 
     #[test]
-    fn readers_cool_it_down() {
-        let mut players = band(4, Rarity::Rare);
-        let before = target(&players);
-        players[0] = players[0].reading();
-        let after = target(&players);
-        assert!(after < before - 8.0, "{before} {after}");
+    fn no_top() {
+        let mut last = 0.0;
+        for n in [1, 4, 8, 16, 32] {
+            let teuf = target(&band(n, 1.0, 2, 4), 2 * n);
+            assert!(teuf > last);
+            last = teuf;
+        }
+        assert!(last > 1000.0, "{last}");
+        assert_eq!(whole(1234.4), 1234);
+    }
+
+    #[test]
+    fn wrong_notes_cost_twice() {
+        let right = target(&band(4, 1.0, 0, 2), 0);
+        let half = target(&band(4, 0.5, 0, 2), 0);
+        assert!((half / right - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_little_drunk_is_best() {
+        let factors: Vec<f64> = (0..6).map(drunk_factor).collect();
+        assert_eq!(factors, [1.0, 1.25, 1.4, 1.3, 1.1, 1.1]);
+        assert_eq!(drunk_wrong(2), 0.0);
+        assert!((drunk_wrong(4) - 0.1).abs() < 1e-9);
+        let mut drinks = Drinks::default();
+        drinks.drank(7, 0);
+        drinks.drank(7, 100);
+        assert_eq!(drinks.level(7, 200), 2);
+        assert_eq!(drinks.level(7, 100 + SOBERING), 1);
+        drinks.drank(7, 100 + SOBERING);
+        assert_eq!(drinks.level(7, 100 + SOBERING), 2);
+        assert_eq!(drinks.level(7, 100 + 4 * SOBERING), 0);
+        assert_eq!(drinks.level(8, 0), 0);
     }
 
     #[test]
@@ -93,5 +200,7 @@ mod tests {
         assert_eq!(label(0), "calme");
         assert_eq!(label(30), "ambiance");
         assert_eq!(label(60), "ça chauffe");
+        assert_eq!(label(150), "TEUF !");
+        assert_eq!(label(400), "TEUF DE OUF !");
     }
 }
