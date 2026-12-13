@@ -112,12 +112,22 @@ fn apply(m: Matrix, v: [f32; 3]) -> [f32; 3] {
 
 /// The angles `turn` takes to give `m`.
 fn angles(m: Matrix) -> [f32; 3] {
-    let y = (-m[2][0]).clamp(-1.0, 1.0).asin();
+    let y = asin(-m[2][0]);
     if y.cos() > 1e-4 {
-        [m[2][1].atan2(m[2][2]), y, m[1][0].atan2(m[0][0])]
+        [atan2(m[2][1], m[2][2]), y, atan2(m[1][0], m[0][0])]
     } else {
-        [0.0, y, (-m[0][1]).atan2(m[1][1])]
+        [0.0, y, atan2(-m[0][1], m[1][1])]
     }
+}
+
+// In f64: the f32 asinf and atan2f of a recent glibc (2.43) won't load on the
+// server's Debian 13 (2.41).
+fn asin(x: f32) -> f32 {
+    f64::from(x.clamp(-1.0, 1.0)).asin() as f32
+}
+
+fn atan2(y: f32, x: f32) -> f32 {
+    f64::from(y).atan2(f64::from(x)) as f32
 }
 
 /// Each part's pose in the model, in `Bone::PARTS`' order, the waist's and
