@@ -285,35 +285,23 @@ fn mic_loop(
         let _ = socket.send(&link.write(p));
     };
     while !stop.load(Ordering::Relaxed) {
-        let frame: Vec<f32> = {
-            let mut q = mic.samples.lock().unwrap();
-            if q.len() < FRAME {
-                q = mic
-                    .ready
-                    .wait_timeout(q, Duration::from_millis(100))
-                    .unwrap()
-                    .0;
+        let Some(frame) = next_frame(mic, Duration::from_millis(100)) else {
+            if sending {
+                send(&Out::Mic {
+                    data: Vec::new(),
+                    sequence,
+                    whispering: false,
+                });
+                sequence += 1;
+                encoder.reset();
+                sending = false;
+                hold = 0;
             }
-            if q.len() < FRAME {
-                drop(q);
-                if sending {
-                    send(&Out::Mic {
-                        data: Vec::new(),
-                        sequence,
-                        whispering: false,
-                    });
-                    sequence += 1;
-                    encoder.reset();
-                    sending = false;
-                    hold = 0;
-                }
-                shared.transmitting.store(false, Ordering::Relaxed);
-                shared
-                    .mic_level
-                    .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
-                continue;
-            }
-            q.drain(..FRAME).collect()
+            shared.transmitting.store(false, Ordering::Relaxed);
+            shared
+                .mic_level
+                .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
+            continue;
         };
         let c = shared.controls.lock().unwrap().mic();
         let mut pcm = [0i16; FRAME];
@@ -364,5 +352,45 @@ fn mic_loop(
             hold = 0;
         }
         shared.transmitting.store(sending, Ordering::Relaxed);
+    }
+}
+
+/// The microphone's next 20 ms frame, or None when it gave less than that
+/// in `timeout`. The sound card hands over fewer samples than a frame at a
+/// time (512 on macOS): a wake-up with half a frame is not the end of a
+/// sentence.
+fn next_frame(mic: &MicQueue, timeout: Duration) -> Option<Vec<f32>> {
+    let q = mic.samples.lock().unwrap();
+    let (mut q, _) = mic
+        .ready
+        .wait_timeout_while(q, timeout, |q| q.len() < FRAME)
+        .unwrap();
+    (q.len() >= FRAME).then(|| q.drain(..FRAME).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_wait_for_callbacks_smaller_than_a_frame() {
+        let mic = Arc::new(MicQueue::default());
+        let card = {
+            let mic = mic.clone();
+            std::thread::spawn(move || {
+                for i in 0..20 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    mic.push(&[i as f32; 512]);
+                }
+            })
+        };
+        // 20 callbacks of 512 samples: 10 whole frames, none missed.
+        for n in 0..10 {
+            let frame = next_frame(&mic, Duration::from_millis(500));
+            assert_eq!(frame.map(|f| f.len()), Some(FRAME), "frame {n}");
+        }
+        card.join().unwrap();
+        assert_eq!(next_frame(&mic, Duration::from_millis(10)), None);
+        assert_eq!(mic.samples.lock().unwrap().len(), 20 * 512 - 10 * FRAME);
     }
 }
