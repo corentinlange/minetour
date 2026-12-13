@@ -50,9 +50,12 @@ the server how long the click was held.
   on the `minecraft:snowball` template, so that the game draws it with the mod's renderer; its item
   `dice:rolling_die` is never given), with no gravity of the game's and its impacts cancelled
   (`projectile_impact`). Each tick, after its level's tick, the server works out where the die goes
-  (`src/physics.rs`) and gives the entity the speed that takes it there at the game's next tick: the
-  game moves it and draws it eased, and sends it to the players who see it (a teleport would be
-  drawn as a jump each tick; it is kept for a die far from its entity). Dice at rest cost nothing, and look
+  (`src/physics.rs`) and sends it, with its turn, in the die's synced data (`src/state.rs`); the
+  screen draws the die there, eased between the last two ticks, offset from its entity. The entity
+  itself stays where the die was thrown from: in single player as on a server, the game sends a
+  thrown item's position to the screen only every 10 to 20 ticks, and the screen's copy flies on
+  alone in between and stops at the floor, so a moving entity is drawn in jumps. A die resting more
+  than 16 blocks from its entity has it brought over. Dice at rest cost nothing, and look
   every half second whether their floor is still there.
 - `src/physics.rs`: a cube of a quarter block, swept along each axis against the blocks'
   collision boxes (`LevelRef::collision_boxes`), four steps a tick; bounces, friction, rolling over low
@@ -84,7 +87,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | What | Where |
 |---|---|
 | The die's entity type: `data/dice/horizon/entity_type/die.json`; impacts: `hears_projectile_impacts`, `projectile_impact` | `docs/modding/src/how-to/content-mods.md`, `hooks/hears_projectile_impacts.rs` |
-| Moving the dice after each level's tick: `level_tick_post`, `LevelRef::collision_boxes`, `has_collisions`, `EntityRef::set_velocity`, `teleport_to` | `hooks/level_tick_post.rs`, `host/levels.rs`, `host/entities.rs` |
+| Moving the dice after each level's tick: `level_tick_post`, `LevelRef::collision_boxes`, `has_collisions`, the synced attachment `STATE` | `hooks/level_tick_post.rs`, `host/levels.rs`, `host/entities.rs` |
 | Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
 | Picking up: the die aimed at on a right click with the cup (`right_click_item`, `right_click_block`), also `entity_interact_specific`, `entity_interact`; hits refused: `attack_entity` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `hooks/attack_entity.rs` |
 | The cup's right click: `right_click_item`, `right_click_block` | `hooks/right_click_item.rs`, `hooks/right_click_block.rs` |

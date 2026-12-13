@@ -28,10 +28,9 @@ const THROW_GAP: u64 = 8;
 const WAKE_CHECK: u64 = 10;
 /// Below this height a die is lost to the void.
 const VOID: f64 = -80.0;
-/// What a thrown item keeps of its speed each tick before it moves (in air).
-const DRAG: f64 = 0.99;
-/// Further than this from its entity, in blocks, a die is put there at once.
-const GLIDE_MAX: f64 = 1.5;
+/// Further than this from its entity, in blocks, a die at rest has its entity
+/// brought to it (a teleport the screen draws as a jump, so only then).
+const LEASH: f64 = 16.0;
 /// A hit at least this hard is heard (blocks a second).
 const HEARD: f64 = 1.2;
 
@@ -68,10 +67,15 @@ struct Runtime {
     body: Die,
     paint: Paint,
     asleep: bool,
-    /// The packed turn last sent, to send only what changed.
-    sent: [i16; 4],
-    /// Whether its entity was last given a speed to glide by.
-    gliding: bool,
+    /// The packed turn and the place last sent, to send only what changed.
+    sent: ([i16; 4], [f64; 3]),
+}
+
+impl Runtime {
+    /// The middle of its bottom.
+    fn bottom(&self) -> [f64; 3] {
+        [self.body.pos[0], self.body.pos[1] - HALF, self.body.pos[2]]
+    }
 }
 
 /// The world's boxes as the physics asks for them; remembers a read of
@@ -319,6 +323,7 @@ impl Server {
             let state = DieState {
                 paint: *paint,
                 rot: body.rot,
+                at: Some(bottom),
             };
             let _ = STATE.set(host, Holder::Entity(id), state);
             self.dice.insert(
@@ -327,8 +332,7 @@ impl Server {
                     body,
                     paint: *paint,
                     asleep: false,
-                    sent: state.rot.pack(),
-                    gliding: false,
+                    sent: (state.rot.pack(), bottom),
                 },
             );
             thrown += 1;
@@ -350,7 +354,12 @@ impl Server {
 
     /// A right click on a die: a cup picks it up.
     pub fn clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, die: EntityRef) {
-        let Some(at) = die.position(&*host) else {
+        let Some(at) = self
+            .dice
+            .get(&die.id())
+            .map(Runtime::bottom)
+            .or_else(|| die.position(&*host))
+        else {
             return;
         };
         let Some((hand, stack)) = cup_in_hands(host, player) else {
@@ -384,7 +393,12 @@ impl Server {
 
     /// A right click with the cup: the die aimed at goes in, else the last one comes out.
     pub fn right_clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) {
-        match aimed_die(&*host, player) {
+        let dice: Vec<(u32, [f64; 3])> = self
+            .dice
+            .iter()
+            .map(|(id, rt)| (*id, rt.bottom()))
+            .collect();
+        match aimed_die(&*host, player, &dice) {
             Some(die) => self.clicked(host, player, die),
             None => self.take_out(host, player, hand),
         }
@@ -418,38 +432,35 @@ impl Server {
 /// How far a player reaches for a die, in blocks.
 const REACH: f64 = 4.5;
 
-/// The die `player` looks at within reach, the nearest.
-fn aimed_die(host: &dyn ServerHost, player: PlayerRef) -> Option<EntityRef> {
+/// The die `player` looks at within reach, the nearest, among `dice` (their
+/// ids and where they are).
+fn aimed_die(
+    host: &dyn ServerHost,
+    player: PlayerRef,
+    dice: &[(u32, [f64; 3])],
+) -> Option<EntityRef> {
     let me = player.entity();
     let eye = me.eye_position(host)?;
     let [yaw, pitch] = me.rotation(host)?;
     let level = me.level(host)?;
     let dir = physics::look(f64::from(yaw), f64::from(pitch));
-    let ids: Vec<u32> = tracked()
-        .iter()
-        .filter(|(_, t)| t.level == level)
-        .map(|(id, _)| *id)
-        .collect();
-    let mut best: Option<(f64, EntityRef)> = None;
-    for id in ids {
-        let Some(die) = host.entity(id) else {
+    let mut best: Option<(f64, u32)> = None;
+    for &(id, at) in dice {
+        if tracked().get(&id).is_none_or(|t| t.level != level) {
             continue;
-        };
-        let Some(at) = die.position(host) else {
-            continue;
-        };
+        }
         // Its box, from its bottom centre, a little wider to be easy to point at.
         let grow = HALF + 0.05;
         let min = [at[0] - grow, at[1] - 0.05, at[2] - grow];
         let max = [at[0] + grow, at[1] + 2.0 * HALF + 0.05, at[2] + grow];
         if let Some(t) = physics::ray_box(eye, dir, min, max)
             && t <= REACH
-            && best.as_ref().is_none_or(|(b, _)| t < *b)
+            && best.is_none_or(|(b, _)| t < b)
         {
-            best = Some((t, die));
+            best = Some((t, id));
         }
     }
-    best.map(|(_, die)| die)
+    host.entity(best?.1)
 }
 
 /// A die that was already there (loaded with its chunk): at rest as it was saved.
@@ -461,6 +472,7 @@ fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
         .ok()
         .flatten()
         .unwrap_or_else(|| DieState::new(Paint::default()));
+    let at = state.at.unwrap_or(at);
     let mut body = Die::at([at[0], at[1] + HALF, at[2]]);
     body.rot = orient::settled(state.rot);
     body.on_ground = true;
@@ -468,58 +480,33 @@ fn load(host: &mut dyn ServerHost, id: u32) -> Option<Runtime> {
         body,
         paint: state.paint,
         asleep: true,
-        sent: state.rot.pack(),
-        gliding: false,
+        sent: (state.rot.pack(), at),
     })
 }
 
-/// Moves the entity to where the die is, and tells the players how it turned.
+/// Tells the players where the die is and how it turned. Its entity stays
+/// put (see `state.rs`), unless the die rests far from it.
 fn publish(host: &mut dyn ServerHost, id: u32, rt: &mut Runtime) {
     let Some(entity) = host.entity(id) else {
         return;
     };
-    let bottom = [rt.body.pos[0], rt.body.pos[1] - HALF, rt.body.pos[2]];
-    // The entity glides to where the die is by a speed of its own, which the
-    // game moves it by at its next tick and draws eased; a teleport would be
-    // drawn as a jump each tick. It is a thrown item: it slows by `DRAG`
-    // before it moves, and its hits are cancelled, so it goes the whole way.
-    let at = entity.position(&*host);
-    let d = at.map(|p| [bottom[0] - p[0], bottom[1] - p[1], bottom[2] - p[2]]);
-    let far = d.is_none_or(|d| d.iter().map(|v| v * v).sum::<f64>() > GLIDE_MAX * GLIDE_MAX);
-    let still = d.is_some_and(|d| d.iter().all(|v| v.abs() < 1e-6));
-    // TEMPORARY trace, to see in the game's log how the entity follows the die.
-    if !still || rt.gliding {
-        eprintln!(
-            "dice-trace id={id} target={bottom:.3?} at={:.3?} vel={:.3?} far={far}",
-            at,
-            entity.velocity(&*host)
-        );
-    }
-    if far {
-        entity.teleport_to(host, bottom, None);
-        let _ = entity.set_velocity(host, [0.0; 3]);
-        rt.gliding = false;
-    } else if let Some(d) = d
-        && (!still || rt.gliding)
+    let bottom = rt.bottom();
+    if rt.asleep
+        && let Some(p) = entity.position(&*host)
+        && (0..3).map(|i| (p[i] - bottom[i]).powi(2)).sum::<f64>() > LEASH * LEASH
     {
-        let speed = if still { [0.0; 3] } else { d.map(|v| v / DRAG) };
-        if entity.set_velocity(host, speed) {
-            rt.gliding = !still;
-        } else {
-            eprintln!("dice-trace id={id} set_velocity refused");
-            entity.teleport_to(host, bottom, None);
-            rt.gliding = false;
-        }
+        entity.teleport_to(host, bottom, None);
     }
     let packed = rt.body.rot.pack();
-    if packed != rt.sent {
-        rt.sent = packed;
+    if (packed, bottom) != rt.sent {
+        rt.sent = (packed, bottom);
         let _ = STATE.set(
             host,
             Holder::Entity(id),
             DieState {
                 paint: rt.paint,
                 rot: Quat::unpack(packed),
+                at: Some(bottom),
             },
         );
     }

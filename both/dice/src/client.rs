@@ -24,6 +24,13 @@ pub struct Look {
     pub paint: Paint,
     before: Quat,
     after: Quat,
+    /// Where the die was at the last two ticks, as the server says.
+    was: [f64; 3],
+    is: [f64; 3],
+    /// Where the screen had its entity at the last two ticks: the game draws
+    /// the die from between the two.
+    entity_was: [f64; 3],
+    entity: [f64; 3],
 }
 
 impl Look {
@@ -31,6 +38,16 @@ impl Look {
     pub fn rot(&self, partial: f32) -> Quat {
         self.before
             .slerp(self.after, f64::from(partial.clamp(0.0, 1.0)))
+    }
+
+    /// From where the game draws it to where the die is, `partial` of the
+    /// way between the last two ticks, in blocks.
+    pub fn offset(&self, partial: f32) -> [f32; 3] {
+        let t = f64::from(partial.clamp(0.0, 1.0));
+        let lerp = |a: f64, b: f64| a + (b - a) * t;
+        [0, 1, 2].map(|i| {
+            (lerp(self.was[i], self.is[i]) - lerp(self.entity_was[i], self.entity[i])) as f32
+        })
     }
 }
 
@@ -143,16 +160,28 @@ fn follow(host: &mut dyn ClientHost) {
             continue;
         };
         let rot = Quat::unpack(state.rot.pack());
+        let Some(entity) = e.position(&*host) else {
+            continue;
+        };
+        let at = state.at.unwrap_or(entity);
         let look = match before.remove(&e.id()) {
             Some(old) => Look {
                 paint: state.paint,
                 before: old.after,
                 after: rot,
+                was: old.is,
+                is: at,
+                entity_was: old.entity,
+                entity,
             },
             None => Look {
                 paint: state.paint,
                 before: rot,
                 after: rot,
+                was: at,
+                is: at,
+                entity_was: entity,
+                entity,
             },
         };
         found.insert(e.id(), look);
