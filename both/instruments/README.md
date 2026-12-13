@@ -24,6 +24,10 @@ A note lasts as long as its key is held. While an instrument is held, the number
 the hotbar slot (the wheel still does). Left Alt is "Jouer un demi-ton plus haut" under Controls,
 "Instruments".
 
+Everyone around sees the notes come out of the bell or the drum's head, as above a note block,
+coloured by their pitch. `/instruments-notes` (a client command) writes each one to the game's log,
+to check they show; again to stop.
+
 Bass drum: 1 forte, 2 piano, 3 étouffé, 4 cymbale, 5 coup et cymbale. Snare drum: 1 coup,
 2 accent, 3 fantôme, 4 rimshot, 5 cercle, 6 fla, 7 roulement (for as long as the key is held).
 

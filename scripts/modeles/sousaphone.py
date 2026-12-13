@@ -10,7 +10,7 @@ right, the leadpipe climbs from them to the mouth.
 """
 import math
 
-from commun import paint_face
+from commun import paint_face, until_played
 
 NAME = "sousaphone"
 READY = True
@@ -198,6 +198,9 @@ DISPLAY = {
     "firstperson_righthand": seen_from((8, 12.5, 4.5)),
 }
 DISPLAY_PLAYING = {"firstperson_righthand": DISPLAY["firstperson_righthand"]}
+# How the mouthpiece hangs at rest, about where it meets the leadpipe.
+HANG = [130, 0, 0]
+
 POSE = {
     "anchor": "body",
     # The notes come out of the bell, above the head.
@@ -215,7 +218,9 @@ POSE = {
         "left": {"rest": [-50, 0, 0], "sway": [1.5, 0, 0]},
     },
     "parts": {
-        "mouthpiece": {"follows": "head"},
+        # At rest the mouthpiece hangs ahead, down from the leadpipe, away
+        # from the face; played, it comes to the lips.
+        "mouthpiece": {"follows": "head", "pivot": [7.2, 7.4, 13.2], **until_played(rotation=HANG)},
         "valve1": {"pivot": [8, 8, 8], "valve1": {"translation": [0, -0.5, 0]}},
         "valve2": {"pivot": [8, 8, 8], "valve2": {"translation": [0, -0.5, 0]}},
         "valve3": {"pivot": [8, 8, 8], "valve3": {"translation": [0, -0.5, 0]}},

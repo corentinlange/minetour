@@ -35,7 +35,16 @@
   },
   "parts": {
     "mouthpiece": {
-      "follows": "head"
+      "follows": "head",
+      "pivot": [7.2, 7.4, 13.2],
+      "rest": {
+        "translation": [0, 0, 0],
+        "rotation": [130, 0, 0]
+      },
+      "playing": {
+        "translation": [0, 0, 0],
+        "rotation": [-130, 0, 0]
+      }
     },
     "valve1": {
       "pivot": [8, 8, 8],

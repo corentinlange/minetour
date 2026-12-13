@@ -40,19 +40,20 @@ pub use stats::PlayerStats;
 use client::Client;
 use mod_api::{
     ArmPoseTransformEvent, ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command,
-    CommandArgumentValue, CommandSource, CriticalHitEvent, DamageItemEvent, DataLoadContext,
-    EntityInteractEvent, EntityJoinLevelEvent, EntityRenderLayer, EquipmentRenderPart,
-    EquipmentRenderSlot, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks, HostSide,
-    IPayloadContext, IPayloadHandler, Identifier, InteractionResult, ItemPart, ItemStack,
+    CommandArgumentValue, CommandEvent, CommandSource, CriticalHitEvent, DamageItemEvent,
+    DataLoadContext, EntityInteractEvent, EntityJoinLevelEvent, EntityRenderLayer,
+    EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent, HighlightTipEvent, Hooks,
+    HostSide, IPayloadContext, IPayloadHandler, Identifier, InteractionResult, ItemPart, ItemStack,
     ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelRandomHost,
     LevelTickPostEvent, LivingDropsEvent, LivingEntityUseItemFinishEvent,
     LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent,
     ModelBakingCompletedEvent, MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterCommandsEvent,
-    RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent, ScreenClosingEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
-    ServerStoppingEvent, ServerTickEvent, ServerTickPhase, StandaloneModelsEvent,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
+    RegisterCommandsEvent, RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar,
+    RegistrationContext, RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent,
+    ScreenClosingEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
+    ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase,
+    StandaloneModelsEvent,
 };
 use server::{Blow, Server};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -395,6 +396,28 @@ impl Hooks for Instruments {
 
     // ---- Client ----
 
+    fn register_client_commands(
+        &self,
+        _: &mut dyn ClientHost,
+        event: &mut RegisterClientCommandsEvent<'_>,
+    ) {
+        event.commands.push(Command::new(NOTES_LOG));
+    }
+
+    /// `/instruments-notes`: logs each note particle, or stops.
+    fn command(&self, host: &mut dyn ClientHost, event: &mut CommandEvent<'_>) -> Flow {
+        if event.command.trim() != NOTES_LOG {
+            return Flow::Continue;
+        }
+        let line = if looks::toggle_debug() {
+            "Notes : chaque particule est écrite dans le journal du jeu."
+        } else {
+            "Notes : journal arrêté."
+        };
+        let _ = host.show_action_bar(mod_api::Text::literal(line));
+        Flow::Cancel
+    }
+
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         picker_tick(host);
         client().tick(host);
@@ -525,6 +548,9 @@ impl Hooks for Instruments {
         }
     }
 }
+
+/// The client command that logs the note particles.
+const NOTES_LOG: &str = "instruments-notes";
 
 /// What `/instruments stats [player]` says: someone's stats, by the name
 /// they were last seen with, or the one asking's own.

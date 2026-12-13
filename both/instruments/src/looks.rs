@@ -17,6 +17,7 @@ use mod_api::{
 };
 use std::cell::Cell;
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
 /// What a pose's arms and parts follow, each 0 to 1 (`sway` -1 to 1).
@@ -55,9 +56,10 @@ const CHEST: [f32; 3] = [0.0, 0.0, -2.0];
 /// The arms' pivots, right then left, standing.
 const SHOULDERS: [[f32; 3]; 2] = [[-5.0, 2.0, 0.0], [5.0, 2.0, 0.0]];
 const WEARS: [&str; 3] = ["", "_dented", "_very_dented"];
-/// A player's notes show at most one particle every this many ticks (about
-/// half as many in the first person, where they are near the eyes).
+/// A player's notes show at most one particle every this many ticks.
 const NOTE_GAP: i64 = 3;
+/// How far above the bell or the drum's head a note shows, in blocks.
+const LIFT: f64 = 0.3;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Anchor {
     /// At the mouth: it turns with the head.
@@ -124,8 +126,9 @@ struct Part {
     /// it is modelled.
     modelled_at: Option<[f32; 3]>,
     pivot: [f32; 3],
-    /// A signal, and the translation (texels) and turns (degrees) at 1.
-    moves: Vec<(usize, [f32; 3], [f32; 3])>,
+    /// A signal (none: always, the part's rest), and the translation
+    /// (texels) and turns (degrees) at 1.
+    moves: Vec<(Option<usize>, [f32; 3], [f32; 3])>,
 }
 
 /// An arm's pitch, yaw and roll at rest, and a signal's turn at 1 (degrees).
@@ -235,8 +238,13 @@ fn parse(text: &str) -> Result<Look, String> {
         let mut moves = Vec::new();
         for (key, value) in spec.as_object().into_iter().flatten() {
             if !["pivot", "follows", "modelled_at"].contains(&key.as_str()) {
+                let signal = if key == "rest" {
+                    None
+                } else {
+                    Some(signal(key)?)
+                };
                 moves.push((
-                    signal(key)?,
+                    signal,
                     vec3(&value["translation"], 0.0)?,
                     vec3(&value["rotation"], 0.0)?,
                 ));
@@ -431,6 +439,19 @@ fn part_pose(draw: &mut dyn BlockEntityDrawContext, pose: &PartPose, x_rot: f32)
     draw.scale([pose.x_scale, pose.y_scale, pose.z_scale]);
 }
 
+/// A pose `k` of the way from `a` to `b`.
+fn between(a: &PartPose, b: &PartPose, k: f32) -> PartPose {
+    let mix = |a: f32, b: f32| a + (b - a) * k;
+    let mut pose = *b;
+    pose.x = mix(a.x, b.x);
+    pose.y = mix(a.y, b.y);
+    pose.z = mix(a.z, b.z);
+    pose.x_rot = mix(a.x_rot, b.x_rot);
+    pose.y_rot = mix(a.y_rot, b.y_rot);
+    pose.z_rot = mix(a.z_rot, b.z_rot);
+    pose
+}
+
 /// An arm standing at `angles` (radians), as `part_pose` would pose it.
 fn pose_arm(draw: &mut dyn BlockEntityDrawContext, arm: usize, angles: [f32; 3]) {
     draw.translate(SHOULDERS[arm].map(|v| v / 16.0));
@@ -452,9 +473,10 @@ fn unpose_arm(draw: &mut dyn BlockEntityDrawContext, arm: usize, rest: [f32; 3])
 fn motion(draw: &mut dyn BlockEntityDrawContext, part: &Part, signals: &Signals) {
     let (mut moved, mut turned) = ([0.0; 3], [0.0; 3]);
     for (s, translation, rotation) in &part.moves {
+        let k = s.map_or(1.0, |s| signals[s]);
         for i in 0..3 {
-            moved[i] += signals[*s] * translation[i];
-            turned[i] += signals[*s] * rotation[i];
+            moved[i] += k * translation[i];
+            turned[i] += k * rotation[i];
         }
     }
     draw.translate(moved.map(|v| v / 16.0));
@@ -661,7 +683,7 @@ pub fn note(entity: u32, instrument: Instrument, sound: Sound, now: i64) {
         p.lowered = lowered;
         p.valves = [1, 2, 3].map(|v| valves.contains(&v));
     }
-    if now - p.shown < NOTE_GAP || look.notes_from.is_empty() {
+    if now.saturating_sub(p.shown) < NOTE_GAP || look.notes_from.is_empty() {
         return;
     }
     p.shown = now;
@@ -685,10 +707,13 @@ pub fn note(entity: u32, instrument: Instrument, sound: Sound, now: i64) {
 static NOTE: OnceLock<ParticleKey> = OnceLock::new();
 
 /// After each client tick: shows the notes' particles. They come out of
-/// the instrument where it is worn; in the first person, ahead of the eyes
-/// and fewer. The game moves a note particle up by itself.
+/// the instrument where it is worn; in the first person, ahead of the eyes.
+/// The game moves a note particle up by itself.
 pub fn show_notes(host: &mut dyn ClientHost) {
     let Some(key) = NOTE.get() else {
+        if DEBUG.load(Ordering::Relaxed) {
+            log::info!("instruments: no note particle registered");
+        }
         return;
     };
     let (notes, places) = {
@@ -698,7 +723,7 @@ pub fn show_notes(host: &mut dyn ClientHost) {
             .iter()
             .map(|n| {
                 let p = s.players.iter().find(|p| p.entity == n.entity);
-                p.map(|p| (p.head, p.body_yaw, p.shown))
+                p.map(|p| (p.head, p.body_yaw))
             })
             .collect();
         (notes, places)
@@ -706,14 +731,11 @@ pub fn show_notes(host: &mut dyn ClientHost) {
     let me = host.local_player().map(|p| p.entity().id());
     let first_person = host.camera_type() == CameraType::FirstPerson;
     for (note, place) in notes.iter().zip(places) {
-        let Some((head, body_yaw, shown)) = place else {
+        let Some((head, body_yaw)) = place else {
             continue;
         };
         let jitter = |n: u32| f64::from((note.seed >> n) & 15) / 15.0 - 0.5;
         let at = if me == Some(note.entity) && first_person {
-            if shown % 2 != 0 {
-                continue;
-            }
             let Some(entity) = host.entity(note.entity) else {
                 continue;
             };
@@ -723,8 +745,9 @@ pub fn show_notes(host: &mut dyn ClientHost) {
                 continue;
             };
             let (yaw, pitch) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
-            // Ahead, a little right and down, clear of the crosshair: the
-            // instrument, drawn over the world, would hide it lower down.
+            // Two blocks ahead, on the right of the crosshair, rising past
+            // it: the instrument, drawn over the world, would hide it lower
+            // down.
             let ahead = [
                 -yaw.sin() * pitch.cos(),
                 -pitch.sin(),
@@ -732,7 +755,7 @@ pub fn show_notes(host: &mut dyn ClientHost) {
             ];
             let right = [-yaw.cos(), 0.0, -yaw.sin()];
             [0, 1, 2]
-                .map(|i| eye[i] + ahead[i] * 1.6 + right[i] * 0.5 - if i == 1 { 0.2 } else { 0.0 })
+                .map(|i| eye[i] + ahead[i] * 2.0 + right[i] * 0.6 - if i == 1 { 0.1 } else { 0.0 })
         } else {
             let Some(entity) = host.entity(note.entity) else {
                 continue;
@@ -748,9 +771,10 @@ pub fn show_notes(host: &mut dyn ClientHost) {
             let [x, y, z] = look.emitter(*from, head).map(f64::from);
             let yaw = f64::from(body_yaw.unwrap_or(yaw)).to_radians();
             let (left, ahead) = ([yaw.cos(), yaw.sin()], [-yaw.sin(), yaw.cos()]);
+            // Just above the bell or the drum, as above a note block.
             [
                 feet[0] + x * left[0] + z * ahead[0],
-                feet[1] + y,
+                feet[1] + y + LIFT,
                 feet[2] + x * left[1] + z * ahead[1],
             ]
         };
@@ -759,8 +783,25 @@ pub fn show_notes(host: &mut dyn ClientHost) {
             at[1] + 0.1 * jitter(4),
             at[2] + 0.15 * jitter(8),
         ];
-        host.add_particle(&ParticleOptions::simple(*key), at, [note.colour, 0.0, 0.0]);
+        let shown = host.add_particle(&ParticleOptions::simple(*key), at, [note.colour, 0.0, 0.0]);
+        if DEBUG.load(Ordering::Relaxed) {
+            log::info!(
+                "instruments: note of {} ({}) at {at:.2?}, colour {:.2}: {}",
+                note.entity,
+                note.instrument.id(),
+                note.colour,
+                if shown { "shown" } else { "refused" }
+            );
+        }
     }
+}
+
+/// Logs each note particle (`/instruments-notes`), to see them come out.
+static DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// Turns the notes' log on or off; true when it is now on.
+pub fn toggle_debug() -> bool {
+    !DEBUG.fetch_xor(true, Ordering::Relaxed)
 }
 
 pub fn register(r: &mut dyn mod_api::Registrar) {
@@ -1047,10 +1088,15 @@ impl EntityRenderLayer for Layer {
                 };
                 draw.push();
                 let placed = match (part.follows, h.worn) {
-                    (Follows::Head, true) => parts.get(HumanoidPart::Head).map(|head| {
-                        part_pose(draw, &head.pose, head.pose.x_rot);
-                        look.to_instrument(draw);
-                    }),
+                    // With the head while played, else with the body.
+                    (Follows::Head, true) => parts
+                        .get(HumanoidPart::Head)
+                        .zip(parts.get(HumanoidPart::Body))
+                        .map(|(head, body)| {
+                            let pose = between(&body.pose, &head.pose, signals[PLAYING]);
+                            part_pose(draw, &pose, pose.x_rot.clamp(-PITCH_LIMIT, PITCH_LIMIT));
+                            look.to_instrument(draw);
+                        }),
                     (Follows::Body, true) => parts.get(HumanoidPart::Body).map(|body| {
                         part_pose(draw, &body.pose, body.pose.x_rot);
                         look.to_instrument(draw);
@@ -1146,6 +1192,27 @@ mod tests {
         assert_eq!(look.fingering(57), (1, &[2][..]));
         assert_eq!(look.fingering(54), (4, &[2, 3][..]));
         assert_eq!(look.fingering(84), (0, &[][..]));
+    }
+
+    #[test]
+    fn notes_show_particles_but_not_too_many() {
+        let entity = 77_001;
+        let shown = || state().notes.iter().filter(|n| n.entity == entity).count();
+        // The very first note shows one too.
+        note(entity, Instrument::Trumpet, Sound::Note(54), 100);
+        assert_eq!(shown(), 1);
+        note(entity, Instrument::Trumpet, Sound::Note(66), 101);
+        assert_eq!(shown(), 1);
+        note(entity, Instrument::Trumpet, Sound::Note(66), 103);
+        assert_eq!(shown(), 2);
+        let colours: Vec<f64> = state()
+            .notes
+            .iter()
+            .filter(|n| n.entity == entity)
+            .map(|n| n.colour)
+            .collect();
+        assert_eq!(colours, [0.0, 0.5]);
+        state().notes.retain(|n| n.entity != entity);
     }
 
     #[test]

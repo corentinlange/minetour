@@ -40,6 +40,15 @@ FOLLOWS = ("instrument", "head", "body", "right_arm", "left_arm")
 EYE = {"head": (8, 11.9, 4), "body": (8, 9.9, 6)}
 
 
+def until_played(translation=(0, 0, 0), rotation=(0, 0, 0)):
+    """A part's moves away from where it is modelled, undone while playing:
+    a mouthpiece hanging at rest, at the lips when played."""
+    return {
+        "rest": {"translation": list(translation), "rotation": list(rotation)},
+        "playing": {"translation": [-v for v in translation], "rotation": [-v for v in rotation]},
+    }
+
+
 def seen_from(eye, rotation=(0, 0, 0)):
     """A first-person display that puts the camera at `eye` (texels, in the
     model) looking ahead, then turns the model by `rotation` about the eye:
@@ -257,7 +266,7 @@ def check_pose(name, pose, parts):
     for part in pose.get("parts", {}).values():
         assert part.get("follows", "instrument") in FOLLOWS, (name, "follows", part.get("follows"))
         for key in part:
-            assert key in ("pivot", "follows", "modelled_at") or key in SIGNALS, (name, "part signal", key)
+            assert key in ("pivot", "follows", "modelled_at", "rest") or key in SIGNALS, (name, "part signal", key)
 
 
 def clear(name):

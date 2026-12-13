@@ -30,9 +30,11 @@ holds, in the first and the third person, and what they play. The trumpet is the
 - **Notes.** Each note a client hears (`looks::note`) also shows vanilla's note particle,
   coloured by its pitch as a note block's (F sharp 3 is green, round the hues every two
   octaves), coming out of the pose's `notes_from` (the bell, the drum's head; for the drums the
-  right then the left point, as the sticks). At most one every 3 ticks per player; a held note
-  shows one at its start. For the player's own notes in the first person, about half of them,
-  ahead and to the right of the crosshair.
+  right then the left point, as the sticks), 0.3 block above it, then rising as a note
+  block's. At most one every 3 ticks per player; a held note shows one at its start. For the
+  player's own notes in the first person, two blocks ahead, on the right of the crosshair. The
+  client command `/instruments-notes` writes each one to the game's log (where, which colour,
+  and whether the game took it), and stops at the second time.
 
 Code: `src/looks.rs` (poses, signals, layer, first person, particles), the hooks in
 `src/lib.rs`, the notes it hears from `src/client.rs` (`start`, `play_rolls`).
@@ -154,12 +156,17 @@ and `DISPLAY_PLAYING` (`third_person`, `first_person`, `first_person_playing`).
   Each part named in `parts` must have boxes with that `part=` and the reverse
   (`modeles-instruments.py` checks it). `follows`:
   - `instrument` (the default): moves with it;
-  - `head`: modelled with the head straight, it turns with the head about the neck (a
-    mouthpiece, so that it stays at the lips when the player looks up or aside);
+  - `head`: modelled with the head straight, it turns with the head about the neck while
+    played (`playing`), with the body otherwise (a mouthpiece, so that it stays at the lips
+    when the player looks up or aside);
   - `body`: drawn only while the instrument is worn (a strap, a sling);
   - `right_arm`, `left_arm`: modelled with that arm at `modelled_at` (its angles, the arm's
     `rest` if left out), it follows the arm exactly as an item in that hand would (sticks,
     mallets); its moves still apply, in the instrument's frame.
+
+  Besides the signals, a part may have a `rest` move, always applied: with the same move
+  negated under `playing` (`commun.until_played`), it is where the part sits when not played
+  (the sousaphone's mouthpiece hangs ahead of the chest, and comes to the lips as one plays).
 - **`notes_from`**: one point, or one for each hand (right, left) for the drums, in the model's
   texels: on the bell's mouth or the drum's head. The particle goes up by itself.
 

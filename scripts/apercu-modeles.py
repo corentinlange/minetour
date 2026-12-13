@@ -425,13 +425,15 @@ def arm_angles(pose, sig, head):
 
 def part_motion(spec, sig):
     """A moving part's offset: translation in texels, then turns in degrees
-    about its pivot (x, then y, then z), each signal times its own."""
+    about its pivot (x, then y, then z): its `rest`, and each signal times
+    its own."""
     move, turn = [0.0] * 3, [0.0] * 3
     for key, v in spec.items():
         if key in ("pivot", "follows", "modelled_at"):
             continue
-        move = [m + sig[key] * x for m, x in zip(move, v.get("translation", [0, 0, 0]))]
-        turn = [m + sig[key] * x for m, x in zip(turn, v.get("rotation", [0, 0, 0]))]
+        k = 1.0 if key == "rest" else sig[key]
+        move = [m + k * x for m, x in zip(move, v.get("translation", [0, 0, 0]))]
+        turn = [m + k * x for m, x in zip(turn, v.get("rotation", [0, 0, 0]))]
     p = [v / 16 for v in spec.get("pivot", [8, 8, 8])]
     return mul(T(*(v / 16 for v in move)), T(*p), RX(math.radians(turn[0])), RY(math.radians(turn[1])),
                RZ(math.radians(turn[2])), T(*(-v for v in p)))
@@ -599,7 +601,11 @@ def worn(name, frames, wear, sig, head):
     for spec, q in parts_of(name, wear):
         follows = spec.get("follows", "instrument")
         if follows == "head":
-            frame = mul(frames["base"], part_pose(PARTS["head"][0], (head[0], head[1], 0)), to_centre)
+            # With the head while played, else with the body (head and body
+            # share their pivot when standing).
+            k = sig["playing"]
+            turned = (max(-PITCH_LIMIT, min(PITCH_LIMIT, head[0])) * k, head[1] * k, 0)
+            frame = mul(frames["base"], part_pose(PARTS["head"][0], turned), to_centre)
         elif follows == "body":
             frame = mul(frames["base"], part_pose(PARTS["body"][0], (0, 0, 0)), to_centre)
         elif follows in SHOULDERS:
@@ -610,7 +616,9 @@ def worn(name, frames, wear, sig, head):
     if sig["beat"] > 0:
         points = pose["notes_from"]
         point = points[(0 if sig["beat_right"] else 1) % len(points)]
-        quads += marker(apply(centre, tuple(v / 16 - 0.5 for v in point)))
+        # Just above the point (looks::LIFT).
+        x, y, z = apply(centre, tuple(v / 16 - 0.5 for v in point))
+        quads += marker((x, y + 0.3, z))
     return quads
 
 
@@ -920,7 +928,7 @@ def first_person(name, sig, wear=0, left=False):
         quads += transformed(q, mul(frame, T(-0.5, -0.5, -0.5), part_motion(spec, sig)))
     if sig["beat"] > 0 and not left:
         # Ahead of the eyes (looks::show_notes).
-        quads += marker((0.5, -0.2, -1.6), size=0.03)
+        quads += marker((0.6, -0.1, -2.0), size=0.03)
     return quads
 
 
@@ -957,6 +965,7 @@ def instrument_sheet(name):
          ("playing, side", view_player(playing_scene(name, sig=rest), side)),
          ("playing, back", view_player(playing_scene(name, sig=rest), 150))],
         [("close, held", view_player(resting_scene(name), front, close=True)),
+         ("close, held, side", view_player(resting_scene(name), side, close=True)),
          ("close", view_player(playing_scene(name, sig=rest), front, close=True)),
          ("close, side", view_player(playing_scene(name, sig=rest), side, close=True)),
          ("close, above", view_player(playing_scene(name, sig=rest), -20, pitch=70, close=True)),
