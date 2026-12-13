@@ -188,11 +188,11 @@ impl Instrument {
     /// Its range, lowest and highest MIDI key, concert pitch.
     pub fn range(self) -> (u8, u8) {
         match self {
-            Instrument::Trumpet => (54, 84),    // F#3 to C6
-            Instrument::Trombone => (40, 77),   // E2 to F5
-            Instrument::Euphonium => (34, 70),  // Bb1 to Bb4
-            Instrument::Sousaphone => (28, 65), // E1 to F4
-            Instrument::AltoSax => (49, 81),    // Db3 to A5
+            Instrument::Trumpet => (46, 95),    // Bb2 to B6
+            Instrument::Trombone => (34, 83),   // Bb1 to B5
+            Instrument::Euphonium => (22, 71),  // Bb0 to B4
+            Instrument::Sousaphone => (22, 71), // Bb0 to B4
+            Instrument::AltoSax => (46, 95),    // Bb2 to B6
             Instrument::BassDrum | Instrument::SnareDrum => (0, 0),
         }
     }
@@ -202,10 +202,10 @@ impl Instrument {
     pub fn roots(self) -> &'static [u8] {
         match self {
             Instrument::Trumpet => &[53, 57, 60, 63, 67, 70, 74, 77, 81, 84],
-            Instrument::Trombone => &[41, 46, 50, 53, 60, 63, 65, 74, 77],
-            Instrument::Euphonium => &[34, 39, 41, 46, 50, 53, 57, 60, 63, 65],
+            Instrument::Trombone => &[39, 41, 46, 50, 53, 60, 63, 65, 74, 77],
+            Instrument::Euphonium => &[29, 34, 39, 41, 46, 50, 53, 57, 60, 63, 65],
             Instrument::Sousaphone => &[29, 34, 39, 41, 46, 50, 53, 58, 62],
-            Instrument::AltoSax => &[50, 54, 58, 62, 66, 70, 74, 78],
+            Instrument::AltoSax => &[46, 50, 54, 58, 62, 66, 70, 74, 78, 88],
             Instrument::BassDrum | Instrument::SnareDrum => &[],
         }
     }
@@ -222,33 +222,48 @@ impl Instrument {
         }
     }
 
-    /// The scale the keys 1 to 8 play: a major scale from this tonic, the
-    /// lowest B flat in its range (the brass band's key).
+    /// The scale the keys 1 to 8 play without an arrow: a major scale from
+    /// this B flat (the brass band's key), where the instrument sounds best.
     pub fn tonic(self) -> u8 {
         match self {
             Instrument::Trumpet | Instrument::AltoSax => 58, // Bb3
-            Instrument::Trombone => 46,                      // Bb2
-            Instrument::Euphonium | Instrument::Sousaphone => 34, // Bb1
+            Instrument::Trombone | Instrument::Euphonium | Instrument::Sousaphone => 46, // Bb2
             Instrument::BassDrum | Instrument::SnareDrum => 0,
         }
     }
 
-    /// The highest octave above the tonic the keys can be moved to.
-    pub fn octaves(self) -> i8 {
+    /// Octave III, the instrument's farthest (Shift): two octaves up for
+    /// the high ones, two down for the low ones; 0 for the drums.
+    pub fn extreme(self) -> i8 {
         match self {
-            Instrument::Trumpet | Instrument::Trombone | Instrument::Sousaphone => 2,
-            Instrument::Euphonium => 3,
-            Instrument::AltoSax => 1,
+            Instrument::Trumpet | Instrument::AltoSax | Instrument::Trombone => 2,
+            Instrument::Euphonium | Instrument::Sousaphone => -2,
             Instrument::BassDrum | Instrument::SnareDrum => 0,
         }
     }
 
-    /// The octave the keys start in, where it sounds best.
-    pub fn home_octave(self) -> i8 {
-        match self {
-            Instrument::Euphonium => 1,
-            _ => 0,
+    /// The level of the Octave enchantment `octave` (from the tonic's)
+    /// needs: none for the tonic's, I for the next one on the instrument's
+    /// side, II for the one on the other side, III for its extreme.
+    pub fn octave_level(self, octave: i8) -> Option<u8> {
+        let side = self.extreme().signum();
+        match octave {
+            0 => Some(0),
+            _ if side == 0 => None,
+            o if o == side => Some(1),
+            o if o == -side => Some(2),
+            o if o == self.extreme() => Some(3),
+            _ => None,
         }
+    }
+
+    /// The octave the keys play when `wanted` is asked with the
+    /// enchantment at `level`: the nearest one it unlocks.
+    pub fn octave_within(self, wanted: i8, level: u8) -> i8 {
+        (-2..=2)
+            .filter(|o| self.octave_level(*o).is_some_and(|needs| needs <= level))
+            .min_by_key(|o| ((o - wanted).abs(), o.abs()))
+            .unwrap_or(0)
     }
 
     /// The hits keys 1 to 7 play on a drum; the use key plays the first.
@@ -520,9 +535,28 @@ mod tests {
                     .map(|r| (i32::from(key) - i32::from(*r)).abs())
                     .min()
                     .unwrap();
-                assert!(nearest <= 5, "{instrument:?} {key}: {nearest} semitones");
+                // Within Minecraft's pitch (an octave), detuned too.
+                assert!(nearest <= 11, "{instrument:?} {key}: {nearest} semitones");
             }
         }
+    }
+
+    #[test]
+    fn the_octaves_and_their_enchantment() {
+        use Instrument::*;
+        let levels = |i: Instrument| [-2, -1, 1, 2].map(|o| i.octave_level(o));
+        assert_eq!(levels(Trumpet), [None, Some(2), Some(1), Some(3)]);
+        assert_eq!(levels(Sousaphone), [Some(3), Some(1), Some(2), None]);
+        assert_eq!(levels(SnareDrum), [None; 4]);
+        // Without the enchantment, the tonic's octave whatever is asked.
+        assert_eq!(Trumpet.octave_within(2, 0), 0);
+        // Octave I: up, so Shift plays an octave up.
+        assert_eq!(Trumpet.octave_within(2, 1), 1);
+        assert_eq!(Trumpet.octave_within(-1, 1), 0);
+        assert_eq!(Trumpet.octave_within(-1, 2), -1);
+        assert_eq!(Trumpet.octave_within(2, 3), 2);
+        assert_eq!(Euphonium.octave_within(-2, 1), -1);
+        assert_eq!(Euphonium.octave_within(1, 1), 0);
     }
 
     #[test]
@@ -533,21 +567,22 @@ mod tests {
                 continue;
             }
             let (low, high) = instrument.range();
-            for octave in -1..=instrument.octaves() + 1 {
+            // Every octave the enchantment unlocks plays its scale whole.
+            for octave in -2..=2 {
+                if instrument.octave_level(octave).is_none() {
+                    continue;
+                }
                 for degree in 0..8 {
                     for sharp in [false, true] {
                         let key = instrument.scale_note(degree, octave, sharp).unwrap();
+                        let unfolded = i32::from(instrument.tonic())
+                            + 12 * i32::from(octave)
+                            + [0, 2, 4, 5, 7, 9, 11, 12][usize::from(degree)]
+                            + i32::from(sharp);
+                        assert_eq!(i32::from(key), unfolded, "{instrument:?}");
                         assert!((low..=high).contains(&key), "{instrument:?} {key}");
                     }
                 }
-            }
-            // The tonic itself is in range, and each octave the keys reach.
-            for octave in 0..=instrument.octaves() {
-                let tonic = i32::from(instrument.tonic()) + 12 * i32::from(octave);
-                assert!(
-                    (i32::from(low)..=i32::from(high)).contains(&tonic),
-                    "{instrument:?}"
-                );
             }
         }
         // The trumpet's keys play B flat major from B flat 3.

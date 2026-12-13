@@ -47,8 +47,8 @@ use mod_api::{
     ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LayerTarget, LevelRandomHost,
     LevelTickPostEvent, LivingDropsEvent, LivingEntityUseItemFinishEvent,
     LivingExperienceDropEvent, LivingIncomingDamageEvent, LootTableLoadEvent,
-    ModelBakingCompletedEvent, MouseScrollingEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
+    ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedInEvent,
+    PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
     RegisterCommandsEvent, RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar,
     RegistrationContext, RenderHandEvent, RenderWornEquipmentEvent, RunModCommandEvent,
     ScreenClosingEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
@@ -122,11 +122,18 @@ struct Instruments;
 #[mod_api::horizon_mod]
 impl Hooks for Instruments {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        r.register_key_mapping(
-            KeyRegistration::new(client::SHARP_KEY, "key.keyboard.left.alt")
-                .label("key.instruments.sharp")
-                .category("key.category.instruments"),
-        );
+        for (id, key) in [
+            (client::SHARP_KEY, "key.keyboard.left.alt"),
+            (client::OCTAVE_DOWN_KEY, "key.keyboard.down"),
+            (client::OCTAVE_UP_KEY, "key.keyboard.up"),
+            (client::TUNES_KEY, "key.keyboard.r"),
+        ] {
+            r.register_key_mapping(
+                KeyRegistration::new(id, key)
+                    .label(&format!("key.instruments.{id}"))
+                    .category("key.category.instruments"),
+            );
+        }
         let mut items = Vec::new();
         for instrument in Instrument::ALL {
             for rarity in Rarity::ALL {
@@ -434,14 +441,6 @@ impl Hooks for Instruments {
         event: &mut KeyMappingPreEvent<'_>,
     ) -> Flow {
         if client().key(host, event.mapping, event.pressed) && event.pressed {
-            Flow::Cancel
-        } else {
-            Flow::Continue
-        }
-    }
-
-    fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
-        if client().scroll(host, event.scroll[1]) {
             Flow::Cancel
         } else {
             Flow::Continue

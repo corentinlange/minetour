@@ -4,7 +4,7 @@
 use crate::instrument::{Instrument, Quality, Sound, Wear};
 use crate::play::{self, Voice};
 use crate::proto::{self, Note};
-use crate::server::{describe, material};
+use crate::server::{describe, enchantment_level, material};
 use crate::session::{self, Session};
 use crate::tunes::TUNES;
 use mod_api::{
@@ -16,6 +16,13 @@ use mod_api::{
 pub const ID: &str = "instruments";
 /// The key held to play a semitone up.
 pub const SHARP_KEY: &str = "sharp";
+/// The keys held to play an octave down or up.
+pub const OCTAVE_DOWN_KEY: &str = "octave_down";
+pub const OCTAVE_UP_KEY: &str = "octave_up";
+/// The key held with a number to start a tune, or with the use key to join one.
+pub const TUNES_KEY: &str = "tunes";
+/// The Octave enchantment, which unlocks the octaves around the tonic's.
+pub const OCTAVE: &str = "instruments:octave";
 /// Instruments carry this far: 16 blocks a unit of volume.
 const VOLUME: f32 = 3.0;
 /// Ticks a held note takes to fade out when it ends.
@@ -62,8 +69,8 @@ pub struct Client {
     /// Keys held down that play a note: the mapping and the note's number.
     held: Vec<(String, u32, Sound)>,
     seq: u32,
-    /// Octaves above the instrument's usual one, for the number keys.
-    octave: i8,
+    /// An octave asked without the enchantment was said, for this instrument.
+    locked_said: bool,
     /// The last note played, which the use key plays again.
     last: Option<Sound>,
     /// The tune the use key starts when sneaking.
@@ -99,17 +106,17 @@ impl Client {
             self.release_all(host);
             self.holding = holding;
             if let Some(instrument) = holding {
-                self.octave = 0;
+                self.locked_said = false;
                 self.last = None;
                 let help = if instrument.is_drum() {
-                    "touches 1 à 7 : frappes"
+                    "1 à 7 : frappes"
                 } else {
-                    "touches 1 à 8 : notes, Alt : dièse, Maj + molette : octave"
+                    "1 à 8 : notes, ↑ ↓ Maj : octaves, Alt : dièse"
                 };
                 action_bar(
                     host,
                     &format!(
-                        "{} — {help}, clic droit : rejouer, Maj + 1 à {} : airs",
+                        "{} — {help}, clic droit : rejouer, R + 1 à {} : airs",
                         instrument.name(),
                         TUNES.len()
                     ),
@@ -302,11 +309,7 @@ impl Client {
             // The key's repeat while held.
             return true;
         }
-        let sneaking = host
-            .local_player()
-            .and_then(|p| p.entity().is_shift_key_down(&*host))
-            .unwrap_or(false);
-        if sneaking {
+        if host.is_down(ID, TUNES_KEY) {
             let tune = match number {
                 Some(n) if n <= TUNES.len() => Some(n - 1),
                 Some(_) => return false,
@@ -316,11 +319,11 @@ impl Client {
             return true;
         }
         let what = match number {
-            None => self.last.or_else(|| first_sound(instrument, self.octave)),
+            None => self.last.or_else(|| first_sound(instrument)),
             Some(n) if instrument.is_drum() => instrument.hits().get(n - 1).map(|h| Sound::Hit(*h)),
             Some(n) if n <= 8 => {
                 let sharp = host.is_down(ID, SHARP_KEY);
-                let octave = instrument.home_octave() + self.octave;
+                let octave = self.octave(host, instrument);
                 instrument
                     .scale_note(n as u8 - 1, octave, sharp)
                     .map(Sound::Note)
@@ -347,7 +350,39 @@ impl Client {
         true
     }
 
-    /// Sneak and the use key, or a number: start, join or stop a tune.
+    /// The octave the arrows and Shift ask for, within what the held
+    /// instrument's enchantment unlocks; the first locked one asked says so.
+    fn octave(&mut self, host: &mut dyn ClientHost, instrument: Instrument) -> i8 {
+        let sneaking = host
+            .local_player()
+            .and_then(|p| p.entity().is_shift_key_down(&*host))
+            .unwrap_or(false);
+        let wanted = if sneaking {
+            instrument.extreme()
+        } else if host.is_down(ID, OCTAVE_UP_KEY) {
+            1
+        } else if host.is_down(ID, OCTAVE_DOWN_KEY) {
+            -1
+        } else {
+            0
+        };
+        let level = held_stack(&*host).map_or(0, |s| enchantment_level(&s, OCTAVE));
+        let octave = instrument.octave_within(wanted, level);
+        if octave != wanted && !self.locked_said {
+            self.locked_said = true;
+            let needs = instrument.octave_level(wanted).unwrap_or(3);
+            action_bar(
+                host,
+                &format!(
+                    "Cette octave demande l'enchantement Octave {}.",
+                    ["I", "II", "III"][usize::from(needs.clamp(1, 3) - 1)]
+                ),
+            );
+        }
+        octave
+    }
+
+    /// The tunes key and the use key, or a number: start, join or stop a tune.
     fn ask_tune(&mut self, host: &mut dyn ClientHost, tune: Option<usize>) {
         let toggle = tune.is_none();
         if let Some(tune) = tune {
@@ -374,31 +409,6 @@ impl Client {
             self.stop(&*host, me, seq);
         }
         send(host, proto::NOTE, proto::write_note(seq, what, false));
-    }
-
-    /// Sneak and the wheel: the number keys an octave up or down.
-    pub fn scroll(&mut self, host: &mut dyn ClientHost, amount: f64) -> bool {
-        let Some((instrument, _, _)) = held(&*host) else {
-            return false;
-        };
-        let sneaking = host
-            .local_player()
-            .and_then(|p| p.entity().is_shift_key_down(&*host))
-            .unwrap_or(false);
-        if instrument.is_drum() || !sneaking || amount == 0.0 {
-            return false;
-        }
-        let home = instrument.home_octave();
-        let step = if amount > 0.0 { 1 } else { -1 };
-        self.octave = (self.octave + step).clamp(-home, instrument.octaves() - home);
-        let low = instrument
-            .scale_note(0, home + self.octave, false)
-            .unwrap_or(0);
-        action_bar(
-            host,
-            &format!("{} : octave de {}", instrument.name(), note_name(low)),
-        );
-        true
     }
 
     // ---- What the server tells ----
@@ -601,13 +611,11 @@ fn inside([x, y, w, h]: [f32; 4], [mx, my]: [f32; 2]) -> bool {
 }
 
 /// The use key's note before any number key: the tonic, or a drum's first hit.
-fn first_sound(instrument: Instrument, octave: i8) -> Option<Sound> {
+fn first_sound(instrument: Instrument) -> Option<Sound> {
     if instrument.is_drum() {
         instrument.hits().first().map(|h| Sound::Hit(*h))
     } else {
-        instrument
-            .scale_note(0, instrument.home_octave() + octave, false)
-            .map(Sound::Note)
+        instrument.scale_note(0, 0, false).map(Sound::Note)
     }
 }
 
@@ -625,9 +633,12 @@ fn note_name(key: u8) -> String {
 
 /// What the local player holds, if it is an instrument.
 fn held(host: &dyn ClientHost) -> Option<(Instrument, Quality, Wear)> {
+    describe(&held_stack(host)?)
+}
+
+fn held_stack(host: &dyn ClientHost) -> Option<ItemStack> {
     let player = host.local_player()?;
-    let stack = LivingRef::new(player.entity()).hand_item(host, Hand::Main)?;
-    describe(&stack)
+    LivingRef::new(player.entity()).hand_item(host, Hand::Main)
 }
 
 fn game_time(host: &dyn ClientHost) -> Option<i64> {
@@ -679,6 +690,21 @@ pub fn tooltip(host: &dyn ClientHost, stack: &ItemStack, lines: &mut Vec<(Text, 
         let mut line = Text::literal(label);
         line.style.color = Some(color.to_owned());
         lines.insert(1.min(lines.len()), (line, u32::MAX));
+    }
+    if let Some((instrument, _)) = crate::server::identify(stack).filter(|(i, _)| !i.is_drum()) {
+        let level = enchantment_level(stack, OCTAVE).min(3);
+        let low = instrument.octave_within(-2, level);
+        let high = instrument.octave_within(2, level);
+        let tonic = |o: i8| instrument.scale_note(0, o, false).unwrap_or(0);
+        let mut line = Text::literal(format!(
+            "{} octave{} : de {} à {}",
+            level + 1,
+            if level > 0 { "s" } else { "" },
+            note_name(tonic(low)),
+            note_name(tonic(high) + 12)
+        ));
+        line.style.color = Some("gray".to_owned());
+        lines.push((line, u32::MAX));
     }
 }
 

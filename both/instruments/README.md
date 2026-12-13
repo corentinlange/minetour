@@ -14,15 +14,16 @@ With an instrument in the main hand:
 | --- | --- | --- |
 | 1 to 8 | the notes of a B♭ major scale | the drum's hits (below) |
 | Left Alt, held | the same notes a semitone up (♯) | |
-| Sneak + wheel | the scale an octave up or down | |
+| Down / Up arrow, held, + 1 to 8 | the scale an octave down / up (with Octave) | |
+| Shift (sneak), held, + 1 to 8 | the scale in the instrument's farthest octave (Octave III) | |
 | Right click | the last note again (hold it to hold the note) | the last hit again |
-| Sneak + 1 to 5 | start a tune, or join the one played nearby | same |
-| Sneak + right click | join the tune nearby, start the last one, or stop | same |
+| R + 1 to 5 | start a tune, or join the one played nearby | same |
+| R + right click | join the tune nearby, start the last one, or stop | same |
 | Left click | hit with it | hit with it |
 
 A note lasts as long as its key is held. While an instrument is held, the number keys don't change
-the hotbar slot (the wheel still does). Left Alt is "Jouer un demi-ton plus haut" under Controls,
-"Instruments".
+the hotbar slot (the wheel still does). Left Alt, the arrows and R are under Controls,
+"Instruments"; the arrows aren't bound to anything else by default. Shift wins over the arrows.
 
 Everyone around sees the notes come out of the bell or the drum's head, as above a note block,
 coloured by their pitch. `/instruments-notes` (a client command) writes each one to the game's log,
@@ -31,17 +32,26 @@ to check they show; again to stop.
 Bass drum: 1 forte, 2 piano, 3 étouffé, 4 cymbale, 5 coup et cymbale. Snare drum: 1 coup,
 2 accent, 3 fantôme, 4 rimshot, 5 cercle, 6 fla, 7 roulement (for as long as the key is held).
 
-Ranges, as sounding (concert) pitch:
+### Octaves
 
-| Instrument | Range | Keys 1 to 8 start on | Wheel |
-| --- | --- | --- | --- |
-| Trompette | F♯3 to C6 | B♭3 | up to B♭5 |
-| Trombone | E2 to F5 | B♭2 | up to B♭4 |
-| Euphonium | B♭1 to B♭4 | B♭2 | B♭1 to B♭4 |
-| Soubassophone | E1 to F4 | B♭1 | up to B♭3 |
-| Saxophone alto | D♭3 to A5 | B♭3 | up to B♭4 |
+Without the **Octave** enchantment the keys play one octave, the instrument's usual one (from the
+B flat below). Each level adds one, in the order that suits the instrument: Octave I the next one on
+its side (up for the high ones, down for the low ones), Octave II the one on the other side, Octave
+III its farthest (Shift). As sounding (concert) pitch, each octave from its B flat:
 
-A scale note past the range folds back an octave into it.
+| Instrument | Keys alone | ↑ | ↓ | Shift | Octave I, II, III |
+| --- | --- | --- | --- | --- | --- |
+| Trompette | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
+| Saxophone alto | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
+| Trombone | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
+| Euphonium | B♭2 | B♭3 | B♭1 | B♭0 | ↓, ↑, Shift |
+| Soubassophone | B♭2 | B♭3 | B♭1 | B♭0 | ↓, ↑, Shift |
+
+Each octave plays B flat major from its B flat up to the next one (B with Alt). An octave the
+enchantment doesn't unlock plays in the nearest one it does, and the first time says which level
+it takes. The farthest octaves go past the instruments' real range (the trumpet's and the sax's
+top, the low brass's pedal notes): their samples are pitched further and sound thinner. The drums
+can't take it. The tunes play as written, enchanted or not.
 
 ## Tunes
 
@@ -57,7 +67,7 @@ Five tunes, each with a part for every instrument (`src/tunes.rs`, in a small te
 Starting a tune within 16 blocks of a player already in one joins theirs, whatever number was
 pressed: the newcomer starts on the next bar, at the same tempo and on the same beat, with their
 own instrument's part. Up to 16 players per tune. A player leaves when they put the instrument away,
-switch to another, stop (Sneak + right click), or walk more than 32 blocks from everyone else in
+switch to another, stop (R + right click), or walk more than 32 blocks from everyone else in
 it; a looping tune ends when its last player leaves, a call when it is over.
 
 ### How the band keeps time
@@ -97,10 +107,11 @@ enchantments and wear (no template): Normal + gold block → Peu commun, + diamo
 
 ### Enchantments
 
-Two of the mod's own, at the enchanting table, from books or at the anvil, and none of vanilla's:
+Three of the mod's own, at the enchanting table, from books or at the anvil, and none of vanilla's:
 
 - **Lustré** I to III: a better tone; III sounds like the next quality.
 - **Justesse** I to III: 25, 50 or 75 % fewer wrong notes.
+- **Octave** I to III: one more octave to play at each level (above); not on the drums.
 
 ## Wear
 

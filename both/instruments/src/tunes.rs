@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn the_notation_reads_notes_hits_ties_and_bars() {
-        let high = parse("C4:4 Bb3 F#5:8 | -:2 E2~ E2:12", Instrument::Trombone, 16);
+        let high = parse("C4:4 Bb3 C6:8 | -:2 E2~ E2:12", Instrument::Trombone, 16);
         assert!(high.unwrap_err().contains("range"));
         let notes = parse("C4:4 Bb3 A3:8 | -:2 E2:2~ E2:12", Instrument::Trombone, 16).unwrap();
         let keys: Vec<_> = notes.iter().map(|n| (n.at, n.length, n.sound)).collect();

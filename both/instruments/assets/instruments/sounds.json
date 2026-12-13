@@ -407,6 +407,14 @@
     ],
     "subtitle": "subtitles.instruments.trumpet"
   },
+  "trombone.g0.39": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g0/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
   "trombone.g0.41": {
     "sounds": [
       {
@@ -475,6 +483,14 @@
     "sounds": [
       {
         "name": "instruments:trombone/g0/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g1.39": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g1/39"
       }
     ],
     "subtitle": "subtitles.instruments.trombone"
@@ -551,6 +567,14 @@
     ],
     "subtitle": "subtitles.instruments.trombone"
   },
+  "trombone.g2.39": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g2/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
   "trombone.g2.41": {
     "sounds": [
       {
@@ -623,6 +647,14 @@
     ],
     "subtitle": "subtitles.instruments.trombone"
   },
+  "trombone.g3.39": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g3/39"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
   "trombone.g3.41": {
     "sounds": [
       {
@@ -691,6 +723,14 @@
     "sounds": [
       {
         "name": "instruments:trombone/g3/77"
+      }
+    ],
+    "subtitle": "subtitles.instruments.trombone"
+  },
+  "trombone.g4.39": {
+    "sounds": [
+      {
+        "name": "instruments:trombone/g4/39"
       }
     ],
     "subtitle": "subtitles.instruments.trombone"
@@ -775,6 +815,14 @@
     ],
     "subtitle": "subtitles.instruments.trombone"
   },
+  "euphonium.g0.29": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g0/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
   "euphonium.g0.34": {
     "sounds": [
       {
@@ -851,6 +899,14 @@
     "sounds": [
       {
         "name": "instruments:euphonium/g0/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g1.29": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g1/29"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"
@@ -935,6 +991,14 @@
     ],
     "subtitle": "subtitles.instruments.euphonium"
   },
+  "euphonium.g2.29": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g2/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
   "euphonium.g2.34": {
     "sounds": [
       {
@@ -1015,6 +1079,14 @@
     ],
     "subtitle": "subtitles.instruments.euphonium"
   },
+  "euphonium.g3.29": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g3/29"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
   "euphonium.g3.34": {
     "sounds": [
       {
@@ -1091,6 +1163,14 @@
     "sounds": [
       {
         "name": "instruments:euphonium/g3/65"
+      }
+    ],
+    "subtitle": "subtitles.instruments.euphonium"
+  },
+  "euphonium.g4.29": {
+    "sounds": [
+      {
+        "name": "instruments:euphonium/g4/29"
       }
     ],
     "subtitle": "subtitles.instruments.euphonium"
@@ -1551,6 +1631,14 @@
     ],
     "subtitle": "subtitles.instruments.sousaphone"
   },
+  "alto_sax.g0.46": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
   "alto_sax.g0.50": {
     "sounds": [
       {
@@ -1611,6 +1699,22 @@
     "sounds": [
       {
         "name": "instruments:alto_sax/g0/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g0.88": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g0/88"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g1.46": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/46"
       }
     ],
     "subtitle": "subtitles.instruments.alto_sax"
@@ -1679,6 +1783,22 @@
     ],
     "subtitle": "subtitles.instruments.alto_sax"
   },
+  "alto_sax.g1.88": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g1/88"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.46": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
   "alto_sax.g2.50": {
     "sounds": [
       {
@@ -1739,6 +1859,22 @@
     "sounds": [
       {
         "name": "instruments:alto_sax/g2/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g2.88": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g2/88"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g3.46": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/46"
       }
     ],
     "subtitle": "subtitles.instruments.alto_sax"
@@ -1807,6 +1943,22 @@
     ],
     "subtitle": "subtitles.instruments.alto_sax"
   },
+  "alto_sax.g3.88": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g3/88"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.46": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/46"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
   "alto_sax.g4.50": {
     "sounds": [
       {
@@ -1867,6 +2019,14 @@
     "sounds": [
       {
         "name": "instruments:alto_sax/g4/78"
+      }
+    ],
+    "subtitle": "subtitles.instruments.alto_sax"
+  },
+  "alto_sax.g4.88": {
+    "sounds": [
+      {
+        "name": "instruments:alto_sax/g4/88"
       }
     ],
     "subtitle": "subtitles.instruments.alto_sax"

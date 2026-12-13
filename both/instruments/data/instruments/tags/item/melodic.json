@@ -1,0 +1,29 @@
+{
+  "values": [
+    "instruments:trumpet",
+    "instruments:trumpet_uncommon",
+    "instruments:trumpet_rare",
+    "instruments:trumpet_epic",
+    "instruments:trumpet_legendary",
+    "instruments:trombone",
+    "instruments:trombone_uncommon",
+    "instruments:trombone_rare",
+    "instruments:trombone_epic",
+    "instruments:trombone_legendary",
+    "instruments:euphonium",
+    "instruments:euphonium_uncommon",
+    "instruments:euphonium_rare",
+    "instruments:euphonium_epic",
+    "instruments:euphonium_legendary",
+    "instruments:sousaphone",
+    "instruments:sousaphone_uncommon",
+    "instruments:sousaphone_rare",
+    "instruments:sousaphone_epic",
+    "instruments:sousaphone_legendary",
+    "instruments:alto_sax",
+    "instruments:alto_sax_uncommon",
+    "instruments:alto_sax_rare",
+    "instruments:alto_sax_epic",
+    "instruments:alto_sax_legendary"
+  ]
+}

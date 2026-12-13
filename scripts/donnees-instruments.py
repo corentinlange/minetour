@@ -86,7 +86,11 @@ LANG = {
     "item.instruments.beer": ("Bière", "Beer"),
     "enchantment.instruments.lustre": ("Lustré", "Lustre"),
     "enchantment.instruments.justesse": ("Justesse", "Accuracy"),
+    "enchantment.instruments.octave": ("Octave", "Octave"),
     "key.instruments.sharp": ("Jouer un demi-ton plus haut (dièse)", "Play a semitone up (sharp)"),
+    "key.instruments.octave_down": ("Jouer une octave plus bas", "Play an octave down"),
+    "key.instruments.octave_up": ("Jouer une octave plus haut", "Play an octave up"),
+    "key.instruments.tunes": ("Airs (avec 1 à 5 ou clic droit)", "Tunes (with 1 to 5 or right click)"),
     "key.category.instruments": ("Instruments", "Instruments"),
     "itemGroup.instruments.instruments": ("Fanfare", "Brass Band"),
     "subtitles.instruments.bonk": ("Bonk d'instrument", "Instrument bonks"),
@@ -281,9 +285,13 @@ def main():
     write(ASSETS / "lang/fr_fr.json", {k: v[0] for k, v in sorted(lang.items())})
     write(ASSETS / "lang/en_us.json", {k: v[1] for k, v in sorted(lang.items())})
 
-    # Two enchantments of their own, and none of vanilla's: Lustré (a
-    # better tone) and Justesse (fewer wrong notes). The mod reads them.
-    for name, weight in (("lustre", 5), ("justesse", 5)):
+    # Three enchantments of their own, and none of vanilla's: Lustré (a
+    # better tone), Justesse (fewer wrong notes) and Octave (an octave more
+    # to play at each level; not the drums'). The mod reads them.
+    write(DATA / "instruments/tags/item/melodic.json",
+          {"values": [f"instruments:{i}{s}" for i in NAMES if "drum" not in i for s, *_ in RARITIES]})
+    for name, weight, items in (("lustre", 5, "instruments"), ("justesse", 5, "instruments"),
+                                ("octave", 5, "melodic")):
         write(DATA / "instruments/enchantment" / f"{name}.json", {
             "anvil_cost": 2,
             "description": {"translate": f"enchantment.instruments.{name}"},
@@ -291,12 +299,12 @@ def main():
             "max_cost": {"base": 40, "per_level_above_first": 10},
             "max_level": 3,
             "min_cost": {"base": 8, "per_level_above_first": 10},
-            "primary_items": "#instruments:instruments",
+            "primary_items": f"#instruments:{items}",
             "slots": ["mainhand"],
-            "supported_items": "#instruments:instruments",
+            "supported_items": f"#instruments:{items}",
             "weight": weight,
         })
-    enchantments = ["instruments:lustre", "instruments:justesse"]
+    enchantments = ["instruments:lustre", "instruments:justesse", "instruments:octave"]
     for tag in ("in_enchanting_table", "non_treasure", "tradeable", "on_random_loot"):
         write(DATA / "minecraft/tags/enchantment" / f"{tag}.json", {"values": enchantments})
 

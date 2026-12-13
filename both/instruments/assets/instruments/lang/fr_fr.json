@@ -1,6 +1,7 @@
 {
   "enchantment.instruments.justesse": "Justesse",
   "enchantment.instruments.lustre": "Lustré",
+  "enchantment.instruments.octave": "Octave",
   "entity.instruments.listener_1": "Spectateur",
   "entity.instruments.listener_2": "Spectateur",
   "entity.instruments.listener_3": "Spectateur",
@@ -46,7 +47,10 @@
   "item.instruments.trumpet_uncommon": "Trompette",
   "itemGroup.instruments.instruments": "Fanfare",
   "key.category.instruments": "Instruments",
+  "key.instruments.octave_down": "Jouer une octave plus bas",
+  "key.instruments.octave_up": "Jouer une octave plus haut",
   "key.instruments.sharp": "Jouer un demi-ton plus haut (dièse)",
+  "key.instruments.tunes": "Airs (avec 1 à 5 ou clic droit)",
   "subtitles.instruments.alto_sax": "Saxophone qui joue",
   "subtitles.instruments.bass_drum": "Grosse caisse qui tape",
   "subtitles.instruments.bonk": "Bonk d'instrument",

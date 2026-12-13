@@ -9,8 +9,10 @@ both/instruments/assets/instruments/sounds/ and sounds.json; running it again
 gives the same files.
 
 Every pitched instrument has several roots: the game plays a note from the
-nearest one with pitch 2^((note - root) / 12), at most 4 semitones away (5 at
-the top of the euphonium). Each sound exists
+nearest one with pitch 2^((note - root) / 12), at most 5 semitones away in the
+instrument's usual range; the octaves the Octave enchantment adds past it go
+further (7 semitones at the bottom, up to 11 at the trumpet's top: the
+libraries have no lower or higher notes). Each sound exists
 in five quality grades, g0 (dull, noisy) to g4 (clean, warm, with a hall).
 """
 import array
@@ -101,6 +103,7 @@ PITCHED = {
     "trombone": {
         "level": -18,
         "roots": {
+            39: (trombone("D#1"), ""),
             41: (trombone("F1"), ""),
             46: (trombone("A#1"), ""),
             50: (trombone("D2"), ""),
@@ -116,6 +119,7 @@ PITCHED = {
     "euphonium": {
         "level": -18,
         "roots": {
+            29: (tuba("F0", 1), EUPHONIUM_TUBA),
             34: (tuba("A#0"), EUPHONIUM_TUBA),
             39: (tuba("D#1"), EUPHONIUM_TUBA),
             41: (tuba("F1"), EUPHONIUM_TUBA),
@@ -147,6 +151,7 @@ PITCHED = {
     "alto_sax": {
         "level": -18,
         "roots": {
+            46: (tenor_sax("A#1"), SAX_TENOR),
             50: (tenor_sax("D2"), SAX_TENOR),
             54: (tenor_sax("F#2"), SAX_TENOR),
             58: (tenor_sax("A#2"), SAX_TENOR + ",treble=g=-5:f=1500"),
@@ -155,6 +160,7 @@ PITCHED = {
             70: (saxello("A#3"), SAX_SAXELLO),
             74: (saxello("D4"), SAX_SAXELLO),
             78: (saxello("F#4"), SAX_SAXELLO),
+            88: (saxello("E5"), SAX_SAXELLO),
         },
         "crack": 62,
     },

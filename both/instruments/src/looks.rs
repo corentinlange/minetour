@@ -908,6 +908,7 @@ fn wear(stack: &ItemStack) -> usize {
 fn enchanted(stack: &ItemStack) -> bool {
     crate::server::enchantment_level(stack, "instruments:lustre") > 0
         || crate::server::enchantment_level(stack, "instruments:justesse") > 0
+        || crate::server::enchantment_level(stack, crate::client::OCTAVE) > 0
 }
 
 /// `render_hand`: in the first person, draws the instrument in place of

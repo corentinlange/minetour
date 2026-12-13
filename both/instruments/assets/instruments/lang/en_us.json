@@ -1,6 +1,7 @@
 {
   "enchantment.instruments.justesse": "Accuracy",
   "enchantment.instruments.lustre": "Lustre",
+  "enchantment.instruments.octave": "Octave",
   "entity.instruments.listener_1": "Listener",
   "entity.instruments.listener_2": "Listener",
   "entity.instruments.listener_3": "Listener",
@@ -46,7 +47,10 @@
   "item.instruments.trumpet_uncommon": "Trumpet",
   "itemGroup.instruments.instruments": "Brass Band",
   "key.category.instruments": "Instruments",
+  "key.instruments.octave_down": "Play an octave down",
+  "key.instruments.octave_up": "Play an octave up",
   "key.instruments.sharp": "Play a semitone up (sharp)",
+  "key.instruments.tunes": "Tunes (with 1 to 5 or right click)",
   "subtitles.instruments.alto_sax": "Saxophone plays",
   "subtitles.instruments.bass_drum": "Bass drum booms",
   "subtitles.instruments.bonk": "Instrument bonks",
