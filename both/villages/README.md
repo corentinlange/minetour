@@ -35,6 +35,7 @@ entity types of this mod, drawn by the client as people.
   morning, are busiest in the afternoon and are empty at night.
 - One officer keeps watch at night. A village without a station still has one officer.
 - They open the doors they go through and close them behind them.
+- Zombies and raiders leave them alone.
 - They walk the animations mod's way when it is installed.
 
 ## Music
@@ -79,6 +80,8 @@ For operators:
 - Nothing is computed for a village with no player within its radius plus 48 blocks. Only the
   people near a player are in the world: within 48 blocks (20 for sleepers), at most 32 per village
   and 64 in all. The others are only a schedule.
+- They are sent to the players within 64 blocks only, not the 160 blocks of the wandering trader
+  they copy: a player far from the others isn't sent their village.
 - People within 24 blocks of a player move every 10 ticks, the others every 40. The schedule, the
   music and the night are decided once a second.
 - In a test game with a village of 20 people: 0.05 to 0.07 ms a tick on average, a few ms at the

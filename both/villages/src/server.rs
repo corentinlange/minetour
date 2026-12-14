@@ -47,6 +47,9 @@ const SHOW: f64 = 48.0;
 const SHOW_ASLEEP: f64 = 20.0;
 /// Out of the world farther than this.
 const HIDE: f64 = 60.0;
+/// Sent to the players within this, not the template's 160 blocks: a
+/// player far from the others isn't sent their village.
+const TRACKED: f64 = 64.0;
 /// The most people out in the world, in one village and in all.
 const MOST_IN_VILLAGE: usize = 32;
 const MOST: usize = 64;
@@ -55,8 +58,10 @@ const PATHS: usize = 8;
 /// Walking speeds, multiples of their own: a stroll, a hurry.
 const WALK: f64 = 0.4;
 const HURRY: f64 = 0.5;
-/// Someone this close to their place is there.
+/// Someone this close to their place is there...
 const THERE: f64 = 0.8;
+/// ...or this close once they stopped walking, but to sit or sleep.
+const CLOSE_BY: f64 = 2.0;
 /// Stuck this long (ticks) out of sight: they are put where they go.
 const STUCK: i64 = 300;
 /// The goals they keep of their template's.
@@ -1455,6 +1460,9 @@ fn spawn(
     };
     // Never written with the chunk: a restart leaves nobody behind.
     entity.set_saved(host, false);
+    entity.set_tracking_range(host, Some(TRACKED));
+    // Zombies and raiders leave them alone.
+    entity.set_targetable(host, false);
     for goal in mob.goals(&*host).unwrap_or_default() {
         if !KEPT_GOALS.contains(&goal.id) {
             mob.remove_goal(host, goal.id);
@@ -1516,6 +1524,10 @@ fn step(
     let Some(target) = v.people[i].target else {
         return;
     };
+    // Coming to the music: they dance once at their place in the ring.
+    let coming = v.people[i]
+        .listening
+        .is_some_and(|l| l.phase == Phase::Come);
     let plan = &v.plan;
     let Some(body) = v.people[i].body.as_mut() else {
         return;
@@ -1552,9 +1564,13 @@ fn step(
         }
         _ => {}
     }
+    let idle = body.mob.is_done(&*host).unwrap_or(true);
     let there = match target.pose {
         Pose::Sleep(..) => false,
-        _ => distance <= THERE,
+        Pose::Sit(_) => distance <= THERE,
+        _ if coming => distance <= THERE,
+        // Their spot may be taken, or the path end a step short of it.
+        _ => distance <= THERE || (distance <= CLOSE_BY && idle),
     };
     if there {
         if body.going.take().is_some() {
@@ -1586,14 +1602,14 @@ fn step(
         return;
     }
     let (go, door) = walk::next(plan, at, target.at);
-    let mut opened = None;
+    // The door first, then the path through it.
     if let Some(b) = door
         && !v.doors.contains_key(&b)
     {
-        opened = Some(b);
+        set_door(host, v, level, b, true);
+        v.doors.insert(b, now);
     }
     let body = v.people[i].body.as_mut().expect("checked above");
-    let idle = body.mob.is_done(&*host).unwrap_or(true);
     let moved = body.going.is_none_or(|g| flat(g, go) > 1.0);
     if (idle || moved || now - body.asked > 100) && *paths > 0 {
         *paths -= 1;
@@ -1601,10 +1617,6 @@ fn step(
         body.mob.move_to(host, go, speed);
         body.going = Some(go);
         body.asked = now;
-    }
-    if let Some(b) = opened {
-        set_door(host, v, level, b, true);
-        v.doors.insert(b, now);
     }
 }
 

@@ -1,6 +1,6 @@
 id = "police"
 name = "Police"
-version = "0.2.3"
+version = "0.2.4"
 description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier and a brass band."
 authors = ["Corentin Lange"]
 license = "MIT"

@@ -44,6 +44,9 @@ const CHASE: f64 = 0.53;
 pub const SWING: &str = "police:swing";
 /// Players this close to a blow see the swing.
 const SEEN_FROM: f64 = 64.0;
+/// Sent to the players within this, not the template's 160 blocks: they
+/// come from 64 blocks at most (`distance`), and the band is heard to 48.
+const TRACKED: f64 = 80.0;
 /// The goals officers keep of their template's: no wandering, fleeing, trading or drinking.
 const KEPT_GOALS: [&str; 2] = ["float", "look_at_player"];
 /// Blocks nobody should be sent onto or into.
@@ -514,6 +517,7 @@ pub fn spawn_npc(
     };
     // Never written with the chunk: a restart leaves no officer behind.
     entity.set_saved(host, false);
+    entity.set_tracking_range(host, Some(TRACKED));
     for goal in mob.goals(&*host).unwrap_or_default() {
         if !KEPT_GOALS.contains(&goal.id) {
             mob.remove_goal(host, goal.id);

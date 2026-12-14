@@ -21,6 +21,8 @@ client as people.
   Falling, suffocating and crowding don't hurt them.
 - They can't be led on a lead, put in a boat or traded with. They are never saved with the world:
   a restart leaves none behind.
+- Players are sent them within 80 blocks, not the 160 blocks of the wandering trader they copy:
+  they come from 64 blocks at most, and the band is heard to 48.
 - One patrol per player at a time; once it has left, the player waits a minute before calling
   again.
 - Four officers, each with a skin of their own: `assets/police/textures/entity/officer_1.png` to
