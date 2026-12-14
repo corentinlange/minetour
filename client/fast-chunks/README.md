@@ -9,7 +9,7 @@ After each batch of chunks, the client tells the server how many chunks a tick i
 (`ChunkBatchReceived`), and the server never sends faster (at most 64). Up to Horizon 11cd443 the
 client always asked for 64. Since 9670139e (#21768) it asks like vanilla's
 `ChunkBatchSizeCalculator`: 3.5 at first, then whatever the time the last batches took to arrive
-allows. Our server sits behind a 5G link and a tunnel through a VPS, so that time stays long, the
+allows. Over a slow or distant link that time stays long, the
 rate stays low and chunks crawl in for everyone, while the server itself is idle.
 
 ## How

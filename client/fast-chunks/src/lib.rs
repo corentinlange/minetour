@@ -4,8 +4,8 @@
 //! wants next (`ChunkBatchReceived`), and the server sends no faster. Up to
 //! Horizon 11cd443 the client always answered 64. Since 9670139e (#21768) it
 //! answers like vanilla's `ChunkBatchSizeCalculator`: 3.5 at first, then
-//! whatever the batches' transfer time allows. Behind our 5G link and the
-//! VPS tunnel that keeps the rate low, and chunks crawl in for everyone.
+//! whatever the batches' transfer time allows. Over a slow or distant link
+//! that keeps the rate low, and chunks crawl in.
 //!
 //! The mixin (horizon-mod.toml, src/mixins/chunks_per_tick.rs) replaces the
 //! calculator's answer with 64, the most the server accepts. Remove this mod
