@@ -448,7 +448,12 @@ def main():
             "supported_items": f"#instruments:{items}",
             "weight": weight,
         })
-    enchantments = ["instruments:lustre", "instruments:justesse", "instruments:octave", "instruments:panoplie"]
+    # Optional in vanilla's tags: Horizon first reads them without the mods'
+    # data (its sync data preload), where a required id it doesn't know yet
+    # fails the whole tag, with an error in the log. With the mods' data the
+    # enchantments are known and join the tags all the same.
+    enchantments = [{"id": f"instruments:{name}", "required": False}
+                    for name in ("lustre", "justesse", "octave", "panoplie")]
     for tag in ("in_enchanting_table", "non_treasure", "tradeable", "on_random_loot"):
         write(DATA / "minecraft/tags/enchantment" / f"{tag}.json", {"values": enchantments})
 

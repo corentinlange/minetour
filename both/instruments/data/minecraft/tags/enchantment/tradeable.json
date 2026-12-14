@@ -1,8 +1,20 @@
 {
   "values": [
-    "instruments:lustre",
-    "instruments:justesse",
-    "instruments:octave",
-    "instruments:panoplie"
+    {
+      "id": "instruments:lustre",
+      "required": false
+    },
+    {
+      "id": "instruments:justesse",
+      "required": false
+    },
+    {
+      "id": "instruments:octave",
+      "required": false
+    },
+    {
+      "id": "instruments:panoplie",
+      "required": false
+    }
   ]
 }
