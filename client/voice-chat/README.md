@@ -11,7 +11,7 @@
 ## Minetour version
 
 This copy comes from [JKearnsl/voice-chat](https://github.com/JKearnsl/voice-chat) (MIT), pinned to the
-Horizon build our server runs. Changes from upstream, version 1.1.4:
+Horizon build our server runs. Changes from upstream, version 1.1.5:
 
 - No heads of speaking players in the top-left corner.
 - Voice activation by default instead of push-to-talk on Caps Lock. A saved setting is kept.

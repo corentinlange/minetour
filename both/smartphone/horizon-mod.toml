@@ -1,6 +1,6 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.8.5"
+version = "0.8.6"
 description = "A phone for every player: photos with zoom, selfie and wide angle, in 4:3, 3:4 or 1:1, with captions, a gallery, photos printed and hung on walls, contacts, messages with photos, video and voice messages, video calls, a compass to friends on the phone in the hand, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -20,7 +20,7 @@ animations = { version = "^0.2", optional = true }
 
 [native]
 game = "26.3"
-horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # The phone's camera: the world drawn again from a camera of its own, and
