@@ -1,7 +1,8 @@
 //! How a vehicle moves, one tick at a time: its speed and steering, its body
 //! against the blocks' collision boxes and the other vehicles, steps of up
-//! to two blocks climbed a little each tick, slopes followed down, gravity
-//! and water. Pure: the server hands it the boxes around the vehicle.
+//! to two blocks climbed a little each tick (up a ramp before them, so it
+//! doesn't stop to climb), slopes followed down, gravity and water. Pure:
+//! the server hands it the boxes around the vehicle.
 //!
 //! The body is a box turned with the vehicle (`Footprint`), tested against
 //! the blocks' boxes on the four axes that can separate them.
@@ -233,7 +234,8 @@ pub struct Surroundings<'a> {
 /// The part of the world a tick of `step` can look at: ask for the blocks'
 /// boxes there.
 pub fn region(body: &Body, handling: &Handling, m: &Motion) -> Aabb {
-    let reach = (body.length.powi(2) + body.width.powi(2)).sqrt() / 2.0 + m.speed.abs() + 0.5;
+    let ahead = m.speed.abs() + ramp_length(handling);
+    let reach = (body.length.powi(2) + body.width.powi(2)).sqrt() / 2.0 + ahead + 0.5;
     let [x, y, z] = m.pos;
     [
         x - reach,
@@ -296,6 +298,57 @@ fn step_up(
     tops.into_iter()
         .find(|&top| free(env, to, top, height) && free(env, from, top, height))
         .map(|top| top - y)
+}
+
+/// How far, in blocks, a vehicle rises a block on its way up a step: at
+/// its top speed, `climb` a tick.
+fn ramp_slope(h: &Handling) -> f64 {
+    h.climb / h.max_speed
+}
+
+/// How far before a step its ramp starts, for the highest step.
+fn ramp_length(h: &Handling) -> f64 {
+    h.step / ramp_slope(h)
+}
+
+/// Where along its way it looks for steps, in blocks.
+const RAMP_STEP: f64 = 0.25;
+
+/// The height the body should already be at, standing at `fp` at height
+/// `y` and going `way` (of length 1): as if each step ahead it can climb
+/// had a ramp before it, `ramp_slope` steep. None when no ramp is above it.
+fn ramp(
+    env: &Surroundings,
+    fp: &Footprint,
+    way: [f64; 2],
+    y: f64,
+    height: f64,
+    h: &Handling,
+) -> Option<f64> {
+    let slope = ramp_slope(h);
+    let tops: Vec<Aabb> = env
+        .blocks
+        .iter()
+        .filter(|b| b[4] > y + EPS && b[4] <= y + h.step + EPS)
+        .copied()
+        .collect();
+    if tops.is_empty() {
+        return None;
+    }
+    let mut best: Option<f64> = None;
+    let samples = (ramp_length(h) / RAMP_STEP).ceil() as usize;
+    for i in 1..=samples {
+        let along = i as f64 * RAMP_STEP;
+        let to = fp.moved([way[0] * along, way[1] * along]);
+        let Some(top) = ground(&tops, &to, y + h.step, y) else {
+            continue;
+        };
+        let at = top - along * slope;
+        if at > y + EPS && best.is_none_or(|b| at > b) && free(env, &to, top, height) {
+            best = Some(at);
+        }
+    }
+    best
 }
 
 /// The speed after a tick of pedals.
@@ -384,6 +437,20 @@ pub fn step(
         if free(env, &to, y, height) {
             m.pos[0] += d[0];
             m.pos[2] += d[1];
+            // A step ahead: it goes up a ramp to it instead of stopping in
+            // front of it to climb.
+            let way = [f[0] * m.speed.signum(), f[1] * m.speed.signum()];
+            if m.on_ground
+                && let Some(at) = ramp(env, &to, way, y, height, h)
+            {
+                let lift = (at - y).min(h.climb);
+                if free(env, &to, y + lift, height) {
+                    m.pos[1] += lift;
+                    m.vy = 0.0;
+                    climbed = true;
+                    report.climbing = true;
+                }
+            }
         } else if hits_others(env.others, &to, y, height) {
             stop(m, env, &here, d, height, &mut report);
         } else if let Some(rise) = step_up(env, &here, &to, y, height, h.step) {
@@ -688,6 +755,48 @@ mod tests {
         }
     }
 
+    /// It doesn't stop in front of a step to climb it: it goes up a ramp
+    /// to it and on all the way, never in a block.
+    #[test]
+    fn it_keeps_going_as_it_climbs() {
+        for height in [1, 2] {
+            let blocks = world(&wall(6, height));
+            let mut m = Motion::at([0.5, 0.0, 0.0], 0.0);
+            m.speed = 0.5;
+            for _ in 0..30 {
+                let before = m.pos;
+                let report = drive(&mut m, GAS, &blocks, 1)[0];
+                assert!(
+                    m.pos[2] - before[2] > 0.4,
+                    "{height}: stopped at {before:?}"
+                );
+                assert!(m.pos[1] - before[1] <= HANDLING.climb + 1e-9, "no jump");
+                assert!(!report.crashed);
+                let fp = Footprint::of(&BODY, m.pos, m.yaw);
+                assert!(!hits_blocks(&blocks, &fp, m.pos[1], BODY.height));
+            }
+            assert!((m.pos[1] - f64::from(height)).abs() < 1e-9, "on top");
+        }
+    }
+
+    /// Stopped on the way up to a step, it comes back down.
+    #[test]
+    fn short_of_the_step_it_comes_back_down() {
+        let blocks = world(&wall(8, 2));
+        let mut m = Motion::at([0.5, 0.0, 0.0], 0.0);
+        m.speed = 0.5;
+        while m.pos[1] < 0.5 {
+            drive(&mut m, GAS, &blocks, 1);
+        }
+        let brake = Controls {
+            brake: true,
+            ..Controls::default()
+        };
+        drive(&mut m, brake, &blocks, 30);
+        assert!(m.pos[2] + BODY.length / 2.0 < 8.0, "short of the step");
+        assert!(m.pos[1].abs() < 1e-9 && m.on_ground);
+    }
+
     #[test]
     fn a_three_block_wall_stops_it() {
         let blocks = world(&wall(6, 3));
@@ -864,7 +973,9 @@ mod tests {
         m.speed = 0.75;
         let r = region(&BODY, &HANDLING, &m);
         let fp = Footprint::of(&BODY, m.pos, m.yaw);
-        let ahead = fp.moved([forward(30.0)[0] * 0.75, forward(30.0)[1] * 0.75]);
+        // As far as it looks for a step.
+        let far = 0.75 + ramp_length(&HANDLING);
+        let ahead = fp.moved([forward(30.0)[0] * far, forward(30.0)[1] * far]);
         for b in [fp.bounds(), ahead.bounds()] {
             assert!(b[0] > r[0] && b[1] > r[2] && b[2] < r[3] && b[3] < r[5]);
         }

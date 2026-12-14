@@ -43,8 +43,9 @@ use mod_api::{
     LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
     MenuClosedEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
     PlayerLoggedOutEvent, PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar,
-    RegistrationContext, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost,
-    ServerTickEvent, ServerTickPhase, StandaloneModelsEvent, SubmitCustomGeometryEvent,
+    RegistrationContext, RenderFramePreEvent, RenderGuiPostEvent, RightClickBlockEvent,
+    RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, StandaloneModelsEvent,
+    SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -394,6 +395,11 @@ impl Hooks for Vehicles {
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         client().tick(host);
+    }
+
+    /// Seated, the view turns with the vehicle, a little each frame.
+    fn render_frame_pre(&self, host: &mut dyn ClientHost, event: &mut RenderFramePreEvent) {
+        client().turn_view(host, event.world_partial_tick);
     }
 
     fn client_disconnecting(&self, host: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {

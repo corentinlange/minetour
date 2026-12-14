@@ -114,7 +114,7 @@ coughs (*Le moteur tousse…*) and you try again.
   with the vehicle, without lag between it and its passengers.
 - `src/physics.rs`: the vehicle's footprint (a turned rectangle), its speed and steering, the
   blocks and other vehicles it runs into, climbing a step up to its height (`step`) a bit each
-  tick (so it rises smoothly), sliding along walls, following the ground down and falling.
+  tick, up a ramp before it (so it rises smoothly without stopping), sliding along walls, following the ground down and falling.
   Water slows it down. Everything there is tested without the game.
 - `src/seats.rs`: the places: the look of a player turned into the vehicle's frame, the place or
   door it aims at (the first box it goes through), which place a seat is from where it sits
@@ -143,8 +143,8 @@ coughs (*Le moteur tousse…*) and you try again.
   out, the boot opened and watched. Our entities are listed as they join and leave their level;
   summoning or removing one calls those hooks back at once, so they only touch that list.
 - `src/client.rs`: the driver's keys (sent when they change, and once a second), the horn and
-  engine keys, the number keys while seated, the view (first person on getting in, F5's
-  distance), the engine sounds, the outline of the place or door looked at, and what the
+  engine keys, the number keys while seated, the view (first person on getting in, turned
+  with the vehicle every frame in `render_frame_pre`, F5's distance), the engine sounds, the outline of the place or door looked at, and what the
   renderer reads (doors swinging over five ticks).
 - `src/render.rs`: the boxes of `src/shapes.rs`, the body tinted with the vehicle's colour, the
   lights full bright when the engine runs, the wheels turning and the front ones steering, the

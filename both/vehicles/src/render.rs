@@ -88,6 +88,7 @@ impl EntityRenderer for VehicleRenderer {
         let model = model(self.0);
         let look = client::look(entity.id).unwrap_or_else(|| Look::new(spec.color));
         // From here: x to the vehicle's left, y up, z forward, in blocks.
+        // The game gives its yaw (and its place) at the frame's partial tick.
         draw.push();
         draw.rotate_about([0.0, 1.0, 0.0], -entity.yaw, [0.0; 3]);
 
@@ -152,13 +153,10 @@ impl EntityRenderer for VehicleRenderer {
             draw.pop();
         }
 
+        let steer = look.steer_at(entity.partial);
         draw.push();
         draw.translate(blocks(shape.steering_at));
-        draw.rotate_about(
-            [0.0, 0.0, 1.0],
-            -look.steer * ride::STEERING_RATIO,
-            [0.0; 3],
-        );
+        draw.rotate_about([0.0, 0.0, 1.0], -steer * ride::STEERING_RATIO, [0.0; 3]);
         draw.scale([1.0, -1.0, -1.0]);
         draw.model_part(&model.steering, shape.texture, 0xFFFFFF);
         draw.pop();
@@ -169,7 +167,7 @@ impl EntityRenderer for VehicleRenderer {
             draw.push();
             draw.translate(blocks(*at));
             if *steers {
-                draw.rotate_about([0.0, 1.0, 0.0], look.steer, [0.0; 3]);
+                draw.rotate_about([0.0, 1.0, 0.0], steer, [0.0; 3]);
             }
             draw.rotate_about([1.0, 0.0, 0.0], spin, [0.0; 3]);
             draw.scale([1.0, -1.0, -1.0]);

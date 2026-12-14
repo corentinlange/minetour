@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "vehicles"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "horizon-mod-api",
  "log",

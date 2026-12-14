@@ -50,8 +50,10 @@ pub struct Look {
     /// The wheels' turn, in degrees, and how much they turned this tick.
     pub wheel: f32,
     pub wheel_step: f32,
-    /// How far the front wheels are turned, in degrees, left above 0.
+    /// How far the front wheels are turned, in degrees, left above 0, this
+    /// tick and the last.
     pub steer: f32,
+    pub steer_before: f32,
     /// The body on its springs, this tick and the last.
     pub sway: Sway,
     pub sway_before: Sway,
@@ -71,12 +73,18 @@ impl Look {
             wheel: 0.0,
             wheel_step: 0.0,
             steer: 0.0,
+            steer_before: 0.0,
             sway: Sway::default(),
             sway_before: Sway::default(),
             boost: false,
             doors: [0.0; DOORS],
             doors_before: [0.0; DOORS],
         }
+    }
+
+    /// How far the front wheels are turned at `partial` of a tick.
+    pub fn steer_at(&self, partial: f32) -> f32 {
+        self.steer_before + (self.steer - self.steer_before) * partial
     }
 
     /// How open `door` is at `partial` of a tick, eased.
@@ -121,6 +129,25 @@ struct Seen {
     light: LightCoords,
 }
 
+impl Seen {
+    /// Where it is at `partial` of a tick, as the game draws it.
+    fn pos_at(&self, partial: f32) -> [f64; 3] {
+        let t = f64::from(partial);
+        std::array::from_fn(|i| self.pos_before[i] + (self.pos[i] - self.pos_before[i]) * t)
+    }
+
+    /// The way it faces at `partial` of a tick, as the game draws it.
+    fn yaw_at(&self, partial: f32) -> f32 {
+        yaw_between(self.yaw_before, self.yaw, partial)
+    }
+}
+
+/// The yaw at `t` of the way from `from` to `to` (degrees), turning the
+/// short way round, as the game turns an entity between two ticks.
+fn yaw_between(from: f32, to: f32, t: f32) -> f32 {
+    (f64::from(from) + physics::wrap(f64::from(to - from)) * f64::from(t)) as f32
+}
+
 /// The place the local player sits in.
 #[derive(Clone, Copy, PartialEq)]
 struct Place {
@@ -146,7 +173,7 @@ pub struct Client {
     aimed: Option<Outline>,
     /// A place a number key asked for, outlined until a tick.
     asked: Option<(Outline, u64)>,
-    /// The vehicle's yaw last tick, to turn the view with it.
+    /// The vehicle's yaw as the view last turned with it, a frame ago.
     turned: Option<(u32, f32)>,
     /// The view the player had before getting in, given back on getting out.
     view_before: Option<CameraType>,
@@ -194,19 +221,14 @@ impl Client {
             self.place = place;
             self.sent = None;
         }
-        let Some(place) = place.filter(|p| p.index == 0) else {
+        if place.is_some_and(|p| p.index == 0) {
+            self.drive(host);
+        } else {
             // Keys pressed away from the wheel (Ctrl to sprint) don't wait for it.
             for key in [HORN_KEY, ENGINE_KEY, BOOST_KEY] {
                 while host.consume_click(ID, key) {}
             }
-            match place {
-                Some(place) => self.turn_view(host, me, place),
-                None => self.turned = None,
-            }
-            return;
-        };
-        self.turn_view(host, me, place);
-        self.drive(host);
+        }
     }
 
     /// The vehicles around: their looks for the renderer, their engines.
@@ -296,6 +318,7 @@ impl Client {
                 wheel: (seen.look.wheel + step) % 360.0,
                 wheel_step: step,
                 steer,
+                steer_before: seen.look.steer,
                 sway,
                 sway_before: seen.look.sway,
                 boost: v.boost,
@@ -359,26 +382,31 @@ impl Client {
         out
     }
 
-    /// The view turns with the vehicle, as in a boat.
-    fn turn_view(&mut self, host: &mut dyn ClientHost, me: EntityRef, place: Place) {
-        let Some(yaw) = host
-            .entity(place.vehicle)
-            .and_then(|v| v.rotation(&*host))
-            .map(|r| r[0])
+    /// The view turns with the vehicle, as in a boat: each frame, by as much
+    /// as the vehicle turned since the last one, at the frame's `partial`
+    /// tick, as the game draws it. Turned once a tick, the view would jump
+    /// from tick to tick while the vehicle turns smoothly.
+    pub fn turn_view(&mut self, host: &mut dyn ClientHost, partial: f32) {
+        let Some((vehicle, yaw)) = self
+            .place
+            .and_then(|p| Some((p.vehicle, self.seen.get(&p.vehicle)?.yaw_at(partial))))
         else {
+            self.turned = None;
             return;
         };
-        if let Some((vehicle, last)) = self.turned
-            && vehicle == place.vehicle
+        if let Some((last_vehicle, last)) = self.turned
+            && last_vehicle == vehicle
         {
             let delta = physics::wrap(f64::from(yaw - last)) as f32;
             if delta != 0.0
-                && let Some([my_yaw, pitch]) = me.rotation(&*host)
+                && let Some([my_yaw, pitch]) = host
+                    .local_player()
+                    .and_then(|p| p.entity().rotation(&*host))
             {
                 let _ = host.set_local_rotation(my_yaw + delta, pitch);
             }
         }
-        self.turned = Some((place.vehicle, yaw));
+        self.turned = Some((vehicle, yaw));
     }
 
     /// The driver's pedals and wheel, and the horn and engine keys.
@@ -444,12 +472,10 @@ impl Client {
         let seen = self.seen.get(&place.vehicle)?;
         let spec = place.kind.spec();
         let t = f64::from(partial);
-        let lerp = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
-            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
-        };
-        let mut middle = lerp(seen.pos_before, seen.pos);
+        let mut middle = seen.pos_at(partial);
         middle[1] += spec.body.height / 2.0;
-        let mut eye = lerp(me.previous, me.position);
+        let mut eye: [f64; 3] =
+            std::array::from_fn(|i| me.previous[i] + (me.position[i] - me.previous[i]) * t);
         eye[1] += f64::from(me.eye_height);
         let ahead = camera::look(me.view_y_rot(partial), me.view_x_rot(partial));
         let out = if mirrored { ahead } else { ahead.map(|c| -c) };
@@ -596,24 +622,20 @@ impl Client {
     /// The vehicles the game left out this frame, then the outline.
     pub fn draw(&self, view: &WorldRenderView, draw: &mut dyn WorldDrawContext) {
         let drawn = far::take_drawn();
-        let t = f64::from(view.partial_tick);
         let mut left_out = Vec::new();
         for (id, seen) in &self.seen {
             if drawn.contains(id) {
                 continue;
             }
-            let at: [f64; 3] = std::array::from_fn(|i| {
-                seen.pos_before[i] + (seen.pos[i] - seen.pos_before[i]) * t
-            });
+            let at = seen.pos_at(view.partial_tick);
             let away: f64 = (0..3).map(|i| (at[i] - view.camera[i]).powi(2)).sum();
             if away > far::FAR * far::FAR {
                 continue;
             }
-            let turn = physics::wrap(f64::from(seen.yaw - seen.yaw_before));
             left_out.push(far::Far {
                 kind: seen.kind,
                 at,
-                yaw: (f64::from(seen.yaw_before) + turn * t) as f32,
+                yaw: seen.yaw_at(view.partial_tick),
                 look: seen.look,
                 light: seen.light,
                 partial: view.partial_tick,
@@ -631,11 +653,8 @@ impl Client {
         let Some(seen) = self.seen.get(&outline.vehicle) else {
             return;
         };
-        let t = f64::from(view.partial_tick);
-        let at: [f64; 3] =
-            std::array::from_fn(|i| seen.pos_before[i] + (seen.pos[i] - seen.pos_before[i]) * t);
-        let turn = physics::wrap(f64::from(seen.yaw - seen.yaw_before));
-        let yaw = f64::from(seen.yaw_before) + turn * t;
+        let at = seen.pos_at(view.partial_tick);
+        let yaw = f64::from(seen.yaw_at(view.partial_tick));
         let world = |p: [f64; 3]| {
             let o = seats::to_world(p, yaw);
             [at[0] + o[0], at[1] + o[1], at[2] + o[2]]
@@ -955,5 +974,83 @@ mod tests {
         assert_eq!(key_label("key.keyboard.right.shift"), "Maj droit");
         assert_eq!(key_label("key.keyboard.page.up"), "PAGE UP");
         assert_eq!(key_label("key.mouse.4"), "4");
+    }
+
+    fn same_angle(a: f32, b: f32) -> bool {
+        physics::wrap(f64::from(a - b)).abs() < 1e-3
+    }
+
+    #[test]
+    fn yaws_between_ticks() {
+        assert_eq!(yaw_between(10.0, 30.0, 0.0), 10.0);
+        assert_eq!(yaw_between(10.0, 30.0, 1.0), 30.0);
+        assert_eq!(yaw_between(10.0, 30.0, 0.25), 15.0);
+        // The short way round, across 180 and from either side.
+        assert!(same_angle(yaw_between(170.0, -170.0, 0.5), 180.0));
+        assert!(same_angle(yaw_between(170.0, -170.0, 1.0), -170.0));
+        assert!(same_angle(yaw_between(-170.0, 170.0, 0.25), -175.0));
+        // The game keeps a mob's yaw going past 360.
+        assert!(same_angle(yaw_between(350.0, 370.0, 0.5), 0.0));
+        assert!(same_angle(yaw_between(-10.0, 730.0, 0.5), 0.0));
+    }
+
+    fn seen(yaw_before: f32, yaw: f32) -> Seen {
+        Seen {
+            kind: Kind::Car,
+            pos: [2.0, 65.0, -4.0],
+            yaw,
+            pos_before: [0.0, 64.0, -4.0],
+            yaw_before,
+            look: Look::new(0),
+            locked: false,
+            flash: 0,
+            engine: None,
+            speed: 0.0,
+            rise: 0.0,
+            boost: Boost::default(),
+            light: LightCoords::FULL_BRIGHT,
+        }
+    }
+
+    #[test]
+    fn a_vehicle_between_ticks() {
+        let s = seen(170.0, -170.0);
+        assert_eq!(s.pos_at(0.0), [0.0, 64.0, -4.0]);
+        assert_eq!(s.pos_at(1.0), [2.0, 65.0, -4.0]);
+        assert_eq!(s.pos_at(0.5), [1.0, 64.5, -4.0]);
+        assert_eq!(s.yaw_at(0.0), 170.0);
+        assert!(same_angle(s.yaw_at(1.0), -170.0));
+        let mut look = Look::new(0);
+        look.steer_before = -10.0;
+        look.steer = 20.0;
+        assert_eq!(look.steer_at(0.0), -10.0);
+        assert_eq!(look.steer_at(1.0), 20.0);
+        assert_eq!(look.steer_at(0.5), 5.0);
+    }
+
+    /// Turned a little each frame, the view turns as far as the vehicle,
+    /// across ticks and across 180, never by more in a frame than the
+    /// vehicle turned in that time.
+    #[test]
+    fn the_view_turns_with_the_vehicle_frame_by_frame() {
+        let ticks = [150.0, 165.0, 179.0, -167.0, -152.0, -152.0];
+        let mut view = 0.0f32;
+        let mut last = ticks[0];
+        for pair in ticks.windows(2) {
+            let s = seen(pair[0], pair[1]);
+            let turn = physics::wrap(f64::from(pair[1] - pair[0])) as f32;
+            // Frames at uneven partial ticks, the last of them at the tick.
+            for partial in [0.0, 0.2, 0.45, 0.5, 0.9, 1.0] {
+                let yaw = s.yaw_at(partial);
+                let delta = physics::wrap(f64::from(yaw - last)) as f32;
+                assert!(
+                    delta.abs() <= turn.abs() * 0.55 + 1e-3,
+                    "{pair:?} {partial}"
+                );
+                view += delta;
+                last = yaw;
+            }
+        }
+        assert!((view - 58.0).abs() < 1e-3, "{view}");
     }
 }

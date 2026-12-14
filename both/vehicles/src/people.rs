@@ -67,7 +67,7 @@ pub fn pose(entity: u32, partial: f32, body: f32) -> Option<Seated> {
     let rider = rider(entity)?;
     let look = client::look(rider.vehicle)?;
     let sway = look.sway_before.lerp(look.sway, partial);
-    let wheel = look.steer * ride::STEERING_RATIO;
+    let wheel = look.steer_at(partial) * ride::STEERING_RATIO;
     Some(ride::seated(rider.driver, wheel, sway, body))
 }
 

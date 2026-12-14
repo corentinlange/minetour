@@ -160,9 +160,10 @@ fn copies(v: &Far) -> Vec<(Part, Affine, u32, LightCoords)> {
         out.push((Part::Door(i), moved.then(from_model()), paint, v.light));
     }
 
+    let steer = look.steer_at(v.partial);
     let steering = body.then(translate(blocks(shape.steering_at))).then(rotate(
         [0.0, 0.0, 1.0],
-        -look.steer * ride::STEERING_RATIO,
+        -steer * ride::STEERING_RATIO,
         [0.0; 3],
     ));
     out.push((Part::Steering, steering.then(from_model()), WHITE, v.light));
@@ -171,7 +172,7 @@ fn copies(v: &Far) -> Vec<(Part, Affine, u32, LightCoords)> {
     for (at, steers) in shape.wheels {
         let mut wheel = heading.then(translate(blocks(*at)));
         if *steers {
-            wheel = wheel.then(rotate([0.0, 1.0, 0.0], look.steer, [0.0; 3]));
+            wheel = wheel.then(rotate([0.0, 1.0, 0.0], steer, [0.0; 3]));
         }
         let wheel = wheel.then(rotate([1.0, 0.0, 0.0], spin, [0.0; 3]));
         out.push((Part::Wheel, wheel.then(from_model()), WHITE, v.light));
