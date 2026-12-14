@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_dye",
+  "category": "misc",
+  "group": "dyed_ecocup",
+  "target": "beto:ecocup",
+  "dye": "#minecraft:dyes",
+  "result": {
+    "id": "beto:ecocup"
+  }
+}

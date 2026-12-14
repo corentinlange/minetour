@@ -1,0 +1,215 @@
+{
+  "template": "minecraft:stone",
+  "properties": {
+    "hardness": 2.0,
+    "explosion_resistance": 6.0,
+    "sounds": "minecraft:iron_block",
+    "requires_tool": false,
+    "occludes": false,
+    "render_shape": "MODEL",
+    "push_reaction": "IMMOVEABLE"
+  },
+  "state_properties": {
+    "facing": {
+      "type": "enum",
+      "values": [
+        "north",
+        "south",
+        "east",
+        "west"
+      ]
+    },
+    "part": {
+      "type": "enum",
+      "values": [
+        "x0y0z0",
+        "x1y0z0",
+        "x0y1z0",
+        "x1y1z0",
+        "x0y0z1",
+        "x1y0z1",
+        "x0y1z1",
+        "x1y1z1"
+      ]
+    }
+  },
+  "default_state": {
+    "facing": "north",
+    "part": "x0y0z0"
+  },
+  "shapes": {
+    "properties": [
+      "part"
+    ],
+    "values": {
+      "x0y0z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x1y0z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x0y1z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ],
+      "x1y1z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ],
+      "x0y0z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x1y0z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x0y1z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ],
+      "x1y1z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ]
+    }
+  },
+  "collision_shapes": {
+    "properties": [
+      "part"
+    ],
+    "values": {
+      "x0y0z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x1y0z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x0y1z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ],
+      "x1y1z0": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ],
+      "x0y0z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x1y0z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          1.0,
+          1
+        ]
+      ],
+      "x0y1z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ],
+      "x1y1z1": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.875,
+          1
+        ]
+      ]
+    }
+  },
+  "item": true
+}

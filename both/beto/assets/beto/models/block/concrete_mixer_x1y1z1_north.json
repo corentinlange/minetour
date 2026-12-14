@@ -1,0 +1,11 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "beto:block/mixer_drum",
+    "drum": "beto:block/mixer_drum",
+    "mouth": "beto:block/mixer_mouth",
+    "metal": "beto:block/mixer_metal",
+    "tyre": "beto:block/mixer_tyre"
+  },
+  "elements": []
+}
