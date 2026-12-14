@@ -272,31 +272,29 @@ mod tests {
         }
     }
 
-    /// The box the game knows a vehicle by (what is clicked, hit, and drawn
-    /// or left out) is as wide as it, and stops below the eyes of those
-    /// seated: from inside it the game would aim at the vehicle whatever
-    /// they look at.
+    /// The box each vehicle will get (`width`, `height` in its entity type)
+    /// once the official launcher knows them; 0.2.109 refuses them.
+    const BOXES: [(Kind, f64, f64); 2] = [(Kind::Car, 1.9, 1.5), (Kind::Minibus, 2.25, 1.75)];
+
+    /// That box (what is clicked, hit, and drawn or left out) is as wide as
+    /// the vehicle, and stops below the eyes of those seated: from inside
+    /// it the game would aim at the vehicle whatever they look at. Not in
+    /// the entity types yet.
     #[test]
     fn boxes_are_as_wide_as_the_vehicles() {
-        for kind in Kind::ALL {
+        for (kind, width, height) in BOXES {
             let spec = kind.spec();
+            assert_eq!(width, spec.body.width, "{kind:?}");
+            assert!(height <= spec.body.height, "{kind:?}");
+            for seat in spec.seats {
+                assert!(seat[1] + EYE > height + 0.01, "{kind:?}: {seat:?}");
+            }
             let path = format!("data/vehicles/horizon/entity_type/{}.json", kind.path());
             let text = std::fs::read_to_string(&path).expect("entity type file");
-            let field = |name: &str| -> f64 {
-                let rest = text.split(&format!("\"{name}\":")).nth(1).expect(name);
-                rest.split([',', '\n'])
-                    .next()
-                    .unwrap()
-                    .trim()
-                    .parse()
-                    .expect(name)
-            };
-            let (width, height) = (field("width"), field("height"));
-            assert_eq!(width, spec.body.width, "{path}");
-            assert!(height <= spec.body.height, "{path}");
-            for seat in spec.seats {
-                assert!(seat[1] + EYE > height + 0.01, "{path}: {seat:?}");
-            }
+            assert!(
+                !text.contains("\"width\""),
+                "{path}: the launcher refuses it"
+            );
         }
     }
 

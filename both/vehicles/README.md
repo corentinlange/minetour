@@ -98,9 +98,8 @@ coughs (*Le moteur tousse…*) and you try again.
 
 ## How it works
 
-- A vehicle is an entity type of its own made from the cat's class (`template: "minecraft:cat"`)
-  with a box of its own (`width`, `height`): as wide as the vehicle, and lower than the eyes of
-  the people seated, so that they can still hit, place and eat. It is silent, its AI goals
+- A vehicle is an entity type of its own made from the cat's class (`template: "minecraft:cat"`;
+  the game's cat has no `minecraft:scale`, so its box stays a cat's), silent, its AI goals
   removed, with no gravity and no collisions of the game's (`noPhysics`), and sent to players up
   to 160 blocks away (`set_tracking_range`, as a boat; a cat is sent up to 128). Each tick,
   after the level's tick, the server works out where it goes (`src/physics.rs`) and gives it
@@ -139,11 +138,11 @@ coughs (*Le moteur tousse…*) and you try again.
   steering wheel, the doors turning about their hinges (or sliding, or lifting).
 - `src/camera.rs`: F5, behind or in front: how far from the eyes the view goes to be the
   vehicle's length plus two blocks from its middle, whatever the place and the look.
-- `src/far.rs`, `src/models.rs`: the vehicles the game leaves out. It drops a vehicle once its
-  box leaves the screen; the box is square, as wide as the vehicle but not as long, so the
-  bonnet or the back would vanish while still on the screen (up to a metre and a half of
-  minibus). The renderer notes the vehicles it is asked to draw; after it, the others up to
-  128 blocks away are drawn again as copies of their parts' block models, which the game culls
+- `src/far.rs`, `src/models.rs`: the vehicles the game leaves out. It draws a vehicle as the cat
+  it is made from: it drops it once that cat's little box leaves the screen, even with half the
+  vehicle still on it, and past the distance it draws a cat at (60 blocks at a render distance
+  of 12). The renderer notes the vehicles it is asked to draw; after it, the others up to
+  160 blocks away (as far as they are sent) are drawn again as copies of their parts' block models, which the game culls
   by their own bounds. The models (`assets/vehicles/models/vehicle/`) are made from
   `src/shapes.rs` by the tests (`VEHICLES_WRITE_MODELS=1 cargo test` writes them again).
 - `src/proto.rs`: the two messages to the server: `vehicles:input` (the driver's keys, one byte)
@@ -153,7 +152,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 
 | What | Where |
 |---|---|
-| The vehicle and seat types: `data/vehicles/horizon/entity_type/*.json` (`template`, `width`, `height`, `attributes`, `sounds`, `passenger_attachments`), as `docs/modding/src/how-to/content-mods.md` describes; sent farther with `EntityRef::set_tracking_range` | `host/entities.rs` |
+| The vehicle and seat types: `data/vehicles/horizon/entity_type/*.json` (`template`, `attributes`, `sounds`, `passenger_attachments`), as `docs/modding/src/how-to/content-mods.md` describes; sent farther with `EntityRef::set_tracking_range` | `host/entities.rs` |
 | Driving after each level's tick: `level_tick_post`; acts left over dropped in `server_tick` (`ServerTickEnd`) | `hooks/level_tick_post.rs`, `hooks/server_tick.rs` |
 | Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
 | Getting off, and refusing other riders: `entity_mount` | `hooks/interaction_key_mapping_triggered.rs` |
@@ -202,14 +201,16 @@ cd both/vehicles && cargo test
 - Players and mobs are put back out of a vehicle by the server each tick, not stopped by it as
   by a block: walking into one jolts back, and standing on its roof jitters a little (the
   client falls a bit each tick and is put back up).
-- Its click box is square, as wide as the vehicle, plus its seats' (a cat's each, at the
-  places): the ends of the bonnet and of the back are out of it, and so is the top of the
-  windows (the box stays below the eyes of the people seated). The place is chosen by the
-  look, not by those boxes.
+- Its click box is a cat's, in its middle, plus its seats' (a cat's each, at the
+  places): the hood and the back are not clickable. The place is chosen by the look, not by
+  those boxes. The game knows a box of a vehicle's size (`width` and `height` in the entity
+  type: 1.9 × 1.5 for the car, 2.25 × 1.75 for the minibus, below the eyes of the people seated,
+  kept in `kind.rs`' tests), but the official launcher (0.2.109) refuses them; they come back
+  once one knows them.
 - The boot holds nothing yet: a mod's chest menu would have to move every item itself.
 - Being a cat underneath, creepers and phantoms keep away from it.
 - The windows are clear holes; the headlights don't light the ground.
-- Where the game leaves a vehicle out (an end of it on the screen), its copies have no shadow
+- Where the game leaves a vehicle out (half off the screen, or far), its copies have no shadow
   and the light of the block above its feet.
 - A key keeps the colour its vehicle had when it was made; the plate still names its vehicle.
 - The engine's pitch rises in five steps with the speed, not continuously (a playing sound's

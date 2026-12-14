@@ -1,15 +1,15 @@
 //! The vehicles the game leaves out, drawn again as copies of their parts'
 //! models (`models.rs`).
 //!
-//! The game leaves a vehicle out once its box is off the screen. The box is
-//! square, as wide as the vehicle but not as long: turning away from a
-//! vehicle, its bonnet or its back would vanish while still on the screen
-//! (a metre and a half of minibus). Our renderer notes each vehicle it is
-//! asked to draw (`drawn`); after it, in `submit_custom_geometry`, the ones
-//! left out up to `FAR` blocks away are drawn here, where the game culls
-//! each copy with its own bounds.
+//! The game draws a vehicle as the mob it is made from, a cat: it leaves it
+//! out once that cat's little box is off the screen, even with the rest of
+//! the vehicle on it, and past the distance it draws a cat at (60 blocks at
+//! a render distance of 12). Our renderer notes each vehicle it is asked to
+//! draw (`drawn`); after it, in `submit_custom_geometry`, the ones left out
+//! up to `FAR` blocks away are drawn here, where the game culls each copy
+//! with its own bounds.
 use crate::client::Look;
-use crate::kind::Kind;
+use crate::kind::{Kind, TRACKING};
 use crate::models::{CENTRE, Part, SCALE};
 use crate::ride;
 use crate::shapes::Opening;
@@ -19,8 +19,9 @@ use mod_api::{
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-/// How far away a vehicle left out is drawn again, in blocks.
-pub const FAR: f64 = 128.0;
+/// How far away a vehicle left out is drawn again, in blocks: as far as it
+/// is sent.
+pub const FAR: f64 = TRACKING;
 
 /// The vehicles the game drew this frame.
 static DRAWN: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
