@@ -29,10 +29,15 @@ driver's keys, draws the vehicles and plays their engines.
   and a look at nothing picks the free place nearest to it. Its door opens, you sit, it shuts
   a second later. A locked vehicle shows *Verrouillé* and stays shut (a handle rattles).
 - **Doors**: sneak and right click the door you look at (outlined) to open or shut it; it stays
-  as you leave it. A right click on the back opens or shuts the boot (car) or the tailgate
-  (minibus), sneaking or not. Locking shuts every door. The car has four doors and a boot,
-  the minibus a door on each side in front, a sliding door on the right for the back rows
-  and a tailgate. Nothing is stored in the boot for now.
+  as you leave it. Locking shuts every door. The car has four doors and a boot, the minibus a
+  door on each side in front, a sliding door on the right for the back rows and a tailgate.
+- **Boot**: a right click on the back, sneaking or not, opens the boot (car) or the tailgate
+  (minibus) as a chest: *Coffre de la voiture*, 27 slots (a chest), *Coffre du minibus*, 54
+  (a double chest). It lifts while someone has it open and shuts when the last one closes it.
+  What it holds stays with the vehicle (saved with it); everybody who opens it sees the same
+  slots. A locked vehicle keeps its boot shut, and locking it, or walking more than 8 blocks
+  away from its back, closes the menu. Picked up with its key (or killed with a command), the
+  vehicle drops what its boot held at its back first, as a chest minecart does.
 - **In the vehicle**:
   - **1** to **5** (car) or **1** to **9** (minibus): move to that place, if it is free; the
     place is outlined a moment. Place 1 is the driver's, on the left. Seated, the number
@@ -126,9 +131,17 @@ coughs (*Le moteur tousse…*) and you try again.
   braking, boosting), in an
   attachment saved with the entity and synced to clients, and in the item's `custom_data` when
   picked up; the keys' data; the 16 dyes' colours.
+- `src/boot.rs`: the boot. Its contents are a second attachment of the vehicle (`vehicles:boot`,
+  saved like a chest's items, never sent), which the vehicle answers `ENTITY_ITEMS` with. A
+  click on the back opens a chest menu (`open_menu`) after the level's tick, whose slots are
+  backed by that handler (`back_mod_menu_slots`): the game moves the stacks in a transaction,
+  so two menus on one boot take from the same slots and nothing is copied. The server watches
+  the menus open each tick (too far, locked, vehicle gone: closed; a change shown to the
+  others; the last one closed: the boot shuts). Picking the vehicle up closes them, takes the
+  contents out and drops them.
 - `src/server.rs`: placing, picking up, clicks, keys, engines, the horn, driving, getting in and
-  out. Our entities are listed as they join and leave their level; summoning or removing one
-  calls those hooks back at once, so they only touch that list.
+  out, the boot opened and watched. Our entities are listed as they join and leave their level;
+  summoning or removing one calls those hooks back at once, so they only touch that list.
 - `src/client.rs`: the driver's keys (sent when they change, and once a second), the horn and
   engine keys, the number keys while seated, the view (first person on getting in, F5's
   distance), the engine sounds, the outline of the place or door looked at, and what the
@@ -167,6 +180,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | The outline: `crosshair_target` (only when the game's own pick is on the vehicle or a seat), `submit_custom_geometry` with `WorldDrawContext::lines` and `text` | `host/client_view.rs`, `client/world_draw.rs` |
 | Seats: `ServerHost::summon`, `EntityRef::start_riding` (forced), `stop_riding`, `passengers`, `vehicle`, `teleport_to`, `set_invisible` | `host/entities.rs` |
 | The vehicle's data: `AttachmentType` (`sync: true`), `get_existing`, `set` on `Holder::Entity` | `horizon-mod-runtime/src/attachments.rs` |
+| The boot: its contents in an `AttachedItems` (`ITEM_STACKS`, `sync: false`) answering `ENTITY_ITEMS` for the vehicle (`Registrar::entity_capability_before_game`); a chest menu (`ServerHost::open_menu`, `menu`, `close_menu`, `menu_closed`) whose slots are that handler (`PlayerRef::back_mod_menu_slots` with `MenuSlotPlace::EntityItems`); what falls with `LevelRef::spawn_item` | `content/attached_storage.rs`, `entity/entity_capability.rs`, `parts/entities.rs`, `host/menus.rs`, `hooks/menu_closed.rs`, `host/players.rs`, `item/menu_slot_place.rs` |
 | Items: `ItemStack::apply_components` (`minecraft:custom_data`), `PlayerRef::give_stack`, `inventory_slots`, `set_inventory_slot`; tooltips with `item_tooltip` | `item/item_stack.rs`, `host/players.rs`, `hooks/item_tooltip.rs` |
 | Sounds heard by all: `LevelRef::play_sound` (the vehicle is silent, so the entity's own sounds would not play) | `world/types.rs` |
 | Keys: `Registrar::register_key_mapping` (in Controls), `consume_click`, `mod_key`, `mapping("key.forward")`...; the number keys taken with `key_mapping_pre` | `parts/key_mappings.rs`, `host/client_input.rs`, `hooks/key_mapping_pre.rs` |
@@ -207,7 +221,9 @@ cd both/vehicles && cargo test
   type: 1.9 × 1.5 for the car, 2.25 × 1.75 for the minibus, below the eyes of the people seated,
   kept in `kind.rs`' tests), but the official launcher (0.2.109) refuses them; they come back
   once one knows them.
-- The boot holds nothing yet: a mod's chest menu would have to move every item itself.
+- In the boot, the game moves a click (left or right) and a shift-click; a drag, a number key, a
+  double click or a throw (Q) does nothing there (the SDK leaves them to the mod). Alone in a
+  world of one's own (no server), there is no chest menu: the boot only opens and shuts.
 - Being a cat underneath, creepers and phantoms keep away from it.
 - The windows are clear holes; the headlights don't light the ground.
 - Where the game leaves a vehicle out (half off the screen, or far), its copies have no shadow

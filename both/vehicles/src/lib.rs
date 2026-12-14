@@ -7,13 +7,15 @@
 //! it is first placed). A right click gets in, at the free place looked at
 //! (outlined); the number keys change places, Shift gets out by the door,
 //! which opens and shuts for them. Sneaking, a click opens or shuts the door
-//! looked at; a click at the back, the boot.
+//! looked at; a click at the back opens the boot, a chest that goes with the
+//! vehicle (single in the car, double in the minibus).
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! server drives the vehicles and keeps their keys, locks and engines with
 //! them; each client sends its driver's keys, draws the vehicles and plays
 //! their engines.
 mod boost;
+mod boot;
 mod camera;
 mod client;
 mod data;
@@ -39,10 +41,10 @@ use mod_api::{
     Flow, GetArmPoseEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionResult,
     ItemKey, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LevelRandomHost,
     LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
-    ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent,
-    PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent,
-    ServerTickPhase, StandaloneModelsEvent, SubmitCustomGeometryEvent,
+    MenuClosedEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
+    PlayerLoggedOutEvent, PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar,
+    RegistrationContext, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost,
+    ServerTickEvent, ServerTickPhase, StandaloneModelsEvent, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -109,6 +111,18 @@ impl Hooks for Vehicles {
             );
         }
         people::register(r);
+        // The boot is the vehicle's items, ahead of the game's answer for a
+        // mob (its equipment).
+        for kind in Kind::ALL {
+            r.entity_capability_before_game(
+                &mod_api::ENTITY_ITEMS,
+                kind.spec().id,
+                move |_, vehicle, ()| {
+                    let boot = boot::handler(vehicle, kind)?;
+                    Some(Box::new(boot) as Box<dyn mod_api::ResourceHandler<mod_api::ItemResource>>)
+                },
+            );
+        }
         let _ = client::FLAME.set(r.particle_key("minecraft:flame"));
         let _ = client::SMOKE.set(r.particle_key("minecraft:large_smoke"));
         let _ = ITEMS.set(Items {
@@ -284,9 +298,14 @@ impl Hooks for Vehicles {
         }
     }
 
-    /// ...and one killed with a command drops nothing.
-    fn living_drops(&self, _: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
+    /// ...and one killed with a command drops nothing but what its boot held.
+    fn living_drops(&self, host: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
         if ours(event.kind) {
+            if let Some(kind) = Kind::from_id(event.kind)
+                && let Some(vehicle) = host.entity(event.entity)
+            {
+                boot::empty_out(host, vehicle, kind);
+            }
             Flow::Cancel
         } else {
             Flow::Continue
@@ -303,6 +322,10 @@ impl Hooks for Vehicles {
         } else {
             Flow::Continue
         }
+    }
+
+    fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
+        boot::viewers().closed(event.uuid, event.window);
     }
 
     fn player_logged_out(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {

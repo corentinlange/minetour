@@ -4,8 +4,10 @@
 //!
 //! A vehicle is a mob of its own type (a cat's class, its AI taken away)
 //! moved by its velocity, which `physics` works out each tick; the places
-//! are invisible mobs riding it in order, which the players ride.
+//! are invisible mobs riding it in order, which the players ride. The boot
+//! is a chest menu on the vehicle's own storage (`boot`).
 use crate::boost::{self, Boost};
+use crate::boot::{self, Viewer};
 use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT, Spec, TRACKING};
 use crate::physics::{self, Controls, Footprint, Motion, Obstacle, Surroundings};
@@ -13,10 +15,10 @@ use crate::proto::Act;
 use crate::seats::{Aim, Ray};
 use crate::{items, quality, seats};
 use mod_api::{
-    BlockClick, Compound, EntityRef, Hand, Holder, ItemStack, LevelRef, PlayerRef, ServerHost,
-    SoundSource, Tag, Text,
+    BlockClick, Compound, EntityRef, Hand, Holder, ItemResource, ItemStack, LevelRef, MenuReplace,
+    PlayerRef, ServerHost, SoundSource, StackList, Tag, Text,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
 /// Ticks between two horns.
@@ -113,6 +115,13 @@ pub struct Server {
     /// Doors opened for someone getting in or out, by vehicle and door, and
     /// when they shut. A door opened by hand stays open.
     closing: HashMap<(u32, usize), u64>,
+    /// Who clicked which vehicle's boot: it opens after the level's tick.
+    boot_asks: Vec<(u128, u32)>,
+    /// The vehicles whose boot is open for a menu: it shuts when the last
+    /// one closes.
+    boots_open: HashSet<u32>,
+    /// What each boot open in several menus held at the last tick.
+    boots_seen: HashMap<u32, StackList<ItemResource>>,
 }
 
 impl Server {
@@ -130,6 +139,7 @@ impl Server {
     pub fn tick(&mut self) {
         self.now += 1;
         self.acts.clear();
+        self.boot_asks.clear();
         got_off_list().clear();
         let known = tracked();
         self.vehicles.retain(|id, _| known.contains_key(id));
@@ -149,14 +159,15 @@ impl Server {
         }
     }
 
-    /// After a level's tick: what its players asked for, its vehicles
-    /// driven, and who got off set down by their door.
+    /// After a level's tick: the boots open watched, what its players asked
+    /// for, its vehicles driven, and who got off set down by their door.
     pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         let ours: Vec<(u32, Tracked)> = tracked()
             .iter()
             .filter(|(_, t)| t.level == level)
             .map(|(id, t)| (*id, t.clone()))
             .collect();
+        self.watch_boots(host, level, &ours);
         if ours.is_empty() {
             return;
         }
@@ -166,6 +177,14 @@ impl Server {
             match player.filter(|p| p.entity().level(&*host) == Some(level)) {
                 Some(player) => self.do_act(host, player, act),
                 None => self.acts.push((uuid, act)),
+            }
+        }
+        let asks = std::mem::take(&mut self.boot_asks);
+        for (uuid, id) in asks {
+            if ours.iter().any(|(o, _)| *o == id) {
+                self.open_boot(host, uuid, id);
+            } else {
+                self.boot_asks.push((uuid, id));
             }
         }
         for (id, t) in &ours {
@@ -387,6 +406,27 @@ impl Server {
         if let (Some(level), Some(at)) = (vehicle.level(&*host), vehicle.position(&*host)) {
             sound(host, level, at, "vehicles:door.open", 0.8);
         }
+    }
+
+    /// Opens `door`, to stay open, or shuts it.
+    fn toggle_door(
+        &mut self,
+        host: &mut dyn ServerHost,
+        vehicle: EntityRef,
+        v: Vehicle,
+        door: usize,
+    ) {
+        let mut v = v;
+        if v.door_open(door) {
+            v.set_door(door, false);
+            self.closing.remove(&(vehicle.id(), door));
+            if let (Some(level), Some(at)) = (vehicle.level(&*host), vehicle.position(&*host)) {
+                sound(host, level, at, "vehicles:door", 1.0);
+            }
+        } else {
+            self.open_door(host, vehicle, &mut v, door, false);
+        }
+        let _ = STATE.set(host, Holder::Entity(vehicle.id()), v);
     }
 
     /// The other vehicles near `pos`, which this one can't drive into.
@@ -616,6 +656,157 @@ impl Server {
         rider.teleport_to(host, spot, None);
     }
 
+    // ---- The boot ----
+
+    /// Opens the boot of vehicle `id` for player `uuid`, as a chest, if the
+    /// vehicle is still unlocked and within reach. The boot lifts while the
+    /// menu is open.
+    fn open_boot(&mut self, host: &mut dyn ServerHost, uuid: u128, id: u32) {
+        let (Some(player), Some(vehicle)) = (host.player(uuid), host.entity(id)) else {
+            return;
+        };
+        let Some(mut v) = vehicle_data(host, vehicle) else {
+            return;
+        };
+        if v.locked || !self.near_boot(&*host, uuid, vehicle) {
+            return;
+        }
+        let back = v.kind.spec().doors.len() - 1;
+        let title = Text::literal(boot::title(v.kind));
+        let rows = boot::rows(v.kind);
+        let window = match host.open_menu(uuid, rows, title, Vec::new(), MenuReplace::CloseFirst) {
+            Ok(Some(window)) => window,
+            // No menu for this player (alone in their own world, with no
+            // server): the boot only opens and shuts, as before.
+            Ok(None) => {
+                self.toggle_door(host, vehicle, v, back);
+                return;
+            }
+            Err(e) => {
+                log::warn!("vehicles: opening a boot: {e:?}");
+                return;
+            }
+        };
+        if let Err(e) = boot::show(host, player, window, vehicle, v.kind) {
+            log::warn!("vehicles: showing a boot: {e:?}");
+            host.close_menu(uuid);
+            return;
+        }
+        boot::viewers().opened(Viewer {
+            player: uuid,
+            window,
+            vehicle: id,
+        });
+        self.boots_open.insert(id);
+        if !v.door_open(back) {
+            self.open_door(host, vehicle, &mut v, back, false);
+            let _ = STATE.set(host, Holder::Entity(id), v);
+        }
+    }
+
+    /// Whether player `uuid` stands within reach of the back of `vehicle`.
+    fn near_boot(&self, host: &dyn ServerHost, uuid: u128, vehicle: EntityRef) -> bool {
+        let Some(me) = host.player(uuid).map(|p| p.entity()) else {
+            return false;
+        };
+        let (Some(kind), Some(pos), Some(at)) = (
+            kind_of(host, vehicle),
+            vehicle.position(host),
+            me.position(host),
+        ) else {
+            return false;
+        };
+        if me.level(host) != vehicle.level(host) {
+            return false;
+        }
+        let back = add(
+            pos,
+            seats::to_world(boot::point(kind.spec()), self.yaw_of(host, vehicle)),
+        );
+        let d: f64 = (0..3).map(|i| (at[i] - back[i]).powi(2)).sum();
+        d <= boot::REACH * boot::REACH
+    }
+
+    /// The boots open in this level, each tick: a menu closes once its
+    /// player is too far, or the vehicle is locked or gone; what one menu
+    /// moved shows in the others; a boot nobody has open any more shuts.
+    fn watch_boots(&mut self, host: &mut dyn ServerHost, level: LevelRef, ours: &[(u32, Tracked)]) {
+        let here = |id: u32| ours.iter().any(|(o, _)| *o == id);
+        let open = boot::viewers().all();
+        for viewer in open {
+            // A vehicle gone from every level is seen by the first level.
+            let known = tracked().contains_key(&viewer.vehicle);
+            if known && !here(viewer.vehicle) {
+                continue;
+            }
+            let mut keep = known && host.menu(viewer.player, viewer.window).is_some();
+            if keep && let Some(vehicle) = host.entity(viewer.vehicle) {
+                let unlocked = vehicle_data(host, vehicle).is_some_and(|v| !v.locked);
+                keep = unlocked && self.near_boot(&*host, viewer.player, vehicle);
+            }
+            if !keep {
+                boot::viewers().closed(viewer.player, viewer.window);
+                boot::close(host, viewer);
+            }
+        }
+        for (id, _) in ours.iter().filter(|(_, t)| !t.seat) {
+            let open = boot::viewers().of(*id);
+            if open.len() < 2 {
+                self.boots_seen.remove(id);
+                continue;
+            }
+            // The game shows a menu what its own clicks move: the others are
+            // shown the boot again when it changed.
+            let now = boot::CONTENTS
+                .get_existing(host, Holder::Entity(*id))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            if self.boots_seen.get(id) == Some(&now) {
+                continue;
+            }
+            self.boots_seen.insert(*id, now);
+            let Some(vehicle) = host.entity(*id) else {
+                continue;
+            };
+            let Some(kind) = kind_of(&*host, vehicle) else {
+                continue;
+            };
+            for viewer in open {
+                if let Some(player) = host.player(viewer.player)
+                    && let Err(e) = boot::show(host, player, viewer.window, vehicle, kind)
+                {
+                    log::warn!("vehicles: showing a boot again: {e:?}");
+                }
+            }
+        }
+        let shut: Vec<u32> = self
+            .boots_open
+            .iter()
+            .copied()
+            .filter(|id| here(*id) && boot::viewers().of(*id).is_empty())
+            .collect();
+        for id in shut {
+            self.boots_open.remove(&id);
+            let Some(vehicle) = host.entity(id) else {
+                continue;
+            };
+            let Some(mut v) = vehicle_data(host, vehicle) else {
+                continue;
+            };
+            let back = v.kind.spec().doors.len() - 1;
+            if v.door_open(back) {
+                v.set_door(back, false);
+                let _ = STATE.set(host, Holder::Entity(id), v);
+                if let Some(at) = vehicle.position(&*host) {
+                    sound(host, level, at, "vehicles:door", 1.0);
+                }
+            }
+        }
+        let known = tracked();
+        self.boots_open.retain(|id| known.contains_key(id));
+    }
+
     // ---- Clicks ----
 
     /// A right click on a vehicle or one of its seats. It comes twice, once
@@ -842,16 +1033,15 @@ impl Server {
         let aim = seats::aim(spec, &taken, &ray, sneaking)
             .or_else(|| seats::aim(spec, &taken, &ray, false));
         match aim {
-            Some(Aim::Door(door)) => {
-                if v.door_open(door) {
-                    v.set_door(door, false);
-                    self.closing.remove(&(vehicle.id(), door));
-                    sound(host, level, pos, "vehicles:door", 1.0);
-                } else {
-                    self.open_door(host, vehicle, &mut v, door, false);
+            // The boot opens as a chest after the level's tick, where nobody's
+            // turn is being played.
+            Some(Aim::Door(door)) if boot::is_boot(spec, door) => {
+                let ask = (player.uuid(), vehicle.id());
+                if self.boot_asks.len() < 256 && !self.boot_asks.contains(&ask) {
+                    self.boot_asks.push(ask);
                 }
-                let _ = STATE.set(host, Holder::Entity(vehicle.id()), v);
             }
+            Some(Aim::Door(door)) => self.toggle_door(host, vehicle, v, door),
             Some(Aim::Seat(i)) if i < places.len() => {
                 if rider.start_riding(host, places[i], true) {
                     self.open_door(host, vehicle, &mut v, spec.seat_doors[i], true);
@@ -885,6 +1075,9 @@ impl Server {
         for seat in places {
             seat.discard(host);
         }
+        boot::empty_out(host, vehicle, v.kind);
+        self.boots_open.remove(&vehicle.id());
+        self.boots_seen.remove(&vehicle.id());
         let (level, at) = (vehicle.level(&*host), vehicle.position(&*host));
         vehicle.discard(host);
         self.vehicles.remove(&vehicle.id());
