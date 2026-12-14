@@ -1,0 +1,14 @@
+id = "beto"
+name = "Beto"
+version = "0.1.0"
+description = "An orange concrete mixer full of Jacqueline, a cocktail: fill an ecocup there (craft them from glass panes, dye them any colour) and drink it. Each one adds to the nausea, longer and stronger."
+authors = ["Corentin Lange"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

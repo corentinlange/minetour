@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=south": {
+      "model": "beto:block/concrete_mixer"
+    },
+    "facing=west": {
+      "model": "beto:block/concrete_mixer",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "beto:block/concrete_mixer",
+      "y": 180
+    },
+    "facing=east": {
+      "model": "beto:block/concrete_mixer",
+      "y": 270
+    }
+  }
+}
