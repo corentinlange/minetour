@@ -28,6 +28,7 @@ jobs:
       commit: ${{ steps.pin.outputs.commit }}
       tag: ${{ steps.pin.outputs.tag }}
       built: ${{ steps.built.outputs.built }}
+      official: ${{ steps.official.outputs.built }}
     steps:
       - uses: actions/checkout@v4
       - id: pin
@@ -45,10 +46,36 @@ jobs:
             echo "$TAG already has $ASSET"
             echo "built=true" >> "$GITHUB_OUTPUT"
           fi
+      # Newer Nightlies have Horizon's own macOS build again: the launcher then installs that one.
+      - id: official
+        env:
+          COMMIT: ${{ steps.pin.outputs.commit }}
+        run: |
+          curl -fsS https://dl.playhorizon.dev/dist/releases.json | python3 -c '
+          import base64, json, os, sys
+          short = os.environ["COMMIT"][:7]
+          def releases(node):
+              if isinstance(node, dict):
+                  if "tag" in node:
+                      yield node
+                  for value in node.values():
+                      yield from releases(value)
+              elif isinstance(node, list):
+                  for value in node:
+                      yield from releases(value)
+          payload = json.loads(base64.b64decode(json.load(sys.stdin)["payload"]))
+          for release in releases(payload):
+              names = [f.get("name") for f in release.get("files", [])]
+              if release["tag"].startswith("nightly-") and release["tag"].endswith("-" + short) \
+                      and "horizon-macos-arm64.zip" in names:
+                  print(release["tag"], "has a macOS build: nothing to do")
+                  print("built=true", file=open(os.environ["GITHUB_OUTPUT"], "a"))
+                  break
+          '
 
   build:
     needs: pin
-    if: needs.pin.outputs.built != 'true'
+    if: needs.pin.outputs.built != 'true' && needs.pin.outputs.official != 'true'
     # Apple silicon. Intel Macs would need a build on an Intel runner (the SDK's proc macros run in
     # the player's own rustc).
     runs-on: macos-latest
