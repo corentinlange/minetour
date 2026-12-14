@@ -230,8 +230,12 @@ mod tests {
             let none = vec![false; spec.seats.len()];
             let behind = -spec.body.length / 2.0 - 2.0;
             let back = look([0.3, 1.6, behind], point(spec));
-            for sneaking in [false, true] {
-                let Some(Aim::Door(door)) = seats::aim(spec, &none, &back, sneaking) else {
+            // Sneaking or not, the boot shut or open (someone has it open).
+            for (sneaking, open) in [(false, false), (true, false), (false, true)] {
+                let mut doors = vec![false; spec.doors.len()];
+                doors[spec.doors.len() - 1] = open;
+                let Some((Aim::Door(door), _)) = seats::aim(spec, &none, &doors, &back, sneaking)
+                else {
                     panic!("{kind:?}: the back missed");
                 };
                 assert!(is_boot(spec, door), "{kind:?}");

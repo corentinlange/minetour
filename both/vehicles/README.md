@@ -23,14 +23,18 @@ driver's keys, draws the vehicles and plays their engines.
     24 blocks; seated at the wheel, start or stop the engine instead (a click on the vehicle too);
   - sneak and right click the vehicle: pick it up (nobody inside). The item keeps its quality,
     colour and key: placed again, it gives no new key.
-- **Getting in**: look at a place through the vehicle and right click it with anything but its
-  key or a dye. The place you will sit in is outlined, with its name (*Volant*, *Passager
-  avant*, *Rang 2 gauche*...); a taken place passes the look on to the next free one behind it,
-  and a look at nothing picks the free place nearest to it. Its door opens, you sit, it shuts
-  a second later. A locked vehicle shows *Verrouillé* and stays shut (a handle rattles).
-- **Doors**: sneak and right click the door you look at (outlined) to open or shut it; it stays
-  as you leave it. Locking shuts every door. The car has four doors and a boot, the minibus a
-  door on each side in front, a sliding door on the right for the back rows and a tailgate.
+- **Doors**: what a right click (with anything but a key or a dye) will act on is outlined in
+  yellow, with its name and what it does: a shut door anywhere on its panel (*Porte avant
+  gauche · Ouvrir*), an open one where it swung, slid or lifted to (*· Fermer*). It stays as
+  you leave it, even while driving. Locking shuts every door. The car has four doors and a
+  boot, the minibus a door on each side in front, a sliding door on the right for the back
+  rows and a tailgate. Sneaking, a right click only ever picks a door.
+- **Getting in**: open a door, then right click through it the free place you want: it is
+  outlined with its name (*1 · Volant*, *Passager avant*, *Rang 2 gauche*...) and you sit
+  there; the door stays open. A place is only reached through its own door (the minibus' back
+  rows through the sliding door): with its door shut, the look picks that door instead. A taken
+  place (outlined orange, *prise*) passes the look on to the next free one behind it. A locked
+  vehicle shows *Verrouillé* in red and stays shut (a handle rattles).
 - **Boot**: a right click on the back, sneaking or not, opens the boot (car) or the tailgate
   (minibus) as a chest: *Coffre de la voiture*, 27 slots (a chest), *Coffre du minibus*, 54
   (a double chest). It lifts while someone has it open and shuts when the last one closes it.
@@ -39,6 +43,8 @@ driver's keys, draws the vehicles and plays their engines.
   away from its back, closes the menu. Picked up with its key (or killed with a command), the
   vehicle drops what its boot held at its back first, as a chest minecart does.
 - **In the vehicle**:
+  - **right click**: open or shut your place's door (holding food, a bow, a shield..., the
+    game uses it instead; the key at the wheel starts the engine).
   - **1** to **5** (car) or **1** to **9** (minibus): move to that place, if it is free; the
     place is outlined a moment. Place 1 is the driver's, on the left. Seated, the number
     keys never change the hotbar slot (the mouse wheel still does).
@@ -116,9 +122,12 @@ coughs (*Le moteur tousse…*) and you try again.
   blocks and other vehicles it runs into, climbing a step up to its height (`step`) a bit each
   tick, up a ramp before it (so it rises smoothly without stopping), sliding along walls, following the ground down and falling.
   Water slows it down. Everything there is tested without the game.
-- `src/seats.rs`: the places: the look of a player turned into the vehicle's frame, the place or
-  door it aims at (the first box it goes through), which place a seat is from where it sits
-  (the client doesn't know the seats' order), where to get out.
+- `src/seats.rs`: the places: the look of a player turned into the vehicle's frame, the door or
+  place it aims at (the first door, shut or open, or free place behind an open door it goes
+  through, else the body), which place a seat is from where it sits (the client doesn't know
+  the seats' order), where to get out.
+- `src/doors.rs`: how a door moves as it opens (turned about its hinge, slid back or lifted),
+  the same for the renderer and for a look, which meets an open door's panel where it is.
 - `src/quality.rs`: the stars, their odds and the chance to start.
 - `src/boost.rs`: the boost's clock (1.5 s, then 20 s to charge), the server's and the driver's
   gauge's; `Handling::boosted` and `limit` in `src/physics.rs`.
@@ -140,12 +149,17 @@ coughs (*Le moteur tousse…*) and you try again.
   others; the last one closed: the boot shuts). Picking the vehicle up closes them, takes the
   contents out and drops them.
 - `src/server.rs`: placing, picking up, clicks, keys, engines, the horn, driving, getting in and
-  out, the boot opened and watched. Our entities are listed as they join and leave their level;
+  out, the boot opened and watched. A door or place clicked comes from the client, which aimed
+  with its own look: the server checks it (within reach, riding nothing, unlocked, the place
+  free and its door open) and does it, without guessing the look again. Our entities are listed as they join and leave their level;
   summoning or removing one calls those hooks back at once, so they only touch that list.
 - `src/client.rs`: the driver's keys (sent when they change, and once a second), the horn and
   engine keys, the number keys while seated, the view (first person on getting in, turned
-  with the vehicle every frame in `render_frame_pre`, F5's distance), the engine sounds, the outline of the place or door looked at, and what the
-  renderer reads (doors swinging over five ticks).
+  with the vehicle every frame in `render_frame_pre`, F5's distance), the engine sounds, the
+  door or place looked at (worked out again every frame, with the look and the vehicles as they
+  are drawn, against every vehicle within reach, not only the one the game's crosshair is on),
+  outlined, and a right click on it sent to the server instead of the game using it, and what
+  the renderer reads (doors swinging over five ticks).
 - `src/render.rs`: the boxes of `src/shapes.rs`, the body tinted with the vehicle's colour, the
   lights full bright when the engine runs, the wheels turning and the front ones steering, the
   steering wheel, the doors turning about their hinges (or sliding, or lifting).
@@ -159,7 +173,8 @@ coughs (*Le moteur tousse…*) and you try again.
   by their own bounds. The models (`assets/vehicles/models/vehicle/`) are made from
   `src/shapes.rs` by the tests (`VEHICLES_WRITE_MODELS=1 cargo test` writes them again).
 - `src/proto.rs`: the two messages to the server: `vehicles:input` (the driver's keys, one byte)
-  and `vehicles:act` (horn, engine, boost, move to place n).
+  and `vehicles:act` (horn, engine, boost, move to place n, one's own door; from outside, a
+  door or a place of a vehicle, by its entity id).
 
 Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, under `src/`):
 
@@ -169,7 +184,8 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | Driving after each level's tick: `level_tick_post`; acts left over dropped in `server_tick` (`ServerTickEnd`) | `hooks/level_tick_post.rs`, `hooks/server_tick.rs` |
 | Our entities followed: `entity_join_level`, `entity_leave_level` | `hooks/entity_join_level.rs`, `hooks/entity_leave_level.rs` |
 | Getting off, and refusing other riders: `entity_mount` | `hooks/interaction_key_mapping_triggered.rs` |
-| Clicks on a vehicle: `entity_interact_specific` (the acting player from `players().acting_player()`), `entity_interact` (the client's answer, and the same click again); the place or door from the player's `EntityRef::eye_position` and `rotation` | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs`, `host/entities.rs` |
+| A right click on a door or place, or seated, taken from the game on the client: `interaction_key_mapping_triggered` (the use key, main hand, cancelled, the hand swung on a press); what is held, `LivingRef::hand_item`, `ItemResource::use_duration` | `hooks/interaction_key_mapping_triggered.rs`, `host/living.rs`, `content/resource.rs` |
+| Clicks on a vehicle with the key or a dye: `entity_interact_specific` (the acting player from `players().acting_player()`), `entity_interact` (the client's answer, and the same click again) | `hooks/entity_interact_specific.rs`, `hooks/entity_interact.rs` |
 | Placing, and the key on a block or in the air: `right_click_block`, `right_click_item`, both cancelled with `InteractionResult::Success` | `hooks/right_click_block.rs`, `hooks/right_click_item.rs` |
 | Never hurt, never dropping anything: `living_incoming_damage`, `attack_entity`, `living_drops`, `living_experience_drop` | `hooks/entity_leave_level.rs`, `hooks/attack_entity.rs`, `hooks/living_drops.rs`, `hooks/living_experience_drop.rs` |
 | A player leaving gets out first (else the game would save the vehicle with them): `player_logged_out` | `hooks/player_logged_out.rs` |
@@ -177,7 +193,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | Moving the vehicle: `EntityRef::set_no_physics`, `set_no_gravity`, `set_velocity`, `set_rotation`, `set_head_yaw`; its goals removed with `MobRef::remove_goal` | `host/entities.rs`, `host/mobs.rs` |
 | The world around: `LevelRef::collision_boxes`, `has_collisions`, `entities_in`; `EntityRef::fluid_heights` | `host/levels.rs`, `host/entities.rs` |
 | Keeping players and mobs out: `entities_in`, `EntityRef::bounding_box`, `teleport_to`, `push` (no mod-made entity type collides as a boat or a shulker does: the templates are mobs) | `host/levels.rs`, `host/entities.rs` |
-| The outline: `crosshair_target` (only when the game's own pick is on the vehicle or a seat), `submit_custom_geometry` with `WorldDrawContext::lines` and `text` | `host/client_view.rs`, `client/world_draw.rs` |
+| The outline: the look from `EntityRef::eye_position` (the view's camera in the first person) and `rotation`; `crosshair_target` (a block or another entity before the vehicle wins); `submit_custom_geometry` with `WorldDrawContext::lines`, `quads` and `text` | `host/entities.rs`, `host/client_view.rs`, `client/world_draw.rs` |
 | Seats: `ServerHost::summon`, `EntityRef::start_riding` (forced), `stop_riding`, `passengers`, `vehicle`, `teleport_to`, `set_invisible` | `host/entities.rs` |
 | The vehicle's data: `AttachmentType` (`sync: true`), `get_existing`, `set` on `Holder::Entity` | `horizon-mod-runtime/src/attachments.rs` |
 | The boot: its contents in an `AttachedItems` (`ITEM_STACKS`, `sync: false`) answering `ENTITY_ITEMS` for the vehicle (`Registrar::entity_capability_before_game`); a chest menu (`ServerHost::open_menu`, `menu`, `close_menu`, `menu_closed`) whose slots are that handler (`PlayerRef::back_mod_menu_slots` with `MenuSlotPlace::EntityItems`); what falls with `LevelRef::spawn_item` | `content/attached_storage.rs`, `entity/entity_capability.rs`, `parts/entities.rs`, `host/menus.rs`, `hooks/menu_closed.rs`, `host/players.rs`, `item/menu_slot_place.rs` |
@@ -215,12 +231,18 @@ cd both/vehicles && cargo test
 - Players and mobs are put back out of a vehicle by the server each tick, not stopped by it as
   by a block: walking into one jolts back, and standing on its roof jitters a little (the
   client falls a bit each tick and is put back up).
-- Its click box is a cat's, in its middle, plus its seats' (a cat's each, at the
-  places): the hood and the back are not clickable. The place is chosen by the look, not by
-  those boxes. The game knows a box of a vehicle's size (`width` and `height` in the entity
-  type: 1.9 × 1.5 for the car, 2.25 × 1.75 for the minibus, below the eyes of the people seated,
-  kept in `kind.rs`' tests), but the official launcher (0.2.109) refuses them; they come back
-  once one knows them.
+- The game's own box of a vehicle is a cat's, in its middle, plus its seats' (a cat's each, at
+  the places). The doors and places don't need it (the client aims with its own boxes), but a
+  dye, and the key sneaking (to pick it up), go the game's way: on those boxes only (the key
+  locks and unlocks from anywhere). The game knows a box of a vehicle's size (`width` and
+  `height` in the entity type: 1.9 × 1.5 for the car, 2.25 × 1.75 for the minibus, below the
+  eyes of the people seated, kept in `kind.rs`' tests), but the official launcher (0.2.109)
+  refuses them; they come back once one knows them.
+- A look into a vehicle meets its doors and places, not its walls: a free place whose door is
+  open can be picked through the window beside it. Its body (hood, roof) takes a right click
+  and does nothing.
+- A block in the way is seen as the game sees it (its crosshair, up to its reach): a vehicle
+  up to 6 blocks away behind a wall farther than that reach can still be clicked.
 - In the boot, the game moves a click (left or right) and a shift-click; a drag, a number key, a
   double click or a throw (Q) does nothing there (the SDK leaves them to the mod). Alone in a
   world of one's own (no server), there is no chest menu: the boot only opens and shuts.

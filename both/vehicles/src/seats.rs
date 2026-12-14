@@ -1,5 +1,6 @@
 //! The places in a vehicle: which one a click picks, and where someone
 //! getting out stands.
+use crate::doors;
 use crate::kind::{Seat, Spec};
 use crate::physics::{Aabb, Body, forward, left};
 
@@ -72,22 +73,13 @@ impl Ray {
         }
         Some(near)
     }
+}
 
-    /// How far `point` is from the ray (from its start, if behind it).
-    pub fn miss(&self, point: [f64; 3]) -> f64 {
-        let d = [
-            point[0] - self.from[0],
-            point[1] - self.from[1],
-            point[2] - self.from[2],
-        ];
-        let t = (d[0] * self.dir[0] + d[1] * self.dir[1] + d[2] * self.dir[2]).max(0.0);
-        let off = [
-            d[0] - t * self.dir[0],
-            d[1] - t * self.dir[1],
-            d[2] - t * self.dir[2],
-        ];
-        (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt()
-    }
+/// How far `point` is from `area` (0 inside it).
+pub fn distance_to(area: &Aabb, point: [f64; 3]) -> f64 {
+    let d: [f64; 3] =
+        std::array::from_fn(|i| (area[i] - point[i]).max(point[i] - area[i + 3]).max(0.0));
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// The room a seated player takes, in the vehicle's frame: what a look
@@ -106,51 +98,97 @@ pub fn seat_area(seat: Seat) -> Aabb {
 /// What a look at a vehicle is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aim {
-    /// A free place, to sit in.
+    /// A free place, its door open, to sit in.
     Seat(usize),
-    /// A door: sneaking at the side doors, or at the back.
+    /// A door, to open or shut; the last one is the boot.
     Door(usize),
-    /// Places only, all taken.
-    Full,
+    /// A place taken, seen through its open door, with no free one behind.
+    Taken(usize),
+    /// The body, where nothing is clicked.
+    Body,
 }
 
-/// What `ray` aims at in a vehicle of `spec` whose places `taken` are.
-/// Sneaking, the doors only. Else the back door if it comes first, or the
-/// free place the ray goes through first, else the one it passes nearest.
-pub fn aim(spec: &Spec, taken: &[bool], ray: &Ray, sneaking: bool) -> Option<Aim> {
-    let first = |areas: &mut dyn Iterator<Item = (usize, Aabb)>| {
-        areas
-            .filter_map(|(i, a)| ray.hits(&a).map(|t| (i, t)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+/// Where a look meets door `door` of `spec`, if it does, from the door's
+/// side only (never across the vehicle): shut, its area; open, its panel
+/// where it swung, slid or lifted to. The boot is its area, open or shut:
+/// a click there opens its chest.
+pub fn door_hit(spec: &Spec, door: usize, open: bool, ray: &Ray) -> Option<f64> {
+    let area = spec.doors[door].area;
+    let back = door + 1 == spec.doors.len();
+    let middle = [(area[0] + area[3]) / 2.0, (area[2] + area[5]) / 2.0];
+    let outside = if back {
+        ray.from[2] < middle[1]
+    } else {
+        (ray.from[0] - middle[0]) * middle[0] > 0.0
     };
-    let doors = &mut spec.doors.iter().map(|d| d.area).enumerate();
-    if sneaking {
-        return first(doors).map(|(i, _)| Aim::Door(i));
+    if !outside {
+        return None;
     }
-    let back = spec.doors.len() - 1;
-    let free = |i: &usize| !taken.get(*i).copied().unwrap_or(false);
-    let any_seat = first(&mut spec.seats.iter().map(|s| seat_area(*s)).enumerate());
-    if let Some(t) = ray.hits(&spec.doors[back].area)
-        && any_seat.is_none_or(|(_, s)| t < s)
-    {
-        return Some(Aim::Door(back));
+    if !open || back {
+        return ray.hits(&area);
     }
-    let hit = first(
-        &mut spec
-            .seats
-            .iter()
-            .map(|s| seat_area(*s))
-            .enumerate()
-            .filter(|(i, _)| free(i)),
-    );
-    if let Some((i, _)) = hit {
-        return Some(Aim::Seat(i));
+    let shape = &spec.shape.doors[door];
+    let turned = Ray {
+        from: doors::to_shut(shape, 1.0, ray.from),
+        dir: doors::dir_to_shut(shape, 1.0, ray.dir),
+    };
+    turned.hits(&doors::panel(shape))
+}
+
+/// The vehicle's body, in its frame.
+pub fn body_area(spec: &Spec) -> Aabb {
+    let b = spec.body;
+    [
+        -b.width / 2.0,
+        0.0,
+        -b.length / 2.0,
+        b.width / 2.0,
+        b.height,
+        b.length / 2.0,
+    ]
+}
+
+/// What `ray` aims at in a vehicle of `spec` whose places `taken` are and
+/// whose doors `open` are, and how far along the ray: the first door or
+/// free place it meets. A place is only reached through its open door
+/// (`seat_doors`); a taken one passes the look on to the next free one
+/// behind it. Sneaking, the doors only.
+pub fn aim(
+    spec: &Spec,
+    taken: &[bool],
+    open: &[bool],
+    ray: &Ray,
+    sneaking: bool,
+) -> Option<(Aim, f64)> {
+    let is_open = |door: usize| open.get(door).copied().unwrap_or(false);
+    let mut first: Option<(Aim, f64)> = None;
+    let mut keep = |aim: Aim, t: f64| {
+        if first.is_none_or(|(_, best)| t < best) {
+            first = Some((aim, t));
+        }
+    };
+    for door in 0..spec.doors.len() {
+        if let Some(t) = door_hit(spec, door, is_open(door), ray) {
+            keep(Aim::Door(door), t);
+        }
     }
-    let nearest = (0..spec.seats.len()).filter(free).min_by(|a, b| {
-        ray.miss(spec.seats[*a])
-            .total_cmp(&ray.miss(spec.seats[*b]))
-    });
-    Some(nearest.map_or(Aim::Full, Aim::Seat))
+    let mut seen_taken: Option<(Aim, f64)> = None;
+    for (i, seat) in spec.seats.iter().enumerate() {
+        if sneaking || !is_open(spec.seat_doors[i]) {
+            continue;
+        }
+        let Some(t) = ray.hits(&seat_area(*seat)) else {
+            continue;
+        };
+        if !taken.get(i).copied().unwrap_or(false) {
+            keep(Aim::Seat(i), t);
+        } else if seen_taken.is_none_or(|(_, best)| t < best) {
+            seen_taken = Some((Aim::Taken(i), t));
+        }
+    }
+    first
+        .or(seen_taken)
+        .or_else(|| ray.hits(&body_area(spec)).map(|t| (Aim::Body, t)))
 }
 
 /// Which place is at `local` (a seat's position in the vehicle's frame),
@@ -274,58 +312,138 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_look_picks_the_place_it_is_on() {
-        let spec = Kind::Car.spec();
-        let none = [false; 5];
-        // From the left (+x), at each place on that side.
-        let at = |s: Seat| look([4.0, 1.6, s[2]], [s[0], s[1] + 0.3, s[2]]);
-        assert_eq!(
-            aim(spec, &none, &at(spec.seats[0]), false),
-            Some(Aim::Seat(0))
-        );
-        assert_eq!(
-            aim(spec, &none, &at(spec.seats[2]), false),
-            Some(Aim::Seat(2))
-        );
-        // From the right, the places on the right.
-        let right = |s: Seat| look([-4.0, 1.6, s[2]], [s[0], s[1] + 0.3, s[2]]);
-        assert_eq!(
-            aim(spec, &none, &right(spec.seats[1]), false),
-            Some(Aim::Seat(1))
-        );
-        assert_eq!(
-            aim(spec, &none, &right(spec.seats[4]), false),
-            Some(Aim::Seat(4))
-        );
-        // The driver's taken: the passenger's, across, along the same look.
-        let mut taken = none;
-        taken[0] = true;
-        assert_eq!(
-            aim(spec, &taken, &at(spec.seats[0]), false),
-            Some(Aim::Seat(1))
-        );
-        // A look past the places: the free one nearest it.
-        let above = look([4.0, 3.5, 0.2], [0.0, 3.5, 0.2]);
-        assert_eq!(aim(spec, &taken, &above, false), Some(Aim::Seat(1)));
-        assert_eq!(aim(spec, &[true; 5], &above, false), Some(Aim::Full));
+    /// The doors of a car, all shut but `open`.
+    fn opened(open: &[usize]) -> Vec<bool> {
+        (0..5).map(|d| open.contains(&d)).collect()
     }
 
     #[test]
-    fn a_look_at_the_back_or_sneaking_picks_a_door() {
+    fn shut_doors_are_clicked_where_they_are() {
         let spec = Kind::Car.spec();
         let none = [false; 5];
+        let shut = opened(&[]);
+        // From the left, at each place on that side: its door.
+        let at = |s: Seat| look([4.0, 1.6, s[2]], [s[0], s[1] + 0.3, s[2]]);
+        let pick = |ray: &Ray| aim(spec, &none, &shut, ray, false).map(|(a, _)| a);
+        assert_eq!(pick(&at(spec.seats[0])), Some(Aim::Door(0)));
+        assert_eq!(pick(&at(spec.seats[2])), Some(Aim::Door(2)));
+        // From the right, the doors on the right.
+        let right = |s: Seat| look([-4.0, 1.6, s[2]], [s[0], s[1] + 0.3, s[2]]);
+        assert_eq!(pick(&right(spec.seats[1])), Some(Aim::Door(1)));
+        assert_eq!(pick(&right(spec.seats[4])), Some(Aim::Door(3)));
+        // Anywhere on a door's panel, high or low, front or back.
+        let low = look([4.0, 1.0, 0.3], [0.9, 0.45, 0.3]);
+        assert_eq!(pick(&low), Some(Aim::Door(0)));
+        let rear = look([4.0, 1.6, -1.4], [0.9, 1.7, -1.4]);
+        assert_eq!(pick(&rear), Some(Aim::Door(2)));
+        // The back, the boot.
         let back = look([0.0, 1.6, -5.0], [0.0, 1.2, 0.0]);
-        assert_eq!(aim(spec, &none, &back, false), Some(Aim::Door(4)));
-        let side = look([4.0, 1.6, -0.1], [0.0, 1.0, -0.1]);
-        assert_eq!(aim(spec, &none, &side, true), Some(Aim::Door(0)));
-        let rear_right = look([-4.0, 1.6, -1.0], [0.0, 1.0, -1.0]);
-        assert_eq!(aim(spec, &none, &rear_right, true), Some(Aim::Door(3)));
-        // Sneaking, a look at nothing.
+        assert_eq!(pick(&back), Some(Aim::Door(4)));
+        // The hood: the body, where nothing is clicked; nothing above it.
+        let hood = look([0.0, 2.5, 5.0], [0.0, 1.0, 1.5]);
+        assert_eq!(pick(&hood), Some(Aim::Body));
+        assert_eq!(pick(&look([4.0, 3.5, 0.2], [0.0, 3.5, 0.2])), None);
+    }
+
+    #[test]
+    fn an_open_door_lets_the_look_in_to_its_places() {
+        let spec = Kind::Car.spec();
+        let none = [false; 5];
+        let pick = |open: &[bool], taken: &[bool], ray: &Ray| {
+            aim(spec, taken, open, ray, false).map(|(a, _)| a)
+        };
+        // A little behind the open driver's door, at the wheel.
+        let driver = look([3.0, 1.6, -0.6], [0.47, 0.9, 0.0]);
+        assert_eq!(pick(&opened(&[0]), &none, &driver), Some(Aim::Seat(0)));
+        // Sneaking, only the doors: the look goes in and finds none.
         assert_eq!(
-            aim(spec, &none, &look([4.0, 5.0, 0.0], [0.0, 5.0, 0.0]), true),
-            None
+            aim(spec, &none, &opened(&[0]), &driver, true).map(|(a, _)| a),
+            Some(Aim::Body)
         );
+        // The back left place, through its own open door.
+        let back_left = look([3.0, 1.6, -1.6], [0.5, 0.9, -1.06]);
+        assert_eq!(pick(&opened(&[2]), &none, &back_left), Some(Aim::Seat(2)));
+        // The driver's taken, the passenger's door open: across, the
+        // passenger's place.
+        let mut taken = none;
+        taken[0] = true;
+        let across = look([3.0, 1.6, -0.6], [0.0, 0.9, 0.0]);
+        assert_eq!(pick(&opened(&[0, 1]), &taken, &across), Some(Aim::Seat(1)));
+        // Its door shut, the passenger's place can't be reached: the look
+        // stops at the place taken (never the far door, from inside).
+        assert_eq!(pick(&opened(&[0]), &taken, &across), Some(Aim::Taken(0)));
+        // Both taken, both doors open: not the far door, across the car.
+        taken[1] = true;
+        assert_eq!(pick(&opened(&[0, 1]), &taken, &across), Some(Aim::Taken(0)));
+    }
+
+    #[test]
+    fn a_shut_door_keeps_its_places() {
+        let spec = Kind::Car.spec();
+        let none = [false; 5];
+        // From the right, through the open passenger's door, at the
+        // driver's place: its door is shut, so the passenger's is taken.
+        let mut taken = none;
+        taken[1] = true;
+        let ray = look([-3.0, 1.6, -0.6], [0.47, 0.9, 0.0]);
+        let pick = |open: &[bool]| aim(spec, &taken, open, &ray, false).map(|(a, _)| a);
+        assert_eq!(pick(&opened(&[1])), Some(Aim::Taken(1)));
+        assert_eq!(pick(&opened(&[0, 1])), Some(Aim::Seat(0)));
+        // The minibus' second row through the sliding door: shut, the door.
+        let bus = Kind::Minibus.spec();
+        let none = [false; 9];
+        let row2 = look([-3.5, 2.0, 0.4], [-0.6875, 1.1, 0.125]);
+        let pick =
+            |open: &[bool], taken: &[bool]| aim(bus, taken, open, &row2, false).map(|(a, _)| a);
+        let slid = [false, false, true, false];
+        assert_eq!(pick(&[false; 4], &none), Some(Aim::Door(2)));
+        assert_eq!(pick(&slid, &none), Some(Aim::Seat(5)));
+        // Taken, the look goes on to the middle one behind it.
+        let mut taken = none;
+        taken[5] = true;
+        assert_eq!(pick(&slid, &taken), Some(Aim::Seat(4)));
+        // The front doors don't open the back rows.
+        assert_eq!(pick(&[true, true, false, false], &none), Some(Aim::Door(2)));
+    }
+
+    #[test]
+    fn an_open_door_is_clicked_where_it_swung() {
+        let spec = Kind::Car.spec();
+        let none = [false; 5];
+        let open = opened(&[0]);
+        let shape = &spec.shape.doors[0];
+        // The middle of the panel, swung out.
+        let p = doors::panel(shape);
+        let middle = [
+            (p[0] + p[3]) / 2.0,
+            (p[1] + p[4]) / 2.0,
+            (p[2] + p[5]) / 2.0,
+        ];
+        let swung = doors::to_open(shape, 1.0, middle);
+        let at_panel = look([swung[0] + 2.5, 1.6, swung[2] + 1.5], swung);
+        assert_eq!(
+            aim(spec, &none, &open, &at_panel, false).map(|(a, _)| a),
+            Some(Aim::Door(0))
+        );
+        // Where it was shut there is nothing but the doorway, onto the place.
+        let doorway = look([3.0, 1.6, -0.6], [0.95, 1.2, -0.2]);
+        assert_eq!(
+            aim(spec, &none, &open, &doorway, false).map(|(a, _)| a),
+            Some(Aim::Seat(0))
+        );
+        // Sneaking at the open panel shuts it too.
+        assert_eq!(
+            aim(spec, &none, &open, &at_panel, true).map(|(a, _)| a),
+            Some(Aim::Door(0))
+        );
+    }
+
+    #[test]
+    fn distances_to_boxes() {
+        let area = [-1.0, 0.0, -1.0, 1.0, 1.0, 1.0];
+        assert_eq!(distance_to(&area, [0.0, 0.5, 0.0]), 0.0);
+        assert!((distance_to(&area, [4.0, 0.5, 0.0]) - 3.0).abs() < 1e-9);
+        assert!((distance_to(&area, [4.0, 5.0, 0.0]) - 5.0).abs() < 1e-9);
     }
 
     #[test]

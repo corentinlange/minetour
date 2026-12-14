@@ -5,10 +5,11 @@
 //! turning and steering, the steering wheel, the doors opening. The seats
 //! draw nothing.
 use crate::client::{self, Look};
+use crate::doors;
 use crate::far;
 use crate::kind::Kind;
 use crate::ride;
-use crate::shapes::{Cuboid, Opening, Shape};
+use crate::shapes::{Cuboid, Shape};
 use mod_api::{
     BlockEntityDrawContext, CubeListBuilder, EntityRenderState, EntityRenderer, LayerDefinition,
     MeshDefinition, ModelPart, PartPose,
@@ -131,23 +132,12 @@ impl EntityRenderer for VehicleRenderer {
                 0.0
             };
             draw.push();
+            // Turned, slid or lifted about its hinge (`doors.rs`, as a look
+            // finds it).
+            let moved = doors::moved(door.opening, open);
             draw.translate(blocks(door.hinge));
-            match door.opening {
-                // The back edge out to its side, about the front edge.
-                Opening::Swing(side) => {
-                    draw.rotate_about([0.0, 1.0, 0.0], -side * 65.0 * open, [0.0; 3]);
-                }
-                // Out a little, then back along the side.
-                Opening::Slide(side) => {
-                    let out = (open * 4.0).min(1.0) * 1.5 / 16.0;
-                    let back = ((open - 0.25) / 0.75).max(0.0) * 15.0 / 16.0;
-                    draw.translate([side * out, 0.0, -back]);
-                }
-                // Up about the top edge.
-                Opening::Lift => {
-                    draw.rotate_about([1.0, 0.0, 0.0], 80.0 * open, [0.0; 3]);
-                }
-            }
+            draw.translate(moved.offset);
+            draw.rotate_about(moved.axis, moved.degrees, [0.0; 3]);
             draw.scale([1.0, -1.0, -1.0]);
             draw.model_part(part, shape.texture, look.color);
             draw.pop();

@@ -4,10 +4,11 @@
 //! The key locks and unlocks its vehicle (a right click on it, or in the air
 //! nearby); the driver needs it to start the engine, which may cough
 //! instead, more often the worse the vehicle (one to five stars, drawn when
-//! it is first placed). A right click gets in, at the free place looked at
-//! (outlined); the number keys change places, Shift gets out by the door,
-//! which opens and shuts for them. Sneaking, a click opens or shuts the door
-//! looked at; a click at the back opens the boot, a chest that goes with the
+//! it is first placed). A right click on a door opens or shuts it, where it
+//! is (outlined); through an open door, a right click on a free place sits
+//! there. Seated, a right click opens or shuts one's door, the number keys
+//! change places, Shift gets out by the door, which opens and shuts for
+//! them. A click at the back opens the boot, a chest that goes with the
 //! vehicle (single in the car, double in the minibus).
 //!
 //! Installed on the server and on every client (`side = "both"`): the
@@ -19,6 +20,7 @@ mod boot;
 mod camera;
 mod client;
 mod data;
+mod doors;
 mod far;
 mod kind;
 mod models;
@@ -38,14 +40,14 @@ use mod_api::{
     ArmPoseTransformEvent, AttackEntityEvent, CameraDistanceEvent, ClientDisconnectingEvent,
     ClientHost, ClientSetupEvent, ClientTickPostEvent, EntityInteractEvent,
     EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent, EntityMountEvent,
-    Flow, GetArmPoseEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionResult,
-    ItemKey, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LevelRandomHost,
-    LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
-    MenuClosedEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedOutEvent, PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar,
-    RegistrationContext, RenderFramePreEvent, RenderGuiPostEvent, RightClickBlockEvent,
-    RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase, StandaloneModelsEvent,
-    SubmitCustomGeometryEvent,
+    Flow, GetArmPoseEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionAttempt,
+    InteractionKey, InteractionKeyMappingTriggeredEvent, InteractionResult, ItemKey,
+    ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent,
+    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, MenuClosedEvent,
+    ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent,
+    PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RenderFramePreEvent, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost,
+    ServerTickEvent, ServerTickPhase, StandaloneModelsEvent, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -406,6 +408,26 @@ impl Hooks for Vehicles {
         client().disconnected(host);
     }
 
+    /// A right click on the door or place outlined, or seated, is the
+    /// vehicle's (sent to the server): the game doesn't use the item in
+    /// hand nor the block behind. It swings the hand on the click only.
+    fn interaction_key_mapping_triggered(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut InteractionKeyMappingTriggeredEvent,
+    ) -> Flow {
+        if event.key != InteractionKey::Use || event.hand != mod_api::Hand::Main {
+            return Flow::Continue;
+        }
+        let press = event.attempt == InteractionAttempt::Press;
+        if client().use_key(host, press) {
+            event.swing_hand = press;
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
     fn key_mapping_pre(
         &self,
         host: &mut dyn ClientHost,
@@ -422,10 +444,10 @@ impl Hooks for Vehicles {
     /// outlined.
     fn submit_custom_geometry(
         &self,
-        _: &dyn ClientHost,
+        host: &dyn ClientHost,
         event: &mut SubmitCustomGeometryEvent<'_>,
     ) {
-        client().draw(event.view, event.draw);
+        client().draw(host, event.view, event.draw);
     }
 
     /// Behind or in front of the vehicle sat in, far enough to see it whole.

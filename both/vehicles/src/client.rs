@@ -1,23 +1,26 @@
 //! The client: the driver's keys sent to the server, the view turned with
-//! the vehicle, the engines heard, the place or door looked at outlined, the
-//! boost's gauge and flames, who sits where, and what the renderer needs to
-//! draw the vehicles (their colour, lights, wheels, doors, springs).
+//! the vehicle, the engines heard, the place or door looked at outlined and
+//! a right click on it sent, the boost's gauge and flames, who sits where,
+//! and what the renderer needs to draw the vehicles (their colour, lights,
+//! wheels, doors, springs).
 use crate::boost::Boost;
 use crate::camera;
 use crate::data::{self, Key, STATE, Vehicle};
+use crate::doors;
 use crate::far;
 use crate::kind::{Kind, SEAT, TRACKING};
 use crate::people::{self, Rider};
-use crate::physics::{self, Aabb, Controls};
+use crate::physics::{self, Controls};
 use crate::proto::{self, Act};
 use crate::ride::{self, Push, Sway};
 use crate::seats::{self, Aim, Ray};
 use crate::{items, quality};
 use mod_api::{
     CameraEntity, CameraType, ClientHost, Corner, Corners, CrosshairTarget, DrawContext, EntityRef,
-    EquipmentSlot, Hand, Holder, ItemStack, LevelRef, LightCoords, LightLayer, ParticleKey,
-    ParticleOptions, PayloadBytes, PayloadId, SoundPlay, SoundRef, SoundSource, SoundState, Text,
-    WorldDepth, WorldDrawContext, WorldLine, WorldRenderView, WorldText,
+    EquipmentSlot, Hand, Holder, ItemResource, ItemStack, LevelRef, LightCoords, LightLayer,
+    ParticleKey, ParticleOptions, PayloadBytes, PayloadId, SoundPlay, SoundRef, SoundSource,
+    SoundState, Text, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldRenderView,
+    WorldText,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -116,6 +119,9 @@ struct Seen {
     yaw_before: f32,
     look: Look,
     locked: bool,
+    /// Its doors open, and its places taken (only kept up near the player).
+    open: [bool; DOORS],
+    taken: Vec<bool>,
     /// Ticks left of the lights flashing, after a lock or an unlock.
     flash: u32,
     engine: Option<(SoundRef, u8)>,
@@ -156,10 +162,11 @@ struct Place {
     kind: Kind,
 }
 
-/// What is outlined: an area of a vehicle (in its frame) and its name.
+/// What is outlined: a box of a vehicle (its corners in its frame, in the
+/// order of `doors::corners`) and its name.
 struct Outline {
     vehicle: u32,
-    area: Option<Aabb>,
+    corners: Option<[[f64; 3]; 8]>,
     label: String,
     color: u32,
 }
@@ -169,8 +176,11 @@ pub struct Client {
     ticks: u64,
     seen: HashMap<u32, Seen>,
     place: Option<Place>,
-    /// The place or door looked at, outside a vehicle.
+    /// The place or door looked at, outside a vehicle, at the last frame:
+    /// what a right click acts on. Its outline, and the tick it was seen.
+    target: Option<(u32, Aim)>,
     aimed: Option<Outline>,
+    aimed_at: u64,
     /// A place a number key asked for, outlined until a tick.
     asked: Option<(Outline, u64)>,
     /// The vehicle's yaw as the view last turned with it, a frame ago.
@@ -190,10 +200,6 @@ impl Client {
         };
         self.follow(host, me);
         let place = riding(&*host, me);
-        self.aimed = match place {
-            None => self.aim(&*host, me),
-            Some(_) => None,
-        };
         if self
             .asked
             .as_ref()
@@ -269,6 +275,8 @@ impl Client {
                 yaw_before: rot[0],
                 look: Look::new(v.color),
                 locked: v.locked,
+                open: [false; DOORS],
+                taken: Vec::new(),
                 flash: 0,
                 engine: None,
                 speed: 0.0,
@@ -285,6 +293,7 @@ impl Client {
                 seen.locked = v.locked;
             }
             seen.flash = seen.flash.saturating_sub(1);
+            seen.open = std::array::from_fn(|i| v.door_open(i));
             let step = ride::roll(speed, spec.wheel_radius);
             let steer = ride::steer(turn, speed, spec.handling.turn, seen.look.steer);
             // What the body feels, from its speed (smoothed: the game
@@ -347,6 +356,15 @@ impl Client {
             }
         }
         *looks() = Some(found.iter().map(|(id, s)| (*id, s.look)).collect());
+        // Who sits where, in the vehicles near enough to be clicked.
+        for (id, seen) in found.iter_mut() {
+            let away: f64 = (0..3).map(|i| (seen.pos[i] - here[i]).powi(2)).sum();
+            seen.taken = if away < 16.0 * 16.0 {
+                taken(&*host, *id, seen)
+            } else {
+                Vec::new()
+            };
+        }
         self.seen = found;
         people::seat(Some(self.seated(&*host, &players)));
     }
@@ -502,10 +520,14 @@ impl Client {
         if pressed && n <= place.kind.spec().seats.len() {
             send(host, proto::ACT, proto::write_act(Act::Seat(n as u8 - 1)));
             let spec = place.kind.spec();
-            let taken = n - 1 != place.index && self.taken(&*host, place.vehicle)[n - 1];
+            let taken = n - 1 != place.index
+                && self
+                    .seen
+                    .get(&place.vehicle)
+                    .is_some_and(|seen| taken(&*host, place.vehicle, seen)[n - 1]);
             let outline = Outline {
                 vehicle: place.vehicle,
-                area: Some(seats::seat_area(spec.seats[n - 1])),
+                corners: Some(doors::corners(&seats::seat_area(spec.seats[n - 1]))),
                 label: if taken {
                     format!("{} (prise)", seats::label(spec, n - 1))
                 } else {
@@ -518,109 +540,160 @@ impl Client {
         true
     }
 
-    /// Which places of `vehicle` someone sits in: the client has the seats
-    /// and who rides them, not the order the server keeps, so each seat is
-    /// known by where it is.
-    fn taken(&self, host: &dyn ClientHost, vehicle: u32) -> Vec<bool> {
-        let Some(seen) = self.seen.get(&vehicle) else {
-            return Vec::new();
+    /// A right click (`press`), or the use key held: true when it is ours,
+    /// then the game does nothing with it. Seated, it opens or shuts one's
+    /// door; outside, it acts on the door or place outlined. The key and
+    /// dyes in hand are left to the game (the server locks, starts the
+    /// engine, paints), and so is what is used over time seated (food...).
+    pub fn use_key(&mut self, host: &mut dyn ClientHost, press: bool) -> bool {
+        let Some(me) = host.local_player().map(|p| p.entity()) else {
+            return false;
         };
-        let spec = seen.kind.spec();
-        let mut taken = vec![false; spec.seats.len()];
-        let Some(level) = host.entity(vehicle).and_then(|v| v.level(host)) else {
-            return taken;
-        };
-        let r = spec.body.length;
-        let p = seen.pos;
-        let near = level
-            .entities_in(
-                host,
-                [p[0] - r, p[1] - 1.0, p[2] - r],
-                [p[0] + r, p[1] + 4.0, p[2] + r],
-            )
-            .unwrap_or_default();
-        for e in near {
-            let Some(seat) = e
-                .vehicle(host)
-                .filter(|s| kind_id(host, *s).as_deref() == Some(SEAT))
-            else {
-                continue;
-            };
-            if seat.vehicle(host).map(|v| v.id()) != Some(vehicle) {
-                continue;
+        if me.spectator(&*host) == Some(true) || held_for_the_game(&*host, me) {
+            return false;
+        }
+        if self.place.is_some() {
+            let used = [Hand::Main, Hand::Off].into_iter().any(|hand| {
+                hand_item(&*host, me, hand).is_some_and(|stack| {
+                    ItemResource::of(&stack)
+                        .use_duration(&*host)
+                        .is_some_and(|ticks| ticks > 0)
+                })
+            });
+            if used {
+                return false;
             }
-            if let Some(i) = place_of(host, seat, p, seen.yaw, seen.kind) {
-                taken[i] = true;
+            if press {
+                send(host, proto::ACT, proto::write_act(Act::OwnDoor));
+            }
+            return true;
+        }
+        // What the last frame showed; worked out again if none was drawn.
+        let target = if self.aimed_at + 2 >= self.ticks {
+            self.target
+        } else {
+            let eye = me.eye_position(&*host);
+            eye.and_then(|eye| self.look_at(&*host, me, eye, 1.0))
+                .map(|(id, aim, _)| (id, aim))
+        };
+        let Some((vehicle, aim)) = target else {
+            return false;
+        };
+        if press {
+            let act = match aim {
+                Aim::Door(door) => Some(Act::Door {
+                    vehicle,
+                    door: door as u8,
+                }),
+                Aim::Seat(place) => Some(Act::SitIn {
+                    vehicle,
+                    place: place as u8,
+                }),
+                Aim::Taken(_) | Aim::Body => None,
+            };
+            if let Some(act) = act {
+                send(host, proto::ACT, proto::write_act(act));
             }
         }
-        taken
+        true
     }
 
-    /// The place or door the player looks at, outside a vehicle: only when
-    /// the crosshair is on one of ours.
-    fn aim(&self, host: &dyn ClientHost, me: EntityRef) -> Option<Outline> {
-        let Some(CrosshairTarget::Entity { entity, .. }) = host.crosshair_target() else {
+    /// The vehicle, the door or place and how far, that the player at
+    /// `eye` looks at, outside a vehicle, with the vehicles where they are
+    /// at `partial` of a tick: the first one along the look, unless a
+    /// block or another entity the game aims at comes before it.
+    fn look_at(
+        &self,
+        host: &dyn ClientHost,
+        me: EntityRef,
+        eye: [f64; 3],
+        partial: f32,
+    ) -> Option<(u32, Aim, f64)> {
+        if self.place.is_some() || me.vehicle(host).is_some() {
             return None;
-        };
-        let vehicle = if kind_id(host, entity).as_deref() == Some(SEAT) {
-            entity.vehicle(host)?
-        } else {
-            entity
-        };
-        let seen = self.seen.get(&vehicle.id())?;
-        let spec = seen.kind.spec();
-        if seen.locked {
-            return Some(Outline {
-                vehicle: vehicle.id(),
-                area: None,
-                label: "Verrouillé".to_owned(),
-                color: LOCKED,
-            });
         }
-        let ray = Ray::of_look(
-            me.eye_position(host)?,
-            me.rotation(host)?,
-            seen.pos,
-            f64::from(seen.yaw),
-        );
+        let look = me.rotation(host)?;
         let sneaking = me.is_shift_key_down(host) == Some(true);
-        let taken = self.taken(host, vehicle.id());
-        let aim = seats::aim(spec, &taken, &ray, sneaking)
-            .or_else(|| seats::aim(spec, &taken, &ray, false))?;
-        Some(match aim {
-            Aim::Seat(i) => Outline {
-                vehicle: vehicle.id(),
-                area: Some(seats::seat_area(spec.seats[i])),
-                label: seats::label(spec, i),
-                color: FREE,
-            },
-            Aim::Door(i) => {
-                let door = &spec.doors[i];
-                let what = if seen.look.doors[i] > 0.5 {
-                    "fermer"
-                } else {
-                    "ouvrir"
-                };
-                Outline {
-                    vehicle: vehicle.id(),
-                    area: Some(door.area),
-                    label: format!("{} : {what}", door.name),
-                    color: FREE,
-                }
+        let mut first: Option<(u32, Aim, f64)> = None;
+        for (id, seen) in &self.seen {
+            let at = seen.pos_at(partial);
+            let away: f64 = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum();
+            let r = seats::REACH + seen.kind.spec().body.length;
+            if away > r * r {
+                continue;
             }
-            Aim::Full => Outline {
-                vehicle: vehicle.id(),
-                area: None,
-                label: "Complet".to_owned(),
-                color: LOCKED,
-            },
+            let ray = Ray::of_look(eye, look, at, f64::from(seen.yaw_at(partial)));
+            let spec = seen.kind.spec();
+            if let Some((aim, t)) = seats::aim(spec, &seen.taken, &seen.open, &ray, sneaking)
+                && first.is_none_or(|(_, _, best)| t < best)
+            {
+                first = Some((*id, aim, t));
+            }
+        }
+        let (_, _, t) = first?;
+        let nearer = |point: [f64; 3]| {
+            let d: f64 = (0..3).map(|i| (point[i] - eye[i]).powi(2)).sum();
+            d.sqrt() < t
+        };
+        match host.crosshair_target() {
+            Some(CrosshairTarget::Block { hit, .. }) if nearer(hit.point) => None,
+            Some(CrosshairTarget::Entity { entity, point })
+                if nearer(point) && !kind_id(host, entity).is_some_and(|k| crate::ours(&k)) =>
+            {
+                None
+            }
+            _ => first,
+        }
+    }
+
+    /// The outline of `aim` on `vehicle`, its doors drawn where they are at
+    /// `partial` of a tick.
+    fn outline_of(&self, vehicle: u32, aim: Aim, partial: f32) -> Option<Outline> {
+        let seen = self.seen.get(&vehicle)?;
+        let spec = seen.kind.spec();
+        let seat = |i: usize| Some(doors::corners(&seats::seat_area(spec.seats[i])));
+        let door = |i: usize| {
+            let area = spec.doors[i].area;
+            let open = seen.look.door(i, partial);
+            let shape = &spec.shape.doors[i];
+            if open < 0.01 || i + 1 == spec.doors.len() {
+                return Some(doors::corners(&area));
+            }
+            let panel = doors::corners(&doors::panel(shape));
+            Some(panel.map(|c| doors::to_open(shape, open, c)))
+        };
+        let (corners, label, color) = match aim {
+            Aim::Door(i) if seen.locked => (door(i), "Verrouillé".to_owned(), LOCKED),
+            _ if seen.locked => (None, "Verrouillé".to_owned(), LOCKED),
+            Aim::Seat(i) => (seat(i), seats::label(spec, i), FREE),
+            Aim::Taken(i) => (seat(i), format!("{} (prise)", seats::label(spec, i)), TAKEN),
+            Aim::Door(i) => {
+                let what = match (seen.open[i], i + 1 == spec.doors.len()) {
+                    (false, _) => " · Ouvrir",
+                    (true, false) => " · Fermer",
+                    (true, true) => "",
+                };
+                (door(i), format!("{}{what}", spec.doors[i].name), FREE)
+            }
+            Aim::Body => return None,
+        };
+        Some(Outline {
+            vehicle,
+            corners,
+            label,
+            color,
         })
     }
 
-    /// Draws the outline of the place or door looked at, or asked for, like
-    /// the game's outline of the block looked at, with its name above.
-    /// The vehicles the game left out this frame, then the outline.
-    pub fn draw(&self, view: &WorldRenderView, draw: &mut dyn WorldDrawContext) {
+    /// The vehicles the game left out this frame, then the outline of the
+    /// place or door looked at (worked out again each frame, with the look
+    /// as it is drawn), or asked for, with its name above.
+    pub fn draw(
+        &mut self,
+        host: &dyn ClientHost,
+        view: &WorldRenderView,
+        draw: &mut dyn WorldDrawContext,
+    ) {
         let drawn = far::take_drawn();
         let mut left_out = Vec::new();
         for (id, seen) in &self.seen {
@@ -642,7 +715,29 @@ impl Client {
             });
         }
         far::draw(&left_out, draw);
+        self.aim(host, view);
         self.outline(view, draw);
+    }
+
+    /// What the player looks at this frame, from where the view is in the
+    /// first person (the eyes as drawn), else from their eyes.
+    fn aim(&mut self, host: &dyn ClientHost, view: &WorldRenderView) {
+        let me = host.local_player().map(|p| p.entity());
+        let partial = view.partial_tick;
+        let target = me
+            .filter(|me| !held_for_the_game(host, *me))
+            .and_then(|me| {
+                let eye = match host.camera_type() {
+                    CameraType::FirstPerson => Some(view.camera),
+                    _ => me.eye_position(host),
+                }?;
+                self.look_at(host, me, eye, partial)
+            });
+        self.target = target.map(|(id, aim, _)| (id, aim));
+        self.aimed = self
+            .target
+            .and_then(|(id, aim)| self.outline_of(id, aim, partial));
+        self.aimed_at = self.ticks;
     }
 
     fn outline(&self, view: &WorldRenderView, draw: &mut dyn WorldDrawContext) {
@@ -659,43 +754,39 @@ impl Client {
             let o = seats::to_world(p, yaw);
             [at[0] + o[0], at[1] + o[1], at[2] + o[2]]
         };
-        let top = match outline.area {
-            Some(a) => {
-                let corner = |i: usize| {
-                    world([
-                        if i & 1 == 0 { a[0] } else { a[3] },
-                        if i & 2 == 0 { a[1] } else { a[4] },
-                        if i & 4 == 0 { a[2] } else { a[5] },
-                    ])
-                };
-                let edges = [
-                    (0, 1),
-                    (2, 3),
-                    (4, 5),
-                    (6, 7),
-                    (0, 2),
-                    (1, 3),
-                    (4, 6),
-                    (5, 7),
-                    (0, 4),
-                    (1, 5),
-                    (2, 6),
-                    (3, 7),
-                ];
-                let lines: Vec<WorldLine> = edges
+        let top = match outline.corners {
+            Some(local) => {
+                let corner = local.map(world);
+                let lines: Vec<WorldLine> = EDGES
                     .iter()
                     .map(|(a, b)| {
                         WorldLine::new(
-                            corner(*a),
-                            corner(*b),
+                            corner[*a],
+                            corner[*b],
                             outline.color,
-                            2.0,
+                            3.0,
                             WorldDepth::ThroughWalls,
                         )
                     })
                     .collect();
                 let _ = draw.lines(&lines);
-                world([(a[0] + a[3]) / 2.0, a[4] + 0.25, (a[2] + a[5]) / 2.0])
+                // Its faces filled in lightly, both ways round.
+                let fill = (outline.color & 0x00FF_FFFF) | 0x3000_0000;
+                let quads: Vec<WorldQuad> = FACES
+                    .iter()
+                    .flat_map(|f| {
+                        let [a, b, c, d] = f.map(|i| corner[i]);
+                        [
+                            WorldQuad::new([a, b, c, d], fill, WorldDepth::Tested),
+                            WorldQuad::new([d, c, b, a], fill, WorldDepth::Tested),
+                        ]
+                    })
+                    .collect();
+                let _ = draw.quads(&quads);
+                let top = local.iter().fold([0.0, f64::MIN, 0.0], |acc, c| {
+                    [acc[0] + c[0] / 8.0, acc[1].max(c[1]), acc[2] + c[2] / 8.0]
+                });
+                world([top[0], top[1] + 0.25, top[2]])
             }
             None => world([0.0, seen.kind.spec().body.height + 0.4, 0.0]),
         };
@@ -728,7 +819,7 @@ impl Client {
         }
         let n = spec.seats.len();
         let mut rest = format!(
-            " · place {} · 1-{n} : changer · Maj : descendre",
+            " · place {} · 1-{n} : changer · clic droit : porte · Maj : descendre",
             seats::label(spec, place.index)
         );
         if place.index == 0 {
@@ -752,6 +843,7 @@ impl Client {
         *looks() = None;
         people::seat(None);
         self.place = None;
+        self.target = None;
         self.aimed = None;
         self.asked = None;
         self.turned = None;
@@ -847,11 +939,83 @@ fn bare(host: &dyn ClientHost, player: EntityRef) -> bool {
     !worn && !held && !cape
 }
 
-/// Outline colours: a free place or a door, a taken place, a locked or
-/// full vehicle.
-const FREE: u32 = 0xCC_FF_FF_FF;
-const TAKEN: u32 = 0xCC_FF_A0_40;
-const LOCKED: u32 = 0xCC_FF_50_50;
+/// Outline colours: a free place or a door, a taken place, a locked
+/// vehicle. Bright, to be seen on any paint.
+const FREE: u32 = 0xFF_FF_E0_30;
+const TAKEN: u32 = 0xFF_FF_90_30;
+const LOCKED: u32 = 0xFF_FF_40_40;
+
+/// A box's edges and faces, by the corners of `doors::corners`.
+const EDGES: [(usize, usize); 12] = [
+    (0, 1),
+    (2, 3),
+    (4, 5),
+    (6, 7),
+    (0, 2),
+    (1, 3),
+    (4, 6),
+    (5, 7),
+    (0, 4),
+    (1, 5),
+    (2, 6),
+    (3, 7),
+];
+const FACES: [[usize; 4]; 6] = [
+    [0, 1, 3, 2],
+    [4, 6, 7, 5],
+    [0, 4, 5, 1],
+    [2, 3, 7, 6],
+    [0, 2, 6, 4],
+    [1, 5, 7, 3],
+];
+
+/// Which places of `vehicle` (seen as `seen`) someone sits in: the client
+/// has the seats and who rides them, not the order the server keeps, so
+/// each seat is known by where it is.
+fn taken(host: &dyn ClientHost, vehicle: u32, seen: &Seen) -> Vec<bool> {
+    let spec = seen.kind.spec();
+    let mut taken = vec![false; spec.seats.len()];
+    let Some(level) = host.entity(vehicle).and_then(|v| v.level(host)) else {
+        return taken;
+    };
+    let r = spec.body.length;
+    let p = seen.pos;
+    let near = level
+        .entities_in(
+            host,
+            [p[0] - r, p[1] - 1.0, p[2] - r],
+            [p[0] + r, p[1] + 4.0, p[2] + r],
+        )
+        .unwrap_or_default();
+    for e in near {
+        let Some(seat) = e
+            .vehicle(host)
+            .filter(|s| kind_id(host, *s).as_deref() == Some(SEAT))
+        else {
+            continue;
+        };
+        if seat.vehicle(host).map(|v| v.id()) != Some(vehicle) {
+            continue;
+        }
+        if let Some(i) = place_of(host, seat, p, seen.yaw, seen.kind) {
+            taken[i] = true;
+        }
+    }
+    taken
+}
+
+fn hand_item(host: &dyn ClientHost, me: EntityRef, hand: Hand) -> Option<ItemStack> {
+    host.living(me)?.hand_item(host, hand)
+}
+
+/// Whether the main hand holds a key or a dye, whose click on a vehicle
+/// the server takes from the game (lock, engine, paint).
+fn held_for_the_game(host: &dyn ClientHost, me: EntityRef) -> bool {
+    let Some(stack) = hand_item(host, me, Hand::Main) else {
+        return false;
+    };
+    items().is_some_and(|i| stack.item() == i.key) || data::dye(&stack.item().id(host)).is_some()
+}
 
 /// The place `me` sits in, if in a vehicle.
 fn riding(host: &dyn ClientHost, me: EntityRef) -> Option<Place> {
@@ -1003,6 +1167,8 @@ mod tests {
             yaw_before,
             look: Look::new(0),
             locked: false,
+            open: [false; DOORS],
+            taken: Vec::new(),
             flash: 0,
             engine: None,
             speed: 0.0,

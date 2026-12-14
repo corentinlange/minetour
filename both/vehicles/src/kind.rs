@@ -21,7 +21,8 @@ pub const TRACKING: f64 = 160.0;
 /// A door, in the vehicle's frame (blocks, x to its left, y up, z forward).
 pub struct Door {
     pub name: &'static str,
-    /// Where a click opens it, and its outline.
+    /// Where a click on it shut opens it, and its outline (open, its panel
+    /// is clicked where it moved to: `doors.rs`).
     pub area: Aabb,
     /// Where someone getting out by it stands (x, z); None for the back.
     pub outside: Option<[f64; 2]>,

@@ -12,7 +12,6 @@ use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT, Spec, TRACKING};
 use crate::physics::{self, Controls, Footprint, Motion, Obstacle, Surroundings};
 use crate::proto::Act;
-use crate::seats::{Aim, Ray};
 use crate::{items, quality, seats};
 use mod_api::{
     BlockClick, Compound, EntityRef, Hand, Holder, ItemResource, ItemStack, LevelRef, MenuReplace,
@@ -25,7 +24,7 @@ use std::sync::{Mutex, MutexGuard};
 const HORN_GAP: u64 = 12;
 /// How far a key locks and unlocks its vehicle from.
 const KEY_RANGE: f64 = 24.0;
-/// Ticks a door opened for someone getting in or out stays open.
+/// Ticks a door opened for someone getting out stays open.
 const DOOR_OPEN: u64 = 20;
 
 /// One of our entities in a loaded level.
@@ -112,7 +111,7 @@ pub struct Server {
     /// Who last clicked a vehicle, and when: a click comes once with its
     /// point, then may come again without.
     last_click: Option<(u128, u64)>,
-    /// Doors opened for someone getting in or out, by vehicle and door, and
+    /// Doors opened for someone getting out, by vehicle and door, and
     /// when they shut. A door opened by hand stays open.
     closing: HashMap<(u32, usize), u64>,
     /// Who clicked which vehicle's boot: it opens after the level's tick.
@@ -353,7 +352,7 @@ impl Server {
         self.vehicles.insert(id, rt);
     }
 
-    /// The doors opened for someone getting in or out whose time is up.
+    /// The doors opened for someone getting out whose time is up.
     fn shut_doors(
         &mut self,
         host: &mut dyn ServerHost,
@@ -378,9 +377,9 @@ impl Server {
         }
     }
 
-    /// Opens `door` (with its sound) unless it is: for someone getting in or
-    /// out (`a_moment`), it shuts again by itself; else it stays open. A
-    /// door already open by hand stays so. The caller saves `v`.
+    /// Opens `door` (with its sound) unless it is: for someone getting out
+    /// (`a_moment`), it shuts again by itself; else it stays open. A door
+    /// already open by hand stays so. The caller saves `v`.
     fn open_door(
         &mut self,
         host: &mut dyn ServerHost,
@@ -459,6 +458,15 @@ impl Server {
     // ---- What the players ask ----
 
     fn do_act(&mut self, host: &mut dyn ServerHost, player: PlayerRef, act: Act) {
+        match act {
+            Act::Door { vehicle, door } => {
+                return self.door_clicked(host, player, vehicle, usize::from(door));
+            }
+            Act::SitIn { vehicle, place } => {
+                return self.sit_in(host, player, vehicle, usize::from(place));
+            }
+            _ => {}
+        }
         let Some(place) = riding(&*host, player.entity()) else {
             return;
         };
@@ -467,6 +475,8 @@ impl Server {
             Act::Engine => self.engine(host, player, place),
             Act::Boost => self.boost(host, player, place),
             Act::Seat(n) => self.move_to(host, player, place, usize::from(n)),
+            Act::OwnDoor => self.own_door(host, player, place),
+            Act::Door { .. } | Act::SitIn { .. } => {}
         }
     }
 
@@ -809,10 +819,11 @@ impl Server {
 
     // ---- Clicks ----
 
-    /// A right click on a vehicle or one of its seats. It comes twice, once
+    /// A right click on a vehicle or one of its seats that the client let
+    /// the game send: with its key or a dye in hand (the doors and places
+    /// come as acts, `door_clicked` and `sit_in`). It comes twice, once
     /// with the point clicked on its box (`point`) and once without: the
-    /// second is dropped. The box is a square, so the point isn't used:
-    /// the player's look picks the place or door (`seats::aim`).
+    /// second is dropped.
     pub fn clicked(
         &mut self,
         host: &mut dyn ServerHost,
@@ -867,7 +878,7 @@ impl Server {
                 self.lock(host, player, vehicle, v);
             }
             (None, Some(dye)) => self.paint(host, player, vehicle, v, dye),
-            (None, None) => self.use_vehicle(host, player, vehicle, v, sneaking),
+            (None, None) => self.use_vehicle(host, player, vehicle, v),
         }
     }
 
@@ -989,67 +1000,145 @@ impl Server {
         bar(host, player, &format!("{} repeint{e}.", v.title()));
     }
 
-    /// A click on an unlocked vehicle with nothing special in hand: the
-    /// place looked at to sit in, or the door looked at (sneaking, or the
-    /// back one) to open or shut.
+    /// A click on a vehicle with nothing special in hand that the client
+    /// didn't take (it sends the doors and places it aims at as acts): only
+    /// a locked vehicle answers, rattling.
     fn use_vehicle(
         &mut self,
         host: &mut dyn ServerHost,
         player: PlayerRef,
         vehicle: EntityRef,
-        mut v: Vehicle,
-        sneaking: bool,
+        v: Vehicle,
     ) {
-        let spec = v.kind.spec();
-        let rider = player.entity();
-        if riding(&*host, rider).is_some_and(|p| p.vehicle.id() == vehicle.id()) {
-            return;
+        if v.locked && riding(&*host, player.entity()).is_none() {
+            self.rattle(host, player, vehicle, v.kind);
         }
-        let (Some(pos), Some(level)) = (vehicle.position(&*host), vehicle.level(&*host)) else {
+    }
+
+    /// A locked door tried: a handle rattles.
+    fn rattle(
+        &mut self,
+        host: &mut dyn ServerHost,
+        player: PlayerRef,
+        vehicle: EntityRef,
+        kind: Kind,
+    ) {
+        let spec = kind.spec();
+        if let (Some(pos), Some(level)) = (vehicle.position(&*host), vehicle.level(&*host)) {
+            sound(host, level, pos, "vehicles:locked", 1.0);
+        }
+        let e = if spec.feminine { "e" } else { "" };
+        bar(
+            host,
+            player,
+            &format!("{} est verrouillé{e}.", capitalize(&spec.the())),
+        );
+    }
+
+    /// The vehicle `id` a player clicked from outside, and its data: one of
+    /// ours in their level, near enough to reach (with a little slack for
+    /// their ping), and they ride nothing.
+    fn reached(
+        &self,
+        host: &mut dyn ServerHost,
+        player: PlayerRef,
+        id: u32,
+    ) -> Option<(EntityRef, Vehicle)> {
+        let me = player.entity();
+        if me.vehicle(&*host).is_some() || player.is_spectator(&*host) == Some(true) {
+            return None;
+        }
+        let level = me.level(&*host)?;
+        if !tracked()
+            .get(&id)
+            .is_some_and(|t| !t.seat && t.level == level)
+        {
+            return None;
+        }
+        let vehicle = host.entity(id)?;
+        let v = vehicle_data(host, vehicle)?;
+        let (pos, eye) = (vehicle.position(&*host)?, me.eye_position(&*host)?);
+        let offset = [eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]];
+        let local = seats::to_local(offset, self.yaw_of(&*host, vehicle));
+        let away = seats::distance_to(&seats::body_area(v.kind.spec()), local);
+        (away <= seats::REACH + 1.5).then_some((vehicle, v))
+    }
+
+    /// A right click on a door from outside: it opens and stays open, or
+    /// shuts; the boot opens its chest.
+    fn door_clicked(&mut self, host: &mut dyn ServerHost, player: PlayerRef, id: u32, door: usize) {
+        let Some((vehicle, v)) = self.reached(host, player, id) else {
             return;
         };
-        let e = if spec.feminine { "e" } else { "" };
-        if v.locked {
-            sound(host, level, pos, "vehicles:locked", 1.0);
-            bar(
-                host,
-                player,
-                &format!("{} est verrouillé{e}.", capitalize(&spec.the())),
-            );
+        let spec = v.kind.spec();
+        if door >= spec.doors.len() {
             return;
         }
-        let Some(dimension) = tracked().get(&vehicle.id()).map(|t| t.dimension.clone()) else {
+        if v.locked {
+            self.rattle(host, player, vehicle, v.kind);
+            return;
+        }
+        if boot::is_boot(spec, door) {
+            // The boot opens as a chest after the level's tick, where
+            // nobody's turn is being played.
+            let ask = (player.uuid(), id);
+            if self.boot_asks.len() < 256 && !self.boot_asks.contains(&ask) {
+                self.boot_asks.push(ask);
+            }
+            return;
+        }
+        self.toggle_door(host, vehicle, v, door);
+    }
+
+    /// A right click from outside on a free place, through its open door:
+    /// the player sits there. The door stays as it is.
+    fn sit_in(&mut self, host: &mut dyn ServerHost, player: PlayerRef, id: u32, index: usize) {
+        let Some((vehicle, v)) = self.reached(host, player, id) else {
+            return;
+        };
+        let spec = v.kind.spec();
+        if index >= spec.seats.len() {
+            return;
+        }
+        if v.locked {
+            self.rattle(host, player, vehicle, v.kind);
+            return;
+        }
+        if !v.door_open(spec.seat_doors[index]) {
+            let door = spec.doors[spec.seat_doors[index]].name.to_lowercase();
+            bar(host, player, &format!("Ouvre d'abord la {door}."));
+            return;
+        }
+        let Some(dimension) = tracked().get(&id).map(|t| t.dimension.clone()) else {
             return;
         };
         let places = ensure_seats(host, vehicle, spec, &dimension);
-        let taken: Vec<bool> = places
-            .iter()
-            .map(|s| rider_of(&*host, *s).is_some())
-            .collect();
-        let (Some(eye), Some(look)) = (rider.eye_position(&*host), rider.rotation(&*host)) else {
+        let Some(seat) = places.get(index).copied() else {
             return;
         };
-        let ray = Ray::of_look(eye, look, pos, self.yaw_of(&*host, vehicle));
-        let aim = seats::aim(spec, &taken, &ray, sneaking)
-            .or_else(|| seats::aim(spec, &taken, &ray, false));
-        match aim {
-            // The boot opens as a chest after the level's tick, where nobody's
-            // turn is being played.
-            Some(Aim::Door(door)) if boot::is_boot(spec, door) => {
-                let ask = (player.uuid(), vehicle.id());
-                if self.boot_asks.len() < 256 && !self.boot_asks.contains(&ask) {
-                    self.boot_asks.push(ask);
-                }
-            }
-            Some(Aim::Door(door)) => self.toggle_door(host, vehicle, v, door),
-            Some(Aim::Seat(i)) if i < places.len() => {
-                if rider.start_riding(host, places[i], true) {
-                    self.open_door(host, vehicle, &mut v, spec.seat_doors[i], true);
-                    let _ = STATE.set(host, Holder::Entity(vehicle.id()), v);
-                }
-            }
-            _ => bar(host, player, &format!("Plus de place dans {}.", spec.the())),
+        if rider_of(&*host, seat).is_some() {
+            bar(
+                host,
+                player,
+                &format!("La place {} est prise.", seats::label(spec, index)),
+            );
+            return;
         }
+        player.entity().start_riding(host, seat, true);
+    }
+
+    /// Seated, a right click: one's own door opens or shuts.
+    fn own_door(&mut self, host: &mut dyn ServerHost, player: PlayerRef, place: Place) {
+        let Some(v) = vehicle_data(host, place.vehicle) else {
+            return;
+        };
+        if v.locked {
+            self.rattle(host, player, place.vehicle, place.kind);
+            return;
+        }
+        let spec = place.kind.spec();
+        let door = spec.seat_doors[place.index.min(spec.seats.len() - 1)];
+        self.toggle_door(host, place.vehicle, v, door);
     }
 
     fn pick_up(
