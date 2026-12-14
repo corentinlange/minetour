@@ -1,21 +1,17 @@
-//! Macs, when Horizon publishes no macOS game for the Horizon the mods pin: Minetour's own build of
-//! it (scripts/horizon-macos.py, published by .github/workflows/horizon-macos.yml), downloaded once
-//! per Horizon commit and installed as a local developer base, as `developer-install` does, with
-//! the prebuilt game the mods compile against (HORIZON_LAUNCHER_DEVELOPER_SDK).
+//! Macs, when Horizon publishes no macOS game or SDK for the Horizon the mods pin (11cd443):
+//! Minetour's own build of it (scripts/horizon-macos.py, published by
+//! .github/workflows/horizon-macos.yml), downloaded once per Horizon commit and installed as a
+//! local developer base, as `developer-install` does, with the prebuilt game the mods compile
+//! against (HORIZON_LAUNCHER_DEVELOPER_SDK). When Horizon publishes both, official.rs is used.
 
 use crate::download;
 use crate::github::REPO;
+use crate::official::digest;
 use crate::settings;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
-
-pub const SDK: &str = "HORIZON_LAUNCHER_DEVELOPER_SDK";
-
-pub const INTEL: &str = "Les Mac Intel ne sont pas encore pris en charge : Horizon ne publie pas pour Mac la version \
-qu'utilisent les mods, et Minetour ne la fournit que pour les Mac Apple (M1 et suivants).";
 
 const ASSET: &str = "horizon-macos-arm64.tar.zst";
 const FOLDER: &str = "horizon-macos-arm64";
@@ -179,107 +175,4 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// The Horizon launcher's developer tag digest (developer_install.rs `digest_tree`).
-pub fn digest(root: &Path) -> Result<String, String> {
-    fn walk(dir: &Path, hash: &mut Sha256) -> io::Result<()> {
-        let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let name = entry.file_name();
-            let name = name.as_encoded_bytes();
-            hash.update((name.len() as u64).to_le_bytes());
-            hash.update(name);
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                hash.update(b"directory");
-                walk(&entry.path(), hash)?;
-                hash.update(b"end");
-            } else if kind.is_file() {
-                let mut file = fs::File::open(entry.path())?;
-                hash.update(b"file");
-                hash.update(file.metadata()?.len().to_le_bytes());
-                io::copy(&mut file, hash)?;
-            } else {
-                return Err(io::Error::other(format!(
-                    "{}: ni fichier ni dossier",
-                    entry.path().display()
-                )));
-            }
-        }
-        Ok(())
-    }
-    let mut hash = Sha256::new();
-    walk(root, &mut hash).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", hash.finalize()))
-}
-
-/// Pairs of revision and tag in `versions --installed` (text), whose developer builds read
-/// "Local unsigned developer build · REVISION · TAG  prepared".
-pub fn developer_builds(text: &str) -> Vec<(&str, &str)> {
-    text.lines()
-        .filter_map(|line| {
-            let mut parts = line.split(" · ").skip(1);
-            let revision = parts.next()?.trim();
-            let tag = parts.next()?.split_whitespace().next()?;
-            (revision.len() == 40).then_some((revision, tag))
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn installed_developer_builds() {
-        let text = "  nightly-2026-11-22-f1bb66f  prepared\n\
-            * Local unsigned developer build · 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be · native-11cd443-92e0994260db  prepared\n\
-            \x20 Local unsigned developer build · 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be · developer-0fbc888f  not prepared\n";
-        assert_eq!(
-            developer_builds(text),
-            vec![
-                (
-                    "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be",
-                    "native-11cd443-92e0994260db"
-                ),
-                ("11cd4438f756aa5ed1fb90802dfde0cf7a9e38be", "developer-0fbc888f"),
-            ]
-        );
-        assert!(developer_builds("").is_empty());
-    }
-
-    #[test]
-    fn digest_is_the_horizon_launchers() {
-        let dir = std::env::temp_dir().join(format!("minetour-digest-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("b/empty")).unwrap();
-        fs::write(dir.join("a.txt"), "hello").unwrap();
-        fs::write(dir.join("b/c"), "").unwrap();
-        let mut want = Sha256::new();
-        for part in [
-            &5u64.to_le_bytes()[..],
-            b"a.txt",
-            b"file",
-            &5u64.to_le_bytes(),
-            b"hello",
-            &1u64.to_le_bytes(),
-            b"b",
-            b"directory",
-            &1u64.to_le_bytes(),
-            b"c",
-            b"file",
-            &0u64.to_le_bytes(),
-            &5u64.to_le_bytes(),
-            b"empty",
-            b"directory",
-            b"end",
-            b"end",
-        ] {
-            want.update(part);
-        }
-        assert_eq!(digest(&dir).unwrap(), format!("{:x}", want.finalize()));
-        fs::remove_dir_all(&dir).unwrap();
-    }
 }

@@ -8,6 +8,7 @@ mod horizon;
 mod install;
 #[cfg(target_os = "macos")]
 mod macos;
+mod official;
 mod player;
 mod settings;
 mod theme;
@@ -22,7 +23,7 @@ use std::sync::{Arc, mpsc};
 const USAGE: &str = "Utilisation : minetour-launcher [--dry-run] [--no-play] [--headless] [--auto] [--installed-only] [--trust-native-code] [--version]
 
   --dry-run    affiche les commandes du launcher Horizon qui changeraient quelque chose, sans les lancer
-  --no-play    installe et compile les mods, mais ne lance pas le jeu
+  --no-play    installe et compile les mods, mais ne lance pas le jeu (sans compte Microsoft)
   --headless   sans fenêtre : fait tout de suite ce que fait « Jouer » et écrit le journal ici
   --auto       avec la fenêtre : appuie sur « Jouer » au démarrage
   --installed-only

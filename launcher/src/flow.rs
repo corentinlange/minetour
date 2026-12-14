@@ -6,6 +6,7 @@ use crate::horizon::{self, AccountStep, Launcher};
 use crate::install;
 #[cfg(target_os = "macos")]
 use crate::macos;
+use crate::official;
 use crate::settings::{self, Settings, valid_address};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -183,7 +184,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     let mut env = Vec::new();
     if !settings.developer_sdk.trim().is_empty() {
         env.push((
-            "HORIZON_LAUNCHER_DEVELOPER_SDK".to_string(),
+            official::SDK.to_string(),
             settings.developer_sdk.trim().to_string(),
         ));
     }
@@ -196,7 +197,8 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     let version = cli.query(&["--version"])?;
     out.log(format!("{} ({})", version.trim(), cli.launcher.display()));
 
-    if !options.background {
+    // Only playing needs the account (and preparing, when no Minecraft is installed).
+    if !options.background && !options.no_play {
         out.status("Vérification du compte Microsoft…");
         account(&cli)?;
     }
@@ -214,8 +216,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     .map(str::trim)
     .find(|v| !v.is_empty());
     let base = base(&cli, chosen, source.as_ref())?;
-    #[cfg(target_os = "macos")]
-    let cli = with_mac_sdk(cli, base.as_deref().or(instance.version.as_deref()));
+    let cli = with_sdk(cli, base.as_deref().or(instance.version.as_deref()));
 
     let mods_list = ["mods", "list", "--instance", id.as_str()];
     let before = horizon::parse_mods(&cli.query(&mods_list).unwrap_or_default());
@@ -284,7 +285,7 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
         build.extend(["--version", base]);
     }
     build.push("--trust-native-code");
-    cli.run(&build)?;
+    cli.run(&build).map_err(|e| build_error(&e))?;
 
     let name = if settings.test {
         "Minetour (test)"
@@ -575,32 +576,7 @@ fn base(
     if let Some(pin) = &pin {
         cli.out
             .log(format!("Les mods sont faits pour Horizon {}.", &pin[..7]));
-        if let Some(tag) = installed.iter().find(|t| horizon::game_tag_of(t, pin)) {
-            ready(cli, tag)?;
-            cli.out.log(format!("Horizon {} : à jour.", &pin[..7]));
-            return Ok(Some(tag.clone()));
-        }
-        // Minetour's build for Macs, already installed: no need to ask what Horizon publishes.
-        #[cfg(target_os = "macos")]
-        if let Some(package) = macos::extracted(pin).filter(|p| installed.contains(&p.tag)) {
-            ready(cli, &package.tag)?;
-            cli.out.log(format!("Horizon {} pour Mac : à jour.", &pin[..7]));
-            return Ok(Some(package.tag));
-        }
-        let releases = horizon::parse_releases(&cli.query(&["--json", "versions"]).unwrap_or_default())
-            .unwrap_or_default();
-        if let Some(release) = releases
-            .iter()
-            .find(|r| horizon::game_tag_of(&r.tag, pin) && r.available_here)
-        {
-            cli.out.status(format!("Installation d'Horizon {}…", release.tag));
-            cli.run(&["install", &release.tag])?;
-            ready(cli, &release.tag)?;
-            return Ok(Some(release.tag.clone()));
-        }
-        if let Some(tag) = unpublished(cli, pin)? {
-            return Ok(Some(tag));
-        }
+        return pinned(cli, pin, &installed);
     }
     let has_game = installed
         .iter()
@@ -618,24 +594,77 @@ fn base(
     Ok(None)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn unpublished(cli: &Cli, _pin: &str) -> Result<Option<String>, String> {
-    cli.out.log(
-        "Pas de build Horizon publié pour cette version sur cet ordinateur : on garde celle de l'instance.",
-    );
-    Ok(None)
+/// The Horizon the mods pin, for this computer: Horizon's own Nightly and SDK of that commit, which
+/// Minetour downloads and sets up itself (official.rs), so that the Horizon launcher's version
+/// doesn't decide which SDK it takes; else on a Mac, Minetour's build of it (macos.rs).
+fn pinned(cli: &Cli, pin: &str, installed: &[String]) -> Result<Option<String>, String> {
+    let short = &pin[..7];
+    if let Some(package) = official::installed(pin).filter(|p| installed.contains(&p.tag)) {
+        ready(cli, &package.tag)?;
+        cli.out.log(format!("Horizon {short} : à jour."));
+        return Ok(Some(package.tag));
+    }
+    // Minetour's build for Macs, already installed: no need to ask what Horizon publishes.
+    #[cfg(target_os = "macos")]
+    if let Some(package) = macos::extracted(pin).filter(|p| installed.contains(&p.tag)) {
+        ready(cli, &package.tag)?;
+        cli.out.log(format!("Horizon {short} pour Mac : à jour."));
+        return Ok(Some(package.tag));
+    }
+    match official::find(pin)? {
+        Some(found) => official_base(cli, pin, &found),
+        None => unpublished(cli, pin),
+    }
 }
 
-/// Horizon publishes no macOS game of `pin`: Minetour's build of it, downloaded and installed once.
+/// Sets up `pin`'s official Horizon, downloaded once per commit.
+fn official_base(cli: &Cli, pin: &str, found: &official::Found) -> Result<Option<String>, String> {
+    let short = &pin[..7];
+    if cli.dry_run {
+        cli.out.log(format!(
+            "[simulation] téléchargement et installation d'Horizon {short} ({}) et de son jeu précompilé",
+            found.nightly.tag
+        ));
+        return Ok(None);
+    }
+    cli.out.status(format!(
+        "Téléchargement d'Horizon {short} (une seule fois par version)…"
+    ));
+    let out = cli.out.clone();
+    let versions = horizon::horizon_home().join("versions");
+    let package = official::fetch(pin, found, &official::folder(pin)?, &versions, &mut |line| {
+        out.log(line.clone());
+        out.send(Event::Status(line));
+    })?;
+    let listed = horizon::parse_installed(&cli.query(&["--json", "versions", "--installed"])?)?;
+    if !listed.contains(&package.tag) {
+        return Err(format!(
+            "Le launcher Horizon ne trouve pas Horizon {short} installé dans {}.",
+            versions.display()
+        ));
+    }
+    cli.out.log(format!("Horizon {short} installé : {}", package.tag));
+    ready(cli, &package.tag)?;
+    Ok(Some(package.tag))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unpublished(_cli: &Cli, pin: &str) -> Result<Option<String>, String> {
+    Err(format!(
+        "Horizon ne publie pas (ou plus) pour cet ordinateur la version {} qu'utilisent les mods : \
+         impossible de les compiler ici pour l'instant.",
+        &pin[..7]
+    ))
+}
+
+/// Horizon publishes no macOS game or SDK of `pin`: Minetour's build of it, downloaded and
+/// installed once.
 #[cfg(target_os = "macos")]
 fn unpublished(cli: &Cli, pin: &str) -> Result<Option<String>, String> {
     let short = &pin[..7];
     cli.out.log(format!(
         "Horizon ne publie pas {short} pour Mac : on prend la construction de Minetour."
     ));
-    if !cfg!(target_arch = "aarch64") {
-        return Err(macos::INTEL.into());
-    }
     let package = match macos::extracted(pin) {
         Some(package) => package,
         None if cli.dry_run => {
@@ -680,25 +709,45 @@ fn unpublished(cli: &Cli, pin: &str) -> Result<Option<String>, String> {
 
 /// The prebuilt game Minetour downloaded for the developer base `version` builds on, unless one is
 /// set by hand.
-#[cfg(target_os = "macos")]
-fn with_mac_sdk(mut cli: Cli, version: Option<&str>) -> Cli {
+fn with_sdk(mut cli: Cli, version: Option<&str>) -> Cli {
     let Some(version) = version else {
         return cli;
     };
-    if cli.env.iter().any(|(key, _)| key == macos::SDK) {
+    if cli.env.iter().any(|(key, _)| key == official::SDK) {
         return cli;
     }
     let text = cli.query(&["versions", "--installed"]).unwrap_or_default();
-    let revision = macos::developer_builds(&text)
+    let Some(revision) = official::developer_builds(&text)
         .into_iter()
         .find(|(_, tag)| *tag == version)
-        .map(|(revision, _)| revision.to_string());
-    if let Some(package) = revision.as_deref().and_then(macos::extracted) {
-        let sdk = package.dir.join("sdk").display().to_string();
+        .map(|(revision, _)| revision.to_string())
+    else {
+        return cli;
+    };
+    let sdk = official::installed(&revision).map(|p| p.sdk);
+    #[cfg(target_os = "macos")]
+    let sdk = sdk.or_else(|| macos::extracted(&revision).map(|p| p.dir.join("sdk")));
+    if let Some(sdk) = sdk {
+        let sdk = sdk.display().to_string();
         cli.out.log(format!("Jeu précompilé pour les mods : {sdk}"));
-        cli.env.push((macos::SDK.into(), sdk));
+        cli.env.push((official::SDK.into(), sdk));
     }
     cli
+}
+
+/// A failed `native-build` in French when the cause is known. The Horizon launcher reads the mods'
+/// content itself, even when the game and SDK are Minetour's: content fields newer than it (an
+/// entity type's `width`, say) are refused until it is updated.
+fn build_error(error: &str) -> String {
+    if error.contains("unknown field") {
+        format!(
+            "Les mods utilisent une fonction d'Horizon plus récente que le launcher Horizon installé : \
+             il faut attendre sa mise à jour ou une version des mods qui s'en passe.\n({})",
+            error.trim()
+        )
+    } else {
+        error.to_string()
+    }
 }
 
 /// Prepares an installed version's resources if it isn't already: from the player's own
@@ -731,7 +780,9 @@ impl Cli {
         command
             .args(&self.launcher.prefix)
             .args(args)
-            .stdin(Stdio::null());
+            .stdin(Stdio::null())
+            // Minetour chooses when the Horizon launcher changes, not the launcher itself.
+            .env("HORIZON_LAUNCHER_NO_SELF_UPDATE", "1");
         for (key, value) in &self.env {
             command.env(key, value);
         }
@@ -793,9 +844,13 @@ impl Cli {
         if status.success() {
             return Ok(());
         }
+        // The last line, or the one that names a field the Horizon launcher doesn't know (build_error).
         let last = tail
             .lock()
-            .map(|t| t.back().cloned())
+            .map(|t| {
+                let known = t.iter().rev().find(|l| l.contains("unknown field"));
+                known.or(t.back()).cloned()
+            })
             .unwrap_or_default()
             .unwrap_or_default();
         let code = status
@@ -888,6 +943,16 @@ mod tests {
             ),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn build_errors() {
+        let refused = "« native-build --instance » a échoué (code 1) : vehicles: entity type car: unknown field `width`";
+        let said = build_error(refused);
+        assert!(said.starts_with("Les mods utilisent une fonction d'Horizon plus récente"));
+        assert!(said.contains("unknown field `width`"));
+        let other = "« native-build --instance » a échoué (code 101) : error[E0425]";
+        assert_eq!(build_error(other), other);
     }
 
     #[test]

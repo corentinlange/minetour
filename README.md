@@ -79,11 +79,21 @@ update`): a player who turns it off, picks another pack or removes it keeps that
 instances that got it once are listed in `shader.json` in the app's folder. On a weak GPU, set
 its **Bloom** to 0 (Options > Video Settings > Shaders > Shader Packs > Softlight).
 
-**Macs**: when Horizon publishes no macOS build of the Horizon version the mods are made for, the
-app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on disk), from this
-repository's `horizon-macos-<commit>` release, and installs it in the Horizon launcher as a local
-developer build. Only Apple silicon Macs (M1 and later) are supported for now: on an Intel Mac the
-app says so.
+**Horizon version**: the app sets up itself the Horizon the mods are made for, rather than leaving
+the choice to the Horizon launcher, which refuses SDKs newer than itself. Once per Horizon version
+(about 350 MB to download, then about 2.5 GB on disk), it takes from Horizon's own site that
+commit's Nightly for this computer and the compiled slices (`runtime`, `api`, `engine`) of its mod
+SDK, checks each file against Horizon's signed release list (Ed25519, then each file's SHA-256),
+installs the Nightly in the Horizon launcher as a local developer build and keeps the SDK in the
+app's folder (`horizon-official/<commit>`), which `native-build` then compiles the mods against
+(`HORIZON_LAUNCHER_DEVELOPER_SDK`). Horizon publishes that SDK for Windows x64, Linux x64 and Apple
+silicon Macs (M1 and later): on an Intel Mac or a Windows ARM PC the app says the mods can't be
+built there. The Horizon launcher still reads the mods' content itself: content fields newer than
+it are refused, and the app says so. It runs with `HORIZON_LAUNCHER_NO_SELF_UPDATE=1`.
+
+**Macs**: when Horizon publishes no macOS game or SDK of the Horizon version the mods are made for
+(11cd443), the app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on
+disk), from this repository's `horizon-macos-<commit>` release, and installs it in the same way.
 
 **No Horizon launcher**: the app downloads the latest one from Horizon's own site
 (`dl.playhorizon.dev`), checks it against Horizon's signed release list (Ed25519) and installs it
@@ -125,7 +135,9 @@ Every field is optional; colors are `#rrggbb`, pictures are HTTPS links to PNGs 
 ignored, so new ones can be added without breaking the launchers already downloaded.
 
 Options: `--dry-run` prints the Horizon launcher commands that would change something instead of
-running them, `--no-play` stops before starting the game, `--headless` runs without a window,
+running them, `--no-play` stops before starting the game (and doesn't check the Microsoft
+account, which only playing needs, unless no Minecraft is installed to prepare from), `--headless`
+runs without a window,
 `--installed-only` skips fetching the mods. For maintainers' tests: `MINETOUR_SERVER` replaces the
 server; `MINETOUR_LAUNCHER_HOME` replaces the app's own folder (settings, downloads);
 `MINETOUR_HORIZON_MACOS_URL` replaces the URL (or path) of the macOS Horizon build;

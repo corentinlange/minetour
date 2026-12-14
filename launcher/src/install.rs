@@ -25,25 +25,27 @@ struct Envelope {
     signatures: Vec<String>,
 }
 
+/// releases.json: what Horizon publishes (launchers, Nightlies, SDKs), each file with its SHA-256.
 #[derive(Deserialize)]
-struct Releases {
+pub struct Releases {
     role: String,
     epoch: u64,
-    bases: Vec<String>,
-    tags: Vec<Tag>,
+    /// Where files are: "https://dl.playhorizon.dev/{tag}/{file}".
+    pub bases: Vec<String>,
+    pub tags: Vec<Tag>,
 }
 
 #[derive(Deserialize)]
-struct Tag {
-    tag: String,
+pub struct Tag {
+    pub tag: String,
     #[serde(default)]
-    files: Vec<File>,
+    pub files: Vec<File>,
 }
 
 #[derive(Deserialize)]
-struct File {
-    name: String,
-    sha256: String,
+pub struct File {
+    pub name: String,
+    pub sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -100,15 +102,8 @@ pub fn install(progress: &mut dyn FnMut(String)) -> Result<Launcher, String> {
     fs::create_dir_all(&temp).map_err(|e| format!("{}: {e}", temp.display()))?;
     let result = (|| {
         let saved = temp.join(name);
-        let mut got = Err("La liste des versions d'Horizon ne dit pas où le télécharger.".to_string());
-        for base in &releases.bases {
-            let url = base.replace("{tag}", &tag.tag).replace("{file}", name);
-            got = download::save(&url, &saved, "Téléchargement du launcher Horizon", progress);
-            if got.is_ok() {
-                break;
-            }
-        }
-        if got? != file.sha256.to_ascii_lowercase() {
+        let what = "Téléchargement du launcher Horizon";
+        if save(&releases, &tag.tag, file, &saved, what, progress)? != file.sha256.to_ascii_lowercase() {
             return Err(
                 "Le launcher Horizon téléchargé n'est pas celui que Horizon a signé : réessaie.".into(),
             );
@@ -231,6 +226,27 @@ fn latest_launcher(tags: &[Tag]) -> Option<&Tag> {
         .max_by_key(|t| version(t))
 }
 
+/// Saves `file` of `tag` to `path`, from the first of the list's hosts that has it, and returns
+/// its SHA-256 (for the caller to check against the list's).
+pub fn save(
+    releases: &Releases,
+    tag: &str,
+    file: &File,
+    path: &Path,
+    what: &str,
+    progress: &mut dyn FnMut(String),
+) -> Result<String, String> {
+    let mut got = Err("La liste des versions d'Horizon ne dit pas où le télécharger.".to_string());
+    for base in &releases.bases {
+        let url = base.replace("{tag}", tag).replace("{file}", &file.name);
+        got = download::save(&url, path, what, progress);
+        if got.is_ok() {
+            break;
+        }
+    }
+    got
+}
+
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let (reader, _) = download::open(url)?;
     let mut bytes = Vec::new();
@@ -242,7 +258,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// releases.json, signed by a key of the releases role of the roles its epoch names.
-fn releases() -> Result<Releases, String> {
+pub fn releases() -> Result<Releases, String> {
     let envelope = parse(&fetch(&format!("{DIST}/releases.json"))?)?;
     let payload = decode(&envelope.payload)?;
     let releases: Releases = serde_json::from_slice(&payload)

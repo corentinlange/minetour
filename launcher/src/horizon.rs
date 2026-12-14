@@ -565,17 +565,6 @@ pub fn parse_installed(json: &str) -> Result<Vec<String>, String> {
         .map_err(|e| format!("Liste des versions illisible : {e}"))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct Release {
-    pub tag: String,
-    #[serde(default)]
-    pub available_here: bool,
-}
-
-pub fn parse_releases(json: &str) -> Result<Vec<Release>, String> {
-    serde_json::from_str(json).map_err(|e| format!("Liste des versions illisible : {e}"))
-}
-
 /// A release or Nightly (not a native or developer build) made from `commit`.
 /// Nightly tags end with the short commit: nightly-2026-12-06-11cd443.
 pub fn game_tag_of(tag: &str, commit: &str) -> bool {
@@ -877,12 +866,6 @@ mod tests {
         let installed = r#"{"installed":["nightly-2026-11-22-f1bb66f","native-11cd443-70aed060c41f"],
             "selected":"native-11cd443-70aed060c41f"}"#;
         assert_eq!(parse_installed(installed).unwrap().len(), 2);
-        let releases = parse_releases(
-            r#"[{"tag":"nightly-2026-12-06-11cd443","name":"N","date":"2026-12-06","prerelease":true,
-                 "available_here":false,"installed":false}]"#,
-        )
-        .unwrap();
-        assert!(!releases[0].available_here);
 
         let pin = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be";
         assert!(game_tag_of("nightly-2026-12-06-11cd443", pin));
