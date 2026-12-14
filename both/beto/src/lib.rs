@@ -11,11 +11,13 @@
 //! blocks and items and sways its own view.
 
 mod drink;
+mod mixer;
 
 use mod_api::{
-    BlockKey, BlockPart, BlockState, CameraShakeEvent, ClientHost, ClientTickPostEvent, EffectKey,
-    Flow, Hooks, Host, HostSide, InteractionResult, ItemKey, ItemStack, LevelHost,
-    LivingEntityUseItemFinishEvent, LivingRef, PlayerRef, Registrar, RegistrationContext,
+    BlockKey, BlockPart, BlockState, BlockUpdateFlags, CameraShakeEvent, ClientHost,
+    ClientTickPostEvent, EffectKey, Flow, Hooks, Host, HostSide, InteractionResult, ItemKey,
+    ItemPart, ItemStack, LevelHost, LivingEntityUseItemFinishEvent, LivingRef,
+    OnBlockPlacedByEvent, OnDestroyedByPlayerEvent, PlayerRef, Registrar, RegistrationContext,
     RightClickBlockEvent, ServerHost, SoundSource, StateForPlacementEvent,
 };
 use std::sync::OnceLock;
@@ -27,6 +29,7 @@ const DYED: &str = "minecraft:dyed_color";
 /// What the mod reads and makes.
 struct Keys {
     mixer: BlockKey,
+    mixer_item: ItemKey,
     ecocup: ItemKey,
     jacqueline: ItemKey,
     nausea: EffectKey,
@@ -48,13 +51,16 @@ struct Beto;
 impl Hooks for Beto {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let mixer = r.block_key("beto:concrete_mixer");
+        let mixer_item = r.item_key("beto:concrete_mixer");
         let _ = KEYS.set(Keys {
             mixer,
+            mixer_item,
             ecocup: r.item_key("beto:ecocup"),
             jacqueline: r.item_key("beto:jacqueline"),
             nausea: r.effect_key("minecraft:nausea"),
         });
         r.block_part(mixer, Mixer);
+        r.item_part(mixer_item, MixerItem);
     }
 
     // ---- Both sides ----
@@ -151,7 +157,8 @@ impl Hooks for Beto {
     }
 }
 
-/// The mixer set down facing whoever puts it there.
+/// The mixer, eight blocks: set down only where all eight fit, facing whoever
+/// puts it there, and taken away all at once.
 struct Mixer;
 
 #[mod_api::horizon_part]
@@ -161,12 +168,89 @@ impl BlockPart for Mixer {
         level: &dyn LevelHost,
         event: &mut StateForPlacementEvent<'_>,
     ) -> Option<Option<BlockState>> {
-        let facing = drink::facing(event.context.yaw);
-        Some(Some(level.state_with_property(
-            event.state,
-            "facing",
-            facing,
-        )?))
+        let c = event.context;
+        let pos = [c.pos.x, c.pos.y, c.pos.z];
+        let corner = mixer::corner(c.yaw, pos);
+        let room = mixer::cells(corner).iter().all(|cell| {
+            *cell == pos
+                || (level.is_loaded(*cell)
+                    && level
+                        .block_state(*cell)
+                        .and_then(|state| level.state_block(state))
+                        .is_some_and(mixer::free))
+        });
+        if !room {
+            return Some(None);
+        }
+        let part = mixer::name([pos[0] - corner[0], 0, pos[2] - corner[2]]);
+        let state = level.state_with_property(event.state, "part", &part)?;
+        Some(level.state_with_property(state, "facing", drink::facing(c.yaw)))
+    }
+
+    /// A player breaks one block of it: the seven others go too, quietly, and
+    /// the mixer drops once (from its lowest corner's loot table, or here when
+    /// another block was the one broken).
+    fn on_destroyed_by_player(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut OnDestroyedByPlayerEvent<'_>,
+    ) -> Option<bool> {
+        let keys = keys()?;
+        let level = host.player(event.player)?.entity().level(&*host)?;
+        let part = mixer::offset(&level.block_property(&*host, event.pos, "part")?)?;
+        let corner = [
+            event.pos[0] - part[0],
+            event.pos[1] - part[1],
+            event.pos[2] - part[2],
+        ];
+        for cell in mixer::cells(corner) {
+            if cell != event.pos && level.block(&*host, cell) == Some(keys.mixer) {
+                level.remove_block(host, cell, false);
+            }
+        }
+        if part != [0, 0, 0]
+            && event.will_harvest
+            && let Some(item) = ItemStack::new(keys.mixer_item, 1)
+        {
+            let at = event.pos.map(|c| f64::from(c) + 0.5);
+            let _ = level.spawn_item(host, at[0], at[1], at[2], item, 10);
+        }
+        None
+    }
+}
+
+/// The mixer's item: once its first block is down, the other seven follow.
+struct MixerItem;
+
+#[mod_api::horizon_part]
+impl ItemPart for MixerItem {
+    fn on_block_placed_by(&self, host: &mut dyn ServerHost, event: &mut OnBlockPlacedByEvent<'_>) {
+        let Some(level) = event.placer.and_then(|p| p.entity().level(&*host)) else {
+            return;
+        };
+        let Some(part) = level
+            .block_property(&*host, event.pos, "part")
+            .and_then(|p| mixer::offset(&p))
+        else {
+            return;
+        };
+        let corner = [
+            event.pos[0] - part[0],
+            event.pos[1] - part[1],
+            event.pos[2] - part[2],
+        ];
+        // Quietly: no neighbour is told of a half-built mixer.
+        let flags = BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE;
+        for (cell, offset) in mixer::cells(corner).into_iter().zip(mixer::PARTS) {
+            if cell == event.pos {
+                continue;
+            }
+            if level.set_block(host, cell, event.state, flags) != Ok(true) {
+                log::warn!("beto: no room for the mixer's block at {cell:?}");
+                continue;
+            }
+            host.set_block_property_with(cell, "part", &mixer::name(offset), flags.bits());
+        }
     }
 }
 

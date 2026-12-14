@@ -7,8 +7,12 @@ nausea; each game draws the mixer and the cups and sways its own view.
 
 ## In the game
 
-- **Bétonnière**: only in the creative tab *Beto*, **not craftable**. It is set down facing you,
-  its drum leaning your way, and breaks with any tool (it drops itself).
+- **Bétonnière**: only in the creative tab *Beto*, **not craftable**. It is **2 blocks wide, long
+  and high** (eight blocks that are one mixer). The block you aim at is the one nearest you, the
+  other seven reach away from you, to the side you look to and up. It is set down only where all
+  eight fit (air and small plants give way), facing you, its drum leaning your way. Breaking any of
+  its blocks, with any tool, takes the whole away and drops it once. A right click works on any of
+  its blocks.
 - **Écocup**, crafted: `G_G / _G_`, G glass pane (three), makes two. They stack by 16.
   - **Dyed** like leather, in a crafting grid (the table's or the inventory's): the cup and one
     or more dyes, mixed as leather mixes them; a dyed cup can be dyed again. A cauldron of water
@@ -39,14 +43,28 @@ nausea; each game draws the mixer and the cups and sways its own view.
   - A `BlockPart` on the mixer: `state_for_placement` turns it towards the player.
 - `src/drink.rs`, pure and tested: how the nausea adds up (`stacked`), how far the view sways at each
   level (`sway`) and which way a mixer faces (`facing`).
-- Data: the mixer (`data/beto/horizon/block/concrete_mixer.json`, a `facing` property and an outline
-  a little smaller than a block, its loot table), the ecocup (`minecraft:paper`'s behaviour) and
+- `src/mixer.rs`, pure and tested: the mixer's eight blocks. Each has a `part` property
+  (`x1y0z1`: its offsets from the lowest corner), `corner` says where the corner is from the block
+  aimed at and the placer's look, `cells` lists the eight and `free` which blocks give way.
+  - `state_for_placement` (the block part) refuses a place where the eight don't fit and sets
+    `part` and `facing`.
+  - `on_block_placed_by` (a part of the mixer's *item*) writes the other seven, quietly (clients
+    told, neighbours not), once the first is down. A dispenser has no placer, so it can't place one.
+  - `on_destroyed_by_player` removes the seven others silently, and drops the item itself when
+    the block broken wasn't the lowest corner, whose loot table is the only one that drops it. A
+    mixer taken by an explosion drops once for the same reason. Anything else that removes a block
+    (a piston can't: `IMMOVEABLE`) leaves the others standing, and breaking one of those takes the rest.
+- Data: the mixer (`data/beto/horizon/block/concrete_mixer.json`: `facing` and `part` properties, an
+  outline per part that cuts the whole's footprint, 2 blocks by 1.875 high, its loot table), the ecocup (`minecraft:paper`'s behaviour) and
   the Jacqueline (`minecraft:honey_bottle`'s, with its own `consumable`, `food` and
   `use_remainder`, one per stack). The recipes are the ecocup's and its dyeing, a
   `minecraft:crafting_dye` as leather armour's, plus their recipe-book unlocks. The ecocup is
   also in the `minecraft:dyeable` item tag, for the cauldron.
-- Assets: the mixer's model is cuboids, drawn facing south, with the drum leaning 22.5°. The
-  blockstate turns it, and the item shows the block. The cups' icons have two layers: the cup,
+- Assets: the mixer is drawn once, in cuboids on a grid of 32 texels, facing south, with the drum
+  leaning 22.5°. `scripts/modeles-beto.py` turns it for each way of facing (a block's model can't be
+  turned about the whole's centre by the blockstate), cuts it into the eight blocks' models (each
+  holds the pieces whose centre is in it, in its own texels) and writes the blockstate, the block's
+  states and outline and the loot table. The item shows the whole, scaled down. The cups' icons have two layers: the cup,
   tinted by `minecraft:dye`, then its rim, or the Jacqueline and a straw, never tinted. The
   textures are drawn by `scripts/dessiner-beto.py` (run it again after changing it).
 

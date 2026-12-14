@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "beto:block/concrete_mixer"
+    "model": "beto:block/concrete_mixer_item"
   }
 }
