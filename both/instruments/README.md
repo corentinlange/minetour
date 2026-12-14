@@ -25,7 +25,7 @@ With an instrument in the main hand:
 | Left click | hit with it | hit with it |
 
 A note lasts as long as its key is held. While an instrument is held, the number keys don't change
-the hotbar slot (the wheel still does). Left Alt, the arrows, N and U are under Controls,
+the hotbar slot (the wheel still does), and the arrows don't turn the view (the mouse still does). Left Alt, the arrows, N and U are under Controls,
 "Instruments"; none is bound to anything else by default (J, I and R, the obvious ones, are the
 voice chat's mute, the vehicles' engine and the phone's selfie). Keys go by their place on a QWERTY
 keyboard, so M was out (it is the comma on AZERTY); N and U sit at the same place on both. Shift wins

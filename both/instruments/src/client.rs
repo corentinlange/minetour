@@ -13,6 +13,7 @@ use mod_api::{
     ClientHost, DrawContext, Hand, Identifier, ItemStack, LivingRef, PayloadBytes, PayloadId,
     SoundPlay, SoundRef, SoundSource, Text,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The mod id, for its keys and its screen.
 pub const ID: &str = "instruments";
@@ -21,8 +22,7 @@ pub const SHARP_KEY: &str = "sharp";
 /// The keys held to play an octave down or up.
 pub const OCTAVE_DOWN_KEY: &str = "octave_down";
 pub const OCTAVE_UP_KEY: &str = "octave_up";
-/// The octaves on Page Up and Page Down too: the arrows also turn the view
-/// (Horizon's own, which no mod can stop yet).
+/// The octaves on Page Up and Page Down too.
 pub const OCTAVE_DOWN_PAGE_KEY: &str = "octave_down_page";
 pub const OCTAVE_UP_PAGE_KEY: &str = "octave_up_page";
 /// The key that starts, joins or stops a tune (the tunes' menu).
@@ -39,6 +39,18 @@ const RELEASE: u32 = 3;
 const FORGET: i64 = 120;
 /// A note held longer than this (or a roll) stops by itself.
 const LONGEST: i64 = 200;
+/// The arrow keys, which choose the octave with an instrument in hand.
+const ARROWS: [&str; 4] = [
+    "key.keyboard.up",
+    "key.keyboard.down",
+    "key.keyboard.left",
+    "key.keyboard.right",
+];
+
+/// Between `render_frame_pre` and `render_frame_post`. Horizon turns the view
+/// for the arrows before `render_frame_pre`, and for the mouse and a pad after
+/// it: a turn outside the frame with an arrow down is the arrows'.
+static IN_FRAME: AtomicBool = AtomicBool::new(false);
 
 /// A note sounding: who plays it, and its samples.
 struct Sounding {
@@ -911,6 +923,18 @@ pub(crate) fn note_name(key: u8) -> String {
         NAMES[usize::from(key % 12)],
         i32::from(key / 12) - 1
     )
+}
+
+pub(crate) fn set_in_frame(in_frame: bool) {
+    IN_FRAME.store(in_frame, Ordering::Relaxed);
+}
+
+/// Whether a turn of the view comes from the arrows with an instrument in
+/// hand: the arrows then choose the octave and leave the view where it is.
+pub(crate) fn arrows_turn(host: &dyn ClientHost) -> bool {
+    !IN_FRAME.load(Ordering::Relaxed)
+        && ARROWS.iter().any(|key| host.is_key_down(key))
+        && held(host).is_some()
 }
 
 /// What the local player holds, if it is an instrument.

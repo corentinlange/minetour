@@ -69,9 +69,10 @@ use mod_api::{
     LayerTarget, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
     LivingEntityUseItemFinishEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
     LootTableLoadEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, RegisterClientCommandsEvent,
-    RegisterCommandsEvent, RegisterEntityLayersEvent, RegisterEntityRenderersEvent, Registrar,
-    RegistrationContext, RenderGuiPostEvent, RenderHandEvent, RenderWornEquipmentEvent,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, PlayerTurnEvent,
+    RegisterClientCommandsEvent, RegisterCommandsEvent, RegisterEntityLayersEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderFramePostEvent,
+    RenderFramePreEvent, RenderGuiPostEvent, RenderHandEvent, RenderWornEquipmentEvent,
     RightClickItemEvent, RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
     ServerTickPhase, StandaloneModelsEvent,
@@ -585,6 +586,24 @@ impl Hooks for Instruments {
         event: &mut KeyMappingPreEvent<'_>,
     ) -> Flow {
         if client().key(host, event.mapping, event.pressed) && event.pressed {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn render_frame_pre(&self, _: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
+        client::set_in_frame(true);
+    }
+
+    fn render_frame_post(&self, _: &mut dyn ClientHost, _: &mut RenderFramePostEvent) {
+        client::set_in_frame(false);
+    }
+
+    /// The arrows choose the octave: with an instrument in hand they don't
+    /// turn the view. The mouse still does.
+    fn player_turn(&self, host: &dyn ClientHost, _: &mut PlayerTurnEvent) -> Flow {
+        if client::arrows_turn(host) {
             Flow::Cancel
         } else {
             Flow::Continue
