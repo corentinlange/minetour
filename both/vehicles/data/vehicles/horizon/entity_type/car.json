@@ -1,5 +1,7 @@
 {
   "template": "minecraft:cat",
+  "width": 1.9,
+  "height": 1.5,
   "attributes": {
     "minecraft:max_health": 100.0,
     "minecraft:knockback_resistance": 1.0

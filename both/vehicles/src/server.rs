@@ -7,7 +7,7 @@
 //! are invisible mobs riding it in order, which the players ride.
 use crate::boost::{self, Boost};
 use crate::data::{self, Key, STATE, Vehicle};
-use crate::kind::{Kind, SEAT, Spec};
+use crate::kind::{Kind, SEAT, Spec, TRACKING};
 use crate::physics::{self, Controls, Footprint, Motion, Obstacle, Surroundings};
 use crate::proto::Act;
 use crate::seats::{Aim, Ray};
@@ -1110,8 +1110,9 @@ fn riding(host: &dyn ServerHost, rider: EntityRef) -> Option<Place> {
 }
 
 /// A vehicle mob made into a vehicle: no AI, no gravity or collisions of
-/// the game's (ours instead), never hurt. Done again after each load: the
-/// game rebuilds the goals and doesn't save `noPhysics`.
+/// the game's (ours instead), never hurt, seen from farther. Done again
+/// after each load: the game rebuilds the goals and saves neither
+/// `noPhysics` nor the tracking range.
 fn set_up(host: &mut dyn ServerHost, entity: EntityRef) {
     if let Some(mob) = host.mob(entity) {
         for goal in mob.goals(&*host).unwrap_or_default() {
@@ -1126,6 +1127,7 @@ fn set_up(host: &mut dyn ServerHost, entity: EntityRef) {
     entity.set_no_gravity(host, true);
     entity.set_silent(host, true);
     entity.set_invulnerable(host, true);
+    entity.set_tracking_range(host, Some(TRACKING));
 }
 
 /// Players and mobs are kept out of the body: put back out the shortest

@@ -3,9 +3,10 @@
 //! boost's gauge and flames, who sits where, and what the renderer needs to
 //! draw the vehicles (their colour, lights, wheels, doors, springs).
 use crate::boost::Boost;
+use crate::camera;
 use crate::data::{self, Key, STATE, Vehicle};
 use crate::far;
-use crate::kind::{Kind, SEAT};
+use crate::kind::{Kind, SEAT, TRACKING};
 use crate::people::{self, Rider};
 use crate::physics::{self, Aabb, Controls};
 use crate::proto::{self, Act};
@@ -13,10 +14,10 @@ use crate::ride::{self, Push, Sway};
 use crate::seats::{self, Aim, Ray};
 use crate::{items, quality};
 use mod_api::{
-    ClientHost, Corner, Corners, CrosshairTarget, DrawContext, EntityRef, EquipmentSlot, Hand,
-    Holder, ItemStack, LevelRef, LightCoords, LightLayer, ParticleKey, ParticleOptions,
-    PayloadBytes, PayloadId, SoundPlay, SoundRef, SoundSource, SoundState, Text, WorldDepth,
-    WorldDrawContext, WorldLine, WorldRenderView, WorldText,
+    CameraEntity, CameraType, ClientHost, Corner, Corners, CrosshairTarget, DrawContext, EntityRef,
+    EquipmentSlot, Hand, Holder, ItemStack, LevelRef, LightCoords, LightLayer, ParticleKey,
+    ParticleOptions, PayloadBytes, PayloadId, SoundPlay, SoundRef, SoundSource, SoundState, Text,
+    WorldDepth, WorldDrawContext, WorldLine, WorldRenderView, WorldText,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -30,8 +31,8 @@ pub const BOOST_KEY: &str = "boost";
 pub static FLAME: OnceLock<ParticleKey> = OnceLock::new();
 pub static SMOKE: OnceLock<ParticleKey> = OnceLock::new();
 
-/// How far vehicles are followed (drawn, heard).
-const NEAR: f64 = far::FAR;
+/// How far vehicles are followed (drawn, heard): as far as they are sent.
+const NEAR: f64 = TRACKING;
 /// How far an engine is heard.
 const HEARD: f64 = 40.0;
 
@@ -147,6 +148,8 @@ pub struct Client {
     asked: Option<(Outline, u64)>,
     /// The vehicle's yaw last tick, to turn the view with it.
     turned: Option<(u32, f32)>,
+    /// The view the player had before getting in, given back on getting out.
+    view_before: Option<CameraType>,
     /// What was last sent, and when.
     sent: Option<(Controls, u64)>,
 }
@@ -174,6 +177,19 @@ impl Client {
         if place != self.place {
             if let Some(p) = place {
                 self.hint(host, p);
+            }
+            // Seated, the first person by default; F5 still changes it.
+            match (self.place, place) {
+                (None, Some(_)) => {
+                    self.view_before = Some(host.camera_type());
+                    host.set_camera_type(CameraType::FirstPerson);
+                }
+                (Some(_), None) => {
+                    if let Some(view) = self.view_before.take() {
+                        host.set_camera_type(view);
+                    }
+                }
+                _ => {}
             }
             self.place = place;
             self.sent = None;
@@ -419,6 +435,25 @@ impl Client {
             (charge, color)
         };
         draw.fill([bar[0], bar[1], bar[2] * full, bar[3]], color);
+    }
+
+    /// The camera's distance from the eyes behind or in front of the
+    /// vehicle the player sits in (`camera.rs`); None elsewhere.
+    pub fn camera_distance(&self, partial: f32, mirrored: bool, me: &CameraEntity) -> Option<f32> {
+        let place = self.place?;
+        let seen = self.seen.get(&place.vehicle)?;
+        let spec = place.kind.spec();
+        let t = f64::from(partial);
+        let lerp = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+        };
+        let mut middle = lerp(seen.pos_before, seen.pos);
+        middle[1] += spec.body.height / 2.0;
+        let mut eye = lerp(me.previous, me.position);
+        eye[1] += f64::from(me.eye_height);
+        let ahead = camera::look(me.view_y_rot(partial), me.view_x_rot(partial));
+        let out = if mirrored { ahead } else { ahead.map(|c| -c) };
+        Some(camera::distance(eye, out, middle, camera::reach(spec)) as f32)
     }
 
     /// A number key, seated: that place, outlined a moment. True when it
@@ -701,6 +736,7 @@ impl Client {
         self.aimed = None;
         self.asked = None;
         self.turned = None;
+        self.view_before = None;
         self.sent = None;
     }
 }

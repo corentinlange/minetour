@@ -14,6 +14,7 @@
 //! them; each client sends its driver's keys, draws the vehicles and plays
 //! their engines.
 mod boost;
+mod camera;
 mod client;
 mod data;
 mod far;
@@ -32,16 +33,16 @@ mod shapes;
 use client::Client;
 use kind::{Kind, SEAT};
 use mod_api::{
-    ArmPoseTransformEvent, AttackEntityEvent, ClientDisconnectingEvent, ClientHost,
-    ClientSetupEvent, ClientTickPostEvent, EntityInteractEvent, EntityInteractSpecificEvent,
-    EntityJoinLevelEvent, EntityLeaveLevelEvent, EntityMountEvent, Flow, GetArmPoseEvent, Hooks,
-    HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemKey, ItemTooltipEvent,
-    KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
-    LivingExperienceDropEvent, LivingIncomingDamageEvent, ModelBakingCompletedEvent, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerLoggedOutEvent, PrepareItemCraftEvent,
-    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
-    RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent, ServerTickPhase,
-    StandaloneModelsEvent, SubmitCustomGeometryEvent,
+    ArmPoseTransformEvent, AttackEntityEvent, CameraDistanceEvent, ClientDisconnectingEvent,
+    ClientHost, ClientSetupEvent, ClientTickPostEvent, EntityInteractEvent,
+    EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent, EntityMountEvent,
+    Flow, GetArmPoseEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionResult,
+    ItemKey, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LevelRandomHost,
+    LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
+    ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent,
+    PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent,
+    ServerTickPhase, StandaloneModelsEvent, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -396,6 +397,13 @@ impl Hooks for Vehicles {
         event: &mut SubmitCustomGeometryEvent<'_>,
     ) {
         client().draw(event.view, event.draw);
+    }
+
+    /// Behind or in front of the vehicle sat in, far enough to see it whole.
+    fn camera_distance(&self, _: &dyn ClientHost, event: &mut CameraDistanceEvent<'_>) {
+        if let Some(d) = client().camera_distance(event.partial, event.mirrored, event.entity) {
+            event.distance = d;
+        }
     }
 
     fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {

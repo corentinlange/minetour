@@ -9,6 +9,15 @@ pub const SEAT: &str = "vehicles:seat";
 /// A seat, in blocks from the vehicle's feet: x to its left, y up, z forward.
 pub type Seat = [f64; 3];
 
+/// A seated player's eyes above their seat: the game puts a rider's feet
+/// 0.6 below the point it rides at, and the eyes 1.62 above the feet.
+#[cfg(test)]
+pub const EYE: f64 = 1.02;
+
+/// How far away players are sent a vehicle, in blocks: as far as a boat,
+/// farther than the cat it is made from (128).
+pub const TRACKING: f64 = 160.0;
+
 /// A door, in the vehicle's frame (blocks, x to its left, y up, z forward).
 pub struct Door {
     pub name: &'static str,
@@ -259,6 +268,34 @@ mod tests {
                 for i in 0..3 {
                     assert!((seat[i] - point[i]).abs() < 1e-9, "{path}: {seat:?}");
                 }
+            }
+        }
+    }
+
+    /// The box the game knows a vehicle by (what is clicked, hit, and drawn
+    /// or left out) is as wide as it, and stops below the eyes of those
+    /// seated: from inside it the game would aim at the vehicle whatever
+    /// they look at.
+    #[test]
+    fn boxes_are_as_wide_as_the_vehicles() {
+        for kind in Kind::ALL {
+            let spec = kind.spec();
+            let path = format!("data/vehicles/horizon/entity_type/{}.json", kind.path());
+            let text = std::fs::read_to_string(&path).expect("entity type file");
+            let field = |name: &str| -> f64 {
+                let rest = text.split(&format!("\"{name}\":")).nth(1).expect(name);
+                rest.split([',', '\n'])
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .expect(name)
+            };
+            let (width, height) = (field("width"), field("height"));
+            assert_eq!(width, spec.body.width, "{path}");
+            assert!(height <= spec.body.height, "{path}");
+            for seat in spec.seats {
+                assert!(seat[1] + EYE > height + 0.01, "{path}: {seat:?}");
             }
         }
     }
