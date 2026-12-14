@@ -173,6 +173,7 @@ source first if you don't know us.
 | Folder | Mod | Side |
 |---|---|---|
 | `client/voice-chat` | [Voice Chat](https://github.com/JKearnsl/voice-chat) by JKearnsl, proximity voice chat (Simple Voice Chat protocol) | client |
+| `client/fast-chunks` | Fast Chunks: the world loads around you as fast as before Horizon 7ec3f5b (the client asks the server for 64 chunks a tick again) | client |
 | `server/voice-server` | Voice Server: the server side of that voice chat | server |
 | `server/fast-leaf-decay` | Fast Leaf Decay: leaves fall within a second or two once their tree's trunk is cut | server |
 | `both/smartphone` | Smartphone: photos, messages, video messages, video calls, music and videos | both |

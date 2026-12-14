@@ -1,0 +1,24 @@
+id = "fast_chunks"
+name = "Fast Chunks"
+version = "0.1.0"
+description = "Asks the server for 64 chunks per tick again, as Horizon did before 7ec3f5b, so the world loads fast behind a slow link."
+authors = ["Corentin Lange"]
+license = "MIT"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+# After each chunk batch the client tells the server how many chunks a tick
+# it wants. Horizon now works it out like vanilla, from how long the batch
+# took to arrive; this answers 64 again, the server's ceiling (src/lib.rs).
+[[native.mixin]]
+id = "chunks_per_tick"
+target = "horizon_client::game::remote::chunk_batch::ChunkBatchSizeCalculator::on_batch_finished"
+kind = "RETURN"
+helper = "src/mixins/chunks_per_tick.rs"
+bindings = [{ name = "_asked", ty = "f32", value = "$value" }]
