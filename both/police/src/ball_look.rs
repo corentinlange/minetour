@@ -132,3 +132,34 @@ pub fn tooltip(stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bell's front (its face furthest towards -z) is on the texels
+    /// `scripts/dessiner-fanfareball.py` draws its opening on, and every face
+    /// is within the 64 by 32 texture.
+    #[test]
+    fn the_bells_mouth_is_where_the_texture_draws_it() {
+        let (_, ball) = model().children().next().expect("the ball");
+        assert_eq!(ball.polygons.len(), 4 * 6);
+        let front = ball
+            .polygons
+            .iter()
+            .filter(|p| p.normal[2] < -0.5)
+            .min_by(|a, b| a.vertices[0].pos[2].total_cmp(&b.vertices[0].pos[2]))
+            .expect("a front face");
+        assert_eq!(front.vertices[0].pos[2], -5.0);
+        let u = front.vertices.iter().map(|v| v.u * 64.0);
+        let v = front.vertices.iter().map(|v| v.v * 32.0);
+        let (u_min, u_max) = (u.clone().fold(f32::MAX, f32::min), u.fold(0.0, f32::max));
+        let (v_min, v_max) = (v.clone().fold(f32::MAX, f32::min), v.fold(0.0, f32::max));
+        assert_eq!([u_min, v_min, u_max, v_max], [29.0, 15.0, 33.0, 19.0]);
+        for polygon in &ball.polygons {
+            for vertex in &polygon.vertices {
+                assert!((0.0..=1.0).contains(&vertex.u) && (0.0..=1.0).contains(&vertex.v));
+            }
+        }
+    }
+}
