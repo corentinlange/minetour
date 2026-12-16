@@ -7,6 +7,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -153,6 +154,98 @@ class Convert(unittest.TestCase):
 
     def test_the_result_checks(self):
         self.assertEqual(morceau.check(self.out)[0], [])
+
+
+# Finer steps: an alto sax in 75 a minute, a triplet in the first bar's last
+# beat, then swung sixteenths and a grace note; a marching snare named in its
+# own way, a cymbals part and a marimba.
+TRIPLET = ('<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>16th</baseNote></Tuplet>'
+           + chord("16th", 72) + chord("16th", 74) + chord("16th", 76) + "<endTuplet/>")
+FINE = (
+    '<?xml version="1.0"?><museScore version="3.01"><Score><Division>480</Division>'
+    '<metaTag name="workTitle">Fin</metaTag>'
+    + part(1, "Alto Saxophone", "Sax")
+    + part(2, "Marching Snare", "Caisse claire", '<useDrumset>1</useDrumset><Drum pitch="52"><name>Rim Shot</name>'
+           '</Drum><Drum pitch="60"><name>Visual (BS)</name></Drum>')
+    + part(3, "Cymbals", "Cymbales", "<instrumentId>metal.cymbal.crash</instrumentId><useDrumset>1</useDrumset>")
+    + part(4, "Marimba", "Marimba", "<instrumentId>pitched-percussion.marimba</instrumentId>")
+    + '<Staff id="1">'
+    + measure('<TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Tempo><tempo>1.25</tempo></Tempo>'
+              + chord("quarter", 72) * 3 + TRIPLET + rest("eighth"))
+    + measure('<SystemText><swing unit="16th" ratio="67"/><text>Swing</text></SystemText>'
+              + chord("16th", 76) + chord("16th", 77) + chord("eighth", 79)
+              + chord("eighth", 74).replace("<Chord>", "<Chord><acciaccatura/>")
+              + chord("quarter", 72) + chord("half", 69))
+    + '</Staff><Staff id="2">'
+    + measure(chord("quarter", 52) + chord("quarter", 60) + rest("half")) + measure(WHOLE_REST)
+    + '</Staff><Staff id="3">'
+    + measure(chord("quarter", 72) + rest("quarter") + rest("half")) + measure(WHOLE_REST)
+    + '</Staff><Staff id="4">'
+    + measure(chord("quarter", 72, 76) + rest("quarter") + rest("half"))
+    + measure(chord("quarter", 74, 77) + rest("quarter") + rest("half"))
+    + "</Staff></Score></museScore>"
+)
+
+
+class Fine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.path = Path(cls.dir.name) / "fin.mscx"
+        cls.path.write_text(FINE)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def convert(self, **options):
+        text, report = morceau.convert(self.path, **options)
+        out = Path(self.dir.name) / "fin.toml"
+        out.write_text(text)
+        self.assertEqual(morceau.check(out)[0], [])
+        return tomllib.loads(text), "\n".join(report)
+
+    def test_in_sixteenths(self):
+        tune, report = self.convert()
+        self.assertEqual(tune["tempo"], [[1, 75]])
+        sax = bars_of(tune["parts"]["alto_sax"])
+        # The triplet loses a note, the swing is lost.
+        self.assertEqual(sax[0], "C5:4 C5 C5 C5:1 E5 -:2")
+        self.assertEqual(sax[1], "E5:1 F5 G5:2 C5:4 A4:8")
+        self.assertIn("played straight, --finesse 3 keeps it", report)
+        self.assertIn("« Marimba » (Marimba / Marimba) -> left out", report)
+
+    def test_in_thirds_of_a_sixteenth(self):
+        tune, report = self.convert(finesse=3)
+        # The first bar's three first beats stay in sixteenths at 75, for the
+        # dancers; the rest of the tune is in thirds of a sixteenth, at 225.
+        self.assertEqual(tune["tempo"], [[1, 75], [2, 225]])
+        self.assertEqual(tune["meter"], [[1, 12], [3, 48]])
+        sax = bars_of(tune["parts"]["alto_sax"])
+        self.assertEqual(sax[:2], ["C5:4 C5 C5", "C5:2 D5 E5 -:6"])
+        # Swung: long and short sixteenths; the grace note just before C5.
+        self.assertEqual(sax[2], "E5:4 F5:2 G5:5 D5:1 C5:12 A4:24")
+        self.assertIn("the first bar split after 3 beats", report)
+
+    def test_named_keys_cymbals_and_mallets(self):
+        tune, report = self.convert(finesse=3, choices=["Marimba=trumpet"], measures=["Marimba=2"],
+                                    transposes=["Marimba=-12"])
+        # The rim shot by its name, the visual stroke silent.
+        self.assertEqual(bars_of(tune["parts"]["snare_drum"])[0], "R:4 -:8")
+        self.assertIn("key 60 left out", report)
+        self.assertEqual(bars_of(tune["parts"]["bass_drum"])[0], "c:4 -:8")
+        # Only the second measure of the marimba, an octave down, short.
+        trumpet = bars_of(tune["parts"]["trumpet"])
+        self.assertEqual(trumpet[0], "-:12")
+        self.assertEqual(trumpet[2], "F4:3 -:45")
+
+    def test_glissando(self):
+        first, last = morceau.Note(0, 12, 65), morceau.Note(12, 24, 58)
+        notes = [first]
+        morceau.slide(first, last, notes, Counter())
+        self.assertEqual([(n.start, n.end, n.what) for n in notes],
+                         [(0, 6, 65), (6, 7, 64), (7, 8, 63), (8, 9, 62), (9, 10, 61), (10, 11, 60),
+                          (11, 12, 59)])
 
 
 class Unroll(unittest.TestCase):
