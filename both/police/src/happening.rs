@@ -137,6 +137,18 @@ pub fn band_for(host: &dyn ServerHost, tune: &str) -> Option<Vec<String>> {
     parts.map(|p| lineup(&p))
 }
 
+/// The name the players see of the server's tune `tune`; None without the
+/// instruments mod or such a tune.
+#[cfg_attr(not(feature = "instruments"), allow(unused_variables))]
+pub fn tune_name(host: &dyn ServerHost, tune: &str) -> Option<String> {
+    #[allow(unused_mut)]
+    let mut name: Option<String> = None;
+    mod_api::if_installed!(host, instruments, {
+        name = instruments::tune_name(tune);
+    });
+    name
+}
+
 /// The musicians (entity ids, and the part each plays) start the tune
 /// `tune` together, a little after now: the band's id.
 #[cfg_attr(not(feature = "instruments"), allow(unused_variables))]

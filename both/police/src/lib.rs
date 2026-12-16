@@ -10,12 +10,18 @@
 //! them, and the happening, a band in red that plays one of the instruments
 //! mod's tunes on its instruments.
 //!
+//! The Fanfareball, a brass ball to throw, catches a happening band called
+//! by its thrower and lets it out again where it is thrown (`balls`).
+//!
 //! Installed on the server and on every client (`side = "both"`): officers,
 //! courier and musicians are entity types of this mod (`police:officer_1`
 //! to `_4`, `police:courier`, `police:musician_1` to `_4`,
 //! `police:happening_trumpet`..., copies of the wandering trader's class),
 //! and the client draws them as people.
 mod anger;
+mod ball;
+mod ball_look;
+mod balls;
 mod client;
 mod config;
 mod happening;
@@ -29,12 +35,13 @@ mod visitors;
 use config::Config;
 use mod_api::{
     ClientHost, ClientSetupEvent, Command, CommandArgumentValue, CommandSource,
-    EntityInteractEvent, EntityJoinLevelEvent, Flow, Hooks, HostSide, IPayloadContext,
-    IPayloadHandler, InteractionResult, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
-    LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError,
-    PayloadId, RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
-    ServerTickPhase, Text,
+    EntityInteractEvent, EntityJoinLevelEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
+    HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemStack, ItemTooltipEvent,
+    LevelRandomHost, LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent,
+    LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError, PayloadId, ProjectileImpactEvent,
+    RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RightClickItemEvent, RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent,
+    ServerTickEvent, ServerTickPhase, Text,
 };
 use server::Police;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -84,10 +91,16 @@ struct PoliceMod;
 #[mod_api::horizon_mod]
 impl Hooks for PoliceMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        balls::set_keys(balls::Keys {
+            item: r.item_key(balls::BALL),
+            dust: r.particle_key("minecraft:dust"),
+            end_rod: r.particle_key("minecraft:end_rod"),
+            note: r.particle_key("minecraft:note"),
+        });
         let mut events = r.payload_handlers();
-        events
-            .registrar("1")
-            .play_to_client(PayloadId(server::SWING.into()), Some(Arc::new(Swing)));
+        let mut channels = events.registrar("1");
+        channels.play_to_client(PayloadId(server::SWING.into()), Some(Arc::new(Swing)));
+        channels.play_to_client(PayloadId(balls::OUTFITS.into()), Some(Arc::new(Outfits)));
     }
 
     fn register_entity_renderers(
@@ -125,6 +138,12 @@ impl Hooks for PoliceMod {
                 .renderers
                 .register(kind.to_string(), Arc::new(musician));
         }
+        event
+            .renderers
+            .register(balls::BALL.into(), Arc::new(ball_look::Flying));
+        event
+            .renderers
+            .register(balls::LANDED.into(), Arc::new(ball_look::Landed));
     }
 
     fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
@@ -138,7 +157,7 @@ impl Hooks for PoliceMod {
         });
     }
 
-    fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+    fn server_started(&self, host: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
         let dir = std::env::current_dir().unwrap_or_default();
         let config = Config::load(&dir).unwrap_or_else(|e| {
             log::error!("police: {e}; using the defaults");
@@ -146,6 +165,7 @@ impl Hooks for PoliceMod {
         });
         let mut police = police();
         police.config = config;
+        police.balls.load(host.world_dir());
         police.running = true;
     }
 
@@ -195,6 +215,10 @@ impl Hooks for PoliceMod {
         if event.source.causing > 0 && event.entity > 0 {
             server::hit(event.entity as u32, event.source.causing as u32);
         }
+        // A Fanfareball's musicians are hit for show: back into the ball.
+        if event.entity > 0 && balls::guarded(event.entity as u32) {
+            return Flow::Cancel;
+        }
         Flow::Continue
     }
 
@@ -220,13 +244,57 @@ impl Hooks for PoliceMod {
         }
     }
 
-    /// No trading with them, nor tying them up.
+    /// No trading with them, nor tying them up. A right click on a musician
+    /// let out of a Fanfareball calls the band back, if it is the clicker's.
     fn entity_interact(
         &self,
-        _: HostSide,
+        host: HostSide,
         event: &mut EntityInteractEvent<'_>,
     ) -> Option<InteractionResult> {
-        is_ours(event.kind).then_some(InteractionResult::Fail)
+        if !is_ours(event.kind) {
+            return None;
+        }
+        if let HostSide::Server(host) = host
+            && event.hand == Hand::Main
+            && event.entity > 0
+            && let Some(player) = host.players().acting_player()
+        {
+            balls::recall(event.entity as u32, player.uuid());
+        }
+        Some(InteractionResult::Fail)
+    }
+
+    /// The Fanfareballs are the only projectiles this mod looks at.
+    fn hears_projectile_impacts(
+        &self,
+        _: &dyn mod_api::Host,
+        event: &mut HearsProjectileImpactsEvent,
+    ) {
+        event.hears = true;
+    }
+
+    fn projectile_impact(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut ProjectileImpactEvent<'_>,
+    ) -> Flow {
+        balls::impact(host, event)
+    }
+
+    /// A right click with a Fanfareball throws it.
+    fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow {
+        let click = event.click;
+        throw(
+            host,
+            click.stack,
+            click.player,
+            click.hand,
+            event.cancellation_result,
+        )
+    }
+
+    fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        ball_look::tooltip(event.stack, event.lines);
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
@@ -269,6 +337,27 @@ impl Hooks for PoliceMod {
     }
 }
 
+/// A right click with `stack`: a Fanfareball is thrown (by the server; the
+/// client swings its arm).
+fn throw(
+    host: HostSide,
+    stack: &ItemStack,
+    player: u128,
+    hand: Hand,
+    result: &mut InteractionResult,
+) -> Flow {
+    if balls::keys().is_none_or(|k| stack.item() != k.item) {
+        return Flow::Continue;
+    }
+    if let HostSide::Server(host) = host
+        && let Some(player) = host.player(player)
+    {
+        police().throw(host, player, hand);
+    }
+    *result = InteractionResult::Success;
+    Flow::Cancel
+}
+
 /// Whether `kind` is one of this mod's people.
 fn is_ours(kind: &str) -> bool {
     server::KINDS.contains(&kind)
@@ -294,6 +383,29 @@ impl IPayloadHandler for Swing {
         }
         for id in ids {
             client::swung(u32::from_le_bytes(*id));
+        }
+        Ok(())
+    }
+}
+
+/// The client hears which outfit the musicians let out of a ball wear:
+/// entity ids and outfits.
+struct Outfits;
+
+impl IPayloadHandler for Outfits {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        _: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        let bytes = &payload.0;
+        let (each, rest) = bytes.as_chunks::<5>();
+        if !rest.is_empty() {
+            let error = format!("{}: {} bytes", balls::OUTFITS, bytes.len());
+            return Err(PayloadHandleError::Failed(error));
+        }
+        for [a, b, c, d, outfit] in each {
+            client::wears(u32::from_le_bytes([*a, *b, *c, *d]), *outfit);
         }
         Ok(())
     }

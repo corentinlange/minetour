@@ -1,0 +1,134 @@
+//! The client's Fanfareball: drawn as a brass ball (three crossed boxes, so
+//! its edges are cut off) girt with a red braid, a small trumpet bell
+//! standing out of one side (`fanfareball.png`, drawn by
+//! `scripts/dessiner-fanfareball.py`). In the air it spins end over end; on
+//! the ground, catching a band, it drops, waits for the band to shrink into
+//! it and wobbles `ball::WOBBLES` times, on the capture's timeline (its age
+//! is the ticks since the hit). And its tooltip.
+use crate::ball;
+use crate::balls;
+use mod_api::{
+    BlockEntityDrawContext, CubeListBuilder, EntityRenderState, EntityRenderer, ItemStack,
+    LayerDefinition, MeshDefinition, ModelPart, PartPose, Text,
+};
+use std::sync::OnceLock;
+
+/// The ball's texture, 64 by 32.
+pub const SPRITE: &str = "police:entity/fanfareball";
+/// The model is 8 texels across; drawn this much of its size.
+const SIZE: f32 = 0.75;
+/// Its radius in blocks, drawn.
+const RADIUS: f32 = 4.0 / 16.0 * SIZE;
+/// How fast it spins in the air, in degrees a tick.
+const SPIN: f32 = 40.0;
+/// Caught, it falls from this high (blocks) in this many ticks.
+const DROP: f32 = 0.8;
+const DROP_TICKS: f32 = 6.0;
+
+/// Three boxes crossed, each 8 long one way and 6 the others, and the bell
+/// in front (-z), on the texture's net (each box's at its corner).
+fn model() -> &'static ModelPart {
+    static MODEL: OnceLock<ModelPart> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        let mut mesh = MeshDefinition::new();
+        let root = mesh.root();
+        let boxes = CubeListBuilder::create()
+            .tex_offs(0, 0)
+            .add_box([-4.0, -3.0, -3.0], [8.0, 6.0, 6.0])
+            .tex_offs(28, 0)
+            .add_box([-3.0, -4.0, -3.0], [6.0, 8.0, 6.0])
+            .tex_offs(0, 14)
+            .add_box([-3.0, -3.0, -4.0], [6.0, 6.0, 8.0])
+            .tex_offs(28, 14)
+            .add_box([-2.0, -2.0, -5.0], [4.0, 4.0, 1.0]);
+        mesh.add_or_replace_child(root, "ball", boxes, PartPose::ZERO);
+        LayerDefinition::create(mesh, 64, 32).bake_root()
+    })
+}
+
+/// Draws the model at the pose's origin, its middle there.
+fn draw_ball(draw: &mut dyn BlockEntityDrawContext) -> Result<(), String> {
+    let scale = SIZE;
+    // The model's frame: y down; texels to blocks is the model's own sixteenth.
+    draw.scale([scale, -scale, -scale]);
+    if draw.model_part(model(), SPRITE, 0xFF_FFFF) {
+        Ok(())
+    } else {
+        Err(format!("no sprite {SPRITE}"))
+    }
+}
+
+/// A ball in the air: spinning end over end, the way it flies.
+pub struct Flying;
+
+impl EntityRenderer for Flying {
+    fn submit(
+        &self,
+        entity: &EntityRenderState,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        draw.push();
+        // A snowball's box is a quarter block: the ball in its middle.
+        draw.translate([0.0, 0.125, 0.0]);
+        draw.rotate_about([0.0, 1.0, 0.0], -entity.yaw, [0.0; 3]);
+        draw.rotate_about([1.0, 0.0, 0.0], entity.age * SPIN, [0.0; 3]);
+        let drawn = draw_ball(draw);
+        draw.pop();
+        drawn
+    }
+}
+
+/// A ball on the ground, catching a band: it drops, then wobbles.
+pub struct Landed;
+
+impl EntityRenderer for Landed {
+    fn submit(
+        &self,
+        entity: &EntityRenderState,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        let age = entity.age;
+        let fall = (age / DROP_TICKS).min(1.0);
+        let height = DROP * (1.0 - fall * fall);
+        draw.push();
+        draw.translate([0.0, RADIUS + height, 0.0]);
+        // Rocking on the point it rests on.
+        draw.rotate_about([0.0, 0.0, 1.0], ball::wobble(age), [0.0, -RADIUS, 0.0]);
+        // Turning a little as it takes the band in, its bell up a bit.
+        let turn = (age.min(ball::SHRINK_TICKS as f32) * 9.0).min(180.0);
+        draw.rotate_about([0.0, 1.0, 0.0], 30.0 + turn, [0.0; 3]);
+        draw.rotate_about([1.0, 0.0, 0.0], -20.0, [0.0; 3]);
+        let drawn = draw_ball(draw);
+        draw.pop();
+        drawn
+    }
+}
+
+/// The ball's tooltip: what it holds, and how to use it.
+pub fn tooltip(stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
+    if balls::keys().is_none_or(|k| stack.item() != k.item) {
+        return;
+    }
+    let line = |text: &str, color: &str| {
+        let mut line = Text::literal(text);
+        line.style.color = Some(color.to_owned());
+        (line, u32::MAX)
+    };
+    match balls::fanfare_of(stack) {
+        Some(fanfare) => {
+            lines.push(line(&fanfare.label(), "gold"));
+            lines.push(line("Clic droit : la lancer, la fanfare joue", "dark_gray"));
+            lines.push(line(
+                "Clic droit sur un de ses musiciens : la rappeler",
+                "dark_gray",
+            ));
+        }
+        None => {
+            lines.push(line("Vide", "gray"));
+            lines.push(line(
+                "Lance-la sur la fanfare du happening que tu as appelée",
+                "dark_gray",
+            ));
+        }
+    }
+}

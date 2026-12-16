@@ -61,6 +61,8 @@ pub struct Visit {
     pub parts: Vec<String>,
     /// The happening's band playing, in the instruments mod.
     pub band: Option<u32>,
+    /// The happening's tune (an instruments mod tune id).
+    pub tune: String,
 }
 
 impl Visit {
@@ -139,6 +141,7 @@ pub fn send(
         hit: false,
         parts,
         band: None,
+        tune: config.happening_tune.clone(),
     })
 }
 
@@ -205,7 +208,7 @@ pub fn act(
             .iter()
             .map(|m| (m.npc.entity.id(), visit.parts[m.place].as_str()))
             .collect();
-        visit.band = happening::start(host, &config.happening_tune, &musicians);
+        visit.band = happening::start(host, &visit.tune, &musicians);
     }
     if visit::music_stops(errand, visit.hit) {
         visit.hush(host);

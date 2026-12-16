@@ -2,6 +2,7 @@
 //! second, who they fight, and where they appear; the calls to the courier,
 //! the band and the happening, whose visits `visitors` runs.
 use crate::anger::{self, Grudge, Move};
+use crate::balls::Balls;
 use crate::config::Config;
 use crate::happening;
 use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
@@ -110,7 +111,9 @@ pub struct Police {
     pub deliveries: Desk,
     pub bands: Desk,
     pub happenings: Desk,
-    visits: Vec<Visit>,
+    pub visits: Vec<Visit>,
+    /// The Fanfareballs out of their owners' inventories.
+    pub balls: Balls,
 }
 
 impl Police {
@@ -205,7 +208,9 @@ impl Police {
         self.now += 1;
         let hits = std::mem::take(&mut *HITS.lock().unwrap_or_else(|e| e.into_inner()));
         for (hit, attacker) in hits {
-            if let Some(visit) = self.visits.iter_mut().find(|v| v.has(hit)) {
+            if self.ball_hit(host, hit) {
+                // A band let out goes back into its ball.
+            } else if let Some(visit) = self.visits.iter_mut().find(|v| v.has(hit)) {
                 // They run off, and the happening's music stops now.
                 visit.hit = true;
                 visit.hush(host);
@@ -235,11 +240,13 @@ impl Police {
             }
             desk.tidy(self.now);
         }
+        self.balls_half_second(host);
     }
 
     /// After `level` ticked: the patrols and visitors called there go out,
     /// those there act, the bands there play.
     pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        self.balls_ticked(host, level);
         if !self.now.is_multiple_of(EVERY) {
             self.play(host, level);
             return;
@@ -427,6 +434,7 @@ impl Police {
         for mut visit in self.visits.drain(..) {
             visit.remove(host);
         }
+        self.balls_stop(host);
         self.running = false;
     }
 
@@ -507,6 +515,22 @@ pub fn find_spots(
     let mut world = World { host, level };
     let spot = spot::find(&mut world, center, distance, start)?;
     Some(spot::around(&mut world, spot, count))
+}
+
+/// Up to `count` spots to stand on around `at`, where a ball fell: the
+/// nearest first. Empty when nobody can stand there.
+pub fn spots_near(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    at: [f64; 3],
+    count: usize,
+) -> Vec<[i32; 3]> {
+    let mut world = World { host, level };
+    let [x, y, z] = at.map(|c| c.floor() as i32);
+    match spot::in_column(&mut world, x, y, z) {
+        Some(spot) => spot::around(&mut world, spot, count),
+        None => Vec::new(),
+    }
 }
 
 /// The middle of the block at `spot`, on its floor.

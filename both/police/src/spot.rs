@@ -39,7 +39,7 @@ pub fn standable(terrain: &mut dyn Terrain, [x, y, z]: [i32; 3]) -> bool {
 }
 
 /// The spot in column (`x`, `z`) closest in height to `y`, if any.
-fn in_column(terrain: &mut dyn Terrain, x: i32, y: i32, z: i32) -> Option<[i32; 3]> {
+pub fn in_column(terrain: &mut dyn Terrain, x: i32, y: i32, z: i32) -> Option<[i32; 3]> {
     (0..=HEIGHT)
         .flat_map(|d| if d == 0 { vec![0] } else { vec![d, -d] })
         .map(|d| [x, y + d, z])

@@ -54,6 +54,27 @@ static INSTRUMENTS: AtomicBool = AtomicBool::new(false);
 /// one, by entity id.
 pub const HAPPENING_OUTFITS: usize = 6;
 
+/// The outfits of the musicians let out of a Fanfareball, by entity id, as
+/// the server told: they keep the one they wore when they were caught.
+static OUTFITS: Mutex<Option<HashMap<u32, u8>>> = Mutex::new(None);
+
+/// The server says musician `id` wears outfit `outfit` (from 0).
+pub fn wears(id: u32, outfit: u8) {
+    let mut outfits = OUTFITS.lock().unwrap_or_else(|e| e.into_inner());
+    let outfits = outfits.get_or_insert_with(HashMap::new);
+    // A few bands' worth is plenty to remember.
+    if outfits.len() > 256 {
+        outfits.clear();
+    }
+    outfits.insert(id, outfit);
+}
+
+/// The outfit the server gave musician `id`, if it did.
+fn outfit_of(id: u32) -> Option<u8> {
+    let outfits = OUTFITS.lock().unwrap_or_else(|e| e.into_inner());
+    outfits.as_ref()?.get(&id).copied()
+}
+
 /// How `id` plays in a band of the instruments mod, `partial` ticks after
 /// this tick; None when it plays in none, or without that mod.
 #[cfg(feature = "instruments")]
@@ -458,9 +479,10 @@ impl Person {
         }
     }
 
-    /// The skin of entity `id`.
+    /// The skin of entity `id`: the outfit the server gave it, else one by id.
     fn sprite(&self, id: u32) -> &str {
-        &self.sprites[id as usize % self.sprites.len().max(1)]
+        let n = outfit_of(id).map_or(id as usize, usize::from);
+        &self.sprites[n % self.sprites.len().max(1)]
     }
 
     /// What it plays, drawn by the instruments mod, when that is installed;

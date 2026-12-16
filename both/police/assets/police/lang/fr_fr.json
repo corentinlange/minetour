@@ -25,5 +25,9 @@
   "entity.police.happening_maracas": "Maracas",
   "entity.police.happening_triangle": "Triangle",
   "entity.police.happening_claves": "Claves",
-  "entity.police.happening_guiro": "Guiro"
+  "entity.police.happening_guiro": "Guiro",
+  "item.police.fanfareball": "Fanfareball",
+  "entity.police.fanfareball": "Fanfareball",
+  "entity.police.fanfareball_landed": "Fanfareball",
+  "itemGroup.police.police": "Police"
 }
