@@ -13,7 +13,9 @@
 //! the snare and the bass drum, `+cloche` and the other `ACCESSORY_HITS`
 //! are hits on an accessory, played by the drums that have it. `@pp`, `@p`,
 //! `@mp`, `@mf`, `@f` and `@ff` set how loud the notes after them are
-//! written (`@mf` until one says otherwise).
+//! written (`@mf` until one says otherwise). On the marimba, `[F4 A4 C5]:4`
+//! is a chord: up to `MAX_CHORD` notes struck together, compiled into notes
+//! on the same tick, the highest first; a tie carries on the same chord.
 //!
 //! An instrument may have several parts (`trumpet`, `trumpet_2`…): players
 //! of the same instrument take them in turn (`session`).
@@ -24,8 +26,10 @@
 use crate::instrument::{ACCESSORY_HITS, Hit, Instrument, Sound};
 use std::sync::{Arc, LazyLock};
 
-/// The most notes in one part.
+/// The most notes in one part, each of a chord's counted.
 pub const MAX_NOTES: usize = 20_000;
+/// The most notes in a chord (the marimba's four mallets).
+pub const MAX_CHORD: usize = 4;
 /// The most bars in a tune.
 pub const MAX_BARS: u32 = 2_000;
 /// Tempos, in quarter notes a minute.
@@ -649,7 +653,7 @@ fn read_part(
     meter: &dyn Fn(u32) -> u32,
 ) -> Result<(Vec<Written>, u32), String> {
     let mut notes: Vec<Written> = Vec::new();
-    let mut tokens = source.split_whitespace();
+    let mut tokens = source.split_whitespace().peekable();
     if tokens.next() != Some("|") {
         return Err("the part starts with |".to_owned());
     }
@@ -661,7 +665,26 @@ fn read_part(
     let mut dynamic = Dynamic::Mf;
     // Nothing since the last bar line: `| |` is one bar line.
     let mut empty = true;
-    for token in tokens {
+    // How many notes the last note or chord has, for a tie.
+    let mut last = 0;
+    while let Some(first) = tokens.next() {
+        // A chord's notes are between brackets, spaces and all (not a bar
+        // line): `[F4 A4]:4`.
+        let chord;
+        let token = if first.starts_with('[') && !first.contains(']') {
+            let mut joined = first.to_owned();
+            while let Some(more) = tokens.next_if(|t| *t != "|") {
+                joined.push(' ');
+                joined.push_str(more);
+                if more.contains(']') {
+                    break;
+                }
+            }
+            chord = joined;
+            chord.as_str()
+        } else {
+            first
+        };
         let here = |what: String| format!("bar {bar}: {what}");
         if token == "|" && empty {
             continue;
@@ -703,31 +726,46 @@ fn read_part(
         let ties = token.ends_with('~');
         let what = what.trim_end_matches('~');
         if what != "-" {
-            let sound =
-                read_sound(what, instrument).ok_or_else(|| here(format!("bad note {token}")))?;
-            if !instrument.plays(sound) {
+            let sounds = match what.strip_prefix('[') {
+                Some(inner) => {
+                    read_chord(inner, instrument).map_err(|e| here(format!("{token}: {e}")))?
+                }
+                None => vec![
+                    read_sound(what, instrument)
+                        .ok_or_else(|| here(format!("bad note {token}")))?,
+                ],
+            };
+            if !sounds.iter().all(|s| instrument.plays(*s)) {
                 return Err(here(format!(
                     "{token} is out of the {}'s range",
                     instrument.id()
                 )));
             }
-            match notes.last_mut() {
-                Some(last) if tied => {
-                    if last.sound != sound {
-                        return Err(here(format!("{token}: tied to another note")));
-                    }
-                    last.length += length;
+            if tied {
+                // The same note or chord carries on.
+                let from = notes.len() - last;
+                if !notes[from..]
+                    .iter()
+                    .map(|n| n.sound)
+                    .eq(sounds.iter().copied())
+                {
+                    return Err(here(format!("{token}: tied to another note")));
                 }
-                _ => {
-                    if notes.len() == MAX_NOTES {
-                        return Err(format!("more than {MAX_NOTES} notes"));
-                    }
+                for note in &mut notes[from..] {
+                    note.length += length;
+                }
+            } else {
+                if notes.len() + sounds.len() > MAX_NOTES {
+                    return Err(format!("more than {MAX_NOTES} notes"));
+                }
+                last = sounds.len();
+                for sound in sounds {
                     notes.push(Written {
                         at,
                         length,
                         sound,
                         dynamic,
-                    })
+                    });
                 }
             }
         } else if tied {
@@ -745,6 +783,29 @@ fn read_part(
         return Err(format!("bar {}: a tie at the end", bar - 1));
     }
     Ok((notes, bar - 1))
+}
+
+/// A chord's notes, from what is after its `[`: the highest first.
+fn read_chord(inner: &str, instrument: Instrument) -> Result<Vec<Sound>, String> {
+    if !instrument.takes_chords() {
+        return Err("only the marimba plays chords".to_owned());
+    }
+    let inner = inner.strip_suffix(']').ok_or("a chord ends with ]")?;
+    let mut keys = Vec::new();
+    for what in inner.split_whitespace() {
+        match read_sound(what, instrument) {
+            Some(Sound::Note(key)) => keys.push(key),
+            _ => return Err(format!("bad note {what}")),
+        }
+    }
+    if keys.is_empty() || keys.len() > MAX_CHORD {
+        return Err(format!("1 to {MAX_CHORD} notes in a chord"));
+    }
+    keys.sort_unstable_by(|a, b| b.cmp(a));
+    if keys.windows(2).any(|w| w[0] == w[1]) {
+        return Err("a note twice in a chord".to_owned());
+    }
+    Ok(keys.into_iter().map(Sound::Note).collect())
 }
 
 fn read_sound(what: &str, instrument: Instrument) -> Option<Sound> {
@@ -916,6 +977,64 @@ mod tests {
         ]);
         assert!(compile(&uneven).unwrap_err().contains("bars"));
         assert!(compile(&source(&[])).is_err());
+    }
+
+    #[test]
+    fn the_marimba_plays_chords() {
+        let marimba = |p: &str| compile(&source(&[(Instrument::Marimba, p)]));
+        let tune =
+            marimba("| [F4 C5 A4]:4~ [F4 A4 C5] @f C5:2 [F5\nF4]:6~ | [F4 F5]:16 |").unwrap();
+        let keys: Vec<_> = tune
+            .part(Instrument::Marimba, 0)
+            .iter()
+            .map(|n| (n.at, n.length, n.sound, n.dynamic))
+            .collect();
+        let mf = Dynamic::Mf;
+        assert_eq!(
+            keys,
+            [
+                // The highest first, a tie carrying the whole chord on.
+                (0, 16, Sound::Note(72), mf),
+                (0, 16, Sound::Note(69), mf),
+                (0, 16, Sound::Note(65), mf),
+                (16, 4, Sound::Note(72), Dynamic::F),
+                (20, 44, Sound::Note(77), Dynamic::F),
+                (20, 44, Sound::Note(65), Dynamic::F),
+            ]
+        );
+        // A chord of one note is the note.
+        assert_eq!(
+            marimba("| [C5]:16 |").unwrap().part(Instrument::Marimba, 0),
+            marimba("| C5:16 |").unwrap().part(Instrument::Marimba, 0)
+        );
+        for (part, said) in [
+            ("| [C5 E5 G5 C6 E6]:16 |", "1 to 4 notes"),
+            ("| []:16 |", "1 to 4 notes"),
+            ("| [C5 C5]:16 |", "twice"),
+            ("| [C5 E5:16 |", "ends with ]"),
+            ("| [C5 -]:16 |", "bad note -"),
+            ("| [C5 E9]:16 |", "range"),
+            ("| [C5 E5]:8~ [C5 G5]:8 |", "tied to another"),
+            ("| [C5 E5]:8~ C5:8 |", "tied to another"),
+            ("| C5:8~ [C5 E5]:8 |", "tied to another"),
+            ("| [C5 E5]:8 [C5 E5]:4 |", "bar 1: 12 steps"),
+        ] {
+            let e = marimba(part).unwrap_err();
+            assert!(e.contains(said), "{part}: {e}");
+        }
+        // The other instruments play one note at a time.
+        let trumpet = compile(&source(&[(Instrument::Trumpet, "| [C5 E5]:16 |")]));
+        assert!(
+            trumpet
+                .unwrap_err()
+                .contains("only the marimba plays chords")
+        );
+        // A chord counts as its notes: 16 a bar here.
+        let bar = " [C5 E5 G5 C6]:4 [C5 E5 G5 C6] [C5 E5 G5 C6] [C5 E5 G5 C6] |";
+        let full = marimba(&format!("|{}", bar.repeat(MAX_NOTES / 16))).unwrap();
+        assert_eq!(full.part(Instrument::Marimba, 0).len(), MAX_NOTES);
+        let over = marimba(&format!("|{}", bar.repeat(MAX_NOTES / 16 + 1))).unwrap_err();
+        assert!(over.contains("more than"), "{over}");
     }
 
     #[test]

@@ -162,9 +162,9 @@ jouer"):
 A server adds its own: files in `instruments/tunes/*.toml` in its folder, read when it starts and
 sent to the players as they join, compiled (`MORCEAUX.md` has their format, and
 `scripts/morceaux/au_clair_de_la_lune.toml` one of them). Any tempo, meter and their changes, a
-finer grid for triplets and swing, and up to eight parts per instrument: players with the same
-instrument take them in turn (part 1, part 2…), the menu, the panel and the chat saying which
-(« Trompette 2 »).
+finer grid for triplets and swing, chords of up to four notes on the marimba, and up to eight
+parts per instrument: players with the same instrument take them in turn (part 1, part 2…), the
+menu, the panel and the chat saying which (« Trompette 2 »).
 
 N with an instrument in hand: when playing, stops; else, within 16 blocks of a band with a bar
 still to play, joins it; else opens the tunes' menu, where a click starts a tune. A newcomer starts

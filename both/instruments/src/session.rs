@@ -823,4 +823,32 @@ mod tests {
         let teuf = band.session_of(0).unwrap().teuf;
         assert!((58.3..=58.8).contains(&teuf), "{teuf}");
     }
+
+    #[test]
+    fn a_chord_is_due_all_at_once() {
+        let text = "format = 1\nid = \"a\"\nname = \"A\"\nlooping = false\n\
+                    tempo = [[1, 150]]\nmeter = [[1, 16]]\n[parts]\n\
+                    marimba = \"| [C5 E5 G5]:8 C6:8 |\"\n";
+        let music = Arc::new(crate::tunefile::read(text).unwrap());
+        let member = Member {
+            entity: 1,
+            instrument: Marimba,
+            voice: 0,
+            quality: Quality::best(),
+            joined: 100,
+            reading: false,
+        };
+        let session = Session {
+            id: 1,
+            tune: 5,
+            music,
+            start: 100,
+            members: vec![member.clone()],
+            teuf: 0.0,
+        };
+        let chord = due(&session, &member, 99, 100);
+        let ticks: Vec<_> = chord.iter().map(|d| (d.tick, d.index)).collect();
+        assert_eq!(ticks, [(100, 0), (100, 1), (100, 2)]);
+        assert_eq!(due(&session, &member, 100, 116).len(), 1);
+    }
 }

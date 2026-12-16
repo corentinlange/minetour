@@ -534,6 +534,8 @@ struct Player {
     notes: u32,
     /// The tick of their last note.
     last: f32,
+    /// The same, whole: the notes of a chord start on one tick.
+    struck: i64,
     lowered: u8,
     valves: [bool; 3],
     /// Where the slide was when the last note started.
@@ -561,6 +563,7 @@ impl Player {
             entity,
             notes: 0,
             last: -100.0,
+            struck: i64::MIN,
             lowered: 0,
             valves: [false; 3],
             slide_from: 0.0,
@@ -721,6 +724,11 @@ pub fn note(entity: u32, instrument: Instrument, sound: Sound, now: i64) {
     let look = look(instrument);
     let mut s = state();
     let p = s.player(entity);
+    // A chord's notes are one stroke: one beat, one hand, one particle.
+    if p.struck == now {
+        return;
+    }
+    p.struck = now;
     let t = now as f32;
     p.slide_from = p.signals(t)[SLIDE];
     p.notes = p.notes.wrapping_add(1);
@@ -1439,6 +1447,19 @@ mod tests {
             .map(|n| n.colour)
             .collect();
         assert_eq!(colours, [0.0, 0.5]);
+        state().notes.retain(|n| n.entity != entity);
+    }
+
+    #[test]
+    fn a_chord_is_one_stroke() {
+        let entity = 77_002;
+        let strokes = || state().player(entity).notes;
+        for key in [77, 72, 69, 65] {
+            note(entity, Instrument::Marimba, Sound::Note(key), 200);
+        }
+        assert_eq!(strokes(), 1);
+        note(entity, Instrument::Marimba, Sound::Note(72), 204);
+        assert_eq!(strokes(), 2);
         state().notes.retain(|n| n.entity != entity);
     }
 

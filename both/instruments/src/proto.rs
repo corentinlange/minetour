@@ -464,11 +464,11 @@ mod tests {
         let bytes = write_tune(7, &tune);
         assert_eq!(read_tune(&bytes), Some((7, tune)));
         assert!(read_tune(&bytes[..bytes.len() - 1]).is_none());
-        // Several parts for an instrument, and the new instruments.
+        // Several parts for an instrument, the new instruments, chords.
         let text = "format = 1\nid = \"duo\"\nname = \"Duo\"\nlooping = false\n\
                     tempo = [[1, 100]]\nmeter = [[1, 24]]\ngrid = 6\n[parts]\n\
                     flute = \"| C6:24 |\"\nflute_3 = \"| E5:12 G5 |\"\n\
-                    marimba_2 = \"| C4:6 D4 E4 F4 |\"\n";
+                    marimba_2 = \"| [C4 E4 G4]:6 D4 [E4 G4 C5 E5] F4 |\"\n";
         let tune = crate::tunefile::read(text).unwrap();
         assert_eq!(read_tune(&write_tune(8, &tune)), Some((8, tune)));
         // The built-in tunes are small on the wire.

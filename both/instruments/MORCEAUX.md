@@ -76,6 +76,13 @@ The notation of `src/tunes.rs`, a token at a time between spaces or new lines:
 - `-:4`: a rest.
 - `~` after a note ties it to the next one, which must be the same note: `F5:4~ F5:4` is one note
   of 8 steps. A tie can cross a bar line, not a rest nor the end.
+- `[F4 A4 C5 F5]:4`: a chord, on the marimba only (its four mallets): 1 to 4 different notes
+  between brackets, struck together, the length after the `]` (or none: the last one given). A
+  tie carries the whole chord on, to the same chord (`[F4 A4]:4~ [A4 F4]:4`; the notes in any
+  order); not from a chord to a note, nor from a note to a chord. A chord on another instrument
+  is refused ("only the marimba plays chords"): a wind plays one note at a time, give its other
+  notes to its other parts (`trumpet_2`…). `[C5]` is `C5`. A bar line inside the brackets
+  is refused.
 - Drums: bass drum `B` forte, `b` piano, `m` muted, `c` cymbal, `X` forte and cymbal; snare drum
   `S` stroke, `A` accent, `g` ghost, `R` rimshot, `k` rim click, `f` flam, `z` roll.
 - Hand percussions (`HAND_TOKENS` in `src/percussion.rs`), each its own letters:
@@ -115,8 +122,17 @@ A player plays the notes their instrument's Octave enchantment unlocks; the othe
 octave it does (README, "Octaves"): write the tune as it should sound, not for an instrument
 without the enchantment.
 
-Limits: 256 KiB a file, 20 000 notes a part, 2 000 bars, an hour long, and 900 000 bytes once
-compiled (what is sent to each player).
+Limits: 256 KiB a file, 20 000 notes a part (each note of a chord counted), 2 000 bars, an hour
+long, and 900 000 bytes once compiled (what is sent to each player).
+
+### Chords in game
+
+A chord is compiled into its notes on the same tick, the highest first. Everyone who plays the part
+plays them all: a player on the marimba in a band, a band of NPCs (`start_band`), and every client
+hearing them, each note with its own chance of going wrong (a player reading the tune misses some
+notes of a chord, not always the whole chord). The arms strike once and a single note particle
+rises for the chord. In the stats and for the audience, each note of a chord counts as a note
+played. The keys of free play are unchanged: one note a key.
 
 ## Time
 

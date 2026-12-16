@@ -416,6 +416,11 @@ impl Instrument {
         matches!(self, Instrument::BassDrum | Instrument::SnareDrum)
     }
 
+    /// The marimba, whose four mallets play chords in a tune (`[F4 A4 C5]`).
+    pub fn takes_chords(self) -> bool {
+        self == Instrument::Marimba
+    }
+
     /// Its range, lowest and highest MIDI key, concert pitch.
     pub fn range(self) -> (u8, u8) {
         match self {
