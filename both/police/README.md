@@ -1,7 +1,8 @@
 # Police
 
 Police officers who come when a player calls them, and more services a phone can reach: a
-delivery courier, a brass band and the happening. Installed on the server and on each player's game
+delivery courier, a brass band and the happening; and the Fanfareball, to catch one's happening
+band and let it out again. Installed on the server and on each player's game
 (`side = "both"`): officers, courier and musicians are entity types of this mod, drawn by the
 client as people.
 
@@ -75,6 +76,53 @@ none by default.
   off and vanish. Same health and drops as the courier.
 - The caller waits five minutes, once they have gone, before calling again.
 
+### The Fanfareball
+
+A brass ball girt with a red braid, a small trumpet bell standing out of it, to catch one's own
+happening band, carry it about and let it play again elsewhere.
+
+- **Fanfareball** (two): ` G / CNC / C `, G a gold ingot, C copper ingots, N a note block; in the
+  creative tab *Police*. Empty balls stack to 16; a full one doesn't, and shines. Its tooltip
+  says what it holds: « Fanfare · Les Saints · 7 musiciens ».
+- **Throwing**: right click, as a snowball (also at a musician close by): the arm swings, the
+  ball flies spinning end over end, with a throw's sound. One throw every 8 ticks at most.
+- **Catching**: an empty ball that hits a musician of the happening **you** called (anywhere on
+  its way: arriving, playing, leaving, running off) stops its music at once for everyone, and the
+  whole band shrinks into the ball in a second, a golden beam from each of them to it, with a
+  flash. The ball drops at the musician's feet, wobbles three times and goes « clic » (a bell and
+  a few notes): the full ball goes to your inventory, or at your feet when it is full. It always
+  catches (no chance of failing). The happening is over for you, its usual five minutes to wait
+  before calling again. An empty ball that hits anything else (someone else's band, a band let
+  out, a mob, a block) drops there as an item.
+- **Letting out**: a full ball thrown opens where it lands, with a flash and a fanfare of sounds:
+  the musicians grow out of it, each in the outfit they wore when caught, walk to their places in
+  front of you as the happening stands (an arc, or two rows for a big band, on the ball's side),
+  and play their tune again through the instruments mod, from the start. Players nearby join in
+  with N as with any band. While they are out the ball is « in the world »: it is in no
+  inventory.
+- **Back into the ball**: the band shrinks back into its ball, a beam to its owner (the one who
+  threw it), and the ball goes to the owner's inventory (at their feet when it is full), when:
+  - the tune is over (a looping tune: after `happening_seconds`);
+  - the owner right-clicks one of the musicians (recalling them);
+  - anyone hits one of them: the music stops at once, and the hit does no harm;
+  - the owner goes more than 64 blocks away, or to another dimension;
+  - the owner leaves the game: the ball waits for their next login (below);
+  - they are all gone (killed by a command, say).
+  The owner is told why, in the chat.
+- **One band out per player**: a full ball thrown while one's band is out (or a full ball of
+  one's in the air) is refused, with a word in the action bar.
+- **A tune gone from the server** (a server tune removed from `instruments/tunes/`): the ball
+  doesn't open (« Ce morceau n'est plus sur le serveur ») and comes back to the thrower full,
+  for the day the tune is back.
+- **Owner**: a full ball can be given, dropped, traded; whoever throws it is its owner from then
+  on, and gets it back.
+- **Never lost**: a ball out of an inventory (in the air, catching, its band out) is written down
+  in the world's folder (`police/fanfareballs.txt`). A ball that can't go back to its owner
+  because they are offline waits there, and so does every ball out when the server stops or
+  restarts (the musicians are never saved, as the happening's): each is given to its owner at
+  their next login (« Ta Fanfareball t'attendait : la voici. »). A ball lost in the air (into the
+  void, an unloaded chunk) or still flying after 30 s goes back to its thrower.
+
 ## Settings
 
 `config/police.toml`, beside `server.properties`, written with the defaults on the first start:
@@ -135,3 +183,42 @@ parts, `trumpet_2` for a tune's second trumpet part, from `instruments::tune_par
 plays the parts against the game time. Its client tells this mod's renderer when each musician plays
 a note (`instruments::band_play`), for the arms and the march. A hit, or the musicians leaving,
 ends that band at once (`instruments::stop_band`): every client stops its notes.
+
+The Fanfareball (`src/ball.rs` without the world, `src/balls.rs` in it, `src/ball_look.rs` on the
+client) is an item of this mod (`police:fanfareball`, on paper's template, so it does nothing of
+its own) and two thrown entity types on the snowball's template: `police:fanfareball` flying and
+`police:fanfareball_landed` on the ground. A right click (`right_click_item`, or
+`entity_interact` on a musician) throws it with `spawn_projectile_from_rotation`, as a snowball
+(power 1.5): the game moves it and the client flies its copy smoothly. Its impact
+(`projectile_impact`, with `hears_projectile_impacts`) is cancelled and the ball removed at once;
+after the level's tick the server sees what it met. A full ball keeps its band in its
+`minecraft:custom_data` (`fanfare`: the tune's id and name, the owner's UUID, each musician's
+part and outfit), with `max_stack_size` 1 and a glint. Shrinking and growing are the musicians'
+`minecraft:scale` attribute, set every tick (the client draws them at that scale); the beams are
+golden `minecraft:dust` particles along a line, the flashes `minecraft:end_rod`, the « clic »
+`minecraft:note` and vanilla sound events (note block bell and hat, beacon, firework, snowball
+throw, trapdoor). The ball on the ground draws its drop and wobbles from its age: it is summoned
+at the hit, so its age is the capture's time (`ball::wobble`, three wobbles, a constant), and the
+server plays each wobble's sound and the « clic » on the same timeline. The musicians let out
+are the happening's entity types; the server tells the clients around which outfit each wears
+(payload `police:outfits`, at once and every 2 s), since their skin would otherwise go by their
+new entity id. Their hits are cancelled in `living_incoming_damage` and send the band back. The
+band plays through `instruments::start_band`, as the happening does; `instruments::tune_name`
+gives the tune's name for the tooltip. The ledger (`ball::Ledger`) is a line per ball out:
+owner, tune, name and musicians, or `-` for an empty ball; written whole (a temporary file
+renamed) at most every half second when it changed, and when the server stops.
+
+The ball's textures (`textures/entity/fanfareball.png`, the net of the model's four boxes, and
+`textures/item/fanfareball.png`) are drawn by `scripts/dessiner-fanfareball.py`.
+
+## Limits
+
+- The Fanfareball has not been tried in a game yet: its rules, its data, its timelines and the
+  ledger are tested without it; the throw, the impacts, the scales, the particles, the outfits'
+  payload and the drawing are not.
+- The ball on the ground wobbles by its age on each client: a player who comes into view during a
+  capture sees it wobble late.
+- A ball a server can't write its file for (no world folder) is still handed back while the server
+  runs, but a restart loses the balls out.
+- After a crash (no clean stop), a ball handed back in the last half second before it may be in
+  the ledger still, and given again at the next login.

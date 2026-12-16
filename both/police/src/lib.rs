@@ -245,7 +245,8 @@ impl Hooks for PoliceMod {
     }
 
     /// No trading with them, nor tying them up. A right click on a musician
-    /// let out of a Fanfareball calls the band back, if it is the clicker's.
+    /// let out of a Fanfareball calls the band back, if it is the clicker's;
+    /// on another with a Fanfareball in hand, throws it.
     fn entity_interact(
         &self,
         host: HostSide,
@@ -254,14 +255,23 @@ impl Hooks for PoliceMod {
         if !is_ours(event.kind) {
             return None;
         }
+        let id = event.entity.max(0) as u32;
+        let throws = event.stack.is_some_and(balls::is_ball) && !balls::guarded(id);
         if let HostSide::Server(host) = host
             && event.hand == Hand::Main
-            && event.entity > 0
             && let Some(player) = host.players().acting_player()
         {
-            balls::recall(event.entity as u32, player.uuid());
+            if throws {
+                police().throw(host, player, Hand::Main);
+            } else {
+                balls::recall(id, player.uuid());
+            }
         }
-        Some(InteractionResult::Fail)
+        Some(if throws {
+            InteractionResult::Success
+        } else {
+            InteractionResult::Fail
+        })
     }
 
     /// The Fanfareballs are the only projectiles this mod looks at.
@@ -346,7 +356,7 @@ fn throw(
     hand: Hand,
     result: &mut InteractionResult,
 ) -> Flow {
-    if balls::keys().is_none_or(|k| stack.item() != k.item) {
+    if !balls::is_ball(stack) {
         return Flow::Continue;
     }
     if let HostSide::Server(host) = host

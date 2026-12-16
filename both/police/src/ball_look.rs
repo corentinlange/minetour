@@ -106,7 +106,7 @@ impl EntityRenderer for Landed {
 
 /// The ball's tooltip: what it holds, and how to use it.
 pub fn tooltip(stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
-    if balls::keys().is_none_or(|k| stack.item() != k.item) {
+    if !balls::is_ball(stack) {
         return;
     }
     let line = |text: &str, color: &str| {

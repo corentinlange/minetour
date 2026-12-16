@@ -884,6 +884,11 @@ fn band_step(host: &mut dyn ServerHost, band: &mut Band, now: u64, longest: u64)
     next
 }
 
+/// Whether `stack` is a Fanfareball, empty or full.
+pub fn is_ball(stack: &ItemStack) -> bool {
+    keys().is_some_and(|k| stack.item() == k.item)
+}
+
 /// The ball's custom data, read: what a full ball holds; None for an empty one.
 pub fn fanfare_of(stack: &ItemStack) -> Option<Fanfare> {
     let patch = stack.components()?.as_nbt();
