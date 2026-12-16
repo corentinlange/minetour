@@ -187,7 +187,8 @@ ends that band at once (`instruments::stop_band`): every client stops its notes.
 The Fanfareball (`src/ball.rs` without the world, `src/balls.rs` in it, `src/ball_look.rs` on the
 client) is an item of this mod (`police:fanfareball`, on paper's template, so it does nothing of
 its own) and two thrown entity types on the snowball's template: `police:fanfareball` flying and
-`police:fanfareball_landed` on the ground. A right click (`right_click_item`, or
+`police:fanfareball_landed` on the ground (a thrown type names its own item, one type per item:
+the landed one has `police:fanfareball_landed`, never given). A right click (`right_click_item`, or
 `entity_interact` on a musician) throws it with `spawn_projectile_from_rotation`, as a snowball
 (power 1.5): the game moves it and the client flies its copy smoothly. Its impact
 (`projectile_impact`, with `hears_projectile_impacts`) is cancelled and the ball removed at once;
