@@ -443,7 +443,7 @@ impl Person {
     /// the instruments mod's (a horn or a drum of the mod's own gear
     /// without that mod), its cap on its skin.
     pub fn happening(outfits: Vec<String>, instrument: &'static str) -> Self {
-        let hold = if instrument.ends_with("drum") {
+        let hold = if instrument.ends_with("drum") || instrument == "marimba" {
             Hold::Drum
         } else {
             Hold::Horn

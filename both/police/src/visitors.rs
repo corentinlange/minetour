@@ -56,8 +56,9 @@ pub struct Visit {
     pub origin: [f64; 3],
     /// Someone hit one of them: they run off.
     pub hit: bool,
-    /// The happening's parts, one per musician by place.
-    pub parts: Vec<&'static str>,
+    /// The happening's parts (`trumpet`, `trumpet_2`…), one per musician
+    /// by place.
+    pub parts: Vec<String>,
     /// The happening's band playing, in the instruments mod.
     pub band: Option<u32>,
 }
@@ -95,7 +96,7 @@ pub fn send(
     level: LevelRef,
     player: PlayerRef,
     service: Service,
-    parts: Vec<&'static str>,
+    parts: Vec<String>,
     now: u64,
     seed: u64,
     config: &Config,
@@ -115,7 +116,7 @@ pub fn send(
         let kind = match service {
             Service::Delivery => COURIER,
             Service::Band => MUSICIANS[place % MUSICIANS.len()],
-            Service::Happening => match happening::kind(parts[place]) {
+            Service::Happening => match happening::kind(&parts[place]) {
                 Some(kind) => kind,
                 None => continue,
             },
@@ -172,7 +173,7 @@ pub fn act(
         let place = caller.map(|c| match visit.service {
             Service::Delivery => visit::in_front(c, at, 1.5),
             Service::Band => visit::formation(c, visit.origin, member.place),
-            Service::Happening => happening::arc(c, visit.origin, member.place, visit.parts.len()),
+            Service::Happening => happening::spot(c, visit.origin, &visit.parts, member.place),
         });
         let near_origin = flat_distance(at, visit.origin) < 2.0;
         match (caller, place) {
@@ -202,7 +203,7 @@ pub fn act(
         let musicians: Vec<(u32, &str)> = visit
             .members
             .iter()
-            .map(|m| (m.npc.entity.id(), visit.parts[m.place]))
+            .map(|m| (m.npc.entity.id(), visit.parts[m.place].as_str()))
             .collect();
         visit.band = happening::start(host, &config.happening_tune, &musicians);
     }

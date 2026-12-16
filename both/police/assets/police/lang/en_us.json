@@ -14,5 +14,16 @@
   "entity.police.happening_sousaphone": "Sousaphonist",
   "entity.police.happening_bass_drum": "Bass Drummer",
   "entity.police.happening_euphonium": "Euphonium Player",
-  "entity.police.happening_trombone": "Trombonist"
+  "entity.police.happening_trombone": "Trombonist",
+  "entity.police.happening_tenor_sax": "Tenor Saxophonist",
+  "entity.police.happening_baritone_sax": "Baritone Saxophonist",
+  "entity.police.happening_mellophone": "Mellophonist",
+  "entity.police.happening_flute": "Flutist",
+  "entity.police.happening_clarinet": "Clarinetist",
+  "entity.police.happening_marimba": "Marimbist",
+  "entity.police.happening_tambourine": "Tambourine Player",
+  "entity.police.happening_maracas": "Maracas Player",
+  "entity.police.happening_triangle": "Triangle Player",
+  "entity.police.happening_claves": "Claves Player",
+  "entity.police.happening_guiro": "Guiro Player"
 }

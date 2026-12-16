@@ -56,9 +56,12 @@ none by default.
 
 - A brass band in red marching jackets (white braid, gold buttons, black trousers, some in a black
   peaked cap; six outfits, `happening_1.png` to `_6`) appears about 30 blocks away: one musician
-  for each part of its tune among trumpet, alto sax, snare drum, sousaphone, bass drum, euphonium
-  and trombone, each carrying that instrument of the `instruments` mod. They walk to the caller and
-  stand in an arc 4.5 blocks in front of them, facing them, in that order from the caller's left.
+  for each part of its tune, every instrument of the `instruments` mod (a tune with two trumpet
+  parts brings two trumpeters), each carrying that instrument. They walk to the caller and stand
+  facing them, from the caller's left: flute, clarinet, trumpet, mellophone, marimba, alto and tenor
+  sax, then the hand percussion, snare drum, sousaphone, bass drum, euphonium, trombone and baritone
+  sax. Up to eight stand in an arc 4.5 blocks from the caller; a bigger band makes two rows, the
+  high winds and the marimba in front, the drums and the low brass 6.5 blocks away behind them.
 - Then they play the tune `happening_tune` (an `instruments` tune id: a built-in one, or one of the
   server's own in `instruments/tunes/`) once through, each musician their part, through the
   `instruments` mod: its samples (Légendaire instruments, every octave and accessory), its timing,
@@ -128,7 +131,7 @@ dance too.
 The happening (`src/happening.rs`) has an entity type per instrument (`police:happening_trumpet`...)
 and six skins the client picks by entity id. Once its musicians stand by the caller, the server asks
 the `instruments` mod to start a band of them (`instruments::start_band`, their entity ids and
-instruments): that mod's server keeps it as a session like a players' band, and every client around
+parts, `trumpet_2` for a tune's second trumpet part, from `instruments::tune_part_names`): that mod's server keeps it as a session like a players' band, and every client around
 plays the parts against the game time. Its client tells this mod's renderer when each musician plays
 a note (`instruments::band_play`), for the arms and the march. A hit, or the musicians leaving,
 ends that band at once (`instruments::stop_band`): every client stops its notes.

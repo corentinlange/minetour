@@ -119,7 +119,7 @@ impl Hooks for PoliceMod {
         let outfits: Vec<String> = (1..=client::HAPPENING_OUTFITS)
             .map(|n| format!("police:entity/happening_{n}"))
             .collect();
-        for (part, kind) in happening::PARTS {
+        for (part, kind, _) in happening::PARTS {
             let musician = Person::happening(outfits.clone(), part);
             event
                 .renderers

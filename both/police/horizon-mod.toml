@@ -1,6 +1,6 @@
 id = "police"
 name = "Police"
-version = "0.2.5"
+version = "0.2.6"
 description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier, a brass band, and the happening: a band in red that plays the instruments mod's tunes."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -13,7 +13,7 @@ capabilities = ["registries"]
 animations = { version = "^0.2", optional = true }
 # The band's musicians carry and play the instruments mod's trumpets and snare
 # drums when it is installed; the happening plays its tunes (`start_band`).
-instruments = { version = "^0.1.17", optional = true }
+instruments = { version = "^0.1.18", optional = true }
 
 [native]
 game = "26.3"
