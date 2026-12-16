@@ -244,6 +244,26 @@ the server's. So everyone hears all the parts together, without a message per no
 - Notes played by hand (keys 1 to 8) are sent to the server, which passes them to the players
   within 64 blocks (at most 30 notes a second per player); the player hears their own at once.
 
+### How the band is heard
+
+The game pans a sound as vanilla's OpenAL Soft does: directions ahead stretched by 1.5, so a note
+60° off the view is in one ear only, and a note behind is quieter than one ahead (0.40 of it in
+each ear against 0.60, 3.4 dB less). Turn the head and the whole band goes to one ear; turn away
+and it drops. So by default (Options > Mods > Instruments, « Spatialisation des instruments » :
+Douce), the notes of the other players and of the mobs' bands are played as far away as they are,
+for the same fall with distance, but level with the view and ahead of it, turned to their side by
+at most 18° (`src/spatial.rs`): a musician right beside the listener is heard 0.81 in that ear
+and 0.36 in the other (39 % of the note to that side), one ahead or behind 0.60 in each, and
+whatever the head does the band stays in both ears within 0.2 dB of its level ahead, each
+musician a little on their own side. The notes are played relative to the listener, and a held
+note's place follows the musician and the head each tick. Réaliste plays them where they are, as
+the game places any sound (a held note following its musician). The player's own notes are at
+their own head either way.
+
+Limits: up and down, ahead and behind are not heard at all (the game's stereo can't tell ahead
+from behind but by that drop); a held note's side changes once a tick, not each frame; a drum's or
+the marimba's stroke keeps the side it started on while it rings.
+
 ## Qualities
 
 | Quality | Name colour | Wrong notes | Sound |

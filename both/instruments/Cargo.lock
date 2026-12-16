@@ -124,7 +124,7 @@ version = "0.1.0"
 
 [[package]]
 name = "instruments"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "horizon-mod-api",
  "log",

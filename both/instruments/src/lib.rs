@@ -37,6 +37,7 @@ mod records;
 mod repertoire;
 mod server;
 mod session;
+mod spatial;
 mod spot;
 mod stats;
 mod teuf;
@@ -76,7 +77,7 @@ use mod_api::{
     RenderFramePreEvent, RenderGuiPostEvent, RenderHandEvent, RenderWornEquipmentEvent,
     RightClickItemEvent, RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
-    ServerTickPhase, StandaloneModelsEvent,
+    ServerTickPhase, SettingSpec, StandaloneModelsEvent,
 };
 use server::{Blow, Server};
 use stats::Measure;
@@ -290,6 +291,18 @@ impl Hooks for Instruments {
                     .label(&format!("key.instruments.{id}"))
                     .category("key.category.instruments"),
             );
+        }
+        // How the others' notes are heard: soft (`spatial`) or where they are.
+        let spatial = client::SPATIAL_SETTING;
+        let setting = SettingSpec::choice(
+            spatial,
+            format!("setting.instruments.{spatial}"),
+            ["douce", "realiste"].map(|o| format!("setting.instruments.{spatial}.{o}")),
+            0,
+        )
+        .tooltip(format!("setting.instruments.{spatial}.tooltip"));
+        if let Err(e) = r.register_setting(setting) {
+            log::warn!("instruments: setting {spatial}: {e}");
         }
         let mut items = Vec::new();
         for instrument in Instrument::ALL {

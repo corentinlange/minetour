@@ -1,6 +1,6 @@
 id = "instruments"
 name = "Instruments"
-version = "0.1.21"
+version = "0.1.22"
 description = "A brass band's instruments: trumpet, trombone, euphonium, sousaphone, alto, tenor and baritone sax, mellophone, flute, clarinet, marimba, bass drum and snare drum. Play notes in a scale of your choice and band tunes, in time with the players around, learned from scores or by reading them, the band's teuf rising; a server adds its own tunes. Five qualities, wear, and a good bonk on the head."
 authors = ["Corentin Lange"]
 license = "MIT"

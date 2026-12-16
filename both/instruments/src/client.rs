@@ -29,6 +29,9 @@ pub const OCTAVE_UP_PAGE_KEY: &str = "octave_up_page";
 pub const TUNES_KEY: &str = "tune_menu";
 /// The key that opens the instrument's panel.
 pub const PANEL_KEY: &str = "panel";
+/// The setting (Options > Mods) of how others' notes are placed: 0 soft
+/// (`spatial`), 1 where they are.
+pub const SPATIAL_SETTING: &str = "spatialisation";
 /// The Octave enchantment, which unlocks the octaves around the tonic's.
 pub const OCTAVE: &str = "instruments:octave";
 /// Instruments carry this far: 16 blocks a unit of volume.
@@ -60,6 +63,8 @@ struct Sounding {
     session: bool,
     /// Its held samples, and what each plays, to start it again.
     sounds: Vec<(SoundRef, Voice)>,
+    /// They play relative to the listener (`spatial`).
+    relative: bool,
     started: i64,
     /// When its samples last started (`play::renew_after`).
     renewed: i64,
@@ -140,6 +145,8 @@ pub struct Client {
     pub(crate) record: Option<proto::TuneRecord>,
     /// The teuf the bar shows, following the band's.
     pub(crate) teuf: f64,
+    /// Others' notes are heard in the soft spatialisation (`spatial`).
+    soft: bool,
 }
 
 impl Client {
@@ -156,6 +163,7 @@ impl Client {
         }
         self.now = now;
         self.ticked = Some(std::time::Instant::now());
+        self.soft = host.setting_choice(SPATIAL_SETTING) != Some(1);
         let holding = held(&*host).map(|(i, _, _)| i);
         if holding != self.holding {
             self.release_all(host);
@@ -200,6 +208,7 @@ impl Client {
         self.play_rolls(&*host);
         self.end_notes(&*host);
         self.renew_notes(&*host);
+        self.follow_notes(&*host);
         self.sessions.retain(|k| now - k.heard < FORGET);
         self.played.retain(|(_, at)| now - at < 40);
         let bands: Vec<(u32, i64, u32)> = self
@@ -297,7 +306,7 @@ impl Client {
             let voices = play::voices(roll.instrument, roll.quality, stroke, luck);
             roll.strokes += 1;
             crate::looks::note(roll.entity, roll.instrument, stroke, now);
-            if let Some(at) = position(host, roll.entity) {
+            if let Some(at) = position(host, roll.entity, self.soft) {
                 for voice in &voices {
                     let voice = Voice {
                         volume: voice.volume * volume,
@@ -350,7 +359,7 @@ impl Client {
             roll.strokes = 1;
             self.rolls.push(roll);
         }
-        let Some(at) = position(host, entity) else {
+        let Some(at) = position(host, entity, self.soft) else {
             return;
         };
         let mut sounds = Vec::new();
@@ -365,6 +374,7 @@ impl Client {
             seq,
             session: in_session,
             sounds,
+            relative: at.relative,
             started: self.now,
             renewed: self.now,
             until: None,
@@ -401,10 +411,11 @@ impl Client {
             if s.until.is_some_and(|end| end - now <= overlap) {
                 continue;
             }
-            let Some(at) = position(host, s.entity) else {
+            let Some(at) = position(host, s.entity, s.relative) else {
                 continue;
             };
             s.renewed = now;
+            s.relative = at.relative;
             for (playing, voice) in &mut s.sounds {
                 let quiet = Voice {
                     volume: voice.volume * play::RENEW_FROM,
@@ -416,6 +427,23 @@ impl Client {
                 again.fade(host, VOLUME * voice.volume, play::RENEW_OVERLAP);
                 playing.fade(host, 0.0, play::RENEW_OVERLAP);
                 *playing = again;
+            }
+        }
+    }
+
+    /// Held notes follow their player, and in the soft spatialisation the
+    /// listener's head too (`spatial`): their place, each tick.
+    fn follow_notes(&self, host: &dyn ClientHost) {
+        for s in self.sounding.iter().filter(|s| !s.sounds.is_empty()) {
+            let Some(at) = position(host, s.entity, s.relative) else {
+                continue;
+            };
+            if at.relative != s.relative {
+                // The camera went (no world drawn): it stays where it is.
+                continue;
+            }
+            for (sound, _) in &s.sounds {
+                sound.set_position(host, at.at);
             }
         }
     }
@@ -1040,15 +1068,40 @@ fn game_time(host: &dyn ClientHost) -> Option<i64> {
     host.local_player()?.entity().level(host)?.game_time(host)
 }
 
-/// Where player `entity`'s instrument sounds from: their head.
-fn position(host: &dyn ClientHost, entity: u32) -> Option<[f64; 3]> {
-    host.entity(entity)?.eye_position(host)
+/// Where a note is played from: a place in the world, or, `relative`, an
+/// offset from the listener in its own axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    at: [f64; 3],
+    relative: bool,
 }
 
-fn sound(host: &dyn ClientHost, voice: &Voice, at: [f64; 3]) -> Option<SoundRef> {
-    let play = SoundPlay::at(&voice.event, SoundSource::Records, at)
+/// Where player `entity`'s instrument sounds from: their head; when `soft`,
+/// ahead of the camera, as far away (`spatial`), unless it is the player's
+/// own instrument.
+fn position(host: &dyn ClientHost, entity: u32, soft: bool) -> Option<Place> {
+    let head = host.entity(entity)?.eye_position(host)?;
+    let me = host.local_player().map(|p| p.entity().id());
+    let offset = if soft && me != Some(entity) {
+        host.camera()
+            .and_then(|c| crate::spatial::soft(head, c.position, c.yaw, c.pitch))
+    } else {
+        None
+    };
+    Some(match offset {
+        Some(at) => Place { at, relative: true },
+        None => Place {
+            at: head,
+            relative: false,
+        },
+    })
+}
+
+fn sound(host: &dyn ClientHost, voice: &Voice, at: Place) -> Option<SoundRef> {
+    let mut play = SoundPlay::at(&voice.event, SoundSource::Records, at.at)
         .with_volume(VOLUME * voice.volume)
         .with_pitch(voice.pitch);
+    play.relative = at.relative;
     host.play_local_sound(&play, voice.delay)
 }
 
