@@ -215,9 +215,9 @@ class Fine(unittest.TestCase):
         self.assertEqual(sax[0], "C5:4 C5 C5 C5:1 E5 -:2")
         self.assertEqual(sax[1], "E5:1 F5 G5:2 C5:4 A4:8")
         self.assertIn("swung notes played straight (a finer --grille keeps them)", report)
-        # The marimba plays its chords' top notes, as long as written.
+        # The marimba plays its chords, as long as written.
         self.assertIn("« Marimba » (Marimba / Marimba) -> marimba", report)
-        self.assertEqual(bars_of(tune["parts"]["marimba"]), ["E5:4 -:12", "F5:4 -:12"])
+        self.assertEqual(bars_of(tune["parts"]["marimba"]), ["[C5 E5]:4 -:12", "[D5 F5]:4 -:12"])
 
     def test_in_sixteenth_triplets(self):
         # The triplet and the sixteenths swung 2:1 fall on sixteenth
@@ -285,6 +285,15 @@ TWO_VOICES = (f"<Measure><voice>{chord('whole', 72)}</voice>"
               f"<voice>{chord('quarter', 64) + chord('quarter', 65) + rest('half')}</voice></Measure>")
 DIVIDED = ("Trumpet 1-2", "Trompettes", "",
            [measure(START + chord("half", 72, 64) + chord("quarter", 67) + rest("quarter")), TWO_VOICES])
+
+
+# Five notes, then a chord tied over the bar line; then a G4 in two voices.
+MARIMBA = ("Marimba", "Marimba", "<instrumentId>pitched-percussion.marimba</instrumentId>", [
+    measure(START + chord("half", 53, 57, 60, 65, 69)
+            + chord("half", (60, None, "tie"), (64, None, "tie"), 72)),
+    f"<Measure><voice>{chord('half', 60, 64) + chord('half', 67)}</voice>"
+    f"<voice>{rest('half') + chord('half', 67)}</voice></Measure>",
+])
 
 
 def trumpet(n, pitch):
@@ -400,6 +409,23 @@ class Parts(unittest.TestCase):
         _, parts, _ = self.convert(DIVIDED)
         self.assertEqual(parts["trumpet"], ["C5:8 G4:4 -", "C5:4 F4 -:8"])
 
+    def test_marimba_chords(self):
+        _, parts, report = self.convert(MARIMBA, trumpet(1, 72))
+        # The highest four of five, the tie carrying the chord over the bar
+        # line, the G4 of both voices once.
+        self.assertEqual(parts["marimba"], ["[A3 C4 F4 A4]:8 [C4 E4 C5]~", "[C4 E4 C5]:8 G4"])
+        self.assertIn("marimba: 8 notes (A3 to C5)", report)
+        self.assertIn("chords: 2", report)
+        self.assertIn("notes of chords of more than 4 left out (the highest kept): 1", report)
+        self.assertIn("notes doubled in a chord left out: 1", report)
+        self.assertEqual(parts["trumpet"], ["C5:16", "C5:16"])
+        # Played on another instrument, or divided, one note at a time.
+        _, parts, report = self.convert(MARIMBA, choices=["Marimba=trumpet"])
+        self.assertNotIn("[", parts["trumpet"][0])
+        _, parts, _ = self.convert(MARIMBA, divisions=["Marimba=2"])
+        self.assertEqual(list(parts), ["marimba", "marimba_2"])
+        self.assertFalse(any("[" in bar for part in parts.values() for bar in part))
+
     def test_bad_choices(self):
         for options in [{"choices": ["Trumpet 1=trumpet_9"]}, {"choices": ["Trumpet 1=trumpet_01"]},
                         {"divisions": ["Drumset=2"]}, {"divisions": ["Trumpet 1=9"]},
@@ -485,6 +511,9 @@ class Check(unittest.TestCase):
         # Bar lines one after the other are one, as the mod reads them.
         self.assertEqual(self.problems('trumpet = "| C5:4 | | C5:4 |"'), [])
         self.assertEqual(self.problems('snare_drum = "| S:2 +charleston_ouvert |"\nguiro = "| L:2 g |"'), [])
+        # Chords on the marimba, tied to the same notes in any order.
+        self.assertEqual(self.problems('marimba = """| [F4 A4 C5 F5]:2~ [F5\nC5 A4 F4]:2 | [C5] [E5 G5]~ | '
+                                       '[G5 E5]:4 |"""'), [])
 
     def test_bad(self):
         for part, why in [
@@ -511,6 +540,16 @@ class Check(unittest.TestCase):
             ('baritone_sax = "| A1:4 |"', "out of the baritone_sax's range"),
             ('marimba = "| S:4 |"', "bad note"),
             ('snare_drum_2 = "| C5:4 |"', "not a hit of the snare_drum"),
+            ('trumpet = "| [C5 E5]:4 |"', "only the marimba plays chords"),
+            ('snare_drum = "| [S A]:4 |"', "only the marimba plays chords"),
+            ('marimba = "| [C5 E5 G5 C6 E6]:4 |"', "1 to 4 notes"),
+            ('marimba = "| []:4 |"', "1 to 4 notes"),
+            ('marimba = "| [C5 C5]:4 |"', "a note twice"),
+            ('marimba = "| [C5 E5:4 |"', "a chord ends with ]"),
+            ('marimba = "| [C5 X5]:4 |"', "bad note"),
+            ('marimba = "| [C5 E9]:4 |"', "out of the marimba's range"),
+            ('marimba = "| [C5 E5]:2~ [C5 G5]:2 |"', "tied to another note"),
+            ('marimba = "| [C5 E5]:2~ C5:2 |"', "tied to another note"),
         ]:
             with self.subTest(part):
                 self.assertTrue(any(why in p for p in self.problems(part)), self.problems(part))

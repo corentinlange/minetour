@@ -25,7 +25,9 @@ What it does to the score:
   hits on that drum);
 - repeats, voltas, D.C., D.S., coda and fine are played out;
 - a chord keeps its highest note, its lowest on the instruments of
-  --grave (sousaphone by default); voices that overlap are cut short.
+  --grave (sousaphone by default); voices that overlap are cut short. The
+  marimba keeps its chords (its four mallets): the notes starting together,
+  voices too, are a chord of up to four notes, the highest kept;
   --diviser "Name=2" plays a part divided (chords or voices) on that many
   numbered parts instead: the highest note sounding to the first, the
   lowest to the last, a note alone to all of them;
@@ -223,6 +225,7 @@ NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 
 # The mod's limits (both/instruments/src/tunes.rs and tunefile.rs).
 MAX_NOTES = 20_000
+MAX_CHORD = 4
 MAX_BARS = 2_000
 MAX_BYTES = 256 * 1024
 MAX_LENGTH = 1024
@@ -576,6 +579,7 @@ class Note:
         self.end = end
         self.what = what  # a MIDI key, or a hit letter
         self.spelling = spelling  # its letter and accidental in the score: Bb
+        self.below = []  # a chord's other notes, (key, spelling), highest first
 
 
 class Grid:
@@ -789,6 +793,36 @@ def one_at_a_time(notes, lowest, report):
             out[-1].end = note.start
             report["notes cut short by the next one"] += 1
         out.append(note)
+    return out
+
+
+def as_chords(notes, report):
+    """The marimba's chords: the notes starting on the same step are one
+    chord, its highest note and the others `below`, at most MAX_CHORD of them
+    (the highest kept); a chord still sounding when the next starts is cut
+    short."""
+    by_start = defaultdict(list)
+    for note in notes:
+        by_start[note.start].append(note)
+    out = []
+    for start in sorted(by_start):
+        kept = []
+        for note in sorted(by_start[start], key=lambda n: -n.what):
+            if any(n.what == note.what for n in kept):
+                report["notes doubled in a chord left out"] += 1
+            else:
+                kept.append(note)
+        if len(kept) > MAX_CHORD:
+            report[f"notes of chords of more than {MAX_CHORD} left out (the highest kept)"] += len(kept) - MAX_CHORD
+            kept = kept[:MAX_CHORD]
+        if len(kept) > 1:
+            report["chords"] += 1
+        chord = Note(start, max(n.end for n in kept), kept[0].what, kept[0].spelling)
+        chord.below = [(n.what, n.spelling) for n in kept[1:]]
+        if out and out[-1].end > start:
+            out[-1].end = start
+            report["notes cut short by the next one"] += 1
+        out.append(chord)
     return out
 
 
@@ -1024,7 +1058,13 @@ def write_part(notes, bars, dynamics, drum):
             if carried and drum and note.what != "z":
                 emit("-", e - s)
             else:
-                what = note.what if drum else key_name(note.what, note.spelling)
+                if drum:
+                    what = note.what
+                elif note.below:
+                    keys = [(note.what, note.spelling)] + note.below
+                    what = "[" + " ".join(key_name(k, sp) for k, sp in reversed(keys)) + "]"
+                else:
+                    what = key_name(note.what, note.spelling)
                 tie = note.end > end and (not drum or note.what == "z")
                 emit(what, e - s, tie, carried)
             j += 1
@@ -1284,7 +1324,9 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
             if s.divided > 1:
                 shares = divide(pitched_notes(s, timeline, low, grid, report, every=True), s.divided, report)
             else:
-                shares = [pitched_notes(s, timeline, low, grid, report)]
+                # The marimba keeps all the notes of its chords.
+                every = s.instrument == "marimba"
+                shares = [pitched_notes(s, timeline, low, grid, report, every=every)]
             for key, notes in zip(s.parts, shares):
                 pitched.setdefault(key, []).extend(notes)
                 pitched_sources.setdefault(key, []).append(s)
@@ -1304,8 +1346,13 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
             if len(here) > 1:
                 report[f"{len(here)} parts merged"] += 1
             low = instrument in lowest
-            notes = one_at_a_time(pitched[key], low, report)
-            into_range(notes, instrument, report)
+            if instrument == "marimba" and all(s.divided == 1 for s in here):
+                notes = pitched[key]
+                into_range(notes, instrument, report)
+                notes = as_chords(notes, report)
+            else:
+                notes = one_at_a_time(pitched[key], low, report)
+                into_range(notes, instrument, report)
         # The dynamics of the first part that has some; of each part in its
         # measures when some are taken from it (--mesures).
         if any(s.measures is not None for s in here):
@@ -1329,12 +1376,12 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
             lines.append(f"{key}: nothing to play")
             continue
         parts[key] = write_part(notes, bar_spans, dynamics, drum)
-        counts = Counter(n.what for n in notes)
+        counts = Counter([n.what for n in notes] + [k for n in notes for k, _ in n.below])
         if drum:
             what = ", ".join(f"{h} {c}" for h, c in counts.most_common())
         else:
             what = f"{key_name(min(counts))} to {key_name(max(counts))}"
-        lines.append(f"{key}: {len(notes)} notes ({what})")
+        lines.append(f"{key}: {counts.total()} notes ({what})")
         for k, v in sorted(report.items()):
             lines.append(f"    {k}: {v}")
 
@@ -1384,14 +1431,21 @@ def read_key(what):
 
 
 def read_part(source, instrument, meter):
-    """The notes of a part in format 1: (at, length, sound, dynamic), where
-    sound is a MIDI key or a hit letter; and how many bars it has. Raises
-    ValueError on the first thing wrong with it."""
-    tokens = source.split()
-    if not tokens:
+    """The notes of a part in format 1: (at, length, sounds, dynamic), where
+    sounds are MIDI keys (a chord's, the highest first) or a hit letter; and
+    how many bars it has. Raises ValueError on the first thing wrong with it."""
+    words = source.split()
+    if not words:
         return [], 0
-    if tokens[0] != "|" or tokens[-1] != "|":
+    if words[0] != "|" or words[-1] != "|":
         raise ValueError("a part starts and ends with |")
+    # A chord's notes are between brackets, spaces and all (not a bar line).
+    tokens = []
+    for word in words:
+        if tokens and tokens[-1].startswith("[") and "]" not in tokens[-1] and word != "|":
+            tokens[-1] += " " + word
+        else:
+            tokens.append(word)
     notes = []
     at = bar_start = 0
     bar = 0
@@ -1432,34 +1486,47 @@ def read_part(source, instrument, meter):
             if ties:
                 raise ValueError(f"bar {bar + 1}: {token}: a tied rest")
         else:
-            if is_drum(instrument):
+            if what.startswith("["):
+                if instrument != "marimba":
+                    raise ValueError(f"bar {bar + 1}: {token}: only the marimba plays chords")
+                if not what.endswith("]"):
+                    raise ValueError(f"bar {bar + 1}: {token}: a chord ends with ]")
+                sounds = [read_key(k) for k in what[1:-1].split()]
+                if not 1 <= len(sounds) <= MAX_CHORD:
+                    raise ValueError(f"bar {bar + 1}: {token}: 1 to {MAX_CHORD} notes in a chord")
+                if len(set(sounds)) != len(sounds):
+                    raise ValueError(f"bar {bar + 1}: {token}: a note twice in a chord")
+            elif is_drum(instrument):
                 if what.startswith("+"):
                     if instrument not in ("snare_drum", "bass_drum") or what[1:] not in ACCESSORY_HITS:
                         raise ValueError(f"bar {bar + 1}: {token}: not an accessory of the {instrument}")
                 elif what not in HITS[instrument]:
                     raise ValueError(f"bar {bar + 1}: {token}: not a hit of the {instrument}")
-                sound = what
+                sounds = [what]
             else:
-                sound = read_key(what)
-                if sound is None:
+                sounds = [read_key(what)]
+            if not is_drum(instrument):
+                if None in sounds:
                     raise ValueError(f"bar {bar + 1}: bad note {token}")
                 low, high = RANGES[instrument]
-                if not low <= sound <= high:
+                if not all(low <= k <= high for k in sounds):
                     raise ValueError(f"bar {bar + 1}: {token} is out of the {instrument}'s range")
+                sounds.sort(reverse=True)
             if tied:
-                if notes[-1][2] != sound:
+                if notes[-1][2] != sounds:
                     raise ValueError(f"bar {bar + 1}: {token}: tied to another note")
                 notes[-1][1] += length
             else:
-                notes.append([at, length, sound, dynamic])
+                notes.append([at, length, sounds, dynamic])
         tied = ties
         at += length
     if tied:
         raise ValueError("the part ends on a tie")
     if at != bar_start:
         raise ValueError(f"notes after the last |")
-    if len(notes) > MAX_NOTES:
-        raise ValueError(f"{len(notes)} notes, more than {MAX_NOTES}")
+    count = sum(len(n[2]) for n in notes)
+    if count > MAX_NOTES:
+        raise ValueError(f"{count} notes, more than {MAX_NOTES}")
     return notes, bar
 
 
