@@ -169,7 +169,7 @@ instrument take them in turn (part 1, part 2…), the menu, the panel and the ch
 N with an instrument in hand: when playing, stops; else, within 16 blocks of a band with a bar
 still to play, joins it; else opens the tunes' menu, where a click starts a tune. A newcomer starts
 on the band's next bar, at the same tempo and on the same beat, with their own instrument's part.
-Up to 16 players per tune. A player leaves when they put the instrument away, switch to another,
+Up to 32 musicians per tune, players and a band's NPCs together. A player leaves when they put the instrument away, switch to another,
 stop (N), or walk more than 32 blocks from everyone else in it; a looping tune ends when its last
 player leaves, one that doesn't loop when it is over. Close to a band, the HUD says "N : jouer avec
 « La Marche »", "N : déchiffrer « La Marche »" or "Tu ne connais pas « La Marche »".

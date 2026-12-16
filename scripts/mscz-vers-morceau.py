@@ -37,8 +37,9 @@ What it does to the score:
 - the swing of the score (staff and system texts, the style) moves the
   off-beat notes as MuseScore plays them, on the nearest step of the grid
   (a swing that falls between its steps picks a finer grid);
-- when the steps are finer than a sixteenth, a grace note takes a step:
-  an acciaccatura just before its note, the others its first step; and a
+- when the steps are finer than a sixteenth, a grace note takes a
+  thirty-second (or a step, if that is longer): an acciaccatura just before
+  its note, as MuseScore plays it, the others the start of it; and a
   glissando that MuseScore plays is a chromatic run, a step a note, at the
   end of its first note;
 - --staccato plays staccato notes half as long; mallets played on another
@@ -686,14 +687,17 @@ def pitched_notes(source, timeline, lowest, grid, report, every=False):
             graces = event.graces
             fine = grid.per_quarter > 4
             if graces and fine:
-                # A step each: an acciaccatura just before the beat, as
-                # MuseScore plays it, the others on the beat.
+                # A thirty-second each (a step if the grid is coarser): an
+                # acciaccatura just before the beat, as MuseScore plays it,
+                # the others on the beat.
+                width = max(1, grid.per_quarter // 8)
+                taken = width * len(graces)
                 before = all(any(c.tag == "acciaccatura" for c in g) for g in graces)
-                if before and s - len(graces) >= 0:
-                    at = s - len(graces)
-                elif e - s > len(graces):
+                if before and s - taken >= 0:
+                    at = s - taken
+                elif e - s > taken:
                     at = s
-                    s += len(graces)
+                    s += taken
                 else:
                     at = None
                 if at is None:
@@ -701,7 +705,7 @@ def pitched_notes(source, timeline, lowest, grid, report, every=False):
                 else:
                     for n, grace in enumerate(graces):
                         _, (g, _, g_spelled, _) = top(grace)
-                        notes.append(Note(at + n, at + n + 1, g, g_spelled))
+                        notes.append(Note(at + n * width, at + (n + 1) * width, g, g_spelled))
                     report["grace notes played on a step"] += len(graces)
             elif graces:
                 report["grace notes left out"] += len(graces)

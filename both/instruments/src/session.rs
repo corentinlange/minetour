@@ -26,7 +26,7 @@ pub const JOIN_DISTANCE: f64 = 16.0;
 /// leaves it (but the one who started it).
 pub const DRIFT_DISTANCE: f64 = 32.0;
 /// At most this many players in a session.
-pub const MAX_MEMBERS: usize = 16;
+pub const MAX_MEMBERS: usize = 32;
 
 /// One player of a session.
 #[derive(Clone, Debug, PartialEq)]
