@@ -101,7 +101,8 @@ class Convert(unittest.TestCase):
         cls.dir = tempfile.TemporaryDirectory()
         path = Path(cls.dir.name) / "essai.mscx"
         path.write_text(SCORE)
-        cls.text, cls.report = morceau.convert(path)
+        # In sixteenths: the 32nds are rounded (Grids below lets it choose).
+        cls.text, cls.report = morceau.convert(path, per_quarter=4)
         cls.tune = tomllib.loads(cls.text)
         cls.out = Path(cls.dir.name) / "essai.toml"
         cls.out.write_text(cls.text)
@@ -146,7 +147,7 @@ class Convert(unittest.TestCase):
         self.assertNotIn("maracas", self.tune["parts"])
 
     def test_cymbals_as_accessories(self):
-        text, _ = morceau.convert(Path(self.dir.name) / "essai.mscx", accessories=True)
+        text, _ = morceau.convert(Path(self.dir.name) / "essai.mscx", accessories=True, per_quarter=4)
         parts = tomllib.loads(text)["parts"]
         # The hi-hat on the snare drum; the crash on the kick still makes X.
         self.assertEqual(bars_of(parts["snare_drum"])[0], "S:2 +charleston A:4 -:8")
@@ -206,38 +207,55 @@ class Fine(unittest.TestCase):
         return tomllib.loads(text), "\n".join(report)
 
     def test_in_sixteenths(self):
-        tune, report = self.convert()
+        tune, report = self.convert(per_quarter=4)
+        self.assertNotIn("grid", tune)
         self.assertEqual(tune["tempo"], [[1, 75]])
         sax = bars_of(tune["parts"]["alto_sax"])
         # The triplet loses a note, the swing is lost.
         self.assertEqual(sax[0], "C5:4 C5 C5 C5:1 E5 -:2")
         self.assertEqual(sax[1], "E5:1 F5 G5:2 C5:4 A4:8")
-        self.assertIn("played straight, --finesse 3 keeps it", report)
-        self.assertIn("« Marimba » (Marimba / Marimba) -> left out", report)
+        self.assertIn("swung notes played straight (a finer --grille keeps them)", report)
+        # The marimba plays its chords' top notes, as long as written.
+        self.assertIn("« Marimba » (Marimba / Marimba) -> marimba", report)
+        self.assertEqual(bars_of(tune["parts"]["marimba"]), ["E5:4 -:12", "F5:4 -:12"])
 
-    def test_in_thirds_of_a_sixteenth(self):
-        tune, report = self.convert(finesse=3)
-        # The first bar's three first beats stay in sixteenths at 75, for the
-        # dancers; the rest of the tune is in thirds of a sixteenth, at 225.
-        self.assertEqual(tune["tempo"], [[1, 75], [2, 225]])
-        self.assertEqual(tune["meter"], [[1, 12], [3, 48]])
+    def test_in_sixteenth_triplets(self):
+        # The triplet and the sixteenths swung 2:1 fall on sixteenth
+        # triplets: 6 steps a quarter note. The tempo stays 75, a 4/4 bar is
+        # 24 steps.
+        tune, report = self.convert()
+        self.assertEqual(tune["grid"], 6)
+        self.assertEqual(tune["tempo"], [[1, 75]])
+        self.assertEqual(tune["meter"], [[1, 24]])
+        self.assertIn("grid = 6: steps of the sixteenth triplet", report)
         sax = bars_of(tune["parts"]["alto_sax"])
-        self.assertEqual(sax[:2], ["C5:4 C5 C5", "C5:2 D5 E5 -:6"])
-        # Swung: long and short sixteenths; the grace note just before C5.
-        self.assertEqual(sax[2], "E5:4 F5:2 G5:5 D5:1 C5:12 A4:24")
-        self.assertIn("the first bar split after 3 beats", report)
+        self.assertEqual(sax[0], "C5:6 C5 C5 C5:1 D5 E5 -:3")
+        # Swung: long and short sixteenths; the grace note just before D5.
+        self.assertEqual(sax[1], "E5:2 F5:1 G5:2 D5:1 C5:6 A4:12")
+        self.assertNotIn("played straight", report)
+        self.assertNotIn("rounded", report)
+
+    def test_in_thirty_second_triplets(self):
+        tune, report = self.convert(per_quarter=12)
+        self.assertEqual(tune["grid"], 12)
+        self.assertEqual(tune["meter"], [[1, 48]])
+        sax = bars_of(tune["parts"]["alto_sax"])
+        self.assertEqual(sax[0], "C5:12 C5 C5 C5:2 D5 E5 -:6")
+        self.assertEqual(sax[1], "E5:4 F5:2 G5:5 D5:1 C5:12 A4:24")
+        self.assertIn("(--grille)", report)
 
     def test_named_keys_cymbals_and_mallets(self):
-        tune, report = self.convert(finesse=3, choices=["Marimba=trumpet"], measures=["Marimba=2"],
+        tune, report = self.convert(per_quarter=12, choices=["Marimba=trumpet"], measures=["Marimba=2"],
                                     transposes=["Marimba=-12"])
         # The rim shot by its name, the visual stroke silent.
-        self.assertEqual(bars_of(tune["parts"]["snare_drum"])[0], "R:4 -:8")
+        self.assertEqual(bars_of(tune["parts"]["snare_drum"])[0], "R:12 -:36")
         self.assertIn("key 60 left out", report)
-        self.assertEqual(bars_of(tune["parts"]["bass_drum"])[0], "c:4 -:8")
-        # Only the second measure of the marimba, an octave down, short.
+        self.assertEqual(bars_of(tune["parts"]["bass_drum"])[0], "c:12 -:36")
+        # Only the second measure of the marimba, an octave down, short: a
+        # struck bar isn't held on a wind instrument.
         trumpet = bars_of(tune["parts"]["trumpet"])
-        self.assertEqual(trumpet[0], "-:12")
-        self.assertEqual(trumpet[2], "F4:3 -:45")
+        self.assertEqual(trumpet, ["-:48", "F4:3 -:45"])
+        self.assertNotIn("marimba", tune["parts"])
 
     def test_glissando(self):
         first, last = morceau.Note(0, 12, 65), morceau.Note(12, 24, 58)
@@ -246,6 +264,181 @@ class Fine(unittest.TestCase):
         self.assertEqual([(n.start, n.end, n.what) for n in notes],
                          [(0, 6, 65), (6, 7, 64), (7, 8, 63), (8, 9, 62), (9, 10, 61), (10, 11, 60),
                           (11, 12, 59)])
+
+
+def score_of(*parts, style=""):
+    """A score of these parts, each (track name, long name, instrument
+    extras, measures)."""
+    return ('<?xml version="1.0"?><museScore version="4.20"><Score><Division>480</Division>' + style
+            + "".join(part(n + 1, t, l, e) for n, (t, l, e, _) in enumerate(parts))
+            + "".join(f'<Staff id="{n + 1}">{"".join(ms)}</Staff>' for n, (_, _, _, ms) in enumerate(parts))
+            + "</Score></museScore>")
+
+
+START = '<TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Tempo><tempo>2</tempo></Tempo>'
+DRUMSET = ("Drumset", "Batterie", "<useDrumset>1</useDrumset>",
+           [measure(START + chord("quarter", 38) + chord("quarter", 36) + rest("half")), measure(WHOLE_REST)])
+BASS_DRUM = ("Bass Drum", "Grosse caisse", "<useDrumset>1</useDrumset>",
+             [measure(chord("quarter", 35) + rest("quarter") + rest("half")), measure(WHOLE_REST)])
+# A chord, then a note alone; then two voices.
+TWO_VOICES = (f"<Measure><voice>{chord('whole', 72)}</voice>"
+              f"<voice>{chord('quarter', 64) + chord('quarter', 65) + rest('half')}</voice></Measure>")
+DIVIDED = ("Trumpet 1-2", "Trompettes", "",
+           [measure(START + chord("half", 72, 64) + chord("quarter", 67) + rest("quarter")), TWO_VOICES])
+
+
+def trumpet(n, pitch):
+    return (f"Trumpet {n}", f"Trompette {n}", "",
+            [measure(START + chord("whole", pitch)), measure(chord("whole", pitch))])
+
+
+class Names(unittest.TestCase):
+    def test_instruments(self):
+        for names, instrument in [
+            ("Baritone Saxophone", "baritone_sax"),
+            ("Saxophone baryton", "baritone_sax"),
+            ("Bass Clarinet", "baritone_sax"),
+            ("Clarinette basse", "baritone_sax"),
+            ("Baritone", "euphonium"),
+            ("Baritone Horn", "euphonium"),
+            ("Tenor Saxophone", "tenor_sax"),
+            ("Alto Saxophone", "alto_sax"),
+            ("Soprano Saxophone", "alto_sax"),
+            ("Alto Horn", "mellophone"),
+            ("Tenor Horn", "mellophone"),
+            ("Horn in F", "mellophone"),
+            ("Cor en Fa", "mellophone"),
+            ("Mellophone", "mellophone"),
+            ("Flugelhorn", "trumpet"),
+            ("Piccolo Trumpet", "trumpet"),
+            ("Clarinet in B♭", "clarinet"),
+            ("E♭ Clarinet", "clarinet"),
+            ("Flute", "flute"),
+            ("Piccolo", "flute"),
+            ("Alto Flute", "flute"),
+            ("Marimba", "marimba"),
+            ("Vibraphone", "marimba"),
+            ("Xylophone", "marimba"),
+            ("Glockenspiel", "marimba"),
+            ("Tuba", "sousaphone"),
+            ("English Horn", None),
+            ("Recorder", None),
+        ]:
+            with self.subTest(names):
+                self.assertEqual(morceau.guess("", [names]), instrument)
+
+    def test_ids(self):
+        # MuseScore 3's instrument ids, then MuseScore 4's.
+        for ids, instrument in [
+            ("wind.reed.saxophone.tenor", "tenor_sax"),
+            ("wind.reed.saxophone.baritone", "baritone_sax"),
+            ("wind.reed.clarinet.bass", "baritone_sax"),
+            ("brass.french-horn", "mellophone"),
+            ("pitched-percussion.vibraphone", "marimba"),
+            ("baritone-horn", "euphonium"),
+            ("alto-horn", "mellophone"),
+            ("piccolo", "flute"),
+        ]:
+            with self.subTest(ids):
+                self.assertEqual(morceau.guess(ids, ["Something"]), instrument)
+
+
+class Parts(unittest.TestCase):
+    def convert(self, *parts, **options):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "parts.mscx"
+            path.write_text(score_of(*parts))
+            text, report = morceau.convert(path, **options)
+            out = Path(d) / "parts.toml"
+            out.write_text(text)
+            self.assertEqual(morceau.check(out)[0], [])
+        tune = tomllib.loads(text)
+        return tune, {k: bars_of(v) for k, v in tune["parts"].items()}, "\n".join(report)
+
+    def test_numbered_in_score_order(self):
+        tune, parts, report = self.convert(trumpet(1, 72), trumpet(2, 64), DRUMSET, BASS_DRUM)
+        self.assertNotIn("grid", tune)
+        self.assertEqual(list(parts), ["trumpet", "trumpet_2", "snare_drum", "bass_drum"])
+        self.assertEqual(parts["trumpet"], ["C5:16", "C5:16"])
+        self.assertEqual(parts["trumpet_2"], ["E4:16", "E4:16"])
+        self.assertNotIn("merged", report)
+        # The drums are still one snare drum and one bass drum: the drum
+        # set's kick with the bass drum's.
+        self.assertEqual(parts["snare_drum"][0], "S:4 -:12")
+        self.assertEqual(parts["bass_drum"][0], "B:4 B -:8")
+
+    def test_chosen_numbers(self):
+        _, parts, _ = self.convert(trumpet(1, 72), trumpet(2, 64), choices=["Trumpet 1=trumpet_2"])
+        # Trumpet 2 takes the first part free.
+        self.assertEqual(parts["trumpet"], ["E4:16", "E4:16"])
+        self.assertEqual(parts["trumpet_2"], ["C5:16", "C5:16"])
+        _, parts, report = self.convert(trumpet(1, 72), trumpet(2, 64),
+                                        choices=["Trumpet 1=trumpet_3", "Trumpet 2=trumpet_3"])
+        self.assertEqual(list(parts), ["trumpet_3"])
+        self.assertIn("2 parts merged: 1", report)
+        _, parts, _ = self.convert(trumpet(1, 72), choices=["Trumpet 1=clarinet_1"])
+        self.assertEqual(list(parts), ["clarinet"])
+
+    def test_numbered_drum(self):
+        # A drum set taken as a second snare drum plays all its hits on it.
+        _, parts, _ = self.convert(DRUMSET, BASS_DRUM, choices=["Drumset=snare_drum_2"])
+        self.assertEqual(list(parts), ["snare_drum_2", "bass_drum"])
+        self.assertEqual(parts["snare_drum_2"][0], "S:4 S -:8")
+        self.assertEqual(parts["bass_drum"][0], "B:4 -:12")
+
+    def test_divided(self):
+        tune, parts, report = self.convert(DIVIDED, trumpet(3, 60), divisions=["Trumpet 1-2=2"])
+        self.assertEqual(list(parts), ["trumpet", "trumpet_2", "trumpet_3"])
+        # The chord's top note to the first, its lowest to the second; a
+        # note alone to both. The second voice under the first's long note
+        # goes to the second part.
+        self.assertEqual(parts["trumpet"], ["C5:8 G4:4 -", "C5:16"])
+        self.assertEqual(parts["trumpet_2"], ["E4:8 G4:4 -", "E4:4 F4 -:8"])
+        self.assertEqual(parts["trumpet_3"], ["C4:16", "C4:16"])
+        self.assertIn("trumpet, trumpet_2, divided", report)
+        # Not divided: the top note, the voices cutting each other short.
+        _, parts, _ = self.convert(DIVIDED)
+        self.assertEqual(parts["trumpet"], ["C5:8 G4:4 -", "C5:4 F4 -:8"])
+
+    def test_bad_choices(self):
+        for options in [{"choices": ["Trumpet 1=trumpet_9"]}, {"choices": ["Trumpet 1=trumpet_01"]},
+                        {"divisions": ["Drumset=2"]}, {"divisions": ["Trumpet 1=9"]},
+                        {"choices": ["Trumpet 1=trumpet_8"], "divisions": ["Trumpet 1=2"]}]:
+            with self.subTest(options), self.assertRaises(SystemExit):
+                self.convert(trumpet(1, 72), DRUMSET, **options)
+
+
+class Grids(unittest.TestCase):
+    def convert(self, text, **options):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "grid.mscx"
+            path.write_text(text)
+            text, report = morceau.convert(path, **options)
+        return tomllib.loads(text), "\n".join(report)
+
+    def test_thirty_seconds(self):
+        tune, report = self.convert(SCORE)
+        self.assertEqual(tune["grid"], 8)
+        self.assertEqual(tune["tempo"], [[1, 120]])
+        self.assertEqual(tune["meter"], [[1, 32], [6, 24]])
+        self.assertEqual(bars_of(tune["parts"]["trumpet"])[1], "C5:8 G4:1 A4 -:2 Db4:4 E6:16")
+        self.assertNotIn("rounded", report)
+
+    def test_swung_eighths(self):
+        eighths = [measure(START + chord("eighth", 72) + chord("eighth", 74) + chord("eighth", 76)
+                           + chord("eighth", 77) + rest("half"))]
+        for ratio, grid, bar in [(67, 6, "C5:4 D5:2 E5:4 F5:2 -:12"), (60, 8, "C5:5 D5:3 E5:5 F5:3 -:16"),
+                                 (75, 4, "C5:3 D5:1 E5:3 F5:1 -:8")]:
+            with self.subTest(ratio):
+                style = f"<Style><swingUnit>eighth</swingUnit><swingRatio>{ratio}</swingRatio></Style>"
+                tune, _ = self.convert(score_of(("Trumpet", "Trompette", "", eighths), style=style))
+                self.assertEqual(tune.get("grid", 4), grid)
+                self.assertEqual(bars_of(tune["parts"]["trumpet"]), [bar])
+
+    def test_bar_too_long(self):
+        long = [measure(START + chord("whole", 72), "").replace("<Measure>", '<Measure len="17/4">')]
+        with self.assertRaises(SystemExit):
+            self.convert(score_of(("Trumpet", "Trompette", "", long)))
 
 
 class Unroll(unittest.TestCase):
@@ -279,10 +472,10 @@ class Unroll(unittest.TestCase):
 
 
 class Check(unittest.TestCase):
-    def problems(self, parts, meter="[[1, 4]]"):
+    def problems(self, parts, meter="[[1, 4]]", head=""):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "t.toml"
-            path.write_text(f'format = 1\nid = "t"\nname = "T"\nlooping = false\n'
+            path.write_text(f'format = 1\nid = "t"\nname = "T"\nlooping = false\n{head}'
                             f"tempo = [[1, 120]]\nmeter = {meter}\n[parts]\n{parts}\n")
             return morceau.check(path)[0]
 
@@ -310,9 +503,37 @@ class Check(unittest.TestCase):
             ('trumpet = "| C5:2000 |"', "1 to 1024 steps"),
             ('trumpet = "| C5:4~ |"', "ends on a tie"),
             ('tuba = "| C3:4 |"', "unknown instrument"),
+            ('trumpet_9 = "| C5:4 |"', "unknown instrument trumpet_9"),
+            ('trumpet_0 = "| C5:4 |"', "unknown instrument trumpet_0"),
+            ('trumpet = "| C5:4 |"\ntrumpet_1 = "| C5:4 |"', "trumpet_1: given twice (trumpet)"),
+            ('trumpet = "| C5:4 |"\ntrumpet_2 = "| C5:4 | C5:4 |"', "trumpet: 1 bars, the longest part has 2"),
+            ('flute = "| C8:4 |"', "out of the flute's range"),
+            ('baritone_sax = "| A1:4 |"', "out of the baritone_sax's range"),
+            ('marimba = "| S:4 |"', "bad note"),
+            ('snare_drum_2 = "| C5:4 |"', "not a hit of the snare_drum"),
         ]:
             with self.subTest(part):
                 self.assertTrue(any(why in p for p in self.problems(part)), self.problems(part))
+
+    def test_grid_and_numbered_parts(self):
+        parts = "\n".join(f'{k} = "| {v}:48 |"' for k, v in [
+            ("trumpet", "C5"), ("trumpet_2", "E4"), ("trumpet_8", "G4"), ("tenor_sax", "Bb1"),
+            ("baritone_sax", "B5"), ("mellophone", "F4"), ("flute", "B7"), ("clarinet", "D4"),
+            ("marimba", "C6"), ("snare_drum_2", "S"), ("tambourine_2", "T")])
+        self.assertEqual(self.problems(parts, "[[1, 48]]", "grid = 12\n"), [])
+        # A bar up to 16 quarter notes of the grid's steps.
+        self.assertEqual(self.problems('trumpet = "| C5:192 |"', "[[1, 192]]", "grid = 12\n"), [])
+        self.assertEqual(self.problems('trumpet = "| C5:64 |"', "[[1, 64]]"), [])
+        for parts, meter, head, why in [
+            ('trumpet = "| C5:193 |"', "[[1, 193]]", "grid = 12\n", "meter: 193 is not within 1 to 192"),
+            ('trumpet = "| C5:65 |"', "[[1, 65]]", "", "meter: 65 is not within 1 to 64"),
+            ('trumpet = "| C5:4 |"', "[[1, 4]]", "grid = 5\n", "grid: one of"),
+            ('trumpet = "| C5:4 |"', "[[1, 4]]", "grid = 4.0\n", "grid: one of"),
+            ('trumpet = "| C5:4 |"', "[[1, 4]]", 'grid = "8"\n', "grid: one of"),
+        ]:
+            with self.subTest(meter=meter, head=head):
+                self.assertTrue(any(why in p for p in self.problems(parts, meter, head)),
+                                self.problems(parts, meter, head))
 
     def test_ranges_are_the_mods(self):
         source = (HERE.parent / "both/instruments/src/instrument.rs").read_text()
