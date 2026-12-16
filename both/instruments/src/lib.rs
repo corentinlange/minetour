@@ -243,6 +243,14 @@ pub fn tune_part_names(tune: &str) -> Option<Vec<String>> {
     Some(music.part_names())
 }
 
+/// The name the players see of the server's tune `tune` (its id): "Les
+/// Saints" for `saints`; None when there is no such tune.
+pub fn tune_name(tune: &str) -> Option<String> {
+    let server = server();
+    let (_, music) = server.tunes.find(tune)?;
+    Some(music.name.clone())
+}
+
 /// How another mod's person plays in a band this client hears, for its
 /// drawing (`Person`) and its moves.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -472,6 +472,7 @@ pub fn stop_band(host: &mut dyn ServerHost, id: u32); // at once, for everyone i
 pub fn band_playing(id: u32) -> bool;
 pub fn tune_parts(tune: &str) -> Option<Vec<&'static str>>; // the instruments with a part
 pub fn tune_part_names(tune: &str) -> Option<Vec<String>>; // each part: trumpet, trumpet_2…
+pub fn tune_name(tune: &str) -> Option<String>; // the name the players see: "Les Saints"
 // On a client: how a mob plays in a band it hears (its last note's beat and hand, the
 // tune's beats since the start), for its renderer: with `Person`, `person_arms`, `draw_person`.
 pub fn band_play(entity: u32, partial: f32) -> Option<BandPlay>;
