@@ -2,8 +2,8 @@
 //! notation, compiled into notes on game ticks.
 //!
 //! A part is a list of `what:length` separated by spaces or new lines, each
-//! bar between `|`. Lengths are in steps (sixteenth notes); a missing
-//! length repeats the last one. `what` is a note (`Bb4`, `F#3`, `C5`;
+//! bar between `|`. Lengths are in steps (sixteenth notes, or the tune's
+//! `grid`: steps a quarter note); a missing length repeats the last one. `what` is a note (`Bb4`, `F#3`, `C5`;
 //! middle C is `C4`), `-` for a rest, or a drum hit: on the bass drum `B`
 //! (forte), `b` (piano), `m` (muted), `c` (cymbal), `X` (forte and cymbal);
 //! on the snare drum `S` (stroke), `A` (accent), `g` (ghost), `R` (rimshot),
@@ -14,6 +14,9 @@
 //! are hits on an accessory, played by the drums that have it. `@pp`, `@p`,
 //! `@mp`, `@mf`, `@f` and `@ff` set how loud the notes after them are
 //! written (`@mf` until one says otherwise).
+//!
+//! An instrument may have several parts (`trumpet`, `trumpet_2`…): players
+//! of the same instrument take them in turn (`session`).
 //!
 //! The tunes built in are below; a server adds its own (`tunefile`). Only
 //! the server compiles: the clients get the notes on their ticks, so that
@@ -27,8 +30,12 @@ pub const MAX_NOTES: usize = 20_000;
 pub const MAX_BARS: u32 = 2_000;
 /// Tempos, in quarter notes a minute.
 pub const TEMPOS: std::ops::RangeInclusive<u32> = 40..=300;
-/// Steps in a bar.
-pub const METERS: std::ops::RangeInclusive<u32> = 1..=64;
+/// Steps a quarter note may be cut into (`grid`); 4 (sixteenths) unless said.
+pub const GRIDS: [u32; 6] = [4, 6, 8, 12, 16, 24];
+/// Quarter notes a bar at most: its steps are 1 to this many times the grid.
+pub const BAR_QUARTERS: u32 = 16;
+/// The most parts one instrument has (`trumpet` to `trumpet_8`).
+pub const MAX_VOICES: usize = 8;
 /// The longest name shown to the players.
 pub const MAX_NAME: usize = 40;
 
@@ -95,8 +102,9 @@ pub struct Tune {
     pub bars: Vec<u32>,
     /// The first beat's length in ticks, for the dancers.
     pub beat: u32,
-    /// The parts, in `Instrument::ALL`'s order; empty for one that rests.
-    pub parts: [Vec<Note>; Instrument::COUNT],
+    /// Each instrument's parts, in `Instrument::ALL`'s order: its part 1,
+    /// 2…, none for one that rests (a part that rests in between is empty).
+    pub parts: [Vec<Vec<Note>>; Instrument::COUNT],
 }
 
 impl Tune {
@@ -109,9 +117,66 @@ impl Tune {
         self.bars.len().saturating_sub(1) as u32
     }
 
-    /// The notes `instrument` plays, in order.
-    pub fn part(&self, instrument: Instrument) -> &[Note] {
-        &self.parts[usize::from(instrument.index())]
+    /// The notes of `instrument`'s part `voice` (0 for its first), in
+    /// order; empty when it rests.
+    pub fn part(&self, instrument: Instrument, voice: u8) -> &[Note] {
+        self.parts[usize::from(instrument.index())]
+            .get(usize::from(voice))
+            .map_or(&[], |p| p.as_slice())
+    }
+
+    /// How many parts `instrument` has: 0 when it rests.
+    pub fn voices(&self, instrument: Instrument) -> u8 {
+        self.parts[usize::from(instrument.index())].len() as u8
+    }
+
+    /// Whether `instrument` has anything to play.
+    pub fn has_part(&self, instrument: Instrument) -> bool {
+        self.parts[usize::from(instrument.index())]
+            .iter()
+            .any(|p| !p.is_empty())
+    }
+
+    /// The parts that play, as a tune file names them: `trumpet`,
+    /// `trumpet_2`…
+    pub fn part_names(&self) -> Vec<String> {
+        Instrument::ALL
+            .into_iter()
+            .flat_map(|i| {
+                (0..self.voices(i))
+                    .filter(move |v| !self.part(i, *v).is_empty())
+                    .map(move |v| part_name(i, v))
+            })
+            .collect()
+    }
+}
+
+/// A part's name in a tune file: `trumpet` for the first, `trumpet_2`…
+pub fn part_name(instrument: Instrument, voice: u8) -> String {
+    match voice {
+        0 => instrument.id().to_owned(),
+        v => format!("{}_{}", instrument.id(), v + 1),
+    }
+}
+
+/// The instrument and the part a name says: `trumpet` (no number: the first,
+/// or any), `trumpet_1` to `trumpet_8` (0 to 7).
+pub fn read_part_name(name: &str) -> Option<(Instrument, Option<u8>)> {
+    if let Some(instrument) = Instrument::from_id(name) {
+        return Some((instrument, None));
+    }
+    let (id, n) = name.rsplit_once('_')?;
+    let n: usize = n.parse().ok().filter(|n| (1..=MAX_VOICES).contains(n))?;
+    Some((Instrument::from_id(id)?, Some(n as u8 - 1)))
+}
+
+/// A part for the players, in French: "Trompette", or "Trompette 2" when
+/// the tune has several.
+pub fn part_label(instrument: Instrument, voice: u8, voices: u8) -> String {
+    if voices > 1 {
+        format!("{} {}", instrument.name(), voice + 1)
+    } else {
+        instrument.name().to_owned()
     }
 }
 
@@ -123,11 +188,14 @@ pub struct Source {
     pub looping: bool,
     /// From which bar (the first is 1), how many quarter notes a minute.
     pub tempo: Vec<(u32, u32)>,
-    /// From which bar, how many steps (sixteenth notes) in a bar.
+    /// From which bar, how many steps in a bar.
     pub meter: Vec<(u32, u32)>,
-    /// Each instrument's part, in `Instrument::ALL`'s order; empty for one
-    /// that rests, as the hand percussions do in the tunes built in.
-    pub parts: [String; Instrument::COUNT],
+    /// Steps in a quarter note, one of `GRIDS`: 4 makes them sixteenths.
+    pub grid: u32,
+    /// Each instrument's parts, in `Instrument::ALL`'s order: its part 1,
+    /// 2…; none or empty for one that rests, as the hand percussions do in
+    /// the tunes built in.
+    pub parts: [Vec<String>; Instrument::COUNT],
 }
 
 /// A tune built in, in the older way: one tempo, one meter, and the bars
@@ -285,8 +353,13 @@ static BUILT: LazyLock<Vec<Arc<Tune>>> = LazyLock::new(|| {
                 looping: b.looping,
                 tempo: vec![(1, b.tempo)],
                 meter: vec![(1, b.bar)],
+                grid: 4,
                 parts: std::array::from_fn(|n| {
-                    b.parts.get(n).map_or(String::new(), |p| format!("| {p} |"))
+                    b.parts
+                        .get(n)
+                        .map(|p| format!("| {p} |"))
+                        .into_iter()
+                        .collect()
                 }),
             };
             compile(&source)
@@ -387,26 +460,39 @@ pub fn compile(source: &Source) -> Result<Tune, String> {
     if name_length == 0 || name_length > MAX_NAME || source.name.chars().any(char::is_control) {
         return Err(format!("name: 1 to {MAX_NAME} characters"));
     }
+    let grid = source.grid;
+    if !GRIDS.contains(&grid) {
+        return Err(format!("grid {grid}: one of {GRIDS:?}"));
+    }
     check_map("tempo", &source.tempo, TEMPOS)?;
-    check_map("meter", &source.meter, METERS)?;
+    check_map("meter", &source.meter, 1..=BAR_QUARTERS * grid)?;
     let meter = |bar: u32| at_bar(&source.meter, bar);
-    let mut parts: [Vec<Written>; Instrument::COUNT] = Default::default();
-    let mut bars: Option<(u32, &str)> = None;
+    let mut parts: [Vec<Vec<Written>>; Instrument::COUNT] = Default::default();
+    let mut bars: Option<(u32, String)> = None;
     for (n, instrument) in Instrument::ALL.into_iter().enumerate() {
-        let text = &source.parts[n];
-        if text.trim().is_empty() {
-            continue;
+        if source.parts[n].len() > MAX_VOICES {
+            return Err(format!("{}: at most {MAX_VOICES} parts", instrument.id()));
         }
-        let name = instrument.id();
-        let (notes, count) =
-            read_part(text, instrument, &meter).map_err(|e| format!("{name}, {e}"))?;
-        match bars {
-            Some((other, by)) if other != count => {
-                return Err(format!("{name} has {count} bars, {by} {other}"));
+        for (voice, text) in source.parts[n].iter().enumerate() {
+            if text.trim().is_empty() {
+                parts[n].push(Vec::new());
+                continue;
             }
-            _ => bars = Some((count, name)),
+            let name = part_name(instrument, voice as u8);
+            let (notes, count) =
+                read_part(text, instrument, &meter).map_err(|e| format!("{name}, {e}"))?;
+            match &bars {
+                Some((other, by)) if *other != count => {
+                    return Err(format!("{name} has {count} bars, {by} {other}"));
+                }
+                _ => bars = Some((count, name)),
+            }
+            parts[n].push(notes);
         }
-        parts[n] = notes;
+        // Parts that rest at the end are none.
+        while parts[n].last().is_some_and(Vec::is_empty) {
+            parts[n].pop();
+        }
     }
     let Some((count, _)) = bars else {
         return Err("no part".to_owned());
@@ -418,6 +504,13 @@ pub fn compile(source: &Source) -> Result<Tune, String> {
             ));
         }
     }
+    // A step lasts 1200 / (tempo × grid) ticks: a quarter note 1200 / tempo.
+    let step_ticks = |steps: u64, bar: u32| {
+        Ratio::new(
+            i128::from(steps) * 1200,
+            i128::from(at_bar(&source.tempo, bar)) * i128::from(grid),
+        )
+    };
     // Each bar's first step and the exact time it starts on, in ticks.
     let mut starts = Vec::with_capacity(count as usize + 1);
     let mut step = 0u64;
@@ -426,10 +519,7 @@ pub fn compile(source: &Source) -> Result<Tune, String> {
         starts.push((step, time));
         let length = u64::from(meter(bar));
         time = time
-            .add(Ratio::new(
-                i128::from(length) * 300,
-                i128::from(at_bar(&source.tempo, bar)),
-            ))
+            .add(step_ticks(length, bar))
             .ok_or("too many tempo changes")?;
         step += length;
     }
@@ -437,20 +527,24 @@ pub fn compile(source: &Source) -> Result<Tune, String> {
     let tick_of = |step: u64| -> u32 {
         let bar = starts.partition_point(|(s, _)| *s <= step).max(1) - 1;
         let (first, at) = starts[bar];
-        let tempo = at_bar(&source.tempo, (bar as u32 + 1).min(count));
-        let since = Ratio::new(i128::from(step - first) * 300, i128::from(tempo));
+        let since = step_ticks(step - first, (bar as u32 + 1).min(count));
         at.add(since).map_or(u32::MAX, Ratio::round)
     };
-    let compiled = parts.map(|part| {
-        part.iter()
-            .map(|w| {
-                let at = tick_of(w.at);
-                Note {
-                    at,
-                    length: tick_of(w.at + w.length).saturating_sub(at).max(1),
-                    sound: w.sound,
-                    dynamic: w.dynamic,
-                }
+    let compiled = parts.map(|voices| {
+        voices
+            .iter()
+            .map(|part| {
+                part.iter()
+                    .map(|w| {
+                        let at = tick_of(w.at);
+                        Note {
+                            at,
+                            length: tick_of(w.at + w.length).saturating_sub(at).max(1),
+                            sound: w.sound,
+                            dynamic: w.dynamic,
+                        }
+                    })
+                    .collect()
             })
             .collect()
     });
@@ -713,10 +807,11 @@ mod tests {
             looping: false,
             tempo: vec![(1, 150)],
             meter: vec![(1, 16)],
+            grid: 4,
             parts: Default::default(),
         };
         for (i, p) in parts {
-            s.parts[usize::from(i.index())] = (*p).to_owned();
+            s.parts[usize::from(i.index())] = vec![(*p).to_owned()];
         }
         s
     }
@@ -733,8 +828,8 @@ mod tests {
                 assert_eq!(*start, n as u32 * old.bar * step, "{}", tune.name);
             }
             for instrument in Instrument::ALL {
-                let part = tune.part(instrument);
-                if !instrument.in_band() {
+                let part = tune.part(instrument, 0);
+                if !instrument.starter() {
                     assert!(part.is_empty(), "{} {instrument:?}", tune.name);
                     continue;
                 }
@@ -750,7 +845,7 @@ mod tests {
         }
         // La Marche's trumpet: D5 for a quarter, B flat for an eighth.
         let (_, marche) = tunes.find("marche").unwrap();
-        let first = &marche.part(Instrument::Trumpet)[..2];
+        let first = &marche.part(Instrument::Trumpet, 0)[..2];
         assert_eq!(
             (first[0].at, first[0].length, first[0].sound),
             (0, 8, Sound::Note(74))
@@ -764,7 +859,7 @@ mod tests {
         assert!(trombone("| C4:4 Bb3 C6:8 |").unwrap_err().contains("range"));
         let tune = trombone("| C4:4 @f Bb3 A3:8 | -:2 E2:2~ E2:12 |").unwrap();
         let keys: Vec<_> = tune
-            .part(Instrument::Trombone)
+            .part(Instrument::Trombone, 0)
             .iter()
             .map(|n| (n.at, n.length, n.sound, n.dynamic))
             .collect();
@@ -791,7 +886,7 @@ mod tests {
         assert_eq!(lines.bar_count(), 2);
         let snare = compile(&source(&[(Instrument::SnareDrum, "| S:8 z:8 |")])).unwrap();
         assert_eq!(
-            snare.part(Instrument::SnareDrum)[1].sound,
+            snare.part(Instrument::SnareDrum, 0)[1].sound,
             Sound::Hit(Hit::Roll)
         );
         assert!(compile(&source(&[(Instrument::BassDrum, "| S:16 |")])).is_err());
@@ -800,7 +895,7 @@ mod tests {
             "| B:4 +cloche:4 +crash:8 |",
         )]));
         assert_eq!(
-            bell.unwrap().part(Instrument::BassDrum)[1].sound,
+            bell.unwrap().part(Instrument::BassDrum, 0)[1].sound,
             Sound::Extra(0)
         );
         assert!(compile(&source(&[(Instrument::BassDrum, "| +gong:16 |")])).is_err());
@@ -809,7 +904,7 @@ mod tests {
         // The hand percussions' letters, each on its own instrument.
         let guiro = compile(&source(&[(Instrument::Guiro, "| L:8 s:4 F:4 |")])).unwrap();
         assert_eq!(
-            guiro.part(Instrument::Guiro)[2].sound,
+            guiro.part(Instrument::Guiro, 0)[2].sound,
             Sound::Hit(Hit::GuiroFast)
         );
         assert!(compile(&source(&[(Instrument::Guiro, "| S:16 |")])).is_err());
@@ -833,7 +928,7 @@ mod tests {
         s.tempo = vec![(1, 180)];
         let tune = compile(&s).unwrap();
         let ats: Vec<u32> = tune
-            .part(Instrument::Trumpet)
+            .part(Instrument::Trumpet, 0)
             .iter()
             .map(|n| n.at)
             .collect();
@@ -844,12 +939,12 @@ mod tests {
         assert_eq!(tune.bars, [0, 27]);
         // Five minutes of it: the last bar starts where exact time says.
         let bars = 225;
-        s.parts[0] = format!("|{}", " C5:16 |".repeat(bars));
+        s.parts[0] = vec![format!("|{}", " C5:16 |".repeat(bars))];
         let long = compile(&s).unwrap();
         assert_eq!(long.bar_count(), bars as u32);
         assert_eq!(long.ticks(), 6000);
         // A tempo and a meter change.
-        s.parts[0] = "| C5:16 | C5:8 | C5:16 |".into();
+        s.parts[0] = vec!["| C5:16 | C5:8 | C5:16 |".into()];
         s.tempo = vec![(1, 150), (3, 100)];
         s.meter = vec![(1, 16), (2, 8), (3, 16)];
         let changes = compile(&s).unwrap();
@@ -860,6 +955,74 @@ mod tests {
         assert!(compile(&s).is_err());
         s.tempo = vec![(1, 150), (9, 100)];
         assert!(compile(&s).unwrap_err().contains("past the last"));
+    }
+
+    #[test]
+    fn an_instrument_may_have_several_parts() {
+        let mut s = source(&[(Instrument::Trumpet, "| C5:16 |")]);
+        s.parts[0].push(String::new());
+        s.parts[0].push("| E5:8 G5:8 |".into());
+        let tune = compile(&s).unwrap();
+        assert_eq!(tune.voices(Instrument::Trumpet), 3);
+        assert!(tune.part(Instrument::Trumpet, 1).is_empty());
+        assert_eq!(tune.part(Instrument::Trumpet, 2).len(), 2);
+        assert!(tune.part(Instrument::Trumpet, 5).is_empty());
+        assert!(tune.has_part(Instrument::Trumpet) && !tune.has_part(Instrument::Flute));
+        assert_eq!(tune.part_names(), ["trumpet", "trumpet_3"]);
+        // A part resting at the end is none; every part has as many bars.
+        s.parts[0][2] = String::new();
+        assert_eq!(compile(&s).unwrap().voices(Instrument::Trumpet), 1);
+        s.parts[0][2] = "| C5:16 | C5:16 |".into();
+        let uneven = compile(&s).unwrap_err();
+        assert!(uneven.starts_with("trumpet_3 has 2 bars"), "{uneven}");
+        s.parts[0] = vec!["| C5:16 |".into(); 9];
+        assert!(compile(&s).unwrap_err().contains("at most 8"));
+        // Names both ways, and in French.
+        assert_eq!(part_name(Instrument::AltoSax, 1), "alto_sax_2");
+        assert_eq!(
+            read_part_name("alto_sax_2"),
+            Some((Instrument::AltoSax, Some(1)))
+        );
+        assert_eq!(
+            read_part_name("snare_drum"),
+            Some((Instrument::SnareDrum, None))
+        );
+        assert_eq!(
+            read_part_name("trumpet_1"),
+            Some((Instrument::Trumpet, Some(0)))
+        );
+        for bad in ["trumpet_0", "trumpet_9", "kazoo_2", "trumpet_", "_2"] {
+            assert_eq!(read_part_name(bad), None, "{bad}");
+        }
+        assert_eq!(part_label(Instrument::Trumpet, 1, 2), "Trompette 2");
+        assert_eq!(part_label(Instrument::Trumpet, 0, 1), "Trompette");
+    }
+
+    #[test]
+    fn a_finer_grid_keeps_the_quarter_note_and_the_beat() {
+        // Triplet eighths at grid 12 (a quarter is 12 steps), 150 to the
+        // quarter: a quarter is 8 ticks, a bar of 4/4 is 48 steps, 32 ticks.
+        let mut s = source(&[(Instrument::Trumpet, "| C5:4 C5 C5 C5:12 C5:24 |")]);
+        s.grid = 12;
+        s.meter = vec![(1, 48)];
+        let tune = compile(&s).unwrap();
+        let ats: Vec<u32> = tune
+            .part(Instrument::Trumpet, 0)
+            .iter()
+            .map(|n| n.at)
+            .collect();
+        // Thirds of 8 ticks, rounded: 0, 2.67, 5.33.
+        assert_eq!(ats, [0, 3, 5, 8, 16]);
+        assert_eq!((tune.bars.clone(), tune.beat), (vec![0, 32], 8));
+        // The same bar in sixteenths lasts as long.
+        let plain = compile(&source(&[(Instrument::Trumpet, "| C5:16 |")])).unwrap();
+        assert_eq!(plain.bars, tune.bars);
+        // A bar is at most 16 quarter notes; the grid is one of GRIDS.
+        s.meter = vec![(1, 16 * 12 + 1)];
+        assert!(compile(&s).unwrap_err().contains("meter"));
+        s.meter = vec![(1, 48)];
+        s.grid = 5;
+        assert!(compile(&s).unwrap_err().contains("grid"));
     }
 
     #[test]

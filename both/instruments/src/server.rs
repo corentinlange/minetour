@@ -11,7 +11,7 @@ use crate::repertoire::{Progress, Repertoire};
 use crate::session::{self, Band, Outcome, Place, Player, Session};
 use crate::stats::Stats;
 use crate::teuf::{self, Drinks};
-use crate::tunes::{Tune, Tunes};
+use crate::tunes::{Tune, Tunes, part_label};
 use mod_api::{
     Compound, EntityRef, Hand, Host, Identifier, ItemKey, ItemStack, LevelRef, LivingRef,
     PayloadBytes, PayloadId, PlayerRef, ServerHost, SoundSource, Tag, Text,
@@ -268,6 +268,7 @@ impl Server {
         let asking = Player {
             entity: player.entity().id(),
             instrument,
+            voice: None,
             quality: quality.tipsy(teuf::drunk_wrong(drunk)),
             level: level.to_string(),
             at,
@@ -291,15 +292,21 @@ impl Server {
         ) {
             Outcome::Started(id) => {
                 self.send_session(host, id);
-                format!("Tu joues « {} ».", music.name)
+                format!(
+                    "Tu joues « {} »{}.",
+                    music.name,
+                    self.part_said(id, asking.entity)
+                )
             }
             Outcome::Joined(id) => {
                 self.send_session(host, id);
-                format!("Tu rejoins la fanfare : « {near} ».")
+                let part = self.part_said(id, asking.entity);
+                format!("Tu rejoins la fanfare : « {near} »{part}.")
             }
             Outcome::Reading(id) => {
                 self.send_session(host, id);
-                format!("Tu déchiffres « {near} » : gare aux fausses notes !")
+                let part = self.part_said(id, asking.entity);
+                format!("Tu déchiffres « {near} »{part} : gare aux fausses notes !")
             }
             Outcome::Left(id) => {
                 self.send_session(host, id);
@@ -313,6 +320,21 @@ impl Server {
             Outcome::CantRead => format!("Tu ne connais pas « {near} » {on}."),
         };
         action_bar(host, player, &line);
+    }
+
+    /// " (Trompette 2)": the part `entity` plays in session `id`, when its
+    /// tune has several for their instrument.
+    fn part_said(&self, id: u32, entity: u32) -> String {
+        let Some(session) = self.band.sessions.iter().find(|s| s.id == id) else {
+            return String::new();
+        };
+        let Some(member) = session.members.iter().find(|m| m.entity == entity) else {
+            return String::new();
+        };
+        match session.tune().voices(member.instrument) {
+            0 | 1 => String::new(),
+            n => format!(" ({})", part_label(member.instrument, member.voice, n)),
+        }
     }
 
     /// Sends session `id` as it is (or its end) to the players around it.
@@ -456,14 +478,15 @@ impl Server {
 
     // ---- Other mods' bands ----
 
-    /// Other mods' people (`musicians`: entity ids and what they play)
-    /// start tune `tune` (its id) together: those whose instrument has no
-    /// part in it stay out. The band's id, or why not.
+    /// Other mods' people (`musicians`: entity ids, what they play and
+    /// which part of it, None for the next one free) start tune `tune` (its
+    /// id) together: those without a part in it stay out. The band's id, or
+    /// why not.
     pub fn start_band(
         &mut self,
         host: &mut dyn ServerHost,
         tune: &str,
-        musicians: &[(u32, Instrument)],
+        musicians: &[(u32, Instrument, Option<u8>)],
     ) -> Result<u32, String> {
         let (n, music) = self
             .tunes
@@ -472,8 +495,12 @@ impl Server {
             .ok_or_else(|| format!("no tune {tune}"))?;
         let quality = puppet_quality();
         let mut players = Vec::new();
-        for &(entity, instrument) in musicians {
-            if music.part(instrument).is_empty() {
+        for &(entity, instrument, voice) in musicians {
+            let has_part = match voice {
+                Some(v) => !music.part(instrument, v).is_empty(),
+                None => music.has_part(instrument),
+            };
+            if !has_part {
                 continue;
             }
             let Some(e) = host.entity(entity) else {
@@ -486,6 +513,7 @@ impl Server {
             players.push(Player {
                 entity,
                 instrument,
+                voice,
                 quality,
                 level,
                 at,
@@ -860,7 +888,7 @@ impl Server {
             return;
         };
         let on = instrument.on_it();
-        if music.part(instrument).is_empty() {
+        if !music.has_part(instrument) {
             let line = format!("« {} » : rien à jouer {on}.", music.name);
             action_bar(host, player, &line);
             return;
@@ -974,7 +1002,7 @@ impl Server {
             // With "tout", only the instruments the tune has a part for.
             let parts = instruments
                 .iter()
-                .filter(|i| instruments.len() == 1 || !tune.part(**i).is_empty());
+                .filter(|i| instruments.len() == 1 || tune.has_part(**i));
             for instrument in parts {
                 if let Some(stack) = score_stack(&*host, tune, *instrument)
                     && player.give_stack(host, stack).is_ok()
@@ -1011,7 +1039,7 @@ impl Server {
     }
 
     pub fn choose(&mut self, host: &mut dyn ServerHost, player: PlayerRef, instrument: Instrument) {
-        if self.starters.contains(&player.uuid()) || !instrument.in_band() {
+        if self.starters.contains(&player.uuid()) || !instrument.starter() {
             return;
         }
         let Some(stack) = instrument_stack(&*host, instrument, Rarity::Normal, STARTER_WEAR) else {
@@ -1303,8 +1331,12 @@ fn puppet_place(
 
 pub fn material(instrument: Instrument) -> &'static str {
     match instrument {
-        Instrument::Triangle => "des lingots de fer",
-        Instrument::Maracas | Instrument::Claves | Instrument::Guiro => "des planches",
+        Instrument::Triangle | Instrument::Flute => "des lingots de fer",
+        Instrument::Maracas
+        | Instrument::Claves
+        | Instrument::Guiro
+        | Instrument::Clarinet
+        | Instrument::Marimba => "des planches",
         _ if instrument.is_drum() => "du cuir",
         _ => "des lingots de cuivre",
     }

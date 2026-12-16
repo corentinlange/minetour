@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/clarinet_3d",
+  "textures": {
+    "0": "instruments:item/clarinet_3d_dented",
+    "particle": "instruments:item/clarinet_3d_dented"
+  }
+}

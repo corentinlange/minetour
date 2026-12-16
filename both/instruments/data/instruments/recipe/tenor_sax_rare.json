@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:tenor_sax_uncommon",
+  "addition": "minecraft:diamond",
+  "result": {
+    "id": "instruments:tenor_sax_rare"
+  }
+}

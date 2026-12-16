@@ -12,7 +12,9 @@ Writes a stereo WAV and an OGG next to it. The score:
 tick: 1/20 s. event: a key of sounds.json. pitch: Minecraft pitch, played by
 resampling (faster and higher together), clamped to 0.5..2 like the game.
 length: ticks before the note is released, then faded out over 3 ticks; null
-lets the sound ring out. pan: -1 (left) to 1 (right), for the demo only.
+lets the sound ring out. A note held longer than its sample starts it again
+before it runs out, crossfading, as the game does (`renew_after` in
+src/play.rs). pan: -1 (left) to 1 (right), for the demo only.
 Needs ffmpeg, and oggenc unless ffmpeg has libvorbis.
 """
 import array
@@ -29,6 +31,26 @@ ASSETS = ROOT / "both/instruments/assets/instruments"
 RATE = 44100
 TICK = RATE // 20
 FADE_TICKS = 3
+# A held sample starts again after renew_after(pitch) ticks, fading in from
+# RENEW_FROM over RENEW_OVERLAP ticks as the last one fades out (src/play.rs).
+RENEW_HELD = 33
+RENEW_OVERLAP = 8
+RENEW_FROM = 0.05
+
+
+def renew_after(pitch):
+    return max(int(RENEW_HELD / pitch) - RENEW_OVERLAP, RENEW_OVERLAP)
+
+
+def segments(length, pitch):
+    """The samples a note plays: each one's start and the next one's, in
+    ticks from the note's start (None for the last)."""
+    starts = [0]
+    if length is not None:
+        every = renew_after(pitch)
+        while length - (starts[-1] + every) > RENEW_OVERLAP:
+            starts.append(starts[-1] + every)
+    return list(zip(starts, starts[1:] + [None]))
 
 
 def decode(path):
@@ -53,7 +75,8 @@ def main():
     end = 0
     for note in notes:
         pitch = min(max(note.get("pitch", 1.0), 0.5), 2.0)
-        end = max(end, note["tick"] * TICK + int(len(sound(note["event"])) / pitch) + 1)
+        last = segments(note.get("length"), pitch)[-1][0]
+        end = max(end, (note["tick"] + last) * TICK + int(len(sound(note["event"])) / pitch) + 1)
     left = array.array("d", bytes(8 * end))
     right = array.array("d", bytes(8 * end))
 
@@ -63,21 +86,29 @@ def main():
         volume = min(max(note.get("volume", 1.0), 0.0), 1.0)
         angle = (note.get("pan", 0.0) + 1) * math.pi / 4
         gain_l, gain_r = volume * math.cos(angle), volume * math.sin(angle)
-        n = int((len(src) - 1) / pitch)
-        release = fade = None
-        if note.get("length") is not None:
-            release = note["length"] * TICK
-            fade = FADE_TICKS * TICK
-            n = min(n, release + fade)
-        start = note["tick"] * TICK
-        for i in range(n):
-            pos = i * pitch
-            j = int(pos)
-            x = src[j] + (src[j + 1] - src[j]) * (pos - j)
-            if release is not None and i >= release:
-                x *= 1 - (i - release) / fade
-            left[start + i] += x * gain_l
-            right[start + i] += x * gain_r
+        length = note.get("length")
+        overlap = RENEW_OVERLAP * TICK
+        for at, following in segments(length, pitch):
+            n = int((len(src) - 1) / pitch)
+            if following is not None:
+                release, fade = (following - at) * TICK, overlap
+            elif length is not None:
+                release, fade = (length - at) * TICK, FADE_TICKS * TICK
+            else:
+                release = fade = None
+            if release is not None:
+                n = min(n, release + fade)
+            start = (note["tick"] + at) * TICK
+            for i in range(n):
+                pos = i * pitch
+                j = int(pos)
+                x = src[j] + (src[j + 1] - src[j]) * (pos - j)
+                if at > 0 and i < overlap:
+                    x *= RENEW_FROM + (1 - RENEW_FROM) * i / overlap
+                if release is not None and i >= release:
+                    x *= 1 - (i - release) / fade
+                left[start + i] += x * gain_l
+                right[start + i] += x * gain_r
 
     peak = max(max(map(abs, left)), max(map(abs, right)), 1e-9)
     scale = 10 ** (-1 / 20) / peak * 32767

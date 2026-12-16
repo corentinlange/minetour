@@ -1,0 +1,83 @@
+{
+  "anchor": "body",
+  "notes_from": [
+    [0.24, 1.69, 16.39]
+  ],
+  "place": {
+    "translation": [0, 0, 0],
+    "rotation": [0, 0, 0],
+    "scale": [1, 1, 1]
+  },
+  "follow_head": false,
+  "worn_when_held": true,
+  "fingering": {
+    "harmonics": [44, 51, 58, 65, 72, 79],
+    "valves": [
+      [],
+      [1],
+      [1],
+      [1],
+      [1, 2],
+      [1, 2],
+      [1, 2, 3]
+    ]
+  },
+  "arms": {
+    "right": {
+      "rest": [-22, -6, 0],
+      "playing": [-20, -20, 0.0],
+      "beat": [2, 0, 0],
+      "valve2": [-3, 0, 0],
+      "sway": [1, 0, 0]
+    },
+    "left": {
+      "rest": [-6, 4, 0],
+      "playing": [-76, 52, 0.0],
+      "valve1": [-3, 0, 0],
+      "sway": [1, 0, 0]
+    }
+  },
+  "parts": {
+    "mouthpiece": {
+      "follows": "head"
+    },
+    "strap": {
+      "follows": "body"
+    },
+    "left_keys": {
+      "pivot": [8, 8, 8],
+      "valve1": {
+        "translation": [-0.176, 0.021, -0.093]
+      }
+    },
+    "right_keys": {
+      "pivot": [8, 8, 8],
+      "valve2": {
+        "translation": [-0.176, 0.021, -0.093]
+      }
+    },
+    "low_keys": {
+      "pivot": [8, 8, 8],
+      "valve3": {
+        "translation": [-0.22, 0.026, -0.117]
+      }
+    }
+  },
+  "display": {
+    "third_person": {
+      "rotation": [90, 180, 0],
+      "translation": [-3, 3, 6],
+      "scale": [0.6, 0.6, 0.6]
+    },
+    "first_person": {
+      "rotation": [8, 180, 0],
+      "translation": [-9, 1.5, 1.5],
+      "scale": [1, 1, 1]
+    },
+    "first_person_playing": {
+      "rotation": [20, 180, 0],
+      "translation": [-9, 0.5, 3],
+      "scale": [1, 1, 1]
+    }
+  }
+}

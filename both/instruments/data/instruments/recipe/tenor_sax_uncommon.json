@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:tenor_sax",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:tenor_sax_uncommon"
+  }
+}

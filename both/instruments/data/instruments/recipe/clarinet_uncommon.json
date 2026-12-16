@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:clarinet",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:clarinet_uncommon"
+  }
+}

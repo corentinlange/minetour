@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/baritone_sax_mouthpiece",
+  "textures": {
+    "0": "instruments:item/baritone_sax_3d_dented",
+    "particle": "instruments:item/baritone_sax_3d_dented"
+  }
+}

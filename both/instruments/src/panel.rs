@@ -11,7 +11,7 @@ use crate::proto;
 use crate::server::{enchantment_level, identify, scale_of};
 use crate::session::Session;
 use crate::teuf;
-use crate::tunes::Tune;
+use crate::tunes::{Tune, part_label};
 use mod_api::{ClientHost, Corner, Corners, DrawContext};
 
 const BACK: u32 = 0xc010_0c08;
@@ -114,7 +114,7 @@ pub fn draw_tunes(
         let Some(tune) = c.tunes.get(n) else {
             continue;
         };
-        let has_part = !tune.part(instrument).is_empty();
+        let has_part = tune.has_part(instrument);
         let known = has_part && c.knows(n, instrument);
         draw.fill(
             *row,
@@ -126,6 +126,12 @@ pub fn draw_tunes(
         );
         let color = if known { TEXT } else { GREY };
         draw.text(&tune.name, [row[0] + 6.0, row[1] + 5.0], color, known);
+        // Several parts for the instrument: how many, after the name.
+        let voices = tune.voices(instrument);
+        if voices > 1 {
+            let x = row[0] + 10.0 + draw.text_width(&tune.name);
+            draw.text(&format!("{voices} parties"), [x, row[1] + 5.0], GREY, false);
+        }
         if known {
             button(draw, write_button(*row), "Écrire", mouse, false);
         } else {
@@ -160,7 +166,7 @@ pub fn tunes_click(c: &mut Client, host: &mut dyn ClientHost, size: [f32; 2], mo
         return;
     };
     let name = tune.name.clone();
-    if tune.part(instrument).is_empty() {
+    if !tune.has_part(instrument) {
         let line = format!("« {name} » : rien à jouer {}.", instrument.on_it());
         action_bar(host, &line);
         return;
@@ -410,10 +416,10 @@ pub fn draw_panel(
         .tunes
         .iter()
         .enumerate()
-        .filter(|(_, t)| !t.part(instrument).is_empty())
+        .filter(|(_, t)| t.has_part(instrument))
         .map(|(n, t)| (n, &**t))
         .collect();
-    for (n, tune) in parts.iter().take(8) {
+    for (n, tune) in parts.iter().take(7) {
         let (said, color) = if c.knows(*n, instrument) {
             ("connu".to_owned(), TEXT)
         } else {
@@ -423,8 +429,8 @@ pub fn draw_panel(
     }
     if parts.is_empty() {
         line(draw, "aucun pour l'instant", GREY);
-    } else if parts.len() > 8 {
-        line(draw, &format!("… et {} autres", parts.len() - 8), GREY);
+    } else if parts.len() > 7 {
+        line(draw, &format!("… et {} autres", parts.len() - 7), GREY);
     }
     y += 4.0;
     let mut line = |draw: &mut dyn DrawContext, text: &str, color: u32| {
@@ -479,6 +485,14 @@ pub fn draw_panel(
                 ),
                 TEXT,
             );
+            let me = host.local_player().map(|p| p.entity().id());
+            if let Some(m) = session.members.iter().find(|m| Some(m.entity) == me) {
+                let voices = session.tune().voices(m.instrument);
+                if voices > 1 {
+                    let part = part_label(m.instrument, m.voice, voices);
+                    line(draw, &format!("Ta partie : {part}"), TEXT);
+                }
+            }
             let record = match &c.record {
                 Some((teuf, players)) => {
                     format!("Record du serveur : {teuf}, {}", by_whom(players))
@@ -505,6 +519,11 @@ pub fn draw_panel(
         if instrument.takes_accessories() {
             line(draw, "Alt + 1 à 5 : accessoires", GREY);
         }
+    } else if instrument.is_struck() {
+        line(draw, "1 à 8 : notes, clic droit : rejouer", GREY);
+        line(draw, "note maintenue : roulement", GREY);
+        line(draw, "Alt : dièse, ↑ ↓ ou Pg↑ Pg↓ : octave", GREY);
+        line(draw, "Maj : l'octave la plus loin", GREY);
     } else {
         line(draw, "1 à 8 : notes, clic droit : rejouer", GREY);
         line(draw, "Alt : dièse, ↑ ↓ ou Pg↑ Pg↓ : octave", GREY);

@@ -1,4 +1,4 @@
-//! The instruments (the band's seven and five hand percussions), their
+//! The instruments (the band's thirteen and five hand percussions), their
 //! five qualities and their wear: ranges, samples, item ids and what a
 //! played note sounds like.
 
@@ -18,6 +18,14 @@ pub enum Instrument {
     Triangle,
     Claves,
     Guiro,
+    // Added after the others, so that the first ones keep their numbers.
+    TenorSax,
+    BaritoneSax,
+    Mellophone,
+    Flute,
+    Clarinet,
+    /// Struck: its notes ring out and die away, never held.
+    Marimba,
 }
 
 /// What a drum can play: the keys 1 to 7 hold them in this order.
@@ -225,7 +233,7 @@ impl Sound {
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 12] = [
+    pub const ALL: [Instrument; 18] = [
         Instrument::Trumpet,
         Instrument::Trombone,
         Instrument::Euphonium,
@@ -238,14 +246,31 @@ impl Instrument {
         Instrument::Triangle,
         Instrument::Claves,
         Instrument::Guiro,
+        Instrument::TenorSax,
+        Instrument::BaritoneSax,
+        Instrument::Mellophone,
+        Instrument::Flute,
+        Instrument::Clarinet,
+        Instrument::Marimba,
     ];
 
     /// How many instruments there are, the band's and the hand percussions.
     pub const COUNT: usize = Instrument::ALL.len();
 
-    /// One of the band's seven (a new player's first instrument is one), not
-    /// a hand percussion.
-    pub fn in_band(self) -> bool {
+    /// One of the five hand percussions, anyone's: not the band's.
+    pub fn is_hand(self) -> bool {
+        matches!(
+            self,
+            Instrument::Tambourine
+                | Instrument::Maracas
+                | Instrument::Triangle
+                | Instrument::Claves
+                | Instrument::Guiro
+        )
+    }
+
+    /// One of the band's first seven, which a new player picks from.
+    pub fn starter(self) -> bool {
         self.index() < 7
     }
 
@@ -264,6 +289,12 @@ impl Instrument {
             Instrument::Triangle => "triangle",
             Instrument::Claves => "claves",
             Instrument::Guiro => "guiro",
+            Instrument::TenorSax => "tenor_sax",
+            Instrument::BaritoneSax => "baritone_sax",
+            Instrument::Mellophone => "mellophone",
+            Instrument::Flute => "flute",
+            Instrument::Clarinet => "clarinet",
+            Instrument::Marimba => "marimba",
         }
     }
 
@@ -294,6 +325,12 @@ impl Instrument {
             Instrument::Triangle => "Triangle",
             Instrument::Claves => "Claves",
             Instrument::Guiro => "Guiro",
+            Instrument::TenorSax => "Saxophone ténor",
+            Instrument::BaritoneSax => "Saxophone baryton",
+            Instrument::Mellophone => "Mellophone",
+            Instrument::Flute => "Flûte",
+            Instrument::Clarinet => "Clarinette",
+            Instrument::Marimba => "Marimba",
         }
     }
 
@@ -320,6 +357,8 @@ impl Instrument {
                 | Instrument::SnareDrum
                 | Instrument::Maracas
                 | Instrument::Claves
+                | Instrument::Flute
+                | Instrument::Clarinet
         )
     }
 
@@ -349,20 +388,27 @@ impl Instrument {
             Instrument::Triangle => "Un tintement qui perce la fanfare. Pique vite.",
             Instrument::Claves => "Deux bâtons qui claquent le rythme. Rapides.",
             Instrument::Guiro => "Le râpé des rythmes latins. Coup sec.",
+            Instrument::TenorSax => "Le grain chaud des riffs, sous l'alto. Frappe vite.",
+            Instrument::BaritoneSax => "Le grave qui gronde sous les riffs. Lourd, frappe fort.",
+            Instrument::Mellophone => "Le cor de la fanfare, rond et puissant. Équilibré.",
+            Instrument::Flute => "Les traits aigus par-dessus tout. Légère, pique vite.",
+            Instrument::Clarinet => "Souple, du grave boisé à l'aigu. Rapide.",
+            Instrument::Marimba => {
+                "Des lames de bois frappées, deux baguettes. Lourd à porter, cogne fort."
+            }
         }
     }
 
     /// A percussion: it plays hits, not notes. The snare drum, the bass drum
     /// and the hand percussions.
     pub fn is_drum(self) -> bool {
-        !matches!(
-            self,
-            Instrument::Trumpet
-                | Instrument::Trombone
-                | Instrument::Euphonium
-                | Instrument::Sousaphone
-                | Instrument::AltoSax
-        )
+        matches!(self, Instrument::SnareDrum | Instrument::BassDrum) || self.is_hand()
+    }
+
+    /// Played with sticks or mallets: the drums, the hand percussions and
+    /// the marimba, whose notes ring out instead of being held.
+    pub fn is_struck(self) -> bool {
+        self.is_drum() || self == Instrument::Marimba
     }
 
     /// The snare drum and the bass drum, which carry accessories (`percussion`).
@@ -373,11 +419,17 @@ impl Instrument {
     /// Its range, lowest and highest MIDI key, concert pitch.
     pub fn range(self) -> (u8, u8) {
         match self {
-            Instrument::Trumpet => (46, 95),    // Bb2 to B6
-            Instrument::Trombone => (34, 83),   // Bb1 to B5
-            Instrument::Euphonium => (34, 83),  // Bb1 to B5
-            Instrument::Sousaphone => (22, 71), // Bb0 to B4
-            Instrument::AltoSax => (46, 95),    // Bb2 to B6
+            Instrument::Trumpet => (46, 95),     // Bb2 to B6
+            Instrument::Trombone => (34, 83),    // Bb1 to B5
+            Instrument::Euphonium => (34, 83),   // Bb1 to B5
+            Instrument::Sousaphone => (22, 71),  // Bb0 to B4
+            Instrument::AltoSax => (46, 95),     // Bb2 to B6
+            Instrument::TenorSax => (34, 83),    // Bb1 to B5
+            Instrument::BaritoneSax => (34, 83), // Bb1 to B5
+            Instrument::Mellophone => (46, 95),  // Bb2 to B6
+            Instrument::Flute => (58, 107),      // Bb3 to B7
+            Instrument::Clarinet => (46, 95),    // Bb2 to B6
+            Instrument::Marimba => (46, 95),     // Bb2 to B6
             _ => (0, 0),
         }
     }
@@ -391,6 +443,12 @@ impl Instrument {
             Instrument::Euphonium => &[34, 39, 41, 46, 50, 53, 57, 60, 63, 65, 74, 77],
             Instrument::Sousaphone => &[29, 34, 39, 41, 46, 50, 53, 58, 62],
             Instrument::AltoSax => &[46, 50, 54, 58, 62, 66, 70, 74, 78, 88],
+            Instrument::TenorSax => &[44, 48, 52, 56, 60, 64, 68, 72, 76, 80],
+            Instrument::BaritoneSax => &[37, 41, 45, 49, 53, 57, 61, 65, 69, 73],
+            Instrument::Mellophone => &[50, 53, 57, 60, 63, 67, 70, 74, 77, 84],
+            Instrument::Flute => &[60, 64, 69, 72, 76, 81, 84, 88, 96],
+            Instrument::Clarinet => &[50, 58, 62, 65, 70, 74, 77, 82, 86, 89],
+            Instrument::Marimba => &[48, 55, 59, 65, 72, 79, 83, 89, 96],
             _ => &[],
         }
     }
@@ -403,6 +461,11 @@ impl Instrument {
             Instrument::Euphonium => 53,
             Instrument::Sousaphone => 41,
             Instrument::AltoSax => 62,
+            Instrument::TenorSax => 56,
+            Instrument::BaritoneSax => 49,
+            Instrument::Mellophone => 60,
+            Instrument::Flute => 72,
+            Instrument::Clarinet | Instrument::Marimba => 65,
             _ => 60,
         }
     }
@@ -411,8 +474,17 @@ impl Instrument {
     /// this B flat (the brass band's key), where the instrument sounds best.
     pub fn tonic(self) -> u8 {
         match self {
-            Instrument::Trumpet | Instrument::AltoSax => 58, // Bb3
-            Instrument::Trombone | Instrument::Euphonium | Instrument::Sousaphone => 46, // Bb2
+            Instrument::Trumpet
+            | Instrument::AltoSax
+            | Instrument::Mellophone
+            | Instrument::Clarinet
+            | Instrument::Marimba => 58, // Bb3
+            Instrument::Trombone
+            | Instrument::Euphonium
+            | Instrument::Sousaphone
+            | Instrument::TenorSax
+            | Instrument::BaritoneSax => 46, // Bb2
+            Instrument::Flute => 70, // Bb4
             _ => 0,
         }
     }
@@ -421,12 +493,9 @@ impl Instrument {
     /// the high ones, two down for the low ones; 0 for the drums.
     pub fn extreme(self) -> i8 {
         match self {
-            Instrument::Trumpet
-            | Instrument::AltoSax
-            | Instrument::Trombone
-            | Instrument::Euphonium => 2,
             Instrument::Sousaphone => -2,
-            _ => 0,
+            _ if self.is_drum() => 0,
+            _ => 2,
         }
     }
 
@@ -554,24 +623,32 @@ impl Instrument {
     }
 
     /// Semitones from the sound to what its players read: a B flat
-    /// trumpet reads a tone higher, an E flat alto sax a major sixth.
+    /// trumpet reads a tone higher, an E flat alto sax a major sixth, a
+    /// tenor sax a ninth, a baritone sax an octave and a sixth, an F
+    /// mellophone a fifth.
     pub fn transposition(self) -> u8 {
         match self {
-            Instrument::Trumpet => 2,
+            Instrument::Trumpet | Instrument::Clarinet => 2,
             Instrument::AltoSax => 9,
+            Instrument::TenorSax => 14,
+            Instrument::BaritoneSax => 21,
+            Instrument::Mellophone => 7,
             _ => 0,
         }
     }
 
     /// "trompette en si♭": the instrument and the key it is written in.
     pub fn in_key(self) -> String {
-        let key = match self.transposition() {
+        let key = match self.transposition() % 12 {
             2 => "si♭",
+            7 => "fa",
             9 => "mi♭",
             _ => "ut",
         };
         let name = match self {
             Instrument::AltoSax => "sax alto",
+            Instrument::TenorSax => "sax ténor",
+            Instrument::BaritoneSax => "sax baryton",
             other => other.name(),
         };
         format!("{} en {key}", name.to_lowercase())

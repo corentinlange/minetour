@@ -1,0 +1,37 @@
+{
+  "template": "minecraft:iron_sword",
+  "max_stack_size": 1,
+  "rarity": "common",
+  "components": {
+    "minecraft:item_name": {
+      "translate": "item.instruments.mellophone",
+      "color": "white"
+    },
+    "minecraft:max_damage": 250,
+    "minecraft:attribute_modifiers": [
+      {
+        "type": "minecraft:attack_damage",
+        "id": "minecraft:base_attack_damage",
+        "amount": 3.5,
+        "operation": "add_value",
+        "slot": "mainhand"
+      },
+      {
+        "type": "minecraft:attack_speed",
+        "id": "minecraft:base_attack_speed",
+        "amount": -2.4,
+        "operation": "add_value",
+        "slot": "mainhand"
+      }
+    ],
+    "minecraft:weapon": {
+      "item_damage_per_attack": 1
+    },
+    "minecraft:repairable": {
+      "items": "minecraft:copper_ingot"
+    },
+    "minecraft:enchantable": {
+      "value": 10
+    }
+  }
+}

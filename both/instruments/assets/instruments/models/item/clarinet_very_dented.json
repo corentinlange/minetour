@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "instruments:item/clarinet_very_dented"
+  }
+}

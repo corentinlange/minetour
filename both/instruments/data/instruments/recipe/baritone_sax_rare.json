@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:baritone_sax_uncommon",
+  "addition": "minecraft:diamond",
+  "result": {
+    "id": "instruments:baritone_sax_rare"
+  }
+}

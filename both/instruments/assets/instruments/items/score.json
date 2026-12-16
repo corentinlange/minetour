@@ -131,6 +131,114 @@
         }
       },
       {
+        "when": "tenor_sax",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_tenor_sax",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "baritone_sax",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_baritone_sax",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "mellophone",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_mellophone",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "flute",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_flute",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "clarinet",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_clarinet",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
+        "when": "marimba",
+        "model": {
+          "type": "minecraft:model",
+          "model": "instruments:item/score_marimba",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": -1
+            },
+            {
+              "type": "minecraft:custom_model_data",
+              "index": 0,
+              "default": 11546666
+            }
+          ]
+        }
+      },
+      {
         "when": "tambourine",
         "model": {
           "type": "minecraft:model",

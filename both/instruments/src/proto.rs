@@ -96,6 +96,7 @@ pub fn write_session(session: &Session) -> Vec<u8> {
     for member in session.members.iter().take(255) {
         out.extend_from_slice(&member.entity.to_le_bytes());
         out.push(member.instrument.index());
+        out.push(member.voice);
         member.quality.write(&mut out);
         out.extend_from_slice(&member.joined.to_le_bytes());
         out.push(u8::from(member.reading));
@@ -110,7 +111,7 @@ pub fn write_ended(id: u32) -> Vec<u8> {
     out
 }
 
-const MEMBER: usize = 14 + Quality::BYTES;
+const MEMBER: usize = 15 + Quality::BYTES;
 
 /// A session, its tune found in `tunes`; one that ended has no players.
 pub fn read_session(bytes: &[u8], tunes: &Tunes) -> Option<Session> {
@@ -131,11 +132,12 @@ pub fn read_session(bytes: &[u8], tunes: &Tunes) -> Option<Session> {
             Some(Member {
                 entity: u32::from_le_bytes(m[0..4].try_into().ok()?),
                 instrument: Instrument::from_index(m[4])?,
-                quality: Quality::read(&m[5..])?,
+                voice: m[5],
+                quality: Quality::read(&m[6..])?,
                 joined: i64::from_le_bytes(
-                    m[5 + Quality::BYTES..13 + Quality::BYTES].try_into().ok()?,
+                    m[6 + Quality::BYTES..14 + Quality::BYTES].try_into().ok()?,
                 ),
-                reading: m[13 + Quality::BYTES] != 0,
+                reading: m[14 + Quality::BYTES] != 0,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -192,15 +194,19 @@ pub fn write_tune(n: usize, tune: &Tune) -> Vec<u8> {
         varint(&mut out, bar - last);
         last = *bar;
     }
-    for part in &tune.parts {
-        varint(&mut out, part.len() as u32);
-        let mut last = 0;
-        for note in part {
-            varint(&mut out, note.at - last);
-            varint(&mut out, note.length);
-            out.push(note.sound.code());
-            out.push(note.dynamic.index());
-            last = note.at;
+    // Each instrument's number of parts, then each part's notes.
+    for voices in &tune.parts {
+        varint(&mut out, voices.len() as u32);
+        for part in voices {
+            varint(&mut out, part.len() as u32);
+            let mut last = 0;
+            for note in part {
+                varint(&mut out, note.at - last);
+                varint(&mut out, note.length);
+                out.push(note.sound.code());
+                out.push(note.dynamic.index());
+                last = note.at;
+            }
         }
     }
     out
@@ -255,24 +261,14 @@ pub fn read_tune(bytes: &[u8]) -> Option<(usize, Tune)> {
         at = at.checked_add(r.varint()?)?;
         bars.push(at);
     }
-    let mut parts: [Vec<tunes::Note>; Instrument::COUNT] = Default::default();
-    for (part, instrument) in parts.iter_mut().zip(Instrument::ALL) {
+    let mut parts: [Vec<Vec<tunes::Note>>; Instrument::COUNT] = Default::default();
+    for (voices, instrument) in parts.iter_mut().zip(Instrument::ALL) {
         let count = r.varint()? as usize;
-        if count > tunes::MAX_NOTES {
+        if count > tunes::MAX_VOICES {
             return None;
         }
-        let mut at = 0u32;
         for _ in 0..count {
-            at = at.checked_add(r.varint()?)?;
-            let length = r.varint()?.max(1);
-            let sound = Sound::from_code(r.byte()?).filter(|s| instrument.plays(*s))?;
-            let dynamic = Dynamic::from_index(r.byte()?)?;
-            part.push(tunes::Note {
-                at,
-                length,
-                sound,
-                dynamic,
-            });
+            voices.push(read_part(&mut r, instrument)?);
         }
     }
     (r.at == bytes.len()).then_some((
@@ -286,6 +282,28 @@ pub fn read_tune(bytes: &[u8]) -> Option<(usize, Tune)> {
             parts,
         },
     ))
+}
+
+fn read_part(r: &mut Reader, instrument: Instrument) -> Option<Vec<tunes::Note>> {
+    let count = r.varint()? as usize;
+    if count > tunes::MAX_NOTES {
+        return None;
+    }
+    let mut part = Vec::with_capacity(count);
+    let mut at = 0u32;
+    for _ in 0..count {
+        at = at.checked_add(r.varint()?)?;
+        let length = r.varint()?.max(1);
+        let sound = Sound::from_code(r.byte()?).filter(|s| instrument.plays(*s))?;
+        let dynamic = Dynamic::from_index(r.byte()?)?;
+        part.push(tunes::Note {
+            at,
+            length,
+            sound,
+            dynamic,
+        });
+    }
+    Some(part)
 }
 
 // ---- What the player knows ----
@@ -405,6 +423,7 @@ mod tests {
             members: vec![Member {
                 entity: 8,
                 instrument: Instrument::Sousaphone,
+                voice: 1,
                 quality,
                 joined: 44,
                 reading: true,
@@ -445,6 +464,13 @@ mod tests {
         let bytes = write_tune(7, &tune);
         assert_eq!(read_tune(&bytes), Some((7, tune)));
         assert!(read_tune(&bytes[..bytes.len() - 1]).is_none());
+        // Several parts for an instrument, and the new instruments.
+        let text = "format = 1\nid = \"duo\"\nname = \"Duo\"\nlooping = false\n\
+                    tempo = [[1, 100]]\nmeter = [[1, 24]]\ngrid = 6\n[parts]\n\
+                    flute = \"| C6:24 |\"\nflute_3 = \"| E5:12 G5 |\"\n\
+                    marimba_2 = \"| C4:6 D4 E4 F4 |\"\n";
+        let tune = crate::tunefile::read(text).unwrap();
+        assert_eq!(read_tune(&write_tune(8, &tune)), Some((8, tune)));
         // The built-in tunes are small on the wire.
         for tune in Tunes::default().iter() {
             assert!(write_tune(0, tune).len() < 2000, "{}", tune.name);

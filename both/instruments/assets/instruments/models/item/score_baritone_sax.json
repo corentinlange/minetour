@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "instruments:item/score",
+    "layer1": "instruments:item/score_seal",
+    "layer2": "instruments:item/score_mark_baritone_sax"
+  }
+}

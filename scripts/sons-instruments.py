@@ -11,8 +11,9 @@ gives the same files.
 Every pitched instrument has several roots: the game plays a note from the
 nearest one with pitch 2^((note - root) / 12), at most 5 semitones away in the
 instrument's usual range; the octaves the Octave enchantment adds past it go
-further (7 semitones at the bottom, up to 11 at the trumpet's top: the
-libraries have no lower or higher notes). Each sound exists
+further (7 semitones at the bottom, up to 11 at the trumpet's, mellophone's and
+flute's top, 10 at the tenor saxophone's bottom: the libraries have no lower or
+higher notes). Each sound exists
 in five quality grades, g0 (dull, noisy) to g4 (clean, warm, with a hall).
 """
 import array
@@ -64,6 +65,18 @@ def saxello(note):
     return "vcsl", f"Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_{note}_vl3_rr1.wav"
 
 
+def flute(note):
+    return "vsco", f"Woodwinds/Flute/susvib/LDFlute_susvib_{note}_v1_1.wav"
+
+
+def clarinet(note):
+    return "vsco", f"Woodwinds/Clarinet/susLong/DCClar_susLong_{note}_v3_rr1_sum.wav"
+
+
+def marimba(note):
+    return "vcsl", f"Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_{note}_loud_01.wav"
+
+
 def vsco_drum(path):
     return "vsco", "VSCO 1 Percussion/" + path
 
@@ -80,6 +93,12 @@ EUPHONIUM_TROMBONE = MELLOW + ",lowpass=f=1200"
 TROMBONE_TRUMPET = "treble=g=-2:f=2500"
 SAX_TENOR = "bass=g=-3:f=200"
 SAX_SAXELLO = "bass=g=2:f=300,treble=g=-2:f=3000"
+BARITONE = "bass=g=2:f=150,treble=g=-2:f=2500"
+# The tenor saxophone's E3 file (it sounds E4) is darker than its neighbours.
+SAX_E3 = "treble=g=5:f=1500"
+# The horn brightened, the trumpet darkened: they meet at C4.
+MELLOPHONE_HORN = "treble=g=6:f=1500"
+MELLOPHONE_TRUMPET = "lowpass=f=3000,treble=g=-3:f=2000"
 
 # Note names in the file names are one octave below concert pitch: the trumpet's
 # "F2" sounds F3, MIDI 53.
@@ -165,10 +184,115 @@ PITCHED = {
         },
         "crack": 62,
     },
+    "tenor_sax": {
+        "level": -18,
+        "roots": {
+            44: (tenor_sax("G#1"), ""),
+            48: (tenor_sax("C2"), ""),
+            52: (tenor_sax("E2"), ""),
+            56: (tenor_sax("G#2"), ""),
+            60: (tenor_sax("C3"), ""),
+            64: (tenor_sax("E3"), SAX_E3),
+            68: (tenor_sax("G#3"), ""),
+            72: (tenor_sax("C4"), ""),
+            76: (tenor_sax("E4"), ""),
+            80: (tenor_sax("G#4"), ""),
+        },
+        "crack": 56,
+    },
+    # The tenor saxophone played a fifth lower: "pitch" slows the source down
+    # before the note is cut, so the roots are the tenor's notes minus 7.
+    "baritone_sax": {
+        "level": -17,
+        "pitch": 2 ** (-7 / 12),
+        "roots": {
+            37: (tenor_sax("G#1"), BARITONE),
+            41: (tenor_sax("C2"), BARITONE),
+            45: (tenor_sax("E2"), BARITONE),
+            49: (tenor_sax("G#2"), BARITONE),
+            53: (tenor_sax("C3"), BARITONE),
+            57: (tenor_sax("E3"), SAX_E3 + "," + BARITONE),
+            61: (tenor_sax("G#3"), BARITONE),
+            65: (tenor_sax("C4"), BARITONE),
+            69: (tenor_sax("E4"), BARITONE),
+            73: (tenor_sax("G#4"), BARITONE),
+        },
+        "crack": 49,
+    },
+    "mellophone": {
+        "level": -19,
+        "roots": {
+            50: (horn("D2", 3), MELLOPHONE_HORN),
+            53: (horn("F2", 3), MELLOPHONE_HORN),
+            57: (horn("A2", 3), MELLOPHONE_HORN),
+            60: (trumpet("C3"), MELLOPHONE_TRUMPET),
+            63: (trumpet("D#3"), MELLOPHONE_TRUMPET),
+            67: (trumpet("G3"), MELLOPHONE_TRUMPET),
+            70: (trumpet("A#3"), MELLOPHONE_TRUMPET),
+            74: (trumpet("D4"), MELLOPHONE_TRUMPET),
+            77: (trumpet("F4"), MELLOPHONE_TRUMPET),
+            84: (trumpet("C5"), MELLOPHONE_TRUMPET),
+        },
+        "crack": 60,
+    },
+    "flute": {
+        "level": -20,
+        "roots": {
+            60: (flute("C3"), ""),
+            64: (flute("E3"), ""),
+            69: (flute("A3"), ""),
+            72: (flute("C4"), ""),
+            76: (flute("E4"), ""),
+            81: (flute("A4"), ""),
+            84: (flute("C5"), ""),
+            88: (flute("E5"), ""),
+            96: (flute("C6"), ""),
+        },
+        "crack": 72,
+    },
+    # The file named F#5 sounds F6 (measured).
+    "clarinet": {
+        "level": -19,
+        "roots": {
+            50: (clarinet("D2"), ""),
+            58: (clarinet("A#2"), ""),
+            62: (clarinet("D3"), ""),
+            65: (clarinet("F3"), ""),
+            70: (clarinet("A#3"), ""),
+            74: (clarinet("D4"), ""),
+            77: (clarinet("F4"), ""),
+            82: (clarinet("A#4"), ""),
+            86: (clarinet("D5"), ""),
+            89: (clarinet("F#5"), ""),
+        },
+        "crack": 65,
+    },
+    # Struck: each root rings out on its own (STRUCK_LENGTH), no breath noise;
+    # its crack is a dead stroke.
+    "marimba": {
+        "level": -21,
+        "struck": True,
+        "roots": {
+            48: (marimba("C2"), ""),
+            55: (marimba("G2"), ""),
+            59: (marimba("B2"), ""),
+            65: (marimba("F3"), ""),
+            72: (marimba("C4"), ""),
+            79: (marimba("G4"), ""),
+            83: (marimba("B4"), ""),
+            89: (marimba("F5"), ""),
+            96: (marimba("C6"), ""),
+        },
+        "crack": 65,
+    },
 }
 
 NOTE_LENGTH = 2.0
 NOTE_FADE = 0.35
+STRUCK_LENGTH = 1.8
+STRUCK_FADE = 0.5
+# Cracks that squeak an octave up (reeds, flute) instead of a fifth (brass).
+SQUEAKS = {"alto_sax", "tenor_sax", "baritone_sax", "flute", "clarinet"}
 
 # hit: (source, RMS level over the first 0.3 s, length in seconds, fade out
 # [, filters])
@@ -253,6 +377,31 @@ BONKS = {
         (vcsl_struck("Brake Drum/BrakeDrum2_Hammer1_v2_rr1_Mid.wav"), -17, 0.8, "lowpass=f=3000"),
         (("vcsl", "Aerophones/Reed Aerophones/Tenor Saxophone/Staccato/BrettTenor_Staccato_Main_G#1_vl2_rr1.wav"), -20, 1, ""),
     ],
+    "tenor_sax": [
+        (vcsl_struck("Brake Drum/BrakeDrum2_Hammer3_v3_rr1_Mid.wav"), -17, 0.7, "lowpass=f=3000"),
+        (("vcsl", "Aerophones/Reed Aerophones/Tenor Saxophone/Staccato/BrettTenor_Staccato_Main_C2_vl2_rr1.wav"), -20, 1, ""),
+    ],
+    "baritone_sax": [
+        (vcsl_struck("Anvil/Anvil_Hit1_v3_rr1_Mid.wav"), -17, 0.55, "lowpass=f=2500"),
+        (("vcsl", "Aerophones/Reed Aerophones/Tenor Saxophone/Staccato/BrettTenor_Staccato_Main_A#1_vl2_rr5.wav"),
+         -19, 2 ** (-7 / 12), BARITONE),
+    ],
+    "mellophone": [
+        (vcsl_struck("Brake Drum/BrakeDrum1_Hammer_v3_rr1_Mid.wav"), -17, 0.9, "lowpass=f=3500"),
+        (("vsco", "Brass/F Horn/stac/MOHorn_stac_C3_v3_rr1.wav"), -20, 1, MELLOPHONE_HORN),
+    ],
+    "flute": [
+        (vcsl_struck("Brake Drum/BrakeDrum2_Hammer1_v2_rr1_Mid.wav"), -18, 1.2, "lowpass=f=5000"),
+        (("vsco", "Woodwinds/Flute/stac/LDFlute_stac_C4_v3_rr1.wav"), -21, 1, ""),
+    ],
+    "clarinet": [
+        (vcsl_struck("Woodblock/wood_click_ff.wav"), -18, 0.6, ""),
+        (("vsco", "Woodwinds/Clarinet/stac/DCClar_stac_D2_v3_rr1_sum.wav"), -20, 1, ""),
+    ],
+    "marimba": [
+        (vcsl_struck("Woodblock/wood_click_f_rr2.wav"), -18, 0.5, ""),
+        (marimba("C2"), -20, 1, ""),
+    ],
     "bass_drum": [
         (vsco_drum("drums/bass/bdrum_muted_fff_1.wav"), -17, 1, "lowpass=f=4000"),
         (vcsl_struck("Slapstick/slapstick_rr2.wav"), -22, 1, ""),
@@ -295,7 +444,7 @@ GRADES = [
     {"highpass": (25, 20), "lowpass": None, "hiss": None, "drive": 0,
      "eq": "bass=g=2.5:f=180,equalizer=f=3000:t=o:w=1.2:g=1.5", "reverb": "hall"},
 ]
-LOW_INSTRUMENTS = {"euphonium", "sousaphone", "bass_drum"}
+LOW_INSTRUMENTS = {"euphonium", "sousaphone", "baritone_sax", "bass_drum"}
 HISS_BAND = "highpass=f=800,lowpass=f=5000"
 
 # name: (decay time RT60, dry, wet, extra length of the file)
@@ -363,15 +512,17 @@ class Source:
         return rms_db(self.attack, 0, window)
 
 
-def source_chain(src, window, length, level, filters="", fade=None):
+def source_chain(src, window, length, level, filters="", fade=None, pitch=1):
     """The filter chain that cuts a source at its attack, sets its level and
-    fades it out at the end."""
-    gain = level - src.level(window)
-    length = min(length, src.length)
+    fades it out at the end. A pitch under 1 plays the source slower and lower."""
+    gain = level - src.level(window * pitch)
+    length = min(length, src.length / pitch)
     fade = min(fade or 0.1, length / 3)
     chain = (f"aformat=sample_rates={RATE}:channel_layouts=mono,"
-             f"atrim=start={src.onset:.5f}:duration={length:.4f},asetpts=PTS-STARTPTS,"
+             f"atrim=start={src.onset:.5f}:duration={length * pitch:.4f},asetpts=PTS-STARTPTS,"
              f"volume={gain:.3f}dB")
+    if pitch != 1:
+        chain += f",asetrate={RATE * pitch:.0f},aresample={RATE}"
     if filters:
         chain += "," + filters
     chain += f",afade=t=in:d=0.003,afade=t=out:st={length - fade:.4f}:d={fade:.4f}"
@@ -479,11 +630,13 @@ def build_note(instrument, root, grade):
     spec = PITCHED[instrument]
     source, color = spec["roots"][root]
     src = SOURCES[source]
-    chain, length = source_chain(src, 0.8, NOTE_LENGTH, spec["level"], color, NOTE_FADE)
-    graph = graded(chain, length, NOTE_FADE, spec["level"], grade,
-                   instrument in LOW_INSTRUMENTS, root * 10 + grade)
+    struck = spec.get("struck", False)
+    window, length, fade = (0.3, STRUCK_LENGTH, STRUCK_FADE) if struck else (0.8, NOTE_LENGTH, NOTE_FADE)
+    chain, length = source_chain(src, window, length, spec["level"], color, fade, spec.get("pitch", 1))
+    graph = graded(chain, length, fade, spec["level"], grade,
+                   instrument in LOW_INSTRUMENTS, root * 10 + grade, noise=not struck)
     sound = render(graph, src, GRADES[grade]["reverb"])
-    write_ogg(sound, SOUNDS / instrument / f"g{grade}" / f"{root}.ogg", spec["level"], 0.8)
+    write_ogg(sound, SOUNDS / instrument / f"g{grade}" / f"{root}.ogg", spec["level"], window)
 
 
 def build_hit(instrument, hit, grade):
@@ -502,10 +655,16 @@ def build_crack(instrument):
     source, color = spec["roots"][root]
     src = SOURCES[source]
     level = spec["level"]
-    jump = 2.0 if instrument == "alto_sax" else 1.5
+    if spec.get("struck"):
+        build_dead_stroke(instrument, src, color, level)
+        return
+    jump = 2.0 if instrument in SQUEAKS else 1.5
+    pitch = spec.get("pitch", 1)
     base = (f"aformat=sample_rates={RATE}:channel_layouts=mono,"
-            f"atrim=start={src.onset:.5f}:duration=0.8,asetpts=PTS-STARTPTS,"
-            f"volume={level - src.level(0.8):.3f}dB")
+            f"atrim=start={src.onset:.5f}:duration={0.8 * pitch:g},asetpts=PTS-STARTPTS,"
+            f"volume={level - src.level(0.8 * pitch):.3f}dB")
+    if pitch != 1:
+        base += f",asetrate={RATE * pitch:.0f},aresample={RATE}"
     if color:
         base += "," + color
     graph = (f"[0:a]{base},asplit=3[a][b][c];"
@@ -521,6 +680,19 @@ def build_crack(instrument):
              "volume=8dB,asoftclip=type=atan,volume=-8dB,"
              "afade=t=in:d=0.003,afade=t=out:st=0.33:d=0.12[out]")
     write_ogg(render(graph, src), SOUNDS / instrument / "crack.ogg", level, 0.3)
+
+
+def build_dead_stroke(instrument, src, color, level):
+    """A dead stroke: the mallet stays on the bar, so the note is muffled and
+    choked at once."""
+    chain = (f"aformat=sample_rates={RATE}:channel_layouts=mono,"
+             f"atrim=start={src.onset:.5f}:duration=0.25,asetpts=PTS-STARTPTS,"
+             f"volume={level - src.level(0.1):.3f}dB")
+    if color:
+        chain += "," + color
+    graph = (f"[0:a]{chain},lowpass=f=1500,lowpass=f=1500,highpass=f=60,"
+             "afade=t=in:d=0.002,afade=t=out:st=0.01:d=0.2:curve=exp[out]")
+    write_ogg(render(graph, src), SOUNDS / instrument / "crack.ogg", level, 0.1)
 
 
 def build_bonk(instrument):

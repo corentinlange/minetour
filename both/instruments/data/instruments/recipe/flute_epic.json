@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:flute_rare",
+  "addition": "minecraft:netherite_ingot",
+  "result": {
+    "id": "instruments:flute_epic"
+  }
+}

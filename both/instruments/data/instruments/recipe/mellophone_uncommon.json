@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:mellophone",
+  "addition": "minecraft:gold_block",
+  "result": {
+    "id": "instruments:mellophone_uncommon"
+  }
+}

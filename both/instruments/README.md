@@ -1,8 +1,8 @@
 # Instruments
 
 A brass band's instruments to play together: trumpet, trombone, euphonium, sousaphone, alto sax,
-snare drum and bass drum, and five hand percussions for anyone to join in (tambourine, maracas,
-triangle, claves, guiro). Everyone around hears them from where the player stands; started near
+snare drum and bass drum; tenor and baritone sax, mellophone, flute, clarinet and marimba; and five
+hand percussions for anyone to join in (tambourine, maracas, triangle, claves, guiro). Everyone around hears them from where the player stands; started near
 someone already playing, a tune joins theirs, in time, each instrument playing its own part.
 They are melee weapons too, wear out ("poqué") as they hit, and come in five qualities.
 Installed on the server and on each player's game (`side = "both"`).
@@ -11,7 +11,7 @@ Installed on the server and on each player's game (`side = "both"`).
 
 With an instrument in the main hand:
 
-| Key | Brass and sax | Drums and percussions |
+| Key | Winds and marimba | Drums and percussions |
 | --- | --- | --- |
 | 1 to 8 | the notes of the instrument's scale (B♭ major unless chosen) | the instrument's hits (below) |
 | Left Alt, held | the same notes a semitone up (♯) | |
@@ -19,12 +19,16 @@ With an instrument in the main hand:
 | Left Alt + Shift, held, + 1 to 5 | | the hi-hat open |
 | Down / Up arrow (or Page Down / Page Up), held, + 1 to 8 | the scale an octave down / up (with Octave) | |
 | Shift (sneak), held, + 1 to 8 | the scale in the instrument's farthest octave (Octave III) | |
-| Right click | the last note again (hold it to hold the note) | the last hit again |
+| Right click | the last note again (hold it to hold the note; the marimba rolls it) | the last hit again |
 | N | stop the tune played; else join the band nearby; else the tunes' menu | same |
 | U | the instrument's panel: scale, stats, tunes known | same |
 | Left click | hit with it | hit with it |
 
-A note lasts as long as its key is held. While an instrument is held, the number keys don't change
+A wind's note lasts as long as its key is held, longer than its sample: the sample starts again
+under itself before it runs out, the two crossfading over 8 ticks (`renew_after` in `src/play.rs`).
+The marimba is struck: a note rings out and dies away whatever the key does, and a note held more
+than 6 ticks rolls, the two mallets striking it again every 2 ticks, one a little softer, until the
+key is let go. While an instrument is held, the number keys don't change
 the hotbar slot (the wheel still does), and the arrows don't turn the view (the mouse still does). Left Alt, the arrows, N and U are under Controls,
 "Instruments"; none is bound to anything else by default (J, I and R, the obvious ones, are the
 voice chat's mute, the vehicles' engine and the phone's selfie). Keys go by their place on a QWERTY
@@ -34,12 +38,13 @@ over the arrows.
 ### The instrument's panel (U)
 
 The instrument held: its quality and wear (its damage out of its durability), what its
-enchantments do (the notes it reaches, its rate of wrong notes, its tone), and for the brass and
-the sax its **scale**: a tonic (12) and a mode (major, natural minor, harmonic minor, major and
+enchantments do (the notes it reaches, its rate of wrong notes, its tone), and for the winds and
+the marimba its **scale**: a tonic (12) and a mode (major, natural minor, harmonic minor, major and
 minor pentatonic, blues), clicked on the panel. The scale is shown twice: as it sounds (concert)
 and as its player reads it, for the instrument in hand: a B♭ trumpet in "B♭ major" concert reads
-"Do majeur", an E♭ alto sax "Sol majeur"; the trombone, euphonium and sousaphone are in C (bass
-clef). Each key's note follows, as it sounds and as written. The scale is kept on the item (its
+"Do majeur", an E♭ alto sax "Sol majeur", as do the B♭ clarinet and tenor sax ("Do majeur", the
+tenor an octave up), the E♭ baritone sax ("Sol majeur", an octave up) and the F mellophone ("Fa
+majeur"); the trombone, euphonium, sousaphone, flute and marimba are in C. Each key's note follows, as it sounds and as written. The scale is kept on the item (its
 custom data): it goes with the instrument. B♭ major by default. Alt still plays a semitone up, and
 the octaves are the same (from the scale's tonic nearest the instrument's B♭, the arrows and Shift
 moving it within what Octave unlocks). The tunes don't follow it: they play what is written.
@@ -120,11 +125,19 @@ III its farthest (Shift). As sounding (concert) pitch, each octave from its B fl
 | Trombone | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
 | Euphonium | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
 | Soubassophone | B♭2 | B♭3 | B♭1 | B♭0 | ↓, ↑, Shift |
+| Saxophone ténor | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
+| Saxophone baryton | B♭2 | B♭3 | B♭1 | B♭4 | ↑, ↓, Shift |
+| Mellophone | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
+| Clarinette | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
+| Flûte | B♭4 | B♭5 | B♭3 | B♭6 | ↑, ↓, Shift |
+| Marimba | B♭3 | B♭4 | B♭2 | B♭5 | ↑, ↓, Shift |
 
 Each octave plays B flat major from its B flat up to the next one (B with Alt). An octave the
 enchantment doesn't unlock plays in the nearest one it does, and the first time says which level
 it takes. The farthest octaves go past the instruments' real range (the trumpet's and the sax's
-top, the low brass's pedal notes): their samples are pitched further and sound thinner. The drums
+top, the low brass's pedal notes): their samples are pitched further and sound thinner. The real
+ones, as they sound: tenor sax A♭2 to E5, baritone sax D♭2 to A♭4, mellophone F♯3 to C6, flute C4
+to C7, clarinet D3 to B♭6, and a 4⅓-octave marimba A2 to C7 (the mod's goes from B♭2 to B6). The drums
 can't take it.
 
 The tunes follow the same rule: in a tune, a note in an octave the player's instrument doesn't
@@ -135,8 +148,9 @@ drums.
 
 ## Tunes
 
-Five tunes are built in, each with a part for each of the band's seven instruments (`src/tunes.rs`,
-in a small text notation):
+Five tunes are built in, each with a part for each of the band's first seven instruments
+(`src/tunes.rs`, in a small text notation; the others rest in them, the menu saying "rien à
+jouer"):
 
 1. **Appel**: a fanfare call, three bars, once.
 2. **Charge**: the traditional bugle charge, two bars, once.
@@ -147,7 +161,10 @@ in a small text notation):
 
 A server adds its own: files in `instruments/tunes/*.toml` in its folder, read when it starts and
 sent to the players as they join, compiled (`MORCEAUX.md` has their format, and
-`scripts/morceaux/au_clair_de_la_lune.toml` one of them). Any tempo, meter and their changes.
+`scripts/morceaux/au_clair_de_la_lune.toml` one of them). Any tempo, meter and their changes, a
+finer grid for triplets and swing, and up to eight parts per instrument: players with the same
+instrument take them in turn (part 1, part 2…), the menu, the panel and the chat saying which
+(« Trompette 2 »).
 
 N with an instrument in hand: when playing, stops; else, within 16 blocks of a band with a bar
 still to play, joins it; else opens the tunes' menu, where a click starts a tune. A newcomer starts
@@ -253,7 +270,7 @@ Four of the mod's own, at the enchanting table, from books or at the anvil, and 
 
 - **Lustré** I to III: a better tone; III sounds like the next quality.
 - **Justesse** I to III: 25, 50 or 75 % fewer wrong notes.
-- **Octave** I to III: one more octave to play at each level (above); brass and sax only.
+- **Octave** I to III: one more octave to play at each level (above); winds and marimba only.
 - **Panoplie** I to IV: one more slot for an accessory at each level; snare and bass drum only
   (the table gives up to III, the anvil IV).
 
@@ -263,8 +280,8 @@ Hitting with an instrument wears it (playing doesn't). Worn past half it is **Po
 fifths **Très poqué**: dented in its icon and its model, a line in its tooltip, a worse sound (a
 quality's samples lower) and more wrong notes. It never breaks: at its last point it is **Hors
 d'usage**, can't be played and does nothing in a fight, until it is mended at an anvil with copper
-ingots (brass and sax), leather (drums, tambourine), iron ingots (triangle) or planks (maracas,
-claves, guiro), or with a second instrument of the same kind; the quality and the name stay.
+ingots (brass, saxes, mellophone), leather (drums, tambourine), iron ingots (flute, triangle) or
+planks (clarinet, marimba, maracas, claves, guiro), or with a second instrument of the same kind; the quality and the name stay.
 
 ## Fighting
 
@@ -277,6 +294,12 @@ claves, guiro), or with a second instrument of the same kind; the quality and th
 | Saxophone alto | 4 | 1.8 | critical hits do ×1.8 instead of ×1.5 |
 | Caisse claire | 3 | 2.2 | |
 | Grosse caisse | 7 | 0.8 | big knockback, stops a shield for 2 s, its carrier walks 5 % slower |
+| Saxophone ténor | 4.5 | 1.6 | critical hits do ×1.8 instead of ×1.5 |
+| Saxophone baryton | 6.5 | 1 | some knockback, its carrier walks 5 % slower |
+| Mellophone | 4.5 | 1.6 | |
+| Flûte | 3 | 2.3 | |
+| Clarinette | 3 | 2.2 | |
+| Marimba | 6 | 0.9 | knockback, stops a shield for 1.5 s, its carrier walks 8 % slower |
 | Tambourin | 2.5 | 2 | |
 | Maracas | 2 | 2.6 | |
 | Triangle | 2.5 | 2.4 | |
@@ -297,6 +320,11 @@ Trompette   Trombone   Euphonium   Soubassophone   Saxophone   Caisse claire   G
 N . .       C C C      . G .       C C G           N . G       S . S           L L L
 C C C       C . .      C C C       C . C           . C .       L L L           P . P
 . . G       C C G      C B C       B C C           C C .       P N P           L L L
+
+Saxophone ténor   Saxophone baryton   Mellophone   Flûte   Clarinette   Marimba
+N . G             N C G               N . .        N . .   . N .        P P P
+C C .             . C .               C C C        . I .   . P .        I I I
+C C .             C C B               C G G        . . I   . P .        S . S
 
 Tambourin   Maracas    Triangle    Claves          Guiro
 N P N       P . P      . N .       S . S           P N P
@@ -368,7 +396,7 @@ server's start: a restart forgets it).
 ## The first instrument
 
 A player's first time on the server, a screen asks them to choose their instrument among the
-band's seven, each with a line about it. They get it at Normal quality and very worn ("très poqué", still
+band's first seven (the others are crafted, or bought on the phone), each with a line about it. They get it at Normal quality and very worn ("très poqué", still
 playable): theirs to mend and improve. Closing the screen without choosing asks again at the next
 join; `/instruments starter` opens it again. Each player gets one once; the server keeps who did,
 by UUID, in `instruments/starters.txt` in its folder. `/instruments starter reset <player>`
@@ -410,6 +438,7 @@ the musicians, otherwise each player's own record to them alone (`src/records.rs
 
 ```rust
 // kind: trumpet, trombone, bass_drum, snare_drum, euphonium, sousaphone, alto_sax,
+// tenor_sax, baritone_sax, mellophone, flute, clarinet, marimba,
 // tambourine, maracas, triangle, claves, guiro;
 // rarity: 0 (Normal) to 4 (Légendaire); wear: 0 new, 1 poqué, 2 très poqué.
 pub fn instrument_stack(host: &dyn ServerHost, kind: &str, rarity: u8, wear: u8) -> Option<ItemStack>;
@@ -435,12 +464,14 @@ pub fn set_dancers(source: &str, dancers: Vec<[f64; 3]>);
 pub fn accessories(stack: &ItemStack) -> Vec<Slot>;
 // The accessories' hits in a tune (`+cloche`...), by their number in Sound::Extra.
 pub const ACCESSORY_HITS: [&str; 9];
-// A band of another mod's people (its mobs: entity ids and instrument ids) starts the tune
-// `tune` (an id) where they stand; Ok(band id). Those without a part stay out.
+// A band of another mod's people (its mobs: entity ids and instrument ids, or part names:
+// `trumpet_2`) starts the tune `tune` (an id) where they stand; Ok(band id). Those without a
+// part stay out; several with the same instrument take its parts in turn.
 pub fn start_band(host: &mut dyn ServerHost, tune: &str, musicians: &[(u32, &str)]) -> Result<u32, String>;
 pub fn stop_band(host: &mut dyn ServerHost, id: u32); // at once, for everyone in it
 pub fn band_playing(id: u32) -> bool;
 pub fn tune_parts(tune: &str) -> Option<Vec<&'static str>>; // the instruments with a part
+pub fn tune_part_names(tune: &str) -> Option<Vec<String>>; // each part: trumpet, trumpet_2…
 // On a client: how a mob plays in a band it hears (its last note's beat and hand, the
 // tune's beats since the start), for its renderer: with `Person`, `person_arms`, `draw_person`.
 pub fn band_play(entity: u32, partial: f32) -> Option<BandPlay>;
@@ -449,8 +480,8 @@ pub fn band_play(entity: u32, partial: f32) -> Option<BandPlay>;
 ### Other mods' bands
 
 `start_band` makes a session of another mod's mobs (the `police` mod's happening): each plays its
-instrument's part as a player would with a Légendaire instrument, every octave and accessory
-unlocked, so the tune sounds as written. The clients play it as any session, from where each mob
+instrument's part (the one it names, or the next one in turn) as a player would with a Légendaire
+instrument, every octave and accessory unlocked, so the tune sounds as written. The clients play it as any session, from where each mob
 stands (the notes, the particles, the samples, the timing); players nearby join it with N, and
 dance by it. It ends with the tune (a looping one goes round until stopped), when its mobs are all
 dead or gone, or with `stop_band`, which ends it for everyone at once, players who joined too: the
@@ -459,10 +490,10 @@ clients hear it end and stop its notes. Such a band counts for no stats or teuf 
 ## Files
 
 - `assets/instruments/sounds/`: the samples, built by `scripts/sons-instruments.py` from CC0
-  recordings (sources and processing in `CREDITS.md`). About 6.7 MiB: for each brass instrument
-  and the sax, 8 to 10 recorded notes (a note plays the nearest one, pitched by at most 5
-  semitones) in 5 qualities, short mono Vorbis; the drums', the accessories' (`kit/`) and the hand
-  percussions' hits; a cracked note per instrument and a bonk each.
+  recordings (sources and processing in `CREDITS.md`). About 12 MiB: for each wind and the
+  marimba, 8 to 10 recorded notes (a note plays the nearest one, pitched, by at most 5 semitones
+  over most of the range) in 5 qualities, short mono Vorbis; the drums', the accessories'
+  (`kit/`) and the hand percussions' hits; a cracked note per instrument and a bonk each.
 - `scripts/rendre-instruments.py`: renders a score to WAV and OGG with those samples, as the game
   plays them. `INSTRUMENTS_SCORES=dir cargo test -- --ignored write_scores` writes the tunes as
   such scores (and one tune at each quality in turn).

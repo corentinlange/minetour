@@ -1,5 +1,6 @@
 //! A brass band's instruments: trumpet, trombone, euphonium, sousaphone,
-//! alto sax, snare drum and bass drum, each in five qualities.
+//! alto sax, snare drum and bass drum, tenor and baritone sax, mellophone,
+//! flute, clarinet and marimba, each in five qualities.
 //!
 //! In hand, the number keys play the notes of a scale (or a drum's hits)
 //! and the use key plays the last one again; everyone around hears them,
@@ -94,8 +95,9 @@ fn client() -> MutexGuard<'static, Client> {
 
 /// An instrument as an item, for other mods (the phone's shop): `kind` one
 /// of `trumpet`, `trombone`, `bass_drum`, `snare_drum`, `euphonium`,
-/// `sousaphone`, `alto_sax`, or a hand percussion: `tambourine`, `maracas`,
-/// `triangle`, `claves`, `guiro`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
+/// `sousaphone`, `alto_sax`, `tenor_sax`, `baritone_sax`, `mellophone`,
+/// `flute`, `clarinet`, `marimba`, or a hand percussion: `tambourine`,
+/// `maracas`, `triangle`, `claves`, `guiro`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
 /// 0 (new), 1 ("poqué") or 2 ("très poqué"), never out of order.
 pub fn instrument_stack(
     host: &dyn ServerHost,
@@ -186,7 +188,10 @@ pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32> {
 /// tune `tune` (its id: a built-in one, or one of the server's) from where
 /// they stand, a little after now. Each plays their instrument's part as a
 /// player with a Légendaire instrument would, every octave and accessory
-/// unlocked; those whose instrument has no part in the tune stay out.
+/// unlocked; those whose instrument has no part in the tune stay out. When
+/// the tune has several parts for an instrument, its musicians take them in
+/// order (the first the part 1, the next the part 2…), or the one a
+/// musician names: `trumpet_2` instead of `trumpet` (`tune_part_names`).
 /// Everyone around hears it as any band, and players nearby may join it
 /// (N). It ends with the tune (a looping one goes round until stopped), when
 /// all its people are dead or gone, or with `stop_band`. Its id, or why not.
@@ -195,9 +200,12 @@ pub fn start_band(
     tune: &str,
     musicians: &[(u32, &str)],
 ) -> Result<u32, String> {
-    let musicians: Vec<(u32, Instrument)> = musicians
+    let musicians: Vec<(u32, Instrument, Option<u8>)> = musicians
         .iter()
-        .filter_map(|&(entity, kind)| Some((entity, Instrument::from_id(kind)?)))
+        .filter_map(|&(entity, kind)| {
+            let (instrument, voice) = tunes::read_part_name(kind)?;
+            Some((entity, instrument, voice))
+        })
         .collect();
     server().start_band(host, tune, &musicians)
 }
@@ -220,10 +228,19 @@ pub fn tune_parts(tune: &str) -> Option<Vec<&'static str>> {
     let (_, music) = server.tunes.find(tune)?;
     let parts = Instrument::ALL
         .iter()
-        .filter(|i| !music.part(**i).is_empty())
+        .filter(|i| music.has_part(**i))
         .map(|i| i.id())
         .collect();
     Some(parts)
+}
+
+/// Each part of the server's tune `tune` (its id) that plays, as a tune
+/// file names it: `trumpet`, `trumpet_2`… (`start_band` takes these names);
+/// None when there is no such tune.
+pub fn tune_part_names(tune: &str) -> Option<Vec<String>> {
+    let server = server();
+    let (_, music) = server.tunes.find(tune)?;
+    Some(music.part_names())
 }
 
 /// How another mod's person plays in a band this client hears, for its
@@ -498,13 +515,13 @@ impl Hooks for Instruments {
         if broken { Flow::Cancel } else { Flow::Continue }
     }
 
-    /// The saxophone's critical hits hurt more.
+    /// The saxophones' critical hits hurt more.
     fn critical_hit(&self, host: &mut dyn ServerHost, event: &mut CriticalHitEvent<'_>) {
         let sax = host
             .players()
             .acting_player()
             .and_then(|p| server::holding(&*host, p))
-            .is_some_and(|(i, _, _)| i == Instrument::AltoSax);
+            .is_some_and(|(i, _, _)| matches!(i, Instrument::AltoSax | Instrument::TenorSax));
         if sax && event.critical {
             event.damage_multiplier = event.damage_multiplier.max(1.8);
         }

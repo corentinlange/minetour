@@ -875,7 +875,7 @@ pub fn arm_pose(
 ) -> Option<ArmPose> {
     let instrument = crate::server::identify(stack).map(|(i, _)| i);
     if let Some(i) = instrument.filter(|i| look(*i).anchor == Anchor::Hand) {
-        return (playing && !i.is_drum()).then_some(ArmPose::TootHorn);
+        return (playing && !i.is_struck()).then_some(ArmPose::TootHorn);
     }
     let mut held = Vec::new();
     for (h, stack) in [
@@ -1036,7 +1036,7 @@ pub fn hand(render: &HandRender<'_>, draw: &mut dyn BlockEntityDrawContext) -> b
     let side = if left { -1.0 } else { 1.0 };
     draw.push();
     // A note pushes a wind instrument to the mouth.
-    if !instrument.is_drum() {
+    if !instrument.is_struck() {
         let beat = signals[BEAT];
         draw.translate([0.0, -0.01 * beat, 0.02 * beat]);
     }
