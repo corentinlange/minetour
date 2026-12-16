@@ -20,6 +20,16 @@ pub enum Errand {
     Done,
 }
 
+/// How long a band waits for its last musicians before it plays.
+pub const BAND_WAIT_TICKS: u64 = 20 * TICKS_PER_SECOND;
+
+/// Whether a band can play: three quarters of its `count` musicians are in
+/// place, or it has waited `BAND_WAIT_TICKS`. One musician stuck behind a
+/// tree doesn't keep the others waiting.
+pub fn band_ready(in_place: usize, count: usize, elapsed: u64) -> bool {
+    in_place * 4 >= count * 3 || elapsed >= BAND_WAIT_TICKS
+}
+
 /// What the visitors see at a step.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Seen {
@@ -242,5 +252,14 @@ mod tests {
                 assert!(flat_distance(spots[a], spots[b]) >= 1.5 - 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn a_band_plays_without_its_stragglers() {
+        assert!(!band_ready(12, 17, 0));
+        assert!(band_ready(13, 17, 0));
+        assert!(band_ready(8, 8, 0));
+        assert!(!band_ready(5, 8, BAND_WAIT_TICKS - 1));
+        assert!(band_ready(0, 8, BAND_WAIT_TICKS));
     }
 }

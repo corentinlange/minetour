@@ -63,6 +63,8 @@ none by default.
   sax, then the hand percussion, snare drum, sousaphone, bass drum, euphonium, trombone and baritone
   sax. Up to eight stand in an arc 4.5 blocks from the caller; a bigger band makes two rows, the
   high winds and the marimba in front, the drums and the low brass 6.5 blocks away behind them.
+- They start as soon as three quarters of them are in place, or after 20 s (the brass band too):
+  the last ones join from where they are.
 - Then they play the tune `happening_tune` (an `instruments` tune id: a built-in one, or one of the
   server's own in `instruments/tunes/`) once through, each musician their part, through the
   `instruments` mod: its samples (Légendaire instruments, every octave and accessory), its timing,

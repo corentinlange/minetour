@@ -161,6 +161,7 @@ pub fn act(
         .filter(|&p| p.level(&*host) == Some(visit.level));
     let caller = caller_player.and_then(|p| p.entity().position(&*host));
     let mut places = Vec::new();
+    let mut in_place = 0;
     let mut seen = Seen {
         caller_here: caller.is_some(),
         arrived: true,
@@ -181,12 +182,21 @@ pub fn act(
         let near_origin = flat_distance(at, visit.origin) < 2.0;
         match (caller, place) {
             (Some(c), Some(p)) => {
-                seen.arrived &= flat_distance(at, p) < THERE;
+                let there = flat_distance(at, p) < THERE;
+                seen.arrived &= there;
+                in_place += usize::from(there);
                 seen.gone &= near_origin || flat_distance(at, c) > OUT_OF_SIGHT;
             }
             _ => seen.gone &= near_origin,
         }
         places.push(Some((at, place)));
+    }
+    if visit.service != Service::Delivery && visit.trip.errand == Errand::Arriving {
+        seen.arrived |= visit::band_ready(
+            in_place,
+            visit.members.len(),
+            now.saturating_sub(visit.trip.since),
+        );
     }
     let stay = match visit.service {
         Service::Delivery => HAND_TICKS,

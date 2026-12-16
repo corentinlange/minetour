@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "police"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "horizon-mod-api",
  "log",

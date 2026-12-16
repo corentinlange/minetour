@@ -1,6 +1,6 @@
 id = "police"
 name = "Police"
-version = "0.2.7"
+version = "0.2.8"
 description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier, a brass band, and the happening: a band in red that plays the instruments mod's tunes, which a thrown Fanfareball catches and lets out again."
 authors = ["Corentin Lange"]
 license = "MIT"
