@@ -1,6 +1,6 @@
 id = "screens"
 name = "Screens"
-version = "0.1.1"
+version = "0.1.2"
 description = "Screen blocks that join into big screens on a wall or a floor: leaderboards of the players' stats, a title and lines of text, who is online or the time, in colours chosen with a right click or a dye."
 authors = ["Corentin Lange"]
 license = "MIT"

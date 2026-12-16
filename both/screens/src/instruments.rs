@@ -10,7 +10,7 @@ use crate::boards::{count, duration, register};
 use mod_api::ServerHost;
 
 /// The instruments' ids, as `instruments` names them, and their names.
-const INSTRUMENTS: [(&str, &str); 7] = [
+const INSTRUMENTS: [(&str, &str); 13] = [
     ("trumpet", "Trompette"),
     ("trombone", "Trombone"),
     ("euphonium", "Euphonium"),
@@ -18,6 +18,12 @@ const INSTRUMENTS: [(&str, &str); 7] = [
     ("alto_sax", "Saxophone alto"),
     ("snare_drum", "Caisse claire"),
     ("bass_drum", "Grosse caisse"),
+    ("tenor_sax", "Saxophone ténor"),
+    ("baritone_sax", "Saxophone baryton"),
+    ("mellophone", "Mellophone"),
+    ("flute", "Flûte"),
+    ("clarinet", "Clarinette"),
+    ("marimba", "Marimba"),
 ];
 
 /// One player's stats, as `instruments` gives them.
@@ -92,7 +98,7 @@ pub fn register_boards(host: &dyn ServerHost) {
         return;
     }
     register("instruments:play_time", "Temps de musique", played);
-    let each: [crate::boards::Rows; 7] = [
+    let each: [crate::boards::Rows; 13] = [
         instrument::<0>,
         instrument::<1>,
         instrument::<2>,
@@ -100,6 +106,12 @@ pub fn register_boards(host: &dyn ServerHost) {
         instrument::<4>,
         instrument::<5>,
         instrument::<6>,
+        instrument::<7>,
+        instrument::<8>,
+        instrument::<9>,
+        instrument::<10>,
+        instrument::<11>,
+        instrument::<12>,
     ];
     for ((id, name), rows) in INSTRUMENTS.iter().zip(each) {
         register(&format!("instruments:{id}"), name, rows);

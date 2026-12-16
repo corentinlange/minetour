@@ -189,15 +189,17 @@ A phone for every player, GTA style. Installed on the server and on each player'
 
 ### leboncoin
 
-The optional dependency `instruments` 0.1 makes the instruments and the bottle caps
+The optional dependency `instruments` 0.1 (0.1.18 for the flute, clarinet, mellophone, tenor and
+baritone sax and marimba) makes the instruments and the bottle caps
 (`instruments:bottle_cap`); the phone asks it for `instrument_stack`, `count_caps` and `take_caps`
 (`src/instruments.rs`). Without it the app says there is nothing to sell and no cap drops.
 
 Every number is in `smartphone/le-bon-plan.json`, written with the defaults on the first start;
 the offers are in `le-bon-plan-annonces.json` beside it. Defaults (`src/shop.rs`):
 
-- Price: the instrument's (caisse claire 8, trompette 10, trombone 12, saxophone alto 14, grosse caisse
-  15, euphonium 16, soubassophone 22) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 27,
+- Price: the instrument's (caisse claire 8, trompette 10, trombone 12, flûte 12, clarinette 12,
+  saxophone alto 14, mellophone 14, grosse caisse 15, euphonium 16, saxophone ténor 17, marimba 20,
+  soubassophone 22, saxophone baryton 24) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 27,
   Légendaire 81) x its condition's (neuf 1, poqué 0.6, très poqué 0.35), rounded, at least 1. A
   legendary sousaphone, new: 1782 caps.
 - Rarity of an offer: Normal 50 %, Peu commun 28 %, Rare 15 %, Épique 6 %, Légendaire 1 %;
