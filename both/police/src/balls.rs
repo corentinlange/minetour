@@ -43,6 +43,14 @@ const FLIGHT_TICKS: u64 = 30 * TICKS_PER_SECOND;
 const THERE: f64 = 1.2;
 /// Players this close to a band let out are told its outfits.
 const NEAR: f64 = 80.0;
+/// An empty ball landing this close to one of its thrower's musicians
+/// catches their band.
+const CATCH_REACH: f64 = 3.5;
+
+fn within(a: [f64; 3], b: [f64; 3], reach: f64) -> bool {
+    let d = [a[0] - b[0], a[1] + 1.0 - b[1], a[2] - b[2]];
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= reach * reach
+}
 /// The ledger, in the world's folder.
 const FILE: &str = "police/fanfareballs.txt";
 /// A gold, for the beams.
@@ -480,11 +488,31 @@ impl Police {
     /// A thrown ball met something.
     fn landed(&mut self, host: &mut dyn ServerHost, flight: Flight, impact: Impact) {
         // The happening the ball fell on, if it did: its place in the visits.
-        let visit = impact.entity.and_then(|id| {
-            self.visits.iter().position(|v| {
-                v.service == Service::Happening && v.trip.errand != Errand::Done && v.has(id)
+        let visit = impact
+            .entity
+            .and_then(|id| {
+                self.visits.iter().position(|v| {
+                    v.service == Service::Happening && v.trip.errand != Errand::Done && v.has(id)
+                })
             })
-        });
+            .or_else(|| {
+                // An empty ball falling near one's own band catches it too:
+                // a musician is a narrow thing to hit.
+                if flight.fanfare.is_some() {
+                    return None;
+                }
+                self.visits.iter().position(|v| {
+                    v.service == Service::Happening
+                        && v.trip.errand != Errand::Done
+                        && v.caller == flight.thrower
+                        && v.members.iter().any(|m| {
+                            m.npc
+                                .entity
+                                .position(&*host)
+                                .is_some_and(|at| within(at, impact.at, CATCH_REACH))
+                        })
+                })
+            });
         let caller = visit.map(|n| self.visits[n].caller);
         match ball::landing(flight.fanfare.is_some(), flight.thrower, caller) {
             Landing::Capture => {

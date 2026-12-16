@@ -88,8 +88,8 @@ happening band, carry it about and let it play again elsewhere.
   says what it holds: « Fanfare · Les Saints · 7 musiciens ».
 - **Throwing**: right click, as a snowball (also at a musician close by): the arm swings, the
   ball flies spinning end over end, with a throw's sound. One throw every 8 ticks at most.
-- **Catching**: an empty ball that hits a musician of the happening **you** called (anywhere on
-  its way: arriving, playing, leaving, running off) stops its music at once for everyone, and the
+- **Catching**: an empty ball that hits a musician of the happening **you** called, or lands within
+  3.5 blocks of one of them (anywhere on its way: arriving, playing, leaving, running off) stops its music at once for everyone, and the
   whole band shrinks into the ball in a second, a golden beam from each of them to it, with a
   flash. The ball drops at the musician's feet, wobbles three times and goes « clic » (a bell and
   a few notes): the full ball goes to your inventory, or at your feet when it is full. It always
