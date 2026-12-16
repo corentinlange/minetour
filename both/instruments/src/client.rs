@@ -704,6 +704,20 @@ impl Client {
             })
     }
 
+    /// The band `entity` plays in now, if this client hears one: its first
+    /// tick and its beat, in ticks.
+    pub fn band_of(&self, entity: u32) -> Option<(i64, u32)> {
+        self.sessions
+            .iter()
+            .map(|k| &k.session)
+            .find(|s| {
+                s.members
+                    .iter()
+                    .any(|m| m.entity == entity && m.joined <= self.now)
+            })
+            .map(|s| (s.start, s.tune().beat))
+    }
+
     // ---- The first instrument ----
 
     pub fn offer_starter(&mut self, host: &mut dyn ClientHost) {

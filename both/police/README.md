@@ -1,7 +1,7 @@
 # Police
 
-Police officers who come when a player calls them, and two more services a phone can reach: a
-delivery courier and a brass band. Installed on the server and on each player's game
+Police officers who come when a player calls them, and more services a phone can reach: a
+delivery courier, a brass band and the happening. Installed on the server and on each player's game
 (`side = "both"`): officers, courier and musicians are entity types of this mod, drawn by the
 client as people.
 
@@ -49,6 +49,29 @@ client as people.
 - Hit, they all run away and vanish. Same health and drops as the courier.
 - Once they have gone, the caller waits two minutes before calling them again.
 
+### The happening
+
+Needs the `instruments` mod (on the server and the players' games) and a number in the settings:
+none by default.
+
+- A brass band in red marching jackets (white braid, gold buttons, black trousers, some in a black
+  peaked cap; six outfits, `happening_1.png` to `_6`) appears about 30 blocks away: one musician
+  for each part of its tune among trumpet, alto sax, snare drum, sousaphone, bass drum, euphonium
+  and trombone, each carrying that instrument of the `instruments` mod. They walk to the caller and
+  stand in an arc 4.5 blocks in front of them, facing them, in that order from the caller's left.
+- Then they play the tune `happening_tune` (an `instruments` tune id: a built-in one, or one of the
+  server's own in `instruments/tunes/`) once through, each musician their part, through the
+  `instruments` mod: its samples (Légendaire instruments, every octave and accessory), its timing,
+  the notes coming out of their instruments, their arms playing on the notes, the band's teuf. They
+  march on the spot on its beat (with the `animations` mod). A looping tune goes round until
+  `happening_seconds`.
+- Players nearby join in as with any band (N with an instrument in hand): from the next bar, their
+  own part, reading the tune if they don't know it. That band breaks no teuf record.
+- Once the tune is over they walk off and vanish.
+- Hit one and the music stops at once, for everyone (players who joined in too), and they all run
+  off and vanish. Same health and drops as the courier.
+- The caller waits five minutes, once they have gone, before calling again.
+
 ## Settings
 
 `config/police.toml`, beside `server.properties`, written with the defaults on the first start:
@@ -56,7 +79,19 @@ client as people.
 police's, is still read), `officers` (1 to 8), `distance` (blocks), `stay_seconds`,
 `cooldown_seconds`, `health` (half hearts), `retaliate` (`true` or `false`), `damage` (half hearts
 per blow), `anger_seconds`, `delivery_items` (quoted item ids, comma separated),
-`delivery_count`, `delivery_cooldown_seconds`, `band_seconds`, `band_cooldown_seconds`.
+`delivery_count`, `delivery_cooldown_seconds`, `band_seconds`, `band_cooldown_seconds`,
+`happening_number` (quoted digits, `""` for no happening, the default), `happening_tune` (a quoted
+tune id, `"saints"` by default), `happening_seconds` (the longest it plays, 600 by default) and
+`happening_cooldown_seconds` (300). Two services can't share a number. A number is matched as
+dialed, leading zeros included: `"0000"` is reached by 0000, not by 0. The phone never gives a
+player a service's number (it gives a new one to a player who had it).
+
+For example, a server's own happening:
+
+```toml
+happening_number = "0000"
+happening_tune = "you_and_me"
+```
 
 ## For other mods
 
@@ -89,3 +124,11 @@ where they now stand (`part_poses`). While they play, the musicians march on the
 to the tune's beat (its `fanfare` dance on their legs and hips: a beat every ten ticks, counted
 from their age, the band having come all at once). An operator's `/animer pnj <dance>` makes them
 dance too.
+
+The happening (`src/happening.rs`) has an entity type per instrument (`police:happening_trumpet`...)
+and six skins the client picks by entity id. Once its musicians stand by the caller, the server asks
+the `instruments` mod to start a band of them (`instruments::start_band`, their entity ids and
+instruments): that mod's server keeps it as a session like a players' band, and every client around
+plays the parts against the game time. Its client tells this mod's renderer when each musician plays
+a note (`instruments::band_play`), for the arms and the march. A hit, or the musicians leaving,
+ends that band at once (`instruments::stop_band`): every client stops its notes.

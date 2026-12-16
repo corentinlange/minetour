@@ -419,7 +419,8 @@ impl Store {
 
     /// `who`'s number, given one the first time: the first free one
     /// `draw` comes up with (it is asked again while the number is taken,
-    /// or `reserved`: a service's).
+    /// or `reserved`: a service's). A number a service took since it was
+    /// given (a new one in the server's settings, `0000`) is given again.
     pub fn number_for(
         &mut self,
         who: u128,
@@ -427,7 +428,10 @@ impl Store {
         reserved: impl Fn(u16) -> bool,
     ) -> u16 {
         if let Some(number) = self.number(who) {
-            return number;
+            if !reserved(number) {
+                return number;
+            }
+            self.numbers.remove(&who);
         }
         let taken: BTreeSet<u16> = self.numbers.values().copied().collect();
         let free = |n: &u16| !taken.contains(n) && !reserved(*n);
@@ -848,11 +852,18 @@ mod tests {
         assert_eq!(third, 1);
         assert_eq!(store.owner(1234), Some(BOB));
         assert_eq!(store.owner(9), None);
+        // A service now has Alice's number (0042, as `0000` could be): she
+        // gets a new one, and nobody has it any more.
+        let now_a_service = |n: u16| n == 42;
+        let renumbered = store.number_for(ALICE, || 49, now_a_service);
+        assert_eq!(renumbered, 49);
+        assert_eq!(store.owner(42), None);
+        assert_eq!(store.number_for(ALICE, || 3, now_a_service), 49);
         store.save().unwrap();
         let store = Store::open(&dir).unwrap();
         assert_eq!(
             (store.number(ALICE), store.number(BOB)),
-            (Some(42), Some(1234))
+            (Some(49), Some(1234))
         );
         let _ = fs::remove_dir_all(dir);
     }

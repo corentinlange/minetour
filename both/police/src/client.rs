@@ -8,7 +8,9 @@
 //! and elbows bending), what they carry hanging on the parts as before, and
 //! the musicians march on the spot while they play. With the instruments
 //! mod, the musicians carry its trumpets and snare drums and play them as a
-//! player does: at the mouth, the sticks taking turns.
+//! player does: at the mouth, the sticks taking turns. The happening's
+//! musicians carry each their instrument of that mod, and play it on the
+//! notes of their band, which that mod plays.
 use mod_api::{
     BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, EntityRenderer,
     LayerDefinition, MeshDefinition, ModelPart, PartPose,
@@ -48,6 +50,20 @@ fn last_swing(id: u32) -> Option<(Instant, u32)> {
 /// Whether the instruments mod draws the band's instruments.
 static INSTRUMENTS: AtomicBool = AtomicBool::new(false);
 
+/// The happening's outfits, `happening_1.png` to this: each musician wears
+/// one, by entity id.
+pub const HAPPENING_OUTFITS: usize = 6;
+
+/// How `id` plays in a band of the instruments mod, `partial` ticks after
+/// this tick; None when it plays in none, or without that mod.
+#[cfg(feature = "instruments")]
+fn band_play(id: u32, partial: f32) -> Option<instruments::BandPlay> {
+    if !INSTRUMENTS.load(Ordering::Relaxed) {
+        return None;
+    }
+    instruments::band_play(id, partial)
+}
+
 #[cfg(feature = "instruments")]
 pub fn with_instruments() {
     INSTRUMENTS.store(true, Ordering::Relaxed);
@@ -75,17 +91,26 @@ pub fn animate() {
 
 /// A musician marching on the spot while it plays: the band's tune has a
 /// beat every ten ticks (120 a minute), and the band came all at once, so
-/// counting from their age keeps them in step.
+/// counting from their age keeps them in step. The happening's musicians
+/// march on the beats of the tune their band plays.
 #[cfg(feature = "animations")]
 fn march(s: &animations::State, out: &mut animations::Bones) -> f32 {
     let musician = MUSICIANS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .contains(&s.entity);
-    if !musician || !playing(s.entity) || s.speed > 0.05 {
+    if !musician || s.speed > 0.05 {
         return 0.0;
     }
-    let beats = s.ticks / (2 * crate::tune::TICKS_PER_EIGHTH) as f32;
+    #[cfg(feature = "instruments")]
+    let in_band = band_play(s.entity, s.ticks.fract()).map(|b| b.beats);
+    #[cfg(not(feature = "instruments"))]
+    let in_band = None;
+    let beats = match in_band {
+        Some(beats) => beats,
+        None if playing(s.entity) => s.ticks / (2 * crate::tune::TICKS_PER_EIGHTH) as f32,
+        None => return 0.0,
+    };
     match animations::dance_pose(Some("animations:fanfare"), s, beats) {
         Some(bones) => {
             *out = bones;
@@ -382,15 +407,19 @@ fn apply(model: &mut ModelPart, pose: &Pose) {
     set("left_leg", pose.left_leg, 0.0, 0.0);
 }
 
-/// Draws everyone of one type: that type's skin, what they carry.
+/// Draws everyone of one type: one of the type's skins, what they carry.
 pub struct Person {
-    pub sprite: String,
+    /// The skins, one by entity id.
+    pub sprites: Vec<String>,
     pub model: ModelPart,
     pub hold: Hold,
     pub gear: ModelPart,
     /// The instruments mod's instrument for what it holds, and its gear
     /// without the box one (its hat kept).
     instrument: Option<(&'static str, ModelPart)>,
+    /// Plays in a band of the instruments mod (the happening): its notes
+    /// come from there, not from `swung`.
+    in_band: bool,
 }
 
 impl Person {
@@ -401,20 +430,49 @@ impl Person {
             _ => None,
         };
         Self {
-            sprite,
+            sprites: vec![sprite],
             model: player_model(),
             hold,
             gear: gear_model(hold, bag, shako),
             instrument: instrument.map(|i| (i, gear_model(Hold::Nothing, bag, shako))),
+            in_band: false,
         }
     }
 
-    /// What it plays, drawn by the instruments mod, when that is installed.
-    fn played(&self, id: u32, head: [f32; 2]) -> Option<Played> {
+    /// One of the happening's musicians: `outfits` its skins, `instrument`
+    /// the instruments mod's (a horn or a drum of the mod's own gear
+    /// without that mod), its cap on its skin.
+    pub fn happening(outfits: Vec<String>, instrument: &'static str) -> Self {
+        let hold = if instrument.ends_with("drum") {
+            Hold::Drum
+        } else {
+            Hold::Horn
+        };
+        Self {
+            sprites: outfits,
+            model: player_model(),
+            hold,
+            gear: gear_model(hold, false, false),
+            instrument: Some((instrument, gear_model(Hold::Nothing, false, false))),
+            in_band: true,
+        }
+    }
+
+    /// The skin of entity `id`.
+    fn sprite(&self, id: u32) -> &str {
+        &self.sprites[id as usize % self.sprites.len().max(1)]
+    }
+
+    /// What it plays, drawn by the instruments mod, when that is installed;
+    /// `partial` ticks after this tick.
+    fn played(&self, id: u32, head: [f32; 2], partial: f32) -> Option<Played> {
         if !INSTRUMENTS.load(Ordering::Relaxed) {
             return None;
         }
         let (instrument, _) = self.instrument.as_ref()?;
+        if self.in_band {
+            return Some(self.in_band(instrument, id, head, partial));
+        }
         let (beat, notes) = match last_swing(id) {
             Some((at, n)) => {
                 let done = at.elapsed().as_secs_f32() / SWING_TIME.as_secs_f32();
@@ -429,6 +487,31 @@ impl Person {
             right_hand: notes % 2 == 0,
             head,
         })
+    }
+
+    /// The happening's musician `id`, playing `instrument` in its band or
+    /// carrying it.
+    #[cfg(feature = "instruments")]
+    fn in_band(&self, instrument: &'static str, id: u32, head: [f32; 2], partial: f32) -> Played {
+        let band = band_play(id, partial);
+        Played {
+            instrument,
+            playing: band.is_some(),
+            beat: band.map_or(0.0, |b| b.beat),
+            right_hand: band.is_none_or(|b| b.right_hand),
+            head,
+        }
+    }
+
+    #[cfg(not(feature = "instruments"))]
+    fn in_band(&self, instrument: &'static str, _: u32, head: [f32; 2], _: f32) -> Played {
+        Played {
+            instrument,
+            playing: false,
+            beat: 0.0,
+            right_hand: true,
+            head,
+        }
     }
 
     /// The gear to draw: without the instrument the instruments mod draws.
@@ -511,7 +594,7 @@ impl EntityRenderer for Person {
             return self.draw_animated(entity, living, bones, draw);
         }
         let head = [living.x_rot.to_radians(), living.y_rot.to_radians()];
-        let played = self.played(entity.id, head);
+        let played = self.played(entity.id, head, entity.partial);
         // Carried in the hand, the instruments mod's instrument hangs from
         // an arm held as the baton's; played, its arms are the mod's.
         let (hold, attack) = match played {
@@ -551,9 +634,10 @@ impl EntityRenderer for Person {
         } else {
             0xFF_FFFF
         };
-        if !draw.model_part(&model, &self.sprite, tint) {
+        let sprite = self.sprite(entity.id);
+        if !draw.model_part(&model, sprite, tint) {
             // The type then draws as its template does, until resources reload.
-            return Err(format!("no sprite {}", self.sprite));
+            return Err(format!("no sprite {sprite}"));
         }
         if !draw.model_part(&gear, GEAR, tint) {
             return Err(format!("no sprite {GEAR}"));
@@ -588,7 +672,7 @@ impl Person {
             }
         }
         let head = [living.x_rot.to_radians(), living.y_rot.to_radians()];
-        let played = self.played(entity.id, head);
+        let played = self.played(entity.id, head, entity.partial);
         let (hold, attack) = match played {
             Some(_) => (Hold::Baton, 0.0),
             None => (self.hold, swing_of(entity.id).unwrap_or(0.0)),
@@ -642,8 +726,9 @@ impl Person {
         } else {
             0xFF_FFFF
         };
-        if !draw.model_part(&model, &self.sprite, tint) {
-            return Err(format!("no sprite {}", self.sprite));
+        let sprite = self.sprite(entity.id);
+        if !draw.model_part(&model, sprite, tint) {
+            return Err(format!("no sprite {sprite}"));
         }
         if !draw.model_part(&gear, GEAR, tint) {
             return Err(format!("no sprite {GEAR}"));

@@ -181,6 +181,70 @@ pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32> {
     client().teuf_near(host, at)
 }
 
+/// Starts a band of other mods' people (a mod's mobs, `musicians`: their
+/// entity ids and instruments, as `instrument_kinds` names them) playing the
+/// tune `tune` (its id: a built-in one, or one of the server's) from where
+/// they stand, a little after now. Each plays their instrument's part as a
+/// player with a Légendaire instrument would, every octave and accessory
+/// unlocked; those whose instrument has no part in the tune stay out.
+/// Everyone around hears it as any band, and players nearby may join it
+/// (N). It ends with the tune (a looping one goes round until stopped), when
+/// all its people are dead or gone, or with `stop_band`. Its id, or why not.
+pub fn start_band(
+    host: &mut dyn ServerHost,
+    tune: &str,
+    musicians: &[(u32, &str)],
+) -> Result<u32, String> {
+    let musicians: Vec<(u32, Instrument)> = musicians
+        .iter()
+        .filter_map(|&(entity, kind)| Some((entity, Instrument::from_id(kind)?)))
+        .collect();
+    server().start_band(host, tune, &musicians)
+}
+
+/// Band `id` (from `start_band`) stops at once, for everyone playing in it,
+/// players who joined too: every client around stops its notes.
+pub fn stop_band(host: &mut dyn ServerHost, id: u32) {
+    server().stop_band(host, id);
+}
+
+/// Whether band `id` (from `start_band`) still plays.
+pub fn band_playing(id: u32) -> bool {
+    server().band_playing(id)
+}
+
+/// The instruments with a part in the server's tune `tune` (its id), as
+/// `instrument_kinds` names them; None when there is no such tune.
+pub fn tune_parts(tune: &str) -> Option<Vec<&'static str>> {
+    let server = server();
+    let (_, music) = server.tunes.find(tune)?;
+    let parts = Instrument::ALL
+        .iter()
+        .filter(|i| !music.part(**i).is_empty())
+        .map(|i| i.id())
+        .collect();
+    Some(parts)
+}
+
+/// How another mod's person plays in a band this client hears, for its
+/// drawing (`Person`) and its moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BandPlay {
+    /// 1 as a note starts, down to 0 after it.
+    pub beat: f32,
+    /// That note was the right hand's (a drum's sticks take turns).
+    pub right_hand: bool,
+    /// The tune's beats since the band started, to move in time.
+    pub beats: f32,
+}
+
+/// On a client: how entity `entity` plays in a band it hears, `partial`
+/// ticks after this tick (0 to 1); None when it plays in none.
+pub fn band_play(entity: u32, partial: f32) -> Option<BandPlay> {
+    let (start, beat) = client().band_of(entity)?;
+    Some(looks::band_play(entity, start, beat, partial))
+}
+
 #[derive(Default)]
 struct Instruments;
 

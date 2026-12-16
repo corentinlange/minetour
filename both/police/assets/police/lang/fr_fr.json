@@ -7,5 +7,12 @@
   "entity.police.musician_1": "Musicien",
   "entity.police.musician_2": "Musicienne",
   "entity.police.musician_3": "Musicien",
-  "entity.police.musician_4": "Musicienne"
+  "entity.police.musician_4": "Musicienne",
+  "entity.police.happening_trumpet": "Trompettiste",
+  "entity.police.happening_alto_sax": "Saxophoniste",
+  "entity.police.happening_snare_drum": "Caisse claire",
+  "entity.police.happening_sousaphone": "Soubassophoniste",
+  "entity.police.happening_bass_drum": "Grosse caisse",
+  "entity.police.happening_euphonium": "Euphoniumiste",
+  "entity.police.happening_trombone": "Tromboniste"
 }

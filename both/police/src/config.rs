@@ -6,7 +6,7 @@ pub const FILE: &str = "config/police.toml";
 
 pub const DEFAULT: &str = "\
 # Police: officers who walk up to a player who called them, a delivery
-# courier and a brass band. Restart to apply.
+# courier, a brass band and the happening. Restart to apply.
 
 # The numbers to dial on the smartphone.
 police_number = \"17\"
@@ -37,6 +37,15 @@ delivery_cooldown_seconds = 60
 band_seconds = 40
 # How long a player waits, once the band has left, before calling it again.
 band_cooldown_seconds = 120
+# The happening: a band in red that comes and plays one of the instruments
+# mod's tunes (its id: a built-in one, or one of the server's own), then
+# leaves. Its number, \"\" for none: it is for those who know it.
+happening_number = \"\"
+happening_tune = \"saints\"
+# The longest it plays (a looping tune goes round until then), in seconds.
+happening_seconds = 600
+# How long a player waits, once it has left, before calling it again.
+happening_cooldown_seconds = 300
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +66,11 @@ pub struct Config {
     pub delivery_cooldown_seconds: u32,
     pub band_seconds: u32,
     pub band_cooldown_seconds: u32,
+    /// Empty: no happening.
+    pub happening_number: String,
+    pub happening_tune: String,
+    pub happening_seconds: u32,
+    pub happening_cooldown_seconds: u32,
 }
 
 impl Default for Config {
@@ -80,6 +94,10 @@ impl Default for Config {
             delivery_cooldown_seconds: 60,
             band_seconds: 40,
             band_cooldown_seconds: 120,
+            happening_number: String::new(),
+            happening_tune: "saints".into(),
+            happening_seconds: 600,
+            happening_cooldown_seconds: 300,
         }
     }
 }
@@ -202,7 +220,49 @@ impl Config {
                         .filter(|v| (1..=600).contains(v))
                         .ok_or_else(|| bad("anger_seconds: 1 to 600"))?
                 }
+                "happening_number" => {
+                    config.happening_number = quoted(value)
+                        .filter(|v| v.chars().all(|c| c.is_ascii_digit()))
+                        .ok_or_else(|| bad("happening_number: quoted digits, or \"\""))?
+                }
+                "happening_tune" => {
+                    config.happening_tune = quoted(value)
+                        .filter(|v| {
+                            (1..=32).contains(&v.len())
+                                && v.chars().all(|c| {
+                                    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
+                                })
+                        })
+                        .ok_or_else(|| bad("happening_tune: a quoted tune id, [a-z0-9_]"))?
+                }
+                "happening_seconds" => {
+                    config.happening_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (10..=3600).contains(v))
+                        .ok_or_else(|| bad("happening_seconds: 10 to 3600"))?
+                }
+                "happening_cooldown_seconds" => {
+                    config.happening_cooldown_seconds =
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|v| *v <= 86400)
+                            .ok_or_else(|| bad("happening_cooldown_seconds: 0 to 86400"))?
+                }
                 other => return Err(bad(&format!("unknown key {other}"))),
+            }
+        }
+        // One number, one service: the first one would take every call.
+        let numbers = [
+            &config.police_number,
+            &config.delivery_number,
+            &config.band_number,
+            &config.happening_number,
+        ];
+        for (n, number) in numbers.iter().enumerate() {
+            if !number.is_empty() && numbers[..n].contains(number) {
+                return Err(format!("{FILE}: two services have the number {number}"));
             }
         }
         Ok(config)
@@ -307,5 +367,35 @@ mod tests {
         );
         assert_eq!(Config::default().band_number, "6139");
         assert!(Config::parse("band_seconds = 1").is_err());
+    }
+
+    #[test]
+    fn the_happening_has_no_number_until_given_one_with_its_zeros() {
+        let c = Config::default();
+        assert_eq!(
+            (c.happening_number.as_str(), c.happening_tune.as_str()),
+            ("", "saints")
+        );
+        let c = Config::parse(
+            "happening_number = \"0000\"\nhappening_tune = \"you_and_me\"\n\
+             happening_seconds = 900\nhappening_cooldown_seconds = 0",
+        )
+        .unwrap();
+        assert_eq!(c.happening_number, "0000");
+        assert_eq!(c.happening_tune, "you_and_me");
+        assert_eq!(
+            (c.happening_seconds, c.happening_cooldown_seconds),
+            (900, 0)
+        );
+        assert!(Config::parse("happening_number = \"\"").is_ok());
+        assert!(Config::parse("happening_number = 0000").is_err());
+        assert!(Config::parse("happening_number = \"00a0\"").is_err());
+        assert!(Config::parse("happening_tune = \"You and Me\"").is_err());
+        assert!(Config::parse("happening_tune = \"\"").is_err());
+        assert!(Config::parse("happening_seconds = 5").is_err());
+        // Two services can't share a number.
+        let twice = Config::parse("happening_number = \"6139\"").unwrap_err();
+        assert!(twice.contains("6139"), "{twice}");
+        assert!(Config::parse("delivery_number = \"17\"").is_err());
     }
 }

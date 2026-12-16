@@ -16,7 +16,10 @@ A phone for every player, GTA style. Installed on the server and on each player'
   and taken out again, it opens where it was (app, conversation, photo, scroll), unless that page
   has nothing to show any more: a call that ended goes back to the page before it. The world behind stays as it is: no grey veil, no blur. The home button under the
   screen (a little house in a light ring) lights up under the mouse.
-- Every player has a phone number, four random digits, unique and kept with the world.
+- Every player has a phone number, four random digits, unique and kept with the world, never one
+  of the `police` mod's secret numbers (leading zeros count: `0000` is four digits). A player whose
+  number a service took since (a number newly set in `config/police.toml`) gets a new one when they
+  next join, and is told.
 - **Photo**: the phone goes away, a viewfinder shows and the HUD hides; what the photo won't keep
   is dimmed. Left click takes a real screenshot (no file in `screenshots/`); right click goes to
   the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns to the

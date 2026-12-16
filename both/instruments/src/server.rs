@@ -126,6 +126,9 @@ pub struct Server {
     was: HashMap<u32, [f64; 3]>,
     /// The last note each player entity started, and on what.
     last_note: HashMap<u32, (i64, Instrument)>,
+    /// Other mods' people playing in a band (`start_band`), by entity: what
+    /// they play.
+    puppets: HashMap<u32, (Instrument, Quality)>,
     pub tunes: Tunes,
     pub repertoire: Repertoire,
     /// Players who just came, to send the tunes and what they know.
@@ -167,6 +170,7 @@ impl Server {
         self.stats.save();
         self.repertoire.save();
         self.band = Band::default();
+        self.puppets.clear();
         self.audience.stop(host);
     }
 
@@ -346,9 +350,11 @@ impl Server {
             players.iter().map(|p| (p.entity().id(), *p)).collect();
         let ticked = {
             let host = &*host;
-            let drinks = &self.drinks;
+            let (drinks, puppets) = (&self.drinks, &self.puppets);
             self.band.tick(now, |entity| {
-                let player = by_entity.get(&entity)?;
+                let Some(player) = by_entity.get(&entity) else {
+                    return puppet_place(host, puppets, entity);
+                };
                 // A beer too many makes wrong notes.
                 let extra = teuf::drunk_wrong(drinks.level(player.uuid(), now));
                 Some(Place {
@@ -360,6 +366,8 @@ impl Server {
                 })
             })
         };
+        let band = &self.band;
+        self.puppets.retain(|e, _| band.session_of(*e).is_some());
         let mut changed = ticked.changed;
         for (entity, tune) in ticked.read {
             if let Some(player) = by_entity.get(&entity)
@@ -446,6 +454,71 @@ impl Server {
         }
     }
 
+    // ---- Other mods' bands ----
+
+    /// Other mods' people (`musicians`: entity ids and what they play)
+    /// start tune `tune` (its id) together: those whose instrument has no
+    /// part in it stay out. The band's id, or why not.
+    pub fn start_band(
+        &mut self,
+        host: &mut dyn ServerHost,
+        tune: &str,
+        musicians: &[(u32, Instrument)],
+    ) -> Result<u32, String> {
+        let (n, music) = self
+            .tunes
+            .find(tune)
+            .map(|(n, music)| (n, music.clone()))
+            .ok_or_else(|| format!("no tune {tune}"))?;
+        let quality = puppet_quality();
+        let mut players = Vec::new();
+        for &(entity, instrument) in musicians {
+            if music.part(instrument).is_empty() {
+                continue;
+            }
+            let Some(e) = host.entity(entity) else {
+                continue;
+            };
+            let level = e.level(&*host).and_then(|l| l.dimension().id(&*host));
+            let (Some(level), Some(at)) = (level, e.position(&*host)) else {
+                continue;
+            };
+            players.push(Player {
+                entity,
+                instrument,
+                quality,
+                level,
+                at,
+            });
+        }
+        if players.is_empty() {
+            return Err(format!("nobody has a part in {tune}"));
+        }
+        for player in &players {
+            // Out of an earlier band of theirs.
+            self.band.leave(player.entity);
+            self.puppets
+                .insert(player.entity, (player.instrument, quality));
+        }
+        let id = self.band.start((n, music), &players, self.now);
+        self.send_session(host, id);
+        Ok(id)
+    }
+
+    /// Band `id` stops at once, for everyone in it: every client hears it end.
+    pub fn stop_band(&mut self, host: &mut dyn ServerHost, id: u32) {
+        if self.band.stop(id) {
+            self.send_session(host, id);
+        }
+        let band = &self.band;
+        self.puppets.retain(|e, _| band.session_of(*e).is_some());
+    }
+
+    /// Whether band `id` still plays.
+    pub fn band_playing(&self, id: u32) -> bool {
+        self.band.sessions.iter().any(|s| s.id == id)
+    }
+
     // ---- Stats ----
 
     /// One more tick for each player playing: in a session, or who started
@@ -528,6 +601,14 @@ impl Server {
     /// beat, to tell.
     fn keep_teufs(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
         for session in &self.band.sessions {
+            // Other mods' people make no records, nor help anyone beat one.
+            if session
+                .members
+                .iter()
+                .any(|m| self.puppets.contains_key(&m.entity))
+            {
+                continue;
+            }
             let teuf = teuf::whole(session.teuf);
             let mut names = Vec::new();
             let mut beaten = Vec::new();
@@ -601,7 +682,10 @@ impl Server {
             .sessions
             .iter()
             .flat_map(|s| s.members.iter().map(|m| (m.entity, s.id)))
-            .filter_map(|(e, id)| Some((id, *self.was.get(&e)?)))
+            .filter_map(|(e, id)| {
+                let at = self.was.get(&e).copied();
+                Some((id, at.or_else(|| self.band.where_is(e).map(|(_, at)| at))?))
+            })
             .collect();
         let dancers = |session: &Session| {
             let near = |at: [f64; 3]| {
@@ -1188,6 +1272,35 @@ fn plays_or_rolls(instrument: Instrument, sound: Sound) -> bool {
 }
 
 /// What mends `instrument` at the anvil, in French.
+/// How other mods' people play: Légendaire instruments, every octave and
+/// accessory, so that the tune sounds as written.
+fn puppet_quality() -> Quality {
+    Quality {
+        octave: 3,
+        accessories: (1 << crate::ACCESSORY_HITS.len()) - 1,
+        ..Quality::of(Rarity::Legendary, 0, 0, Wear::Fine)
+    }
+}
+
+/// Where one of other mods' people playing in a band is: None once it is
+/// dead or gone.
+fn puppet_place(
+    host: &dyn ServerHost,
+    puppets: &HashMap<u32, (Instrument, Quality)>,
+    entity: u32,
+) -> Option<Place> {
+    let &(instrument, quality) = puppets.get(&entity)?;
+    let e = host.entity(entity)?;
+    if !host.entity_is_valid(e) || host.living(e)?.alive(host) != Some(true) {
+        return None;
+    }
+    Some(Place {
+        level: e.level(host)?.dimension().id(host)?,
+        at: e.position(host)?,
+        holding: Some((instrument, quality)),
+    })
+}
+
 pub fn material(instrument: Instrument) -> &'static str {
     match instrument {
         Instrument::Triangle => "des lingots de fer",

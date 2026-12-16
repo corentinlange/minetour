@@ -696,6 +696,26 @@ pub fn tick(now: i64, me: Option<u32>, playing: bool, bands: &[(u32, i64, u32)])
     }
 }
 
+/// How `entity`, in a band that started on tick `start` with a beat every
+/// `beat` ticks, plays `partial` ticks after this tick: its last note's beat
+/// and hand, and the beats since the band started.
+pub fn band_play(entity: u32, start: i64, beat: u32, partial: f32) -> crate::BandPlay {
+    let s = state();
+    let (since, notes) = s
+        .players
+        .iter()
+        .find(|p| p.entity == entity)
+        .map_or((f32::MAX, 0), |p| {
+            (s.now as f32 - p.last + partial, p.notes)
+        });
+    crate::BandPlay {
+        beat: (1.0 - since.max(0.0) / BEAT_TICKS).clamp(0.0, 1.0),
+        // As `signals`: the right hand's after an odd number of notes.
+        right_hand: notes % 2 == 1,
+        beats: ((s.now - start) as f32 + partial) / beat.max(1) as f32,
+    }
+}
+
 /// A note (or a drum's hit) started by `entity`.
 pub fn note(entity: u32, instrument: Instrument, sound: Sound, now: i64) {
     let look = look(instrument);

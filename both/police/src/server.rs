@@ -1,8 +1,9 @@
 //! The server half: the patrols out, what their officers do each half
-//! second, who they fight, and where they appear; the calls to the courier
-//! and the band, whose visits `visitors` runs.
+//! second, who they fight, and where they appear; the calls to the courier,
+//! the band and the happening, whose visits `visitors` runs.
 use crate::anger::{self, Grudge, Move};
 use crate::config::Config;
+use crate::happening;
 use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
 use crate::spot::{self, Cell, Terrain};
 use crate::visit::Errand;
@@ -104,9 +105,11 @@ pub struct Police {
     pub now: u64,
     pub desk: Desk,
     patrols: Vec<Patrol>,
-    /// The calls to the courier and to the band, with their own cooldowns.
+    /// The calls to the courier, the band and the happening, with their
+    /// own cooldowns.
     pub deliveries: Desk,
     pub bands: Desk,
+    pub happenings: Desk,
     visits: Vec<Visit>,
 }
 
@@ -122,33 +125,51 @@ impl Police {
         })
     }
 
-    /// The courier or the band for `caller`; Err, a sentence for them, when refused.
+    /// The calls to `service`.
+    fn desk(&mut self, service: Service) -> &mut Desk {
+        match service {
+            Service::Delivery => &mut self.deliveries,
+            Service::Band => &mut self.bands,
+            Service::Happening => &mut self.happenings,
+        }
+    }
+
+    /// The courier, the band or the happening for `caller`; Err, a sentence
+    /// for them, when refused.
     pub fn order(&mut self, caller: u128, service: Service) -> Result<(), String> {
         if !self.running {
             return Err("Personne ne répond.".into());
         }
-        let desk = match service {
-            Service::Delivery => &mut self.deliveries,
-            Service::Band => &mut self.bands,
-        };
-        desk.call(caller, self.now).map_err(|r| match (r, service) {
-            (Refusal::Busy, Service::Delivery) => "Un livreur est déjà en route.".into(),
-            (Refusal::Busy, Service::Band) => "La fanfare est déjà en route.".into(),
-            (Refusal::Wait(s), Service::Delivery) => {
-                format!("Aucun livreur disponible, rappelle dans {s} s.")
-            }
-            (Refusal::Wait(s), Service::Band) => {
-                format!("La fanfare se repose, rappelle dans {s} s.")
-            }
-        })
+        let now = self.now;
+        self.desk(service)
+            .call(caller, now)
+            .map_err(|r| match (r, service) {
+                (Refusal::Busy, Service::Delivery) => "Un livreur est déjà en route.".into(),
+                (Refusal::Busy, Service::Band) => "La fanfare est déjà en route.".into(),
+                (Refusal::Busy, Service::Happening) => "Ils sont déjà en route !".into(),
+                (Refusal::Wait(s), Service::Delivery) => {
+                    format!("Aucun livreur disponible, rappelle dans {s} s.")
+                }
+                (Refusal::Wait(s), Service::Band) => {
+                    format!("La fanfare se repose, rappelle dans {s} s.")
+                }
+                (Refusal::Wait(s), Service::Happening) => {
+                    format!("Ils reprennent leur souffle, rappelle dans {s} s.")
+                }
+            })
     }
 
-    /// Whether `number` is one of the services'.
+    /// Whether `number` is one of the services' (the happening's when it has one).
     pub fn is_service_number(&self, number: &str) -> bool {
         let c = &self.config;
-        [&c.police_number, &c.delivery_number, &c.band_number]
-            .iter()
-            .any(|n| n.as_str() == number)
+        [
+            &c.police_number,
+            &c.delivery_number,
+            &c.band_number,
+            &c.happening_number,
+        ]
+        .iter()
+        .any(|n| !n.is_empty() && n.as_str() == number)
     }
 
     /// `caller` dials `number`: None when it is no service's; else the
@@ -169,27 +190,40 @@ impl Police {
                 .order(caller, Service::Band)
                 .map(|()| "La fanfare arrive !".to_owned());
             Some(("Fanfare".into(), answer))
+        } else if !number.is_empty() && number == self.config.happening_number {
+            let answer = self
+                .order(caller, Service::Happening)
+                .map(|()| "Ça arrive… ouvre grand tes oreilles !".to_owned());
+            Some(("Happening".into(), answer))
         } else {
             None
         }
     }
 
     /// At the end of every server tick.
-    pub fn tick(&mut self, host: &dyn ServerHost) {
+    pub fn tick(&mut self, host: &mut dyn ServerHost) {
         self.now += 1;
         let hits = std::mem::take(&mut *HITS.lock().unwrap_or_else(|e| e.into_inner()));
         for (hit, attacker) in hits {
             if let Some(visit) = self.visits.iter_mut().find(|v| v.has(hit)) {
+                // They run off, and the happening's music stops now.
                 visit.hit = true;
+                visit.hush(host);
             } else if self.config.retaliate {
-                self.provoked(host, hit, attacker);
+                self.provoked(&*host, hit, attacker);
             }
         }
         if !self.now.is_multiple_of(EVERY) {
             return;
         }
         // Calls from players who left before anyone went out.
-        for desk in [&mut self.desk, &mut self.deliveries, &mut self.bands] {
+        let desks = [
+            &mut self.desk,
+            &mut self.deliveries,
+            &mut self.bands,
+            &mut self.happenings,
+        ];
+        for desk in desks {
             let gone: Vec<u128> = desk
                 .pending()
                 .iter()
@@ -254,6 +288,7 @@ impl Police {
         }
         self.visit(host, level, Service::Delivery);
         self.visit(host, level, Service::Band);
+        self.visit(host, level, Service::Happening);
         let now = self.now;
         let mut i = 0;
         while i < self.visits.len() {
@@ -264,15 +299,16 @@ impl Police {
             }
             let seed = now / EVERY + i as u64;
             if visitors::act(host, visit, now, seed, &self.config) == Errand::Done {
-                let visit = self.visits.swap_remove(i);
+                let mut visit = self.visits.swap_remove(i);
                 visit.remove(host);
-                let (desk, cooldown) = match visit.service {
-                    Service::Delivery => {
-                        (&mut self.deliveries, self.config.delivery_cooldown_seconds)
-                    }
-                    Service::Band => (&mut self.bands, self.config.band_cooldown_seconds),
+                let cooldown = match visit.service {
+                    Service::Delivery => self.config.delivery_cooldown_seconds,
+                    Service::Band => self.config.band_cooldown_seconds,
+                    Service::Happening => self.config.happening_cooldown_seconds,
                 };
-                desk.finished(visit.caller, now, u64::from(cooldown) * TICKS_PER_SECOND);
+                let cooldown = u64::from(cooldown) * TICKS_PER_SECOND;
+                self.desk(visit.service)
+                    .finished(visit.caller, now, cooldown);
             } else {
                 i += 1;
             }
@@ -289,13 +325,9 @@ impl Police {
         }
     }
 
-    /// The courier or the band, called from `level`, goes out.
+    /// The courier, the band or the happening, called from `level`, goes out.
     fn visit(&mut self, host: &mut dyn ServerHost, level: LevelRef, service: Service) {
-        let desk = match service {
-            Service::Delivery => &mut self.deliveries,
-            Service::Band => &mut self.bands,
-        };
-        for (caller, player) in callers_in(desk, host, level) {
+        for (caller, player) in callers_in(self.desk(service), host, level) {
             let seed = self.now / EVERY + (caller as u64 & 0xffff);
             let (coming, nobody) = match service {
                 Service::Delivery => (
@@ -306,17 +338,36 @@ impl Police {
                     "La fanfare arrive !",
                     "La fanfare ne peut pas venir jusqu'ici.",
                 ),
+                Service::Happening => (
+                    "Tends l'oreille… une fanfare approche !",
+                    "La fanfare ne peut pas venir jusqu'ici.",
+                ),
             };
-            match visitors::send(host, level, player, service, self.now, seed, &self.config) {
+            // The happening's tune, and a musician for each of its parts.
+            let parts = match service {
+                Service::Happening => {
+                    let tune = &self.config.happening_tune;
+                    let parts = happening::band_for(&*host, tune).unwrap_or_default();
+                    if parts.is_empty() {
+                        log::warn!(
+                            "police: no happening without the instruments mod's tune {tune}"
+                        );
+                        self.desk(service).cancelled(caller);
+                        tell(host, player, "Personne ne répond.");
+                        continue;
+                    }
+                    parts
+                }
+                _ => Vec::new(),
+            };
+            let config = &self.config;
+            match visitors::send(host, level, player, service, parts, self.now, seed, config) {
                 Some(visit) => {
                     tell(host, player, coming);
                     self.visits.push(visit);
                 }
                 None => {
-                    match service {
-                        Service::Delivery => self.deliveries.cancelled(caller),
-                        Service::Band => self.bands.cancelled(caller),
-                    }
+                    self.desk(service).cancelled(caller);
                     tell(host, player, nobody);
                 }
             }
@@ -373,7 +424,7 @@ impl Police {
                 officer.entity.discard(host);
             }
         }
-        for visit in self.visits.drain(..) {
+        for mut visit in self.visits.drain(..) {
             visit.remove(host);
         }
         self.running = false;
@@ -830,5 +881,35 @@ mod tests {
         police.config.police_number = "18".into();
         assert!(police.dial(1, "17").is_none());
         assert!(police.dial(1, "18").is_some());
+    }
+
+    #[test]
+    fn the_happening_answers_on_its_number_zeros_and_all() {
+        let mut police = Police {
+            running: true,
+            ..Police::default()
+        };
+        // No number by default: nothing answers, not even an empty one.
+        assert!(!police.is_service_number(""));
+        assert!(police.dial(1, "").is_none() && police.dial(1, "0000").is_none());
+        police.config.happening_number = "0000".into();
+        assert!(police.is_service_number("0000"));
+        for other in ["0", "00", "000", "00000"] {
+            assert!(!police.is_service_number(other) && police.dial(1, other).is_none());
+        }
+        let (name, answer) = police.dial(1, "0000").unwrap();
+        assert_eq!(name, "Happening");
+        assert!(answer.is_ok());
+        let busy = police.dial(1, "0000").unwrap().1.unwrap_err();
+        assert!(busy.contains("déjà"), "{busy}");
+        // Its own desk and cooldown: the band still comes.
+        assert!(police.dial(1, "6139").unwrap().1.is_ok());
+        police.happenings.sent(1);
+        police
+            .happenings
+            .finished(1, police.now, 300 * TICKS_PER_SECOND);
+        let wait = police.dial(1, "0000").unwrap().1.unwrap_err();
+        assert!(wait.contains("300 s"), "{wait}");
+        assert!(police.dial(2, "0000").unwrap().1.is_ok());
     }
 }

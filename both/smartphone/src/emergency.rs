@@ -80,5 +80,12 @@ mod tests {
         assert_eq!(route("0043", band("0043"), only_42), Route::Nobody);
         // Not four digits: never a player.
         assert_eq!(route("42", band("42"), everyone), Route::Nobody);
+        // A service on 0000, zeros and all: it answers, not player 0.
+        let happening =
+            |n: &str| (n == "0000").then(|| ("Happening".to_owned(), Ok(String::new())));
+        let only_0 = |n: u16| (n == 0).then_some(7);
+        let answer = Route::Service("Happening".into(), Ok(String::new()));
+        assert_eq!(route("0000", happening("0000"), only_0), answer);
+        assert_eq!(route("000", happening("000"), only_0), Route::Nobody);
     }
 }

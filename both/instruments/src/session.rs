@@ -299,25 +299,46 @@ impl Band {
         if !knows(&tune.1) {
             return Outcome::Unknown;
         }
+        Outcome::Started(self.start(tune, std::slice::from_ref(player), now))
+    }
+
+    /// `players` start tune `tune` together, at `now + LEAD`: a session of
+    /// their own (other mods' people, the first one staying however far the
+    /// others go), which anyone nearby may join as any other.
+    pub fn start(&mut self, tune: (usize, Arc<Tune>), players: &[Player], now: i64) -> u32 {
         self.next_id = self.next_id.wrapping_add(1);
         let id = self.next_id;
         let start = now + LEAD;
+        let members = players
+            .iter()
+            .map(|p| Member {
+                entity: p.entity,
+                instrument: p.instrument,
+                quality: p.quality,
+                joined: start,
+                reading: false,
+            })
+            .collect();
         self.sessions.push(Session {
             id,
             tune: tune.0,
             music: tune.1,
             start,
-            members: vec![Member {
-                entity: player.entity,
-                instrument: player.instrument,
-                quality: player.quality,
-                joined: start,
-                reading: false,
-            }],
+            members,
             teuf: 0.0,
         });
-        self.set_place(player);
-        Outcome::Started(id)
+        for player in players {
+            self.set_place(player);
+        }
+        id
+    }
+
+    /// Ends session `id` at once, whoever plays in it; true when it was
+    /// playing.
+    pub fn stop(&mut self, id: u32) -> bool {
+        let before = self.sessions.len();
+        self.sessions.retain(|s| s.id != id);
+        self.sessions.len() != before
     }
 
     /// `entity`, who read their session's tune, now knows it.
@@ -656,6 +677,41 @@ mod tests {
         let ticked = band.tick(12, |_| None);
         assert_eq!(ticked.ended, vec![1]);
         assert!(band.sessions.is_empty());
+    }
+
+    #[test]
+    fn other_mods_people_play_together_and_stop_at_once() {
+        let mut band = Band::default();
+        let people = [
+            player(101, Trumpet, 0.0),
+            player(102, Sousaphone, 1.5),
+            player(103, SnareDrum, 3.0),
+        ];
+        let id = band.start(tune(MARCH), &people, 100);
+        let session = band.session_of(103).unwrap().clone();
+        assert_eq!(session.start, 100 + LEAD);
+        assert!(session.members.iter().all(|m| m.joined == session.start));
+        // Each plays its own part from the first note.
+        for member in &session.members {
+            let notes = due(&session, member, -1, session.start + 400);
+            assert_eq!(notes[0].index, 0);
+        }
+        // A player close by joins them, reading a tune they don't know.
+        let mut everyone = people.to_vec();
+        everyone.push(player(1, Trombone, 6.0));
+        let knows_none = |_: &Tune| false;
+        let outcome = band.ask(&everyone[3], tune(0), true, 150, knows_none, true);
+        assert_eq!(outcome, Outcome::Reading(id));
+        assert!(band.tick(160, place_of(&everyone)).ended.is_empty());
+        assert_eq!(band.session_of(1).unwrap().members.len(), 4);
+        // Stopped, it is over for everyone in it at once.
+        assert!(band.stop(id));
+        assert!(band.sessions.is_empty() && band.session_of(1).is_none());
+        assert!(
+            band.near("minecraft:overworld", [0.0, 64.0, 0.0], 170)
+                .is_none()
+        );
+        assert!(!band.stop(id));
     }
 
     #[test]

@@ -7,5 +7,12 @@
   "entity.police.musician_1": "Musician",
   "entity.police.musician_2": "Musician",
   "entity.police.musician_3": "Musician",
-  "entity.police.musician_4": "Musician"
+  "entity.police.musician_4": "Musician",
+  "entity.police.happening_trumpet": "Trumpeter",
+  "entity.police.happening_alto_sax": "Saxophonist",
+  "entity.police.happening_snare_drum": "Snare Drummer",
+  "entity.police.happening_sousaphone": "Sousaphonist",
+  "entity.police.happening_bass_drum": "Bass Drummer",
+  "entity.police.happening_euphonium": "Euphonium Player",
+  "entity.police.happening_trombone": "Trombonist"
 }

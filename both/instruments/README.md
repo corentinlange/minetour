@@ -435,7 +435,26 @@ pub fn set_dancers(source: &str, dancers: Vec<[f64; 3]>);
 pub fn accessories(stack: &ItemStack) -> Vec<Slot>;
 // The accessories' hits in a tune (`+cloche`...), by their number in Sound::Extra.
 pub const ACCESSORY_HITS: [&str; 9];
+// A band of another mod's people (its mobs: entity ids and instrument ids) starts the tune
+// `tune` (an id) where they stand; Ok(band id). Those without a part stay out.
+pub fn start_band(host: &mut dyn ServerHost, tune: &str, musicians: &[(u32, &str)]) -> Result<u32, String>;
+pub fn stop_band(host: &mut dyn ServerHost, id: u32); // at once, for everyone in it
+pub fn band_playing(id: u32) -> bool;
+pub fn tune_parts(tune: &str) -> Option<Vec<&'static str>>; // the instruments with a part
+// On a client: how a mob plays in a band it hears (its last note's beat and hand, the
+// tune's beats since the start), for its renderer: with `Person`, `person_arms`, `draw_person`.
+pub fn band_play(entity: u32, partial: f32) -> Option<BandPlay>;
 ```
+
+### Other mods' bands
+
+`start_band` makes a session of another mod's mobs (the `police` mod's happening): each plays its
+instrument's part as a player would with a Légendaire instrument, every octave and accessory
+unlocked, so the tune sounds as written. The clients play it as any session, from where each mob
+stands (the notes, the particles, the samples, the timing); players nearby join it with N, and
+dance by it. It ends with the tune (a looping one goes round until stopped), when its mobs are all
+dead or gone, or with `stop_band`, which ends it for everyone at once, players who joined too: the
+clients hear it end and stop its notes. Such a band counts for no stats or teuf record.
 
 ## Files
 

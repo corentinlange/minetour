@@ -270,13 +270,18 @@ impl Server {
             return;
         };
         store.set_name(uuid, name);
-        // Never a service's number.
+        // Never a service's number: one a service took since is changed.
         let service = |n: u16| emergency::is_service_number(&*host, &format!("{n:04}"));
+        let before = store.number(uuid);
         let number = store.number_for(uuid, random_number, service);
         if service(number) {
             log::warn!(
                 "smartphone: {name} has {number:04}, a service's number: it calls the service"
             );
+        }
+        let changed = before.filter(|b| *b != number);
+        if let Some(old) = changed {
+            log::info!("smartphone: {name}'s number {old:04} is a service's, now {number:04}");
         }
         let first = store.give_phone(uuid);
         save(store);
@@ -287,6 +292,13 @@ impl Server {
                 player,
                 "Tu as reçu un smartphone ! Clic droit avec, ou P, pour le sortir.",
             );
+        }
+        if changed.is_some()
+            && let Some(player) = host.player(uuid)
+        {
+            let line =
+                format!("Ton numéro de téléphone a changé : c'est maintenant le {number:04}.");
+            tell(host, player, &line);
         }
         self.presence(host, uuid, true);
         self.queue(uuid, proto::CALL, Call::Idle.write());

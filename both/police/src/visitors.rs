@@ -1,7 +1,8 @@
-//! The courier's and the brass band's visits in the world: who goes out,
-//! where they walk each half second, the item the courier drops, the tune the
-//! band plays.
+//! The courier's, the brass band's and the happening's visits in the world:
+//! who goes out, where they walk each half second, the item the courier
+//! drops, the tune the band plays, the happening's band started and stopped.
 use crate::config::Config;
+use crate::happening;
 use crate::patrol::{self, TICKS_PER_SECOND, flat_distance};
 use crate::server::{self, EVERY, HURRY, Npc, OUT_OF_SIGHT, WALK};
 use crate::tune::{self, BAND, Hit, TICKS_PER_EIGHTH};
@@ -36,6 +37,7 @@ static SCORE: LazyLock<Vec<Vec<Hit>>> =
 pub enum Service {
     Delivery,
     Band,
+    Happening,
 }
 
 /// A visitor, and its place in the group (the band's formation and part).
@@ -54,6 +56,10 @@ pub struct Visit {
     pub origin: [f64; 3],
     /// Someone hit one of them: they run off.
     pub hit: bool,
+    /// The happening's parts, one per musician by place.
+    pub parts: Vec<&'static str>,
+    /// The happening's band playing, in the instruments mod.
+    pub band: Option<u32>,
 }
 
 impl Visit {
@@ -62,8 +68,17 @@ impl Visit {
         self.members.iter().any(|m| m.npc.entity.id() == id)
     }
 
-    /// Takes them out of the world; the killed fall as they are.
-    pub fn remove(&self, host: &mut dyn ServerHost) {
+    /// The happening's music stops at once, if it plays.
+    pub fn hush(&mut self, host: &mut dyn ServerHost) {
+        if let Some(band) = self.band.take() {
+            happening::stop(host, band);
+        }
+    }
+
+    /// Takes them out of the world, their music stopped; the killed fall
+    /// as they are.
+    pub fn remove(&mut self, host: &mut dyn ServerHost) {
+        self.hush(host);
         for member in &self.members {
             if member.npc.living.alive(&*host) == Some(true) {
                 member.npc.entity.discard(host);
@@ -72,12 +87,15 @@ impl Visit {
     }
 }
 
-/// The courier or the band appear about `distance` blocks from `player`.
+/// The courier, the band or the happening (playing `parts`) appear about
+/// `distance` blocks from `player`.
+#[allow(clippy::too_many_arguments)]
 pub fn send(
     host: &mut dyn ServerHost,
     level: LevelRef,
     player: PlayerRef,
     service: Service,
+    parts: Vec<&'static str>,
     now: u64,
     seed: u64,
     config: &Config,
@@ -87,6 +105,7 @@ pub fn send(
     let count = match service {
         Service::Delivery => 1,
         Service::Band => BAND.len(),
+        Service::Happening => parts.len(),
     };
     let spots = server::find_spots(&*host, level, center, config.distance, seed, count)?;
     let origin = server::standing_at(spots[0]);
@@ -96,6 +115,10 @@ pub fn send(
         let kind = match service {
             Service::Delivery => COURIER,
             Service::Band => MUSICIANS[place % MUSICIANS.len()],
+            Service::Happening => match happening::kind(parts[place]) {
+                Some(kind) => kind,
+                None => continue,
+            },
         };
         match server::spawn_npc(host, &dimension, kind, at, center, config.health) {
             Some(npc) => members.push(Member { npc, place }),
@@ -113,6 +136,8 @@ pub fn send(
         trip: Trip::new(now),
         origin,
         hit: false,
+        parts,
+        band: None,
     })
 }
 
@@ -147,6 +172,7 @@ pub fn act(
         let place = caller.map(|c| match visit.service {
             Service::Delivery => visit::in_front(c, at, 1.5),
             Service::Band => visit::formation(c, visit.origin, member.place),
+            Service::Happening => happening::arc(c, visit.origin, member.place, visit.parts.len()),
         });
         let near_origin = flat_distance(at, visit.origin) < 2.0;
         match (caller, place) {
@@ -161,9 +187,28 @@ pub fn act(
     let stay = match visit.service {
         Service::Delivery => HAND_TICKS,
         Service::Band => u64::from(config.band_seconds) * TICKS_PER_SECOND,
+        // As long as the tune, `happening_seconds` at most.
+        Service::Happening if visit.band.is_some_and(|b| happening::playing(&*host, b)) => {
+            u64::from(config.happening_seconds) * TICKS_PER_SECOND
+        }
+        Service::Happening => 0,
     };
     let before = visit.trip.errand;
     let errand = visit.trip.step(now, seen, stay);
+    if before == Errand::Arriving
+        && errand == Errand::Visiting
+        && visit.service == Service::Happening
+    {
+        let musicians: Vec<(u32, &str)> = visit
+            .members
+            .iter()
+            .map(|m| (m.npc.entity.id(), visit.parts[m.place]))
+            .collect();
+        visit.band = happening::start(host, &config.happening_tune, &musicians);
+    }
+    if visit::music_stops(errand, visit.hit) {
+        visit.hush(host);
+    }
     if before == Errand::Arriving
         && errand == Errand::Visiting
         && visit.service == Service::Delivery

@@ -5,17 +5,20 @@
 //! can be killed, and can't be led or traded with.
 //!
 //! Other mods call them with [`dispatch`]; `/police` calls them for testing.
-//! [`dial`] also answers for two more services: a delivery courier who
-//! brings the caller a little something, and a brass band that comes and
-//! plays for them.
+//! [`dial`] also answers for more services: a delivery courier who brings
+//! the caller a little something, a brass band that comes and plays for
+//! them, and the happening, a band in red that plays one of the instruments
+//! mod's tunes on its instruments.
 //!
 //! Installed on the server and on every client (`side = "both"`): officers,
 //! courier and musicians are entity types of this mod (`police:officer_1`
-//! to `_4`, `police:courier`, `police:musician_1` to `_4`, copies of the
-//! wandering trader's class), and the client draws them as people.
+//! to `_4`, `police:courier`, `police:musician_1` to `_4`,
+//! `police:happening_trumpet`..., copies of the wandering trader's class),
+//! and the client draws them as people.
 mod anger;
 mod client;
 mod config;
+mod happening;
 mod patrol;
 mod server;
 mod spot;
@@ -62,7 +65,8 @@ pub fn number() -> String {
 
 /// `caller` (a player's UUID) dials `number`: None when it is no service's
 /// number. Else the service's name, for the call screen ("Police",
-/// "Livraison", "Fanfare"), and Ok with a sentence saying who is coming, or
+/// "Livraison", "Fanfare", "Happening"), and Ok with a sentence saying who
+/// is coming, or
 /// Err with why nobody is (both in French). The police goes as with
 /// [`dispatch`]; the others have cooldowns of their own.
 pub fn dial(caller: u128, number: &str) -> Option<(String, Result<String, String>)> {
@@ -107,6 +111,16 @@ impl Hooks for PoliceMod {
             let sprite = format!("police:entity/musician_{}", n + 1);
             let hold = if n == 3 { Hold::Drum } else { Hold::Horn };
             let musician = Person::new(sprite, hold, false, true);
+            event
+                .renderers
+                .register(kind.to_string(), Arc::new(musician));
+        }
+        // The happening's musicians: a type per instrument, in red outfits.
+        let outfits: Vec<String> = (1..=client::HAPPENING_OUTFITS)
+            .map(|n| format!("police:entity/happening_{n}"))
+            .collect();
+        for (part, kind) in happening::PARTS {
+            let musician = Person::happening(outfits.clone(), part);
             event
                 .renderers
                 .register(kind.to_string(), Arc::new(musician));
@@ -260,6 +274,7 @@ fn is_ours(kind: &str) -> bool {
     server::KINDS.contains(&kind)
         || kind == visitors::COURIER
         || visitors::MUSICIANS.contains(&kind)
+        || happening::is_kind(kind)
 }
 
 /// The client hears who moves their arm: entity ids.
