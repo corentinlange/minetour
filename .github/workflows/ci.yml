@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mod: [client/voice-chat, client/fast-chunks, server/voice-server, server/fast-leaf-decay, both/smartphone, both/police, both/instruments, both/screens, both/vehicles, both/dice, both/frames, both/animations, both/villages]
+        mod: [client/voice-chat, client/fast-chunks, server/voice-server, server/fast-leaf-decay, both/smartphone, both/police, both/instruments, both/screens, both/vehicles, both/dice, both/frames, both/animations, both/villages, both/hub]
     steps:
       - uses: actions/checkout@v4
 
