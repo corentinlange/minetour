@@ -104,7 +104,7 @@ def png(rows):
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
-    header = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)
@@ -136,3 +136,20 @@ for line in CRACKS:
 cracked[9][7] = WHITE
 (folder / "phone_cracked.png").write_bytes(png(cracked))
 print(folder / "phone_cracked.png")
+
+# The blocks' textures: plain white, tinted for each colour of a held phone's
+# screen, and the light wood of the photo frames, with its grain.
+
+
+def wood(x, y):
+    if (y * 7 + x // 5 * 3) % 5 == 0:
+        return (0x8A, 0x5C, 0x34, 255)
+    if (x + y * 3) % 7 == 0:
+        return (0xB0, 0x7E, 0x4C, 255)
+    return (0xA2, 0x72, 0x43, 255)
+
+
+blocks = folder.parent / "block"
+blocks.mkdir(exist_ok=True)
+(blocks / "white.png").write_bytes(png([[(255, 255, 255, 255)] * 16] * 16))
+(blocks / "frame_wood.png").write_bytes(png([[wood(x, y) for x in range(16)] for y in range(16)]))

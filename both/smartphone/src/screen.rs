@@ -1,9 +1,10 @@
 //! The screen of the phone in the hand. In the first person it shows the
 //! phone's own screen, as it draws over the game when it is out: the same
 //! pages from the same widgets (`ui::build`), open or put away, where it
-//! was left. Its pictures and flat shapes are painted into a texture
-//! (`Canvas`), its words drawn over it in the game's font, its item icons
-//! as items. Seen from outside, a phone held shows a lit screen with the
+//! was left. Its pictures and flat shapes are painted into an image
+//! (`Canvas`), drawn as flat rectangles (the game draws no texture made by a
+//! mod in the first person's hand), its words drawn over it in the game's
+//! font, its item icons as items. Seen from outside, a phone held shows a lit screen with the
 //! time.
 use crate::client::Client;
 use crate::png::Image;
@@ -17,25 +18,14 @@ use std::f32::consts::PI;
 use std::sync::{Arc, Mutex};
 
 /// A white texture, tinted for each flat colour drawn in the world.
-pub const WHITE: &str = "smartphone:screen/white";
-/// The phone's screen as the hand shows it.
-pub const HAND: &str = "smartphone:screen/hand";
+const WHITE: &str = "smartphone:block/white";
+/// The most rectangles a screen is drawn with: past it (a photo, a video),
+/// it is drawn with larger pixels.
+const MAX_PATCHES: usize = 8000;
 /// The screens of the phones looked at: this many at most, painted as a
-/// phone this small on a GUI of this size (102 pixels wide, 90 KiB).
+/// phone this small on a GUI of this size (102 pixels wide).
 pub const OTHERS: usize = 4;
 pub const OTHER_GUI: [f32; 2] = [480.0, 244.0];
-
-pub fn other_texture(slot: usize) -> String {
-    format!("smartphone:screen/other{slot}")
-}
-
-pub fn white() -> Image {
-    Image {
-        width: 4,
-        height: 4,
-        rgba: vec![255; 4 * 4 * 4],
-    }
-}
 
 /// The glass on the phone's model, in its pixels: left, bottom, right,
 /// top, and its front.
@@ -59,13 +49,21 @@ const HAND_SCALE: f32 = 0.8;
 /// face by where it faces, and one facing this far up is not darkened.
 const FACE_UP: f32 = 40.0;
 
-/// The phone's screen for the hand: the texture's size, and what is drawn
-/// over it, in its pixels.
+/// The phone's screen for the hand: its size, the rectangles it is painted
+/// with, and what is drawn over them, in its pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub size: [u32; 2],
+    pub patches: Arc<[Patch]>,
     pub words: Vec<Word>,
     pub icons: Vec<Icon>,
+}
+
+/// A rectangle of one colour: left, top, right, bottom, and 0xRRGGBB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Patch {
+    pub rect: [u32; 4],
+    pub rgb: u32,
 }
 
 /// Words drawn over the screen; a caret's place when `colour` is 0.
@@ -91,7 +89,7 @@ static PICTURES: Mutex<Option<HashMap<String, Arc<Image>>>> = Mutex::new(None);
 
 /// `picture` was uploaded as texture `name`.
 pub fn keep(name: &str, picture: &Image) {
-    if name.starts_with("smartphone:screen/") || name.starts_with("smartphone:frame/") {
+    if name.starts_with("smartphone:frame/") {
         return;
     }
     let mut pictures = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
@@ -113,7 +111,7 @@ fn picture(name: &str) -> Option<Arc<Image>> {
 
 // ---- Painting the screen ----
 
-/// The texture's height for a screen `width` pixels wide: the glass's shape.
+/// The picture's height for a screen `width` pixels wide: the glass's shape.
 pub fn glass_height(width: u32) -> u32 {
     let [left, bottom, right, top, _] = GLASS;
     (width as f32 * (top - bottom) / (right - left)).round() as u32
@@ -122,7 +120,54 @@ pub fn glass_height(width: u32) -> u32 {
 /// The phone's screen `screen` (in the widgets' pixels) as the hand shows
 /// it: its picture, and what goes over it. The picture is the glass's
 /// shape, the screen in its middle, black above and below.
-pub fn lay_out(widgets: &[Widget], screen: Rect) -> (Image, Shown) {
+pub fn lay_out(widgets: &[Widget], screen: Rect) -> Shown {
+    let (image, mut shown) = paint(widgets, screen);
+    shown.patches = (1..)
+        .map(|step| patches(&image, step))
+        .find(|p| p.len() <= MAX_PATCHES)
+        .unwrap_or_default()
+        .into();
+    shown
+}
+
+/// `image` as rectangles of one colour each, in squares of `step` pixels.
+fn patches(image: &Image, step: u32) -> Vec<Patch> {
+    let (w, h) = (image.width.div_ceil(step), image.height.div_ceil(step));
+    let colour = |x: u32, y: u32| {
+        let i = ((y * step * image.width + x * step) * 4) as usize;
+        let p = &image.rgba[i..i + 3];
+        u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])
+    };
+    let mut done = vec![false; (w * h) as usize];
+    let mut out = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            if done[(y * w + x) as usize] {
+                continue;
+            }
+            let rgb = colour(x, y);
+            let same =
+                |x: u32, y: u32, done: &[bool]| !done[(y * w + x) as usize] && colour(x, y) == rgb;
+            let right = (x..w).find(|&i| !same(i, y, &done)).unwrap_or(w);
+            let bottom = (y..h)
+                .find(|&j| !(x..right).all(|i| same(i, j, &done)))
+                .unwrap_or(h);
+            for j in y..bottom {
+                done[(j * w + x) as usize..(j * w + right) as usize].fill(true);
+            }
+            let rect = [
+                x * step,
+                y * step,
+                (right * step).min(image.width),
+                (bottom * step).min(image.height),
+            ];
+            out.push(Patch { rect, rgb });
+        }
+    }
+    out
+}
+
+fn paint(widgets: &[Widget], screen: Rect) -> (Image, Shown) {
     let width = screen[2].round().max(1.0) as u32;
     let height = glass_height(width);
     let down = ((height as f32 - screen[3]) / 2.0).floor();
@@ -442,8 +487,7 @@ pub fn icon_stacks(host: &dyn mod_api::ClientHost, shown: &Shown) -> Icons {
 // ---- In the hand ----
 
 /// Draws the phone in the first-person hand (`render_hand`), on the left
-/// or the right, with its screen (`shown`, over the texture [`HAND`]) and
-/// its item icons. The phone tilts up as the player looks ahead, so that
+/// or the right, with its screen (`shown`) and its item icons. The phone tilts up as the player looks ahead, so that
 /// its screen faces up enough never to be shaded.
 pub fn in_hand(
     render: &HandRender<'_>,
@@ -477,37 +521,30 @@ pub fn in_hand(
     draw.item(stack, ItemDisplayContext::None, None, 0);
     draw.translate([-0.5; 3]);
     if let Some(shown) = shown {
-        glass(draw, HAND, shown, icons);
+        glass(draw, shown, icons);
     }
     draw.pop();
 }
 
-/// The screen on the glass: its texture, the icons, the words, each a
+/// The screen on the glass: its picture, the icons, the words, each a
 /// little in front of the one before.
-fn glass(
-    draw: &mut dyn BlockEntityDrawContext,
-    texture: &str,
-    shown: &Shown,
-    icons: &[(ItemStack, [f32; 2])],
-) {
-    let [left, bottom, right, top, front] = GLASS;
-    // One of the texture's pixels, in the model's pixels.
+fn glass(draw: &mut dyn BlockEntityDrawContext, shown: &Shown, icons: &[(ItemStack, [f32; 2])]) {
+    let [left, _, right, top, front] = GLASS;
+    // One of the screen's pixels, in the model's pixels.
     let pixel = (right - left) / shown.size[0].max(1) as f32;
     let light = draw.light();
     draw.set_light(BRIGHT);
-    let z = (front + PICTURE_Z) / 16.0;
-    let corners = [
-        [left / 16.0, top / 16.0, z],
-        [left / 16.0, bottom / 16.0, z],
-        [right / 16.0, bottom / 16.0, z],
-        [right / 16.0, top / 16.0, z],
-    ];
-    draw.quad(texture, corners, [0.0, 0.0, 16.0, 16.0], 0xFF_FFFF);
-    // From here on, in the texture's pixels: x right, y up, from its top.
+    // From here on, in the screen's pixels: x right, y up, from its top.
     draw.push();
     draw.translate([left / 16.0, top / 16.0, front / 16.0]);
     draw.scale([pixel / 16.0; 3]);
     let lift = |l: f32| l / pixel;
+    let z = lift(PICTURE_Z);
+    for patch in shown.patches.iter() {
+        let [x0, y0, x1, y1] = patch.rect.map(|n| n as f32);
+        let corners = [[x0, -y0, z], [x0, -y1, z], [x1, -y1, z], [x1, -y0, z]];
+        draw.quad(WHITE, corners, [0.0, 0.0, 16.0, 16.0], patch.rgb);
+    }
     for (stack, [x, y]) in icons {
         draw.push();
         draw.translate([x + 8.0, -(y + 8.0), lift(ICON_Z)]);
@@ -616,7 +653,7 @@ impl EntityRenderLayer for Layer {
             }
             draw.translate([-0.5; 3]);
             match &screen {
-                Some((texture, shown, icons)) => glass(draw, texture, shown, icons),
+                Some((shown, icons)) => glass(draw, shown, icons),
                 None => lit_screen(draw, &time),
             }
             draw.pop();
@@ -689,12 +726,51 @@ mod tests {
     fn the_glass_keeps_the_screen_in_its_middle() {
         let screen = [100.0, 50.0, 50.0, 90.0];
         let widgets = [widget([100.0, 50.0, 50.0, 90.0], Paint::Fill(0xFFFF_0000))];
-        let (image, shown) = lay_out(&widgets, screen);
+        let (image, shown) = paint(&widgets, screen);
         assert_eq!(shown.size, [50, 110]);
         assert_eq!([image.width, image.height], [50, 110]);
         // Black above, the red screen in the middle.
         assert_eq!(at(&image, 25, 2), [0, 0, 0, 255]);
         assert_eq!(at(&image, 25, 55), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn patches_paint_the_same_picture() {
+        let mut canvas = Canvas::new(21, 13);
+        canvas.gradient([0.0, 0.0, 21.0, 13.0], 0xFF10_2030, 0xFFA0_B0C0);
+        canvas.fill([3.0, 2.0, 7.0, 6.0], 0xFFFF_0000);
+        canvas.fill([8.0, 5.0, 7.0, 6.0], 0xFF00_FF00);
+        let mut again = Canvas::new(21, 13);
+        let mut area = 0;
+        for Patch { rect, rgb } in patches(&canvas.image, 1) {
+            let [x0, y0, x1, y1] = rect;
+            area += (x1 - x0) * (y1 - y0);
+            let [x, y] = [x0 as f32, y0 as f32];
+            again.fill(
+                [x, y, (x1 - x0) as f32, (y1 - y0) as f32],
+                0xFF00_0000 | rgb,
+            );
+        }
+        assert_eq!(area, 21 * 13);
+        assert_eq!(again.image.rgba, canvas.image.rgba);
+        // Larger pixels still cover it all, and no more.
+        let covered: u32 = patches(&canvas.image, 4)
+            .iter()
+            .map(|p| (p.rect[2] - p.rect[0]) * (p.rect[3] - p.rect[1]))
+            .sum();
+        assert_eq!(covered, 21 * 13);
+    }
+
+    #[test]
+    fn a_screen_full_of_detail_is_drawn_with_larger_pixels() {
+        let widgets: Vec<Widget> = (0..102 * 224u32)
+            .map(|i| {
+                let at = [(i % 102) as f32, (i / 102) as f32, 1.0, 1.0];
+                widget(at, Paint::Fill(0xFF00_0000 | (i * 7919)))
+            })
+            .collect();
+        let shown = lay_out(&widgets, [0.0, 0.0, 102.0, 224.0]);
+        assert!(shown.patches.len() > 2000 && shown.patches.len() <= MAX_PATCHES);
     }
 
     #[test]
@@ -707,7 +783,7 @@ mod tests {
             widget([0.0, 0.0, 20.0, 20.0], Paint::Fill(0xFF00_FF00)),
             widget([0.0, 0.0, 0.0, 0.0], Paint::Unclip),
         ];
-        let (image, _) = lay_out(&widgets, screen);
+        let (image, _) = paint(&widgets, screen);
         let mid = at(&image, 15, 20);
         assert!(mid[0] > 120 && mid[0] < 135 && mid[2] > 220, "{mid:?}");
         assert_eq!(at(&image, 5, 5), [0, 255, 0, 255]);
@@ -728,7 +804,7 @@ mod tests {
             widget([0.0, 5.0, 40.0, 20.0], Paint::Fill(0xFF20_2020)),
             widget([2.0, 12.0, 30.0, 9.0], text("dessus")),
         ];
-        let (_, shown) = lay_out(&widgets, screen);
+        let shown = lay_out(&widgets, screen);
         let words: Vec<&str> = shown.words.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(words, ["à côté", "dessus"]);
     }

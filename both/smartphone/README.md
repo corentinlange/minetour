@@ -145,8 +145,9 @@ A phone for every player, GTA style. Installed on the server and on each player'
   and the phone shows on the other side. In the first person, its screen in the hand is the
   phone's own screen, live: every app and page, the same as at the bottom right when it is out
   (scroll, mouse over, caret included), and the page it was left on once put away. The game has
-  no way for a mod to draw its GUI into a texture: the same widgets (`ui::build`) are painted
-  into a texture by the mod (`src/screen.rs`, 20 times a second), the words drawn over it in the
+  no way for a mod to draw its GUI into a texture, nor to draw a texture of its own in the hand:
+  the same widgets (`ui::build`) are painted by the mod (`src/screen.rs`, 20 times a second) and
+  drawn as flat rectangles (a photo or a video, with larger pixels), the words drawn over it in the
   game's font and the item icons as items (flat). Each layer is set a little in front of the
   one under it, and lit by itself; the phone tilts up as the player looks ahead, so that the
   game never shades its screen (the Nether's light may still dim it a little). Seen from

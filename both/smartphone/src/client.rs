@@ -289,19 +289,15 @@ pub struct Client {
     glances: HashMap<u32, (Glance, Instant)>,
     /// What the player's own phone was said to show, and when.
     glance_sent: Option<(Glance, Instant)>,
-    /// Their screens, painted: by entity, the texture's number, its size
-    /// once made, and what goes over it.
-    others: HashMap<u32, Other>,
+    /// Their screens, painted, by entity.
+    others: HashMap<u32, (Shown, Icons)>,
     others_at: Option<Instant>,
     /// The phone's item, to draw the phones held by the players.
     phone_item: Option<mod_api::ItemKey>,
     /// A phone is in one of this player's hands.
     phone_held: bool,
-    white_made: bool,
-    /// The phone's screen in the hand: what goes over its texture, the
-    /// texture's size once made, and when it was last painted.
+    /// The phone's screen in the hand, and when it was last painted.
     hand: Option<Shown>,
-    hand_made: Option<[u32; 2]>,
     hand_at: Option<Instant>,
     /// The key that takes the phone out, as bound now, read every second;
     /// and that key pressed as the social interactions' (`social_key`).
@@ -322,9 +318,8 @@ pub struct Client {
     to_stop: Vec<SoundRef>,
     /// The framed photos in view, as their blocks draw them.
     walls: Arc<Mutex<Walls>>,
-    /// Framed photos with a texture, oldest first; the frame's wood.
+    /// Framed photos with a texture, oldest first.
     framed: VecDeque<frame::Print>,
-    wood_made: bool,
     /// A framed photo's texture was refused: none more for a while.
     framed_refused: Option<Instant>,
 }
@@ -765,16 +760,9 @@ impl Client {
         mod_api::ItemStack::new(self.phone_item?, 1)
     }
 
-    /// What `entity`'s phone shows, painted: its texture and what goes
-    /// over it. None when the server said nothing of it: a lit screen.
-    pub fn other_screen(&self, entity: u32) -> Option<(String, Shown, Icons)> {
-        let other = self.others.get(&entity)?;
-        let shown = other.shown.clone()?;
-        Some((
-            screen::other_texture(other.slot),
-            shown,
-            other.icons.clone(),
-        ))
+    /// What `entity`'s phone shows, painted, and its icons. None when the server said nothing of it: a lit screen.
+    pub fn other_screen(&self, entity: u32) -> Option<(Shown, Icons)> {
+        self.others.get(&entity).cloned()
     }
 
     /// What the phone shows now, for the players who look at it: the app,
@@ -861,26 +849,14 @@ impl Client {
         }
     }
 
-    /// Paints the screens of the phones looked at, four times a second, in
-    /// textures of their own; frees those no more looked at.
+    /// Paints the screens of the phones looked at, four times a second;
+    /// drops those no more looked at.
     pub fn others_frame(&mut self, host: &mut dyn ClientHost) {
         if self.others_at.is_some_and(|t| t.elapsed() < OTHERS_EVERY) {
             return;
         }
         self.others_at = Some(Instant::now());
-        let gone: Vec<u32> = self
-            .others
-            .keys()
-            .filter(|e| !self.glances.contains_key(e))
-            .copied()
-            .collect();
-        for entity in gone {
-            if let Some(other) = self.others.remove(&entity)
-                && other.made.is_some()
-            {
-                free(host, &screen::other_texture(other.slot));
-            }
-        }
+        self.others.retain(|e, _| self.glances.contains_key(e));
         let mut entities: Vec<u32> = self.glances.keys().copied().collect();
         entities.sort_unstable();
         for entity in entities.into_iter().take(screen::OTHERS) {
@@ -894,28 +870,9 @@ impl Client {
             let size = screen::OTHER_GUI;
             let widgets = ui::glance(&glance, size, clock::local(unix), unix);
             let rect = ui::screen_rect(ui::phone_rect(size, 1.0));
-            let (picture, shown) = screen::lay_out(&widgets, rect);
-            let slot = match self.others.get(&entity) {
-                Some(other) => other.slot,
-                None => (0..screen::OTHERS)
-                    .find(|s| self.others.values().all(|o| o.slot != *s))
-                    .unwrap_or(0),
-            };
-            let other = self.others.entry(entity).or_insert(Other {
-                slot,
-                made: None,
-                shown: None,
-                icons: Vec::new(),
-            });
-            let exists = other.made.is_some();
-            let name = screen::other_texture(slot);
-            if self.upload(host, &name, &picture, exists) {
-                let icons = screen::icon_stacks(host, &shown);
-                let other = self.others.get_mut(&entity).expect("put in above");
-                other.made = Some(shown.size);
-                other.shown = Some(shown);
-                other.icons = icons;
-            }
+            let shown = screen::lay_out(&widgets, rect);
+            let icons = screen::icon_stacks(host, &shown);
+            self.others.insert(entity, (shown, icons));
         }
     }
 
@@ -1058,9 +1015,6 @@ impl Client {
         *self = Client {
             walls: self.walls.clone(),
             framed: std::mem::take(&mut self.framed),
-            wood_made: self.wood_made,
-            white_made: self.white_made,
-            hand_made: self.hand_made,
             main_left: self.main_left,
             to_stop: self
                 .listening
@@ -1079,8 +1033,6 @@ impl Client {
             view_before: self.view_before.take(),
             shot_shown: self.shot_shown.take(),
             shot_made: self.shot_made,
-            // Their textures are freed as the screens go.
-            others: std::mem::take(&mut self.others),
             ..Client::default()
         };
         capture::aim(None);
@@ -1246,9 +1198,6 @@ impl Client {
             self.phone_off = !in_main;
             self.phone_left = self.hand_is_left(if in_main { Hand::Main } else { Hand::Off });
         }
-        if self.phone_held && !self.white_made {
-            self.white_made = upload_texture(host, screen::WHITE, &screen::white(), false);
-        }
         self.phones_seen
             .retain(|_, (at, _)| at.elapsed() < Duration::from_secs(1));
         if self.phone_item.is_none() {
@@ -1343,9 +1292,6 @@ impl Client {
         let in_view = self.walls.lock().unwrap().in_view();
         if in_view.is_empty() {
             return;
-        }
-        if !self.wood_made {
-            self.wood_made = upload_texture(host, frame::WOOD, &frame::wood(), false);
         }
         let wanted = &in_view[..in_view.len().min(FRAMED)];
         let ids: Vec<u32> = wanted.iter().map(|&(id, _)| id).collect();
@@ -3074,19 +3020,10 @@ impl Client {
                 click: None,
             });
         }
-        let (picture, shown) = screen::lay_out(&widgets, screen);
-        let exists = self.hand_made.is_some();
-        if self.upload(host, screen::HAND, &picture, exists) {
-            self.hand_made = Some(shown.size);
-            self.hand = Some(shown);
-        } else {
-            self.hand = None;
-            // Not again at once: tried again in a while.
-            self.hand_at = Some(Instant::now() + Duration::from_secs(5));
-        }
+        self.hand = Some(screen::lay_out(&widgets, screen));
     }
 
-    /// What the phone in the hand shows over its texture.
+    /// What the phone in the hand shows.
     pub fn hand(&self) -> Option<&Shown> {
         self.hand.as_ref()
     }
@@ -3408,14 +3345,6 @@ fn here(host: &dyn ClientHost) -> Option<Here> {
         pos: entity.position(host)?,
         yaw: entity.rotation(host)?[0],
     })
-}
-
-/// Another player's phone screen, painted in texture number `slot`.
-struct Other {
-    slot: usize,
-    made: Option<[u32; 2]>,
-    shown: Option<Shown>,
-    icons: Icons,
 }
 
 /// The key that takes the phone out: its name as the game knows it, and
