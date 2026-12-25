@@ -1,6 +1,6 @@
 id = "voice_chat"
 name = "Voice Chat"
-version = "1.1.5"
+version = "1.1.6"
 description = "Unofficial Simple Voice Chat client for Horizon – Minecraft proximity voice chat with positional audio, groups, push-to-talk, voice activation, and per-player volume controls. Native Rust mod."
 authors = ["JKearnsl"]
 license = "MIT"
@@ -11,9 +11,9 @@ homepage = "https://github.com/JKearnsl/voice-chat"
 issues = "https://github.com/JKearnsl/voice-chat/issues"
 
 [native]
-game = "26.3"
-horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 [[native.module]]
 id = "audio"

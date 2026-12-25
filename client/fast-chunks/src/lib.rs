@@ -7,8 +7,8 @@
 //! whatever the batches' transfer time allows. Over a slow or distant link
 //! that keeps the rate low, and chunks crawl in.
 //!
-//! The mixin (horizon-mod.toml, src/mixins/chunks_per_tick.rs) replaces the
-//! calculator's answer with 64, the most the server accepts. Remove this mod
+//! The mixin (horizon-mod.toml, src/mixins/chunks_per_tick.rs) answers 64
+//! instead of the calculator, the most the server accepts. Remove this mod
 //! once Horizon has a setting for it.
 use mod_api::Hooks;
 

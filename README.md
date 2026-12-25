@@ -8,7 +8,7 @@ Download it once, it updates itself (details in [Play](#play)):
 - **macOS**: [minetour-launcher-macos.zip](https://github.com/corentinlange/minetour/releases/latest/download/minetour-launcher-macos.zip), unzip and move **Minetour** to Applications. First launch: **Done**, then **System Settings > Privacy & Security > Open Anyway**.
 - **Linux**: [minetour-launcher-linux](https://github.com/corentinlange/minetour/releases/latest/download/minetour-launcher-linux), then `chmod +x minetour-launcher-linux`.
 
-The mods we play with on our [Horizon](https://playhorizon.dev) server (Minecraft Java 26.3 in Rust):
+The mods we play with on our [Horizon](https://playhorizon.dev) server (Minecraft Java 26.4.1 in Rust):
 proximity voice chat in game and a smartphone to take real screenshots and send them to friends.
 
 ## Play
