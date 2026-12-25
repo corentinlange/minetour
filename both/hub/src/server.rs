@@ -232,9 +232,9 @@ impl Hub {
             host.commands()
                 .run_command(&format!("fill {x} {from} {z} {ex} {to} {ez} air strict"));
         }
-        let placed = host
-            .commands()
-            .run_command(&format!("place template hub:place {x} {y} {z}"));
+        let placed = host.commands().run_command(&format!(
+            "place template hub:place {x} {y} {z} none none 1.0 0 strict"
+        ));
         host.commands().run_command(&forceload("remove", corner));
         if !placed {
             log::error!("hub: the square could not be placed at {corner:?}");
