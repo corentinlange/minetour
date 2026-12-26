@@ -311,8 +311,8 @@ def block(name, fr, en, textures, elements, *, facing=True, shape=None, collisio
     names[f"block.villages.{name}"] = (fr, en)
     out = {
         "template": "minecraft:stone",
-        "properties": {"hardness": 0.6, "explosion_resistance": 1.0, "sounds": sounds, "requires_tool": False},
-        "occludes": False,
+        "properties": {"hardness": 0.6, "explosion_resistance": 1.0, "sounds": sounds, "requires_tool": False,
+                       "occludes": False},
         "item": True,
     }
     if light:

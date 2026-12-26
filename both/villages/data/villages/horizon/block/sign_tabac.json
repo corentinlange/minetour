@@ -5,9 +5,9 @@
     "explosion_resistance": 1.0,
     "sounds": "minecraft:oak_planks",
     "requires_tool": false,
-    "light": 7
+    "light": 7,
+    "occludes": false
   },
-  "occludes": false,
   "item": true,
   "state_properties": {
     "facing": {

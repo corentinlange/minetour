@@ -9,7 +9,7 @@ Kro in the packs. The villages mod's barmen and cashiers sell it all.
 
 | Item | Effect | Recipe |
 | --- | --- | --- |
-| **Pinte de bière** (`bar:pint`) | a Kro's: a few seconds of nausea and regeneration; counts as a beer for the drunkenness and the stats (item tag `instruments:beers`) | a Kro, a glass |
+| **Pinte de bière** (`bar:pint`) | a Kro's: a few seconds of nausea and regeneration; counts as a beer for the drunkenness and the stats (item tag `c:beers`) | a Kro, a glass |
 | **Pinte de kombucha** (`bar:kombucha`) | no alcohol: light feet, higher jumps for 15 seconds and a soft landing for 5 | 3 glasses, sugar, a brown mushroom, sweet berries, a water bucket make 3 |
 
 Both leave their **Verre à pinte** (`bar:glass`; 3 glass blocks make 3).

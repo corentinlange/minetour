@@ -463,7 +463,7 @@ def main():
     # slot for an accessory at each level; the snare and bass drums only).
     # The mod reads them.
     # What counts as a beer once drunk: other mods add theirs.
-    write(DATA / "instruments/tags/item/beers.json", {"values": ["instruments:beer"]})
+    write(DATA / "c/tags/item/beers.json", {"values": ["instruments:beer"]})
     write(DATA / "instruments/tags/item/melodic.json",
           {"values": [f"instruments:{i}{s}" for i in MELODIC for s, *_ in RARITIES]})
     write(DATA / "instruments/tags/item/drums.json",

@@ -144,7 +144,7 @@ pub fn rest(stack: &ItemStack) -> Option<ItemStack> {
 /// `player` has taken a drag, the last one or not: what is heard and seen.
 pub fn dragged(host: &mut dyn ServerHost, smokers: &mut Smokers, player: PlayerRef, last: bool) {
     at_mouth(host, player, "minecraft:entity.player.breath", 0.3, 0.8);
-    puff(host, player, if last { 9 } else { 5 });
+    puff(host, player, if last { 16 } else { 10 });
     let now = host
         .level("minecraft:overworld")
         .and_then(|l| l.game_time(&*host))

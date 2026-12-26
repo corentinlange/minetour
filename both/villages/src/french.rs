@@ -509,9 +509,10 @@ fn pmu(s: &mut Site, l: &Look) {
     for lx in [2, 4, 6, 8] {
         s.set(lx, 1, d - 4, "villages:stool");
     }
-    s.facing(4, 2, d - 3, "villages:beer_tap", s.b.back());
+    // Clear of the barmen: a click on them must not land on it.
+    s.facing(1, 2, d - 3, "villages:beer_tap", s.b.back());
     s.facing(7, 2, d - 3, "villages:cash_register", s.b.back());
-    s.set(1, 2, d - 3, "minecraft:lantern");
+    s.set(8, 2, d - 3, "minecraft:lantern");
     s.set(1, 1, 1, "minecraft:jukebox");
     for lx in [2, w - 3] {
         table(s, lx, 2);
@@ -551,7 +552,7 @@ fn superette(s: &mut Site, l: &Look) {
     for lz in [1, 2] {
         s.facing(3, 1, lz, "villages:zinc_counter", s.b.right());
     }
-    s.facing(3, 2, 2, "villages:cash_register", s.b.right().opposite());
+    s.facing(3, 2, 1, "villages:cash_register", s.b.right().opposite());
     for up in [1, 2] {
         for lx in 1..5 {
             s.front(lx, up, d - 2, "villages:fridge");

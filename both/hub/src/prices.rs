@@ -61,6 +61,16 @@ pub const PRICES: &str = "\
 [barman]
 3 capsule -> instruments:beer
 8 capsule -> 3 instruments:beer
+4 capsule -> bar:pint
+4 capsule -> bar:kombucha
+16 capsule -> bar:pack_6
+30 capsule -> bar:pack_12
+56 capsule -> bar:pack_24
+64 capsule + 44 capsule -> bar:pack_48
+64 capsule -> bar:cap_bag
+4 bar:cap_bag + 32 capsule -> bar:pack_144
+1 capsule -> bar:schmeg
+16 capsule -> bar:schmeg_pack
 1 capsule -> 2 beto:ecocup
 48 capsule -> beto:jacqueline x1
 1 capsule -> 3 minecraft:bread
@@ -82,6 +92,7 @@ pub const PRICES: &str = "\
 12 capsule -> minecraft:music_disc_stal x1
 
 [guide]
+12 capsule -> tents:tent
 2 capsule -> minecraft:map
 3 capsule -> minecraft:compass
 4 capsule -> minecraft:clock

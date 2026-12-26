@@ -3,9 +3,10 @@
   "properties": {
     "hardness": 0.4,
     "explosion_resistance": 0.4,
-    "sounds": "minecraft:bamboo_wood",
+    "sounds": "minecraft:bamboo_planks",
     "requires_tool": false,
-    "push_reaction": "IMMOVEABLE"
+    "push_reaction": "IMMOVEABLE",
+    "occludes": false
   },
   "state_properties": {
     "left": {
@@ -51,7 +52,6 @@
     "left": "24",
     "facing": "north"
   },
-  "occludes": false,
   "shapes": {
     "properties": [
       "facing"
@@ -99,7 +99,8 @@
       ]
     }
   },
-  "item": {
-    "max_stack_size": 16
+  "item": true,
+  "components": {
+    "minecraft:max_stack_size": 16
   }
 }

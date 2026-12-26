@@ -451,6 +451,7 @@ impl Villages {
         let mut room = MOST.saturating_sub(total);
         for v in self.villages.iter_mut().filter(|v| v.active) {
             targets(v, now, day_time);
+            share_counters(&*host, v);
             show(host, v, seers, &mut room, self.debug);
             lights(host, v, day_time);
         }
@@ -1421,6 +1422,43 @@ fn targets(v: &mut Village, now: i64, day_time: i64) {
     }
 }
 
+/// Two people working behind the same counter can't pass each other: the
+/// first there takes the far place.
+fn share_counters(host: &dyn ServerHost, v: &mut Village) {
+    let mut at_work: HashMap<usize, Vec<(usize, [f64; 3])>> = HashMap::new();
+    for (i, p) in v.people.iter().enumerate() {
+        if p.activity != Some(Activity::Work) || p.duty.is_some() || p.listening.is_some() {
+            continue;
+        }
+        let at = p.body.as_ref().and_then(|b| b.entity.position(host));
+        if let (Some(b), Some(at)) = (v.residents[i].workplace(), at) {
+            at_work.entry(b).or_default().push((i, at));
+        }
+    }
+    for workers in at_work.values() {
+        for (n, &(a, a_at)) in workers.iter().enumerate() {
+            for &(b, b_at) in &workers[n + 1..] {
+                let (Some(mut to_a), Some(mut to_b)) = (v.people[a].target, v.people[b].target)
+                else {
+                    continue;
+                };
+                if better_swapped(a_at, b_at, to_a.at, to_b.at) {
+                    std::mem::swap(&mut to_a.at, &mut to_b.at);
+                    v.people[a].target = Some(to_a);
+                    v.people[b].target = Some(to_b);
+                }
+            }
+        }
+    }
+}
+
+/// Squared, the distances also favour the swap when one stands in the
+/// other's way.
+fn better_swapped(a: [f64; 3], b: [f64; 3], to_a: [f64; 3], to_b: [f64; 3]) -> bool {
+    let sq = |p: [f64; 3], q: [f64; 3]| flat(p, q).powi(2);
+    sq(a, to_b) + sq(b, to_a) + 0.01 < sq(a, to_a) + sq(b, to_b)
+}
+
 /// Into the world and out of it: the people near the players, the closest first.
 fn show(host: &mut dyn ServerHost, v: &mut Village, seers: &[Seer], room: &mut usize, debug: bool) {
     let mut wanted: Vec<(f64, usize)> = Vec::new();
@@ -1971,6 +2009,16 @@ mod tests {
             // In their own house.
             assert_eq!(walk::inside(&v.plan, p.target.unwrap().at), Some(r.home));
         }
+    }
+
+    #[test]
+    fn barmen_never_block_each_other() {
+        let (near, far) = ([2.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        // Come from the left: the first is at the near place, the second behind.
+        assert!(better_swapped(near, [1.4, 0.0, 0.0], near, far));
+        // Once in their places, they stay.
+        assert!(!better_swapped(far, near, far, near));
+        assert!(better_swapped(far, near, near, far));
     }
 
     #[test]

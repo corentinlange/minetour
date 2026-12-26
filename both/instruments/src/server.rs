@@ -56,7 +56,7 @@ pub const STARTER_WEAR: f64 = 0.85;
 /// The trumpet's blast blinds whoever it hits one time in this many.
 const BLAST_ODDS: u64 = 4;
 /// The item tag of the beers, counted in the stats when drunk.
-pub const BEERS: &str = "instruments:beers";
+pub const BEERS: &str = "c:beers";
 /// The bottle cap, the players' money.
 pub const BOTTLE_CAP: &str = "instruments:bottle_cap";
 /// A tune's score for an instrument: which, in its custom model data's
@@ -663,7 +663,7 @@ impl Server {
             }
             let record = self.stats.tune_record(&tune.id).map_or(0, |r| r.1);
             if let Some(feat) = self.bursts.saw(session.id, teuf, record) {
-                feats.push((players, feat));
+                feats.push((session.id, players, feat));
             }
             let band = (teuf > record).then(|| names.clone());
             self.records
@@ -672,7 +672,7 @@ impl Server {
         }
         let sessions = &self.band.sessions;
         self.bursts.keep(|id| sessions.iter().any(|s| s.id == id));
-        for (players, feat) in feats {
+        for (id, players, feat) in feats {
             let at: Vec<[f64; 3]> = players
                 .iter()
                 .filter_map(|p| p.entity().position(&*host))
@@ -687,7 +687,7 @@ impl Server {
                 let middle =
                     [0, 1, 2].map(|k| at.iter().map(|p| p[k]).sum::<f64>() / at.len() as f64);
                 self.bursts
-                    .show(host, level, &dimension, middle, feat, self.now);
+                    .show(host, level, &dimension, id, middle, feat, self.now);
             }
         }
     }

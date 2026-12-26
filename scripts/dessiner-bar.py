@@ -214,14 +214,14 @@ def pack(size):
     counts = [str(n) for n in range(1, size + 1)]
     MOD.json(MOD.data / "horizon/block" / f"{name}.json", {
         "template": "minecraft:stone",
-        "properties": {"hardness": 0.4, "explosion_resistance": 0.4, "sounds": "minecraft:bamboo_wood",
-                       "requires_tool": False, "push_reaction": "IMMOVEABLE"},
+        "properties": {"hardness": 0.4, "explosion_resistance": 0.4, "sounds": "minecraft:bamboo_planks",
+                       "requires_tool": False, "push_reaction": "IMMOVEABLE", "occludes": False},
         "state_properties": {"left": {"type": "enum", "values": counts},
                              "facing": {"type": "enum", "values": list(FACINGS)}},
         "default_state": {"left": str(size), "facing": "north"},
-        "occludes": False,
         "shapes": shapes([shape]),
-        "item": {"max_stack_size": stack},
+        "item": True,
+        "components": {"minecraft:max_stack_size": stack},
     })
     models = pack_models(size)
     MOD.json(MOD.assets / "blockstates" / f"{name}.json", {"variants": {
@@ -522,7 +522,7 @@ def main():
     MOD.json(MOD.assets / "models/item/cap_bag.json",
              {"parent": "minecraft:item/generated", "textures": {"layer0": "bar:item/cap_bag"}})
     # A pint counts as a beer for whoever counts them.
-    MOD.json(MOD.data.parent / "instruments/tags/item/beers.json", {"values": ["bar:pint"]})
+    MOD.json(MOD.data.parent / "c/tags/item/beers.json", {"values": ["bar:pint"]})
     MOD.json(MOD.data / "horizon/creative_tab/bar.json", {
         "title": "itemGroup.bar.bar",
         "icon": "bar:pint",

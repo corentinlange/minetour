@@ -364,7 +364,7 @@ I                 . N .    C C C                              . N .
 **Kro** (`instruments:beer`): 3 wheat, a sugar, a water bucket and 3 glass bottles make 3; found now and then
 in village houses' chests. Drunk like honey, it gives a few seconds of nausea and of regeneration,
 and leaves its **Capsule de bière** (bottle cap, stacks to 64). Any drink of the item tag
-`instruments:beers` counts as one, the bar mod's pint among them.
+`c:beers` counts as one, the bar mod's pint among them.
 
 **Partition vierge** (blank score): a paper and an ink sac. A tune known is written on it from the
 tunes' menu (see Knowing a tune).

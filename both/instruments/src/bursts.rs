@@ -42,6 +42,7 @@ struct Shown {
 }
 
 struct Score {
+    session: u32,
     entity: EntityRef,
     display: DisplayRef,
     scale: f32,
@@ -85,11 +86,13 @@ impl Bursts {
         self.bands.retain(|id, _| playing(*id));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         host: &mut dyn ServerHost,
         level: LevelRef,
         dimension: &str,
+        session: u32,
         middle: [f64; 3],
         feat: Feat,
         now: i64,
@@ -106,7 +109,16 @@ impl Bursts {
             entity.discard(host);
             return;
         };
+        // The band's last score makes room.
+        self.scores.retain(|s| {
+            let other = s.session != session;
+            if !other {
+                s.entity.discard(host);
+            }
+            other
+        });
         self.scores.push(Score {
+            session,
             entity,
             display,
             scale: if feat.record { RECORD_SCALE } else { SCALE },
