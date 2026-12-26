@@ -1,0 +1,222 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "beto:block/mixer_drum",
+    "drum": "beto:block/mixer_drum",
+    "mouth": "beto:block/mixer_mouth",
+    "metal": "beto:block/mixer_metal",
+    "tyre": "beto:block/mixer_tyre"
+  },
+  "elements": [
+    {
+      "from": [
+        3.0,
+        0,
+        3.0
+      ],
+      "to": [
+        6.0,
+        2,
+        29.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#metal"
+        },
+        "south": {
+          "texture": "#metal"
+        },
+        "east": {
+          "texture": "#metal"
+        },
+        "west": {
+          "texture": "#metal"
+        },
+        "down": {
+          "texture": "#metal"
+        },
+        "up": {
+          "texture": "#metal"
+        }
+      }
+    },
+    {
+      "from": [
+        6.0,
+        0,
+        6.0
+      ],
+      "to": [
+        26.0,
+        2,
+        9.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#metal"
+        },
+        "south": {
+          "texture": "#metal"
+        },
+        "east": {
+          "texture": "#metal"
+        },
+        "west": {
+          "texture": "#metal"
+        },
+        "down": {
+          "texture": "#metal"
+        },
+        "up": {
+          "texture": "#metal"
+        }
+      }
+    },
+    {
+      "from": [
+        3.0,
+        2,
+        13.0
+      ],
+      "to": [
+        6.0,
+        19,
+        19.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#metal"
+        },
+        "south": {
+          "texture": "#metal"
+        },
+        "east": {
+          "texture": "#metal"
+        },
+        "west": {
+          "texture": "#metal"
+        },
+        "down": {
+          "texture": "#metal"
+        },
+        "up": {
+          "texture": "#metal"
+        }
+      }
+    },
+    {
+      "from": [
+        0.0,
+        0,
+        8.0
+      ],
+      "to": [
+        3.0,
+        7,
+        14.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#tyre"
+        },
+        "south": {
+          "texture": "#tyre"
+        },
+        "east": {
+          "texture": "#tyre"
+        },
+        "west": {
+          "texture": "#tyre"
+        },
+        "down": {
+          "texture": "#tyre"
+        },
+        "up": {
+          "texture": "#tyre"
+        }
+      }
+    },
+    {
+      "from": [
+        10.0,
+        5,
+        10.0
+      ],
+      "to": [
+        22.0,
+        8,
+        22.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drum"
+        },
+        "south": {
+          "texture": "#drum"
+        },
+        "east": {
+          "texture": "#drum"
+        },
+        "west": {
+          "texture": "#drum"
+        },
+        "down": {
+          "texture": "#drum"
+        },
+        "up": {
+          "texture": "#drum"
+        }
+      },
+      "rotation": {
+        "origin": [
+          16.0,
+          15,
+          16.0
+        ],
+        "axis": "x",
+        "angle": 22.5
+      }
+    },
+    {
+      "from": [
+        7.0,
+        8,
+        7.0
+      ],
+      "to": [
+        25.0,
+        22,
+        25.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drum"
+        },
+        "south": {
+          "texture": "#drum"
+        },
+        "east": {
+          "texture": "#drum"
+        },
+        "west": {
+          "texture": "#drum"
+        },
+        "down": {
+          "texture": "#drum"
+        },
+        "up": {
+          "texture": "#drum"
+        }
+      },
+      "rotation": {
+        "origin": [
+          16.0,
+          15,
+          16.0
+        ],
+        "axis": "x",
+        "angle": 22.5
+      }
+    }
+  ]
+}
