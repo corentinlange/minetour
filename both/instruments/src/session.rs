@@ -1,6 +1,9 @@
 //! Playing together. A player who starts a tune near someone already
 //! playing one joins them, as in Sea of Thieves: same tune, same tempo,
-//! from the next bar, each instrument playing its own part.
+//! from the next bar, each instrument playing its own part. When a tune has
+//! several parts for an instrument (`trumpet`, `trumpet_2`), its players
+//! take them in turn: the first the part 1, the next the part 2, then the
+//! part with the fewest players.
 //!
 //! The server owns the sessions: the tune, the game tick its first step
 //! falls on, and who plays (with the quality of their instrument). It sends
@@ -23,13 +26,15 @@ pub const JOIN_DISTANCE: f64 = 16.0;
 /// leaves it (but the one who started it).
 pub const DRIFT_DISTANCE: f64 = 32.0;
 /// At most this many players in a session.
-pub const MAX_MEMBERS: usize = 16;
+pub const MAX_MEMBERS: usize = 32;
 
 /// One player of a session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
     pub entity: u32,
     pub instrument: Instrument,
+    /// Which of the instrument's parts they play: 0 for its first.
+    pub voice: u8,
     /// How their part sounds: their instrument's quality, with the wrong
     /// notes of reading when they do.
     pub quality: Quality,
@@ -136,7 +141,7 @@ pub struct Due {
 /// The notes of `member`'s part in `session` that start after tick `after`
 /// and up to `upto`, in order.
 pub fn due(session: &Session, member: &Member, after: i64, upto: i64) -> Vec<Due> {
-    let part = session.tune().part(member.instrument);
+    let part = session.tune().part(member.instrument, member.voice);
     let length = session.length();
     let from = (after + 1).max(member.joined).max(session.start);
     let upto = session.end().map_or(upto, |end| upto.min(end - 1));
@@ -171,6 +176,9 @@ pub fn due(session: &Session, member: &Member, after: i64, upto: i64) -> Vec<Due
 pub struct Player {
     pub entity: u32,
     pub instrument: Instrument,
+    /// The part they ask for (other mods' people may); None takes the next
+    /// one free.
+    pub voice: Option<u8>,
     pub quality: Quality,
     pub level: String,
     pub at: [f64; 3],
@@ -282,9 +290,11 @@ impl Band {
                 return Outcome::CantRead;
             }
             let joined = session.join_tick(now).unwrap_or(now + LEAD);
+            let voice = free_voice(session.tune(), player.instrument, &session.members);
             session.members.push(Member {
                 entity: player.entity,
                 instrument: player.instrument,
+                voice,
                 quality: played(player.quality, reads),
                 joined,
                 reading: reads,
@@ -299,25 +309,50 @@ impl Band {
         if !knows(&tune.1) {
             return Outcome::Unknown;
         }
+        Outcome::Started(self.start(tune, std::slice::from_ref(player), now))
+    }
+
+    /// `players` start tune `tune` together, at `now + LEAD`: a session of
+    /// their own (other mods' people, the first one staying however far the
+    /// others go), which anyone nearby may join as any other.
+    pub fn start(&mut self, tune: (usize, Arc<Tune>), players: &[Player], now: i64) -> u32 {
         self.next_id = self.next_id.wrapping_add(1);
         let id = self.next_id;
         let start = now + LEAD;
+        let mut members: Vec<Member> = Vec::new();
+        for p in players {
+            let voice = p
+                .voice
+                .unwrap_or_else(|| free_voice(&tune.1, p.instrument, &members));
+            members.push(Member {
+                entity: p.entity,
+                instrument: p.instrument,
+                voice,
+                quality: p.quality,
+                joined: start,
+                reading: false,
+            });
+        }
         self.sessions.push(Session {
             id,
             tune: tune.0,
             music: tune.1,
             start,
-            members: vec![Member {
-                entity: player.entity,
-                instrument: player.instrument,
-                quality: player.quality,
-                joined: start,
-                reading: false,
-            }],
+            members,
             teuf: 0.0,
         });
-        self.set_place(player);
-        Outcome::Started(id)
+        for player in players {
+            self.set_place(player);
+        }
+        id
+    }
+
+    /// Ends session `id` at once, whoever plays in it; true when it was
+    /// playing.
+    pub fn stop(&mut self, id: u32) -> bool {
+        let before = self.sessions.len();
+        self.sessions.retain(|s| s.id != id);
+        self.sessions.len() != before
     }
 
     /// `entity`, who read their session's tune, now knows it.
@@ -461,6 +496,20 @@ impl Band {
     }
 }
 
+/// The part a newcomer on `instrument` takes beside `members`: among the
+/// instrument's parts that play, the first with the fewest players on it.
+pub fn free_voice(tune: &Tune, instrument: Instrument, members: &[Member]) -> u8 {
+    (0..tune.voices(instrument))
+        .filter(|v| !tune.part(instrument, *v).is_empty())
+        .min_by_key(|v| {
+            members
+                .iter()
+                .filter(|m| m.instrument == instrument && m.voice == *v)
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// How a member's part sounds: worse while they read it.
 fn played(quality: Quality, reading: bool) -> Quality {
     if reading { quality.reading() } else { quality }
@@ -480,6 +529,7 @@ mod tests {
         Player {
             entity,
             instrument,
+            voice: None,
             quality: Quality::best(),
             level: "minecraft:overworld".into(),
             at: [x, 64.0, 0.0],
@@ -585,7 +635,7 @@ mod tests {
         let length = i64::from(session.tune().ticks());
         let (trumpet, snare) = (&session.members[0], &session.members[1]);
         let all_trumpet = due(&session, trumpet, -1, session.start + length - 1);
-        assert_eq!(all_trumpet.len(), session.tune().part(Trumpet).len());
+        assert_eq!(all_trumpet.len(), session.tune().part(Trumpet, 0).len());
         assert_eq!(all_trumpet[0].tick, session.start);
         // The snare starts on a bar, on its part's first note of that bar.
         let first = due(&session, snare, -1, snare.joined + 10)[0];
@@ -659,6 +709,102 @@ mod tests {
     }
 
     #[test]
+    fn other_mods_people_play_together_and_stop_at_once() {
+        let mut band = Band::default();
+        let people = [
+            player(101, Trumpet, 0.0),
+            player(102, Sousaphone, 1.5),
+            player(103, SnareDrum, 3.0),
+        ];
+        let id = band.start(tune(MARCH), &people, 100);
+        let session = band.session_of(103).unwrap().clone();
+        assert_eq!(session.start, 100 + LEAD);
+        assert!(session.members.iter().all(|m| m.joined == session.start));
+        // Each plays its own part from the first note.
+        for member in &session.members {
+            let notes = due(&session, member, -1, session.start + 400);
+            assert_eq!(notes[0].index, 0);
+        }
+        // A player close by joins them, reading a tune they don't know.
+        let mut everyone = people.to_vec();
+        everyone.push(player(1, Trombone, 6.0));
+        let knows_none = |_: &Tune| false;
+        let outcome = band.ask(&everyone[3], tune(0), true, 150, knows_none, true);
+        assert_eq!(outcome, Outcome::Reading(id));
+        assert!(band.tick(160, place_of(&everyone)).ended.is_empty());
+        assert_eq!(band.session_of(1).unwrap().members.len(), 4);
+        // Stopped, it is over for everyone in it at once.
+        assert!(band.stop(id));
+        assert!(band.sessions.is_empty() && band.session_of(1).is_none());
+        assert!(
+            band.near("minecraft:overworld", [0.0, 64.0, 0.0], 170)
+                .is_none()
+        );
+        assert!(!band.stop(id));
+    }
+
+    /// A tune with two trumpet parts and one trombone part.
+    fn two_trumpets() -> (usize, Arc<Tune>) {
+        let text = "format = 1\nid = \"duo\"\nname = \"Duo\"\nlooping = true\n\
+                    tempo = [[1, 150]]\nmeter = [[1, 16]]\n[parts]\n\
+                    trumpet = \"| C5:16 |\"\ntrumpet_2 = \"| E4:16 |\"\n\
+                    trombone = \"| C3:16 |\"\n";
+        (9, Arc::new(crate::tunefile::read(text).unwrap()))
+    }
+
+    #[test]
+    fn players_of_one_instrument_take_its_parts_in_turn() {
+        let mut band = Band::default();
+        let players: Vec<Player> = (1..=4)
+            .map(|n| player(n, if n == 4 { Trombone } else { Trumpet }, f64::from(n)))
+            .collect();
+        for (n, p) in players.iter().enumerate() {
+            band.ask(p, two_trumpets(), true, n as i64, |_| true, true);
+        }
+        let session = band.session_of(1).unwrap().clone();
+        let voices: Vec<u8> = session.members.iter().map(|m| m.voice).collect();
+        // Part 1, part 2, then part 1 again; the trombone its only one.
+        assert_eq!(voices, [0, 1, 0, 0]);
+        let second = due(&session, &session.members[1], -1, session.start + 40);
+        assert_eq!(second[0].note.sound, crate::instrument::Sound::Note(64));
+        // The first one leaves: one player on each part, a newcomer takes the first.
+        band.leave(1);
+        band.ask(
+            &player(5, Trumpet, 2.0),
+            two_trumpets(),
+            true,
+            50,
+            |_| true,
+            true,
+        );
+        let session = band.session_of(5).unwrap();
+        assert_eq!(session.members.last().unwrap().voice, 0);
+        // A tune with one part for the instrument: everyone on it.
+        let mut march = Band::default();
+        ask(&mut march, &players[0], MARCH, 0);
+        ask(&mut march, &players[1], MARCH, 1);
+        assert!(
+            march
+                .session_of(2)
+                .unwrap()
+                .members
+                .iter()
+                .all(|m| m.voice == 0)
+        );
+    }
+
+    #[test]
+    fn other_mods_people_may_choose_their_part() {
+        let mut band = Band::default();
+        let mut people = vec![player(101, Trumpet, 0.0), player(102, Trumpet, 1.0)];
+        people[0].voice = Some(1);
+        band.start(two_trumpets(), &people, 0);
+        let voices: Vec<u8> = band.sessions[0].members.iter().map(|m| m.voice).collect();
+        // The second takes the part left with the fewest: the first.
+        assert_eq!(voices, [1, 0]);
+    }
+
+    #[test]
     fn the_teuf_warms_up_with_the_players() {
         let mut band = Band::default();
         let players: Vec<Player> = (0..4).map(|n| player(n, Trumpet, f64::from(n))).collect();
@@ -676,5 +822,33 @@ mod tests {
         // Four perfect musicians with the best trumpets: 10 × 4 × 1.4 × 1.05.
         let teuf = band.session_of(0).unwrap().teuf;
         assert!((58.3..=58.8).contains(&teuf), "{teuf}");
+    }
+
+    #[test]
+    fn a_chord_is_due_all_at_once() {
+        let text = "format = 1\nid = \"a\"\nname = \"A\"\nlooping = false\n\
+                    tempo = [[1, 150]]\nmeter = [[1, 16]]\n[parts]\n\
+                    marimba = \"| [C5 E5 G5]:8 C6:8 |\"\n";
+        let music = Arc::new(crate::tunefile::read(text).unwrap());
+        let member = Member {
+            entity: 1,
+            instrument: Marimba,
+            voice: 0,
+            quality: Quality::best(),
+            joined: 100,
+            reading: false,
+        };
+        let session = Session {
+            id: 1,
+            tune: 5,
+            music,
+            start: 100,
+            members: vec![member.clone()],
+            teuf: 0.0,
+        };
+        let chord = due(&session, &member, 99, 100);
+        let ticks: Vec<_> = chord.iter().map(|d| (d.tick, d.index)).collect();
+        assert_eq!(ticks, [(100, 0), (100, 1), (100, 2)]);
+        assert_eq!(due(&session, &member, 100, 116).len(), 1);
     }
 }

@@ -2,8 +2,9 @@
 """Draws the police mod's 64x64 skins, in
 both/police/assets/police/textures/entity/: the four officers
 (officer_{1..4}.png), the delivery courier (courier.png), the four musicians
-of the brass band (musician_{1..4}.png), and gear.png, what they carry: the
-baton, the courier's bag, the trumpet, the drum and its stick, the shako.
+of the brass band (musician_{1..4}.png), the happening's six musicians in red
+(happening_{1..6}.png), and gear.png, what they carry: the baton, the
+courier's bag, the trumpet, the drum and its stick, the shako.
 
 Written by hand, without libraries. Run it again after changing the drawing.
 The layout is a player skin's (64x64, wide arms): every box of the model has its
@@ -324,6 +325,70 @@ def draw_musician(person):
     return pixels
 
 
+# The happening: bright red marching jackets with white braid across the
+# chest and gold buttons, a white collar and cuffs, black trousers and shoes,
+# a black peaked cap with a red band for some. Each their own face.
+SCARLET = (204, 24, 36, 255)
+SCARLET_DARK = (150, 14, 26, 255)
+HAPPENING = [
+    {"skin": (234, 192, 164), "hair": (60, 40, 26), "eyes": (70, 110, 160), "style": "short", "vest": False, "cap": True, "gloves": False},
+    {"skin": (120, 80, 56), "hair": (22, 18, 16), "eyes": (52, 34, 24), "style": "bun", "vest": False, "cap": False, "gloves": True},
+    {"skin": (222, 176, 140), "hair": (186, 140, 70), "eyes": (60, 100, 70), "style": "beard", "vest": False, "cap": True, "gloves": True},
+    {"skin": (176, 124, 90), "hair": (40, 28, 22), "eyes": (70, 50, 30), "style": "ponytail", "vest": False, "cap": True, "gloves": False},
+    {"skin": (92, 60, 42), "hair": (18, 14, 12), "eyes": (40, 26, 18), "style": "beard", "vest": False, "cap": False, "gloves": False},
+    {"skin": (240, 206, 184), "hair": (150, 60, 34), "eyes": (80, 120, 150), "style": "ponytail", "vest": False, "cap": False, "gloves": True},
+]
+
+
+def draw_happening(person):
+    pixels = draw(person)
+    skin = person["skin"] + (255,)
+    hands = WHITE if person["gloves"] else skin
+    dress(pixels, SCARLET, SCARLET, WHITE, BLACK, BLACK, hands)
+    x, y, w, _ = BODY["front"]
+    for i in (2, 5):
+        pixels[y][x + i] = WHITE  # the high collar
+    for row in range(1, 10):
+        pixels[y + row][x + 3] = SCARLET_DARK  # where the jacket closes
+        pixels[y + row][x + 4] = SCARLET_DARK
+    for row in (2, 4, 6, 8):
+        for i in (1, 2, 5, 6):
+            pixels[y + row][x + i] = WHITE  # the braid, side to side
+        pixels[y + row][x + 3] = GOLD
+        pixels[y + row][x + 4] = GOLD  # its buttons
+    x, y, w, _ = BODY["back"]
+    for i in range(w):
+        pixels[y][x + i] = WHITE  # the collar, round the back
+    for row in (3, 4):
+        pixels[y + row][x + 3] = WHITE
+        pixels[y + row][x + 4] = WHITE  # a knot of braid between the shoulders
+    for name in SIDES:
+        paint(pixels, BODY[name], SCARLET_DARK, [10])  # the jacket's hem
+    for arm in (RIGHT_ARM, LEFT_ARM):
+        paint(pixels, arm["top"], WHITE)
+        x, y, w, _ = arm["right"] if arm is RIGHT_ARM else arm["left"]
+        for i in range(w):
+            pixels[y][x + i] = WHITE
+            pixels[y + 1][x + i] = GOLD if i % 2 == 0 else WHITE  # the epaulette's fringe
+        for name in SIDES:
+            x, y, w, _ = arm[name]
+            pixels[y + 7][x + 1] = GOLD  # a button on the cuff
+    for leg in (RIGHT_LEG, LEFT_LEG):
+        x, y, w, _ = leg["right"] if leg is RIGHT_LEG else leg["left"]
+        for row in range(0, 10):
+            pixels[y + row][x + w // 2] = SCARLET  # a red stripe down the side
+    if person["cap"]:
+        for name in ("top", *SIDES):
+            paint(pixels, HAT[name], BLACK, None if name == "top" else range(0, 2))
+        for name in SIDES:
+            paint(pixels, HAT[name], SCARLET, [2])
+        paint(pixels, HAT["front"], shade(BLACK, 14), [3])  # the peak
+        x, y, _, _ = HAT["front"]
+        pixels[y + 1][x + 3] = GOLD
+        pixels[y + 1][x + 4] = GOLD  # a plain badge
+    return pixels
+
+
 def draw_gear():
     pixels = [[CLEAR] * SIZE for _ in range(SIZE)]
 
@@ -405,6 +470,8 @@ drawings = {f"officer_{n}": draw(officer) for n, officer in enumerate(OFFICERS, 
 drawings["courier"] = draw_courier()
 for n, person in enumerate(MUSICIANS, 1):
     drawings[f"musician_{n}"] = draw_musician(person)
+for n, person in enumerate(HAPPENING, 1):
+    drawings[f"happening_{n}"] = draw_happening(person)
 drawings["gear"] = draw_gear()
 for name, pixels in drawings.items():
     path = out / f"{name}.png"

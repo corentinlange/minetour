@@ -10,9 +10,9 @@
 //! picture down and gives back the item.
 use mod_api::{
     BlockEntityPart, BlockEntitySubmitEvent, BlockEntityUpdateTagEvent, BlockFace, BlockPart,
-    BlockUpdateFlags, ClientHost, Compound, CubeFace, HostBlockStates, InteractionResult, ItemKey,
-    ItemPart, ItemStack, LevelRandomHost, OnItemUseFirstEvent, PreRemoveSideEffectsEvent,
-    ServerHost, SupportType, Tag, Text,
+    BlockUpdateFlags, ClientHost, Compound, CubeFace, HostBlockStates, Identifier,
+    InteractionResult, ItemKey, ItemPart, ItemStack, LevelRandomHost, OnItemUseFirstEvent,
+    PreRemoveSideEffectsEvent, RenderTypeRef, ServerHost, SupportType, Tag, Text,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -23,8 +23,8 @@ pub const BLOCK: &str = "smartphone:photo_frame";
 /// The block entity type of [`BLOCK`].
 pub const BLOCK_ENTITY: &str = "photo_frame";
 pub const PAPER: &str = "minecraft:paper";
-/// The wood the frame is drawn with, a texture the client makes.
-pub const WOOD: &str = "smartphone:frame/wood";
+/// The wood the frame is drawn with.
+const WOOD: &str = "smartphone:block/frame_wood";
 /// The longest side of a framed photo's texture, in pixels.
 pub const TEXTURE_SIDE: u32 = 160;
 
@@ -472,30 +472,6 @@ pub fn texture_size(shape: [u8; 2]) -> [u32; 2] {
     }
 }
 
-/// Light wood with its grain, 16 x 16.
-pub fn wood() -> crate::png::Image {
-    let mut rgba = Vec::with_capacity(16 * 16 * 4);
-    for y in 0..16u32 {
-        for x in 0..16u32 {
-            // Grain along the strip, a darker line every few pixels.
-            let grain = (y * 7 + x / 5 * 3) % 5 == 0;
-            let [r, g, b] = if grain {
-                [0x8a, 0x5c, 0x34]
-            } else if (x + y * 3) % 7 == 0 {
-                [0xb0, 0x7e, 0x4c]
-            } else {
-                [0xa2, 0x72, 0x43]
-            };
-            rgba.extend([r, g, b, 255]);
-        }
-    }
-    crate::png::Image {
-        width: 16,
-        height: 16,
-        rgba,
-    }
-}
-
 /// A block of a picture: drawn on the client, taken down with the rest
 /// on the server.
 pub struct FramePart {
@@ -532,7 +508,7 @@ impl BlockEntityPart for FramePart {
         }
     }
 
-    fn block_entity_submit(&self, _: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
         let Some(cell) = Cell::from_nbt(&event.entity.nbt) else {
             return;
         };
@@ -542,7 +518,11 @@ impl BlockEntityPart for FramePart {
             walls.wanted.insert(print, Instant::now());
             walls.ready.contains(&print)
         };
-        draw_cell(&mut *event.draw, &cell, ready);
+        let photo = Identifier::parse(&texture(print))
+            .ok()
+            .filter(|_| ready)
+            .map(|id| host.render_assets().entity_cutout(&id));
+        draw_cell(&mut *event.draw, &cell, photo);
     }
 }
 
@@ -552,29 +532,24 @@ const DEPTH: f32 = 1.0;
 const FRAME_DEPTH: f32 = 1.6;
 const FRAME_WIDTH: f32 = 1.0;
 
-/// A block of a picture: its part of the photo (or a dark board until the
-/// photo comes), and the frame where it is on the picture's edge. Drawn
+/// A block of a picture: its part of the `photo` (or a dark board until it
+/// comes), and the frame where it is on the picture's edge. Drawn
 /// facing south, then turned.
-fn draw_cell(draw: &mut dyn mod_api::BlockEntityDrawContext, cell: &Cell, ready: bool) {
+fn draw_cell(
+    draw: &mut dyn mod_api::BlockEntityDrawContext,
+    cell: &Cell,
+    photo: Option<RenderTypeRef>,
+) {
     draw.push();
     draw.rotate_about([0.0, 1.0, 0.0], cell.side.degrees(), [0.5, 0.5, 0.5]);
     let z = DEPTH / 16.0;
     let corners = [[0.0, 1.0, z], [0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z]];
     let [w, h] = cell.size.map(f32::from);
     let [col, row] = cell.at.map(f32::from);
-    if ready {
-        let uv = [
-            col * 16.0 / w,
-            row * 16.0 / h,
-            (col + 1.0) * 16.0 / w,
-            (row + 1.0) * 16.0 / h,
-        ];
-        draw.quad(
-            &texture((cell.photo, shape(cell.size))),
-            corners,
-            uv,
-            0xFF_FFFF,
-        );
+    if let Some(photo) = photo {
+        let ([u0, u1], [v0, v1]) = ([col / w, (col + 1.0) / w], [row / h, (row + 1.0) / h]);
+        let uv = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+        draw.textured_quad(photo, corners, uv, 0xFF_FFFF);
     } else {
         draw.quad(WOOD, corners, [0.0, 0.0, 16.0, 16.0], 0x40_3830);
     }
@@ -692,6 +667,5 @@ mod tests {
         assert_eq!(texture_size([3, 4]), [120, 160]);
         assert_eq!(texture_size([1, 1]), [160, 160]);
         assert_ne!(texture((7, [4, 3])), texture((7, [1, 1])));
-        assert_eq!(wood().rgba.len(), 16 * 16 * 4);
     }
 }

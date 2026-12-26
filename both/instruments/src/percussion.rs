@@ -571,7 +571,7 @@ mod tests {
                 .filter(|(i, _, _)| *i == instrument)
                 .map(|(_, _, h)| *h)
                 .collect();
-            if instrument.in_band() {
+            if !instrument.is_hand() {
                 assert!(tokens.is_empty());
             } else {
                 assert_eq!(tokens, instrument.hits(), "{instrument:?}");

@@ -14,9 +14,32 @@ pub struct Voice {
     pub volume: f32,
     /// Ticks after the note's own time (a flam's second stroke).
     pub delay: u32,
-    /// A note that is held, faded out when it ends; a hit rings out.
+    /// A note that is held, faded out when it ends; a hit rings out (and
+    /// so does the marimba's note).
     pub held: bool,
 }
+
+/// How long a held note's sample holds its note, in ticks at pitch 1: its
+/// 2 s less the fade at its end (`scripts/sons-instruments.py`).
+const SAMPLE_HELD: f32 = 33.0;
+/// Ticks two copies of a held sample overlap when it starts again.
+pub const RENEW_OVERLAP: u32 = 8;
+/// The volume a sample started again begins at, a share of its own: low
+/// enough to hide its attack as it fades in.
+pub const RENEW_FROM: f32 = 0.05;
+
+/// Ticks after which a held sample played at `pitch` starts again, fading
+/// in over `RENEW_OVERLAP` ticks while the one playing fades out: a note
+/// lasts as long as it is held, longer than its sample.
+pub fn renew_after(pitch: f32) -> i64 {
+    let held = (SAMPLE_HELD / pitch.clamp(0.5, 2.0)) as i64;
+    (held - i64::from(RENEW_OVERLAP)).max(i64::from(RENEW_OVERLAP))
+}
+
+/// Ticks between two strokes of a marimba's roll.
+pub const ROLL_GAP: i64 = 2;
+/// A marimba's note held this many ticks starts rolling.
+pub const ROLL_AFTER: i64 = 6;
 
 /// A number from the parts, the same everywhere (splitmix64).
 pub fn seed(parts: &[u64]) -> u64 {
@@ -56,7 +79,7 @@ pub fn voices(instrument: Instrument, quality: Quality, sound: Sound, seed: u64)
                 return Vec::new();
             }
             if wrong && unit(seed, 1) >= 0.55 {
-                // A "canard": the note cracks.
+                // A "canard": the note cracks (a dead stroke on the marimba).
                 let pitch =
                     semitones(f64::from(key) - f64::from(instrument.crack_root()) + cents / 100.0);
                 return vec![Voice {
@@ -81,7 +104,7 @@ pub fn voices(instrument: Instrument, quality: Quality, sound: Sound, seed: u64)
                 pitch: semitones(f64::from(key) - f64::from(root) + cents / 100.0),
                 volume: 1.0,
                 delay: 0,
-                held: true,
+                held: !instrument.is_struck(),
             }]
         }
         Sound::Hit(hit) => {
@@ -205,6 +228,19 @@ mod tests {
             assert!((played - 46.0).abs() <= 1.0 + 0.25 + 1e-9, "{played}");
             assert!(v.event.starts_with("instruments:sousaphone.g0."));
         }
+    }
+
+    #[test]
+    fn winds_hold_their_notes_and_the_marimba_rings() {
+        let best = Quality::best();
+        let flute = voices(Instrument::Flute, best, Sound::Note(72), 1);
+        assert!(flute[0].held);
+        let marimba = voices(Instrument::Marimba, best, Sound::Note(72), 1);
+        assert!(!marimba[0].held);
+        // A held sample starts again before it runs out, sooner when sped up.
+        assert!(renew_after(1.0) > renew_after(1.5));
+        assert!(renew_after(1.0) + i64::from(RENEW_OVERLAP) <= 33);
+        assert!(renew_after(2.0) >= i64::from(RENEW_OVERLAP));
     }
 
     #[test]

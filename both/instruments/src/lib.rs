@@ -1,5 +1,6 @@
 //! A brass band's instruments: trumpet, trombone, euphonium, sousaphone,
-//! alto sax, snare drum and bass drum, each in five qualities.
+//! alto sax, snare drum and bass drum, tenor and baritone sax, mellophone,
+//! flute, clarinet and marimba, each in five qualities.
 //!
 //! In hand, the number keys play the notes of a scale (or a drum's hits)
 //! and the use key plays the last one again; everyone around hears them,
@@ -36,6 +37,7 @@ mod records;
 mod repertoire;
 mod server;
 mod session;
+mod spatial;
 mod spot;
 mod stats;
 mod teuf;
@@ -75,7 +77,7 @@ use mod_api::{
     RenderFramePreEvent, RenderGuiPostEvent, RenderHandEvent, RenderWornEquipmentEvent,
     RightClickItemEvent, RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
-    ServerTickPhase, StandaloneModelsEvent,
+    ServerTickPhase, SettingSpec, StandaloneModelsEvent,
 };
 use server::{Blow, Server};
 use stats::Measure;
@@ -94,8 +96,9 @@ fn client() -> MutexGuard<'static, Client> {
 
 /// An instrument as an item, for other mods (the phone's shop): `kind` one
 /// of `trumpet`, `trombone`, `bass_drum`, `snare_drum`, `euphonium`,
-/// `sousaphone`, `alto_sax`, or a hand percussion: `tambourine`, `maracas`,
-/// `triangle`, `claves`, `guiro`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
+/// `sousaphone`, `alto_sax`, `tenor_sax`, `baritone_sax`, `mellophone`,
+/// `flute`, `clarinet`, `marimba`, or a hand percussion: `tambourine`,
+/// `maracas`, `triangle`, `claves`, `guiro`; `rarity` 0 (Normal) to 4 (Légendaire); `wear`
 /// 0 (new), 1 ("poqué") or 2 ("très poqué"), never out of order.
 pub fn instrument_stack(
     host: &dyn ServerHost,
@@ -181,6 +184,93 @@ pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32> {
     client().teuf_near(host, at)
 }
 
+/// Starts a band of other mods' people (a mod's mobs, `musicians`: their
+/// entity ids and instruments, as `instrument_kinds` names them) playing the
+/// tune `tune` (its id: a built-in one, or one of the server's) from where
+/// they stand, a little after now. Each plays their instrument's part as a
+/// player with a Légendaire instrument would, every octave and accessory
+/// unlocked; those whose instrument has no part in the tune stay out. When
+/// the tune has several parts for an instrument, its musicians take them in
+/// order (the first the part 1, the next the part 2…), or the one a
+/// musician names: `trumpet_2` instead of `trumpet` (`tune_part_names`).
+/// Everyone around hears it as any band, and players nearby may join it
+/// (N). It ends with the tune (a looping one goes round until stopped), when
+/// all its people are dead or gone, or with `stop_band`. Its id, or why not.
+pub fn start_band(
+    host: &mut dyn ServerHost,
+    tune: &str,
+    musicians: &[(u32, &str)],
+) -> Result<u32, String> {
+    let musicians: Vec<(u32, Instrument, Option<u8>)> = musicians
+        .iter()
+        .filter_map(|&(entity, kind)| {
+            let (instrument, voice) = tunes::read_part_name(kind)?;
+            Some((entity, instrument, voice))
+        })
+        .collect();
+    server().start_band(host, tune, &musicians)
+}
+
+/// Band `id` (from `start_band`) stops at once, for everyone playing in it,
+/// players who joined too: every client around stops its notes.
+pub fn stop_band(host: &mut dyn ServerHost, id: u32) {
+    server().stop_band(host, id);
+}
+
+/// Whether band `id` (from `start_band`) still plays.
+pub fn band_playing(id: u32) -> bool {
+    server().band_playing(id)
+}
+
+/// The instruments with a part in the server's tune `tune` (its id), as
+/// `instrument_kinds` names them; None when there is no such tune.
+pub fn tune_parts(tune: &str) -> Option<Vec<&'static str>> {
+    let server = server();
+    let (_, music) = server.tunes.find(tune)?;
+    let parts = Instrument::ALL
+        .iter()
+        .filter(|i| music.has_part(**i))
+        .map(|i| i.id())
+        .collect();
+    Some(parts)
+}
+
+/// Each part of the server's tune `tune` (its id) that plays, as a tune
+/// file names it: `trumpet`, `trumpet_2`… (`start_band` takes these names);
+/// None when there is no such tune.
+pub fn tune_part_names(tune: &str) -> Option<Vec<String>> {
+    let server = server();
+    let (_, music) = server.tunes.find(tune)?;
+    Some(music.part_names())
+}
+
+/// The name the players see of the server's tune `tune` (its id): "Les
+/// Saints" for `saints`; None when there is no such tune.
+pub fn tune_name(tune: &str) -> Option<String> {
+    let server = server();
+    let (_, music) = server.tunes.find(tune)?;
+    Some(music.name.clone())
+}
+
+/// How another mod's person plays in a band this client hears, for its
+/// drawing (`Person`) and its moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BandPlay {
+    /// 1 as a note starts, down to 0 after it.
+    pub beat: f32,
+    /// That note was the right hand's (a drum's sticks take turns).
+    pub right_hand: bool,
+    /// The tune's beats since the band started, to move in time.
+    pub beats: f32,
+}
+
+/// On a client: how entity `entity` plays in a band it hears, `partial`
+/// ticks after this tick (0 to 1); None when it plays in none.
+pub fn band_play(entity: u32, partial: f32) -> Option<BandPlay> {
+    let (start, beat) = client().band_of(entity)?;
+    Some(looks::band_play(entity, start, beat, partial))
+}
+
 #[derive(Default)]
 struct Instruments;
 
@@ -201,6 +291,18 @@ impl Hooks for Instruments {
                     .label(&format!("key.instruments.{id}"))
                     .category("key.category.instruments"),
             );
+        }
+        // How the others' notes are heard: soft (`spatial`) or where they are.
+        let spatial = client::SPATIAL_SETTING;
+        let setting = SettingSpec::choice(
+            spatial,
+            format!("setting.instruments.{spatial}"),
+            ["douce", "realiste"].map(|o| format!("setting.instruments.{spatial}.{o}")),
+            0,
+        )
+        .tooltip(format!("setting.instruments.{spatial}.tooltip"));
+        if let Err(e) = r.register_setting(setting) {
+            log::warn!("instruments: setting {spatial}: {e}");
         }
         let mut items = Vec::new();
         for instrument in Instrument::ALL {
@@ -434,13 +536,13 @@ impl Hooks for Instruments {
         if broken { Flow::Cancel } else { Flow::Continue }
     }
 
-    /// The saxophone's critical hits hurt more.
+    /// The saxophones' critical hits hurt more.
     fn critical_hit(&self, host: &mut dyn ServerHost, event: &mut CriticalHitEvent<'_>) {
         let sax = host
             .players()
             .acting_player()
             .and_then(|p| server::holding(&*host, p))
-            .is_some_and(|(i, _, _)| i == Instrument::AltoSax);
+            .is_some_and(|(i, _, _)| matches!(i, Instrument::AltoSax | Instrument::TenorSax));
         if sax && event.critical {
             event.damage_multiplier = event.damage_multiplier.max(1.8);
         }

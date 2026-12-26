@@ -105,9 +105,9 @@ impl Boxes for LevelBoxes<'_> {
         if state.is_empty() {
             return None;
         }
-        let medium = if items.water.contains(&state.fluid) {
+        let medium = if state.fluid == items.water {
             physics::Medium::Water
-        } else if items.lava.contains(&state.fluid) {
+        } else if state.fluid == items.lava {
             physics::Medium::Lava
         } else {
             return None;

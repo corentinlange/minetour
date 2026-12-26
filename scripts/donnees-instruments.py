@@ -1,5 +1,5 @@
 """Writes the instruments mod's data and item models (both/instruments):
-its 60 instrument items (the band's 7 instruments and 5 hand percussions,
+its 90 instrument items (the band's 13 instruments and 5 hand percussions,
 5 qualities each), the drums' 8 accessories, the bottle cap, the beer and
 the scores (blank, and written: one item whose custom model data says the
 instrument and the tune), their recipes, tags, enchantments and creative
@@ -28,6 +28,12 @@ STATS = {
     "alto_sax": dict(damage=4.0, speed=1.8),
     "snare_drum": dict(damage=3.0, speed=2.2),
     "bass_drum": dict(damage=7.0, speed=0.8, knockback=1.0, walk=-0.05, shield=2.0),
+    "tenor_sax": dict(damage=4.5, speed=1.6),
+    "baritone_sax": dict(damage=6.5, speed=1.0, knockback=0.4, walk=-0.05),
+    "mellophone": dict(damage=4.5, speed=1.6),
+    "flute": dict(damage=3.0, speed=2.3),
+    "clarinet": dict(damage=3.0, speed=2.2),
+    "marimba": dict(damage=6.0, speed=0.9, knockback=0.6, walk=-0.08, shield=1.5),
     "tambourine": dict(damage=2.5, speed=2.0),
     "maracas": dict(damage=2.0, speed=2.6),
     "triangle": dict(damage=2.5, speed=2.4),
@@ -60,13 +66,19 @@ SEAL = 0xB0302A
 NETHERITE_SWORD = (8.0, 1.6)
 NETHERITE_AXE = (10.0, 1.0)
 
-BRASS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax"]
+BRASS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "tenor_sax", "baritone_sax",
+         "mellophone"]
+# The others with notes to play (and an octave to unlock).
+MELODIC = BRASS + ["flute", "clarinet", "marimba"]
 DRUMS = ["snare_drum", "bass_drum"]
 HAND = ["tambourine", "maracas", "triangle", "claves", "guiro"]
 # What mends each at the anvil, besides a second one.
 MENDS = {
     **{i: "minecraft:copper_ingot" for i in BRASS},
     **{i: "minecraft:leather" for i in DRUMS},
+    "flute": "minecraft:iron_ingot",
+    "clarinet": "#minecraft:planks",
+    "marimba": "#minecraft:planks",
     "tambourine": "minecraft:leather",
     "maracas": "#minecraft:planks",
     "triangle": "minecraft:iron_ingot",
@@ -83,6 +95,14 @@ RECIPES = {
     "alto_sax": (["N G", " C ", "CC "], {"N": "minecraft:iron_nugget"}),
     "snare_drum": (["S S", "LLL", "PNP"], {"S": "minecraft:stick", "N": "minecraft:iron_nugget"}),
     "bass_drum": (["LLL", "P P", "LLL"], {}),
+    "tenor_sax": (["N G", "CC ", "CC "], {"N": "minecraft:iron_nugget"}),
+    "baritone_sax": (["NCG", " C ", "CCB"], {"N": "minecraft:iron_nugget", "B": "minecraft:copper_block"}),
+    "mellophone": (["N  ", "CCC", "CGG"], {"N": "minecraft:iron_nugget"}),
+    # The flute is silver-plated iron, the clarinet wood with iron keys, the
+    # marimba wooden bars over iron tubes on a stand.
+    "flute": (["N  ", " I ", "  I"], {"N": "minecraft:iron_nugget", "I": "minecraft:iron_ingot"}),
+    "clarinet": ([" N ", " P ", " P "], {"N": "minecraft:iron_nugget"}),
+    "marimba": (["PPP", "III", "S S"], {"I": "minecraft:iron_ingot", "S": "minecraft:stick"}),
     # The hand percussions: wood, leather, iron and a few seeds.
     "tambourine": (["NPN", "PLP", "NPN"], {"N": "minecraft:iron_nugget"}),
     "maracas": (["P P", "W W", "S S"], {"S": "minecraft:stick", "W": "minecraft:wheat_seeds"}),
@@ -127,6 +147,12 @@ NAMES = {
     "alto_sax": ("Saxophone alto", "Alto Saxophone"),
     "snare_drum": ("Caisse claire", "Snare Drum"),
     "bass_drum": ("Grosse caisse", "Bass Drum"),
+    "tenor_sax": ("Saxophone ténor", "Tenor Saxophone"),
+    "baritone_sax": ("Saxophone baryton", "Baritone Saxophone"),
+    "mellophone": ("Mellophone", "Mellophone"),
+    "flute": ("Flûte", "Flute"),
+    "clarinet": ("Clarinette", "Clarinet"),
+    "marimba": ("Marimba", "Marimba"),
     "tambourine": ("Tambourin", "Tambourine"),
     "maracas": ("Maracas", "Maracas"),
     "triangle": ("Triangle", "Triangle"),
@@ -159,6 +185,12 @@ SUBTITLES = {
     "alto_sax": ("Saxophone qui joue", "Saxophone plays"),
     "snare_drum": ("Caisse claire qui roule", "Snare drum plays"),
     "bass_drum": ("Grosse caisse qui tape", "Bass drum booms"),
+    "tenor_sax": ("Saxophone ténor qui joue", "Tenor saxophone plays"),
+    "baritone_sax": ("Saxophone baryton qui joue", "Baritone saxophone plays"),
+    "mellophone": ("Mellophone qui joue", "Mellophone plays"),
+    "flute": ("Flûte qui joue", "Flute plays"),
+    "clarinet": ("Clarinette qui joue", "Clarinet plays"),
+    "marimba": ("Marimba qui résonne", "Marimba rings"),
     "tambourine": ("Tambourin qui sonne", "Tambourine jingles"),
     "maracas": ("Maracas qui crépitent", "Maracas shake"),
     "triangle": ("Triangle qui tinte", "Triangle rings"),
@@ -427,11 +459,11 @@ def main():
 
     # Four enchantments of their own, and none of vanilla's: Lustré (a
     # better tone), Justesse (fewer wrong notes), Octave (an octave more to
-    # play at each level; the brass and the sax only) and Panoplie (one more
+    # play at each level; the winds and the marimba only) and Panoplie (one more
     # slot for an accessory at each level; the snare and bass drums only).
     # The mod reads them.
     write(DATA / "instruments/tags/item/melodic.json",
-          {"values": [f"instruments:{i}{s}" for i in BRASS for s, *_ in RARITIES]})
+          {"values": [f"instruments:{i}{s}" for i in MELODIC for s, *_ in RARITIES]})
     write(DATA / "instruments/tags/item/drums.json",
           {"values": [f"instruments:{i}{s}" for i in DRUMS for s, *_ in RARITIES]})
     for name, weight, items, levels in (("lustre", 5, "instruments", 3), ("justesse", 5, "instruments", 3),

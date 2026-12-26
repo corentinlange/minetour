@@ -517,6 +517,13 @@ mod tests {
             ) -> Result<Option<&str>, mod_api::BlockStateError> {
                 Err(mod_api::BlockStateError::Unavailable)
             }
+            fn visit_properties(
+                &self,
+                _: mod_api::BlockStateRecord,
+                _: &mut dyn FnMut(&str, &str),
+            ) -> Result<(), mod_api::BlockStateError> {
+                Err(mod_api::BlockStateError::Unavailable)
+            }
             fn with(
                 &self,
                 _: mod_api::BlockStateRecord,

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " G ",
+    "CNC",
+    " C "
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "C": "minecraft:copper_ingot",
+    "N": "minecraft:note_block"
+  },
+  "result": {
+    "id": "police:fanfareball",
+    "count": 2
+  }
+}

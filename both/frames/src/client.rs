@@ -857,8 +857,12 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
                 Some(pieces) => pieces.iter().map(|r| r.map(|n| n as f32)).collect(),
                 None => whole.to_vec(),
             };
-            for (corners, uv) in picture_pieces([fw, fh], s, &pieces) {
-                draw.quad(&name, corners, uv, tint);
+            if let Ok(id) = Identifier::parse(&name) {
+                let picture = host.render_assets().entity_cutout(&id);
+                for (corners, [u0, v0, u1, v1]) in picture_pieces([fw, fh], s, &pieces) {
+                    let uv = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+                    draw.textured_quad(picture, corners, uv, tint);
+                }
             }
         }
         None => {
@@ -921,7 +925,7 @@ fn picture_pieces(
         };
         let u = along(whole[3]);
         let u = if s.mirror { 1.0 - u } else { u };
-        [u * 16.0, along(whole[1]) * 16.0]
+        [u, along(whole[1])]
     };
     let mut out = Vec::new();
     for r in pieces {
@@ -951,7 +955,8 @@ fn label(draw: &mut dyn BlockEntityDrawContext, line: &str, width: f32) {
 
 /// A box, in blocks, drawn with `sprite` on every face.
 fn cube(draw: &mut dyn BlockEntityDrawContext, from: [f32; 3], to: [f32; 3], sprite: &str) {
-    let face = Some(CubeFace::new(sprite));
+    // The box's own coordinates would leave the sprite: its corner isn't at 0.
+    let face = Some(CubeFace::new(sprite).with_uv([0.0, 0.0, 16.0, 16.0]));
     draw.cube(
         from.map(|n| n * 16.0),
         to.map(|n| n * 16.0),
@@ -1059,18 +1064,18 @@ mod tests {
         let mut s = Kind::Projector.defaults();
         let left = [[-2.0, -1.0, 0.0, 1.0]];
         let uv = |s: &Settings| picture_pieces([4.0, 2.0], s, &left)[0].1;
-        assert_eq!(uv(&s), [0.0, 0.0, 8.0, 16.0]);
+        assert_eq!(uv(&s), [0.0, 0.0, 0.5, 1.0]);
         // Its corners, top left first.
         let (corners, _) = picture_pieces([4.0, 2.0], &s, &left)[0];
         assert_eq!(corners[0], [-2.0, 1.0, 0.0]);
         assert_eq!(corners[2], [0.0, -1.0, 0.0]);
         s.mirror = true;
-        assert_eq!(uv(&s), [16.0, 0.0, 8.0, 16.0]);
+        assert_eq!(uv(&s), [1.0, 0.0, 0.5, 1.0]);
         // Turned half round, the left of the picture shows the right of
         // the texture.
         s.mirror = false;
         s.rotation = 2;
-        assert_eq!(uv(&s), [8.0, 0.0, 16.0, 16.0]);
+        assert_eq!(uv(&s), [0.5, 0.0, 1.0, 1.0]);
         // A piece past the picture is cut to it, one wholly past it left out.
         let out = picture_pieces(
             [4.0, 2.0],

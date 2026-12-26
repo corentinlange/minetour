@@ -14,10 +14,10 @@ rate stays low and chunks crawl in for everyone, while the server itself is idle
 
 ## How
 
-One mixin (`horizon-mod.toml`): a `RETURN` on
-`horizon_client::game::remote::chunk_batch::ChunkBatchSizeCalculator::on_batch_finished`, the
-calculator's answer after a batch, replaces it with 64 (`src/mixins/chunks_per_tick.rs`). The
-build log shows `Function replacement: 1 functions patched by 1 mixins`.
+One mixin (`horizon-mod.toml`): a cancellable `HEAD` on `horizon_client::game::remote::Game::apply_packet`,
+which sees every packet from the server. When a chunk batch is finished it answers 64 itself
+(`src/mixins/chunks_per_tick.rs`); every other packet goes on as usual. The build log shows
+`Function replacement: … patched by … mixins`.
 
-The calculator still runs, its answer is just not used. Remove this mod once Horizon has a setting
-for the rate, or when the link is fast enough for vanilla's.
+The game's own calculator is skipped. Remove this mod once Horizon has a setting for the rate, or
+when the link is fast enough for vanilla's.

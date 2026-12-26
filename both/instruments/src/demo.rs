@@ -20,6 +20,12 @@ fn pan(instrument: Instrument) -> f64 {
         Instrument::AltoSax => -0.25,
         Instrument::SnareDrum => -0.7,
         Instrument::BassDrum => 0.7,
+        Instrument::TenorSax => -0.15,
+        Instrument::BaritoneSax => 0.15,
+        Instrument::Mellophone => -0.35,
+        Instrument::Flute => -0.6,
+        Instrument::Clarinet => -0.4,
+        Instrument::Marimba => 0.6,
         _ => 0.35,
     }
 }
@@ -27,18 +33,21 @@ fn pan(instrument: Instrument) -> f64 {
 /// The whole band playing `tune` from tick `at`, for `bars` bars.
 fn band(session_id: u32, tune: usize, rarity: Rarity, at: i64, bars: u32, out: &mut String) {
     let quality = Quality::of(rarity, 0, 0, Wear::Fine);
+    let music = Tunes::default().get(tune).unwrap().clone();
+    // A player on each part.
     let members = Instrument::ALL
         .iter()
+        .flat_map(|i| (0..music.voices(*i)).map(move |v| (*i, v)))
         .enumerate()
-        .map(|(n, i)| Member {
+        .map(|(n, (instrument, voice))| Member {
             entity: 100 + n as u32,
-            instrument: *i,
+            instrument,
+            voice,
             quality,
             joined: at,
             reading: false,
         })
         .collect();
-    let music = Tunes::default().get(tune).unwrap().clone();
     let upto = at + i64::from(music.bars[bars as usize]) - 1;
     let session = Session {
         id: session_id,

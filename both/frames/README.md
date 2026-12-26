@@ -114,8 +114,7 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
 
 ## Limits
 
-- **Textures.** The game gives each mod's own textures one square of 1056 × 1056 texels and
-  4 MiB of pixels. Frames makes its textures once, filling it exactly: 2 large ones of 512 × 512
+- **Textures.** Frames makes its textures once, 4 MiB of pixels in all: 2 large ones of 512 × 512
   and 9 small ones of 320 × 180. The displays that look largest on screen (their longest side
   over their distance) get the large ones, the others the small ones; past 11 displays in view
   the farthest show a dark screen until one goes. A display keeps its slot while it can, so

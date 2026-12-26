@@ -16,7 +16,7 @@ the front, the side and behind, and close; a note, a note of the other hand,
 the lowest note, looking up and down, the head turned; in the off hand; in
 the first person held, played, at notes, and in the off hand. Each view also
 alone in DIR/INSTRUMENT/ (a place for an instrument's own scratch files too).
---planche writes DIR/planche.png: the twelve side by side. --percussions
+--planche writes DIR/planche.png: the eighteen side by side. --percussions
 writes DIR/percussions.png: the drums' accessories, the snare and bass drums
 with five each, and the hand percussions played.
 """
@@ -32,9 +32,11 @@ ASSETS = ROOT / "both" / "instruments" / "assets" / "instruments"
 POSES = ROOT / "both" / "instruments" / "src" / "poses"
 OUT = ROOT / "both" / "instruments" / "target" / "apercu"
 INSTRUMENTS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "snare_drum", "bass_drum",
-               "tambourine", "maracas", "triangle", "claves", "guiro"]
+               "tambourine", "maracas", "triangle", "claves", "guiro",
+               "tenor_sax", "baritone_sax", "mellophone", "flute", "clarinet", "marimba"]
 HAND = ["tambourine", "maracas", "triangle", "claves", "guiro"]
-DRUMS = {"snare_drum", "bass_drum", *HAND}
+# Struck: no breath pushing the first person's display at a note.
+DRUMS = {"snare_drum", "bass_drum", "marimba", *HAND}
 # The drums' accessories (src/percussion.rs), and those drawn on each drum
 # in these views, slot by slot.
 ACCESSORIES = ["cloche", "crash", "ride", "charleston", "splash", "woodblock", "tambourin", "agogo"]
@@ -246,7 +248,11 @@ def read_model(name):
     if name in VANILLA:
         return VANILLA[name]
     ns, path = name.split(":", 1)
-    return json.loads((ROOT / "both" / "instruments" / "assets" / ns / "models" / f"{path}.json").read_text())
+    file = ROOT / "both" / "instruments" / "assets" / ns / "models" / f"{path}.json"
+    if not file.exists() and (ROOT / "both" / "instruments" / "assets" / ns / "textures" / f"{path}.png").exists():
+        # An icon whose model donnees-instruments.py has not written yet.
+        return {"parent": "minecraft:item/handheld", "textures": {"layer0": name}}
+    return json.loads(file.read_text())
 
 
 class Model:
@@ -379,7 +385,12 @@ def resolve_item(node, ctx, damage):
 
 
 def item_model(name, ctx, wear=0):
-    root = json.loads((ASSETS / "items" / f"{name}.json").read_text())["model"]
+    file = ASSETS / "items" / f"{name}.json"
+    if not file.exists():
+        # Not written yet by donnees-instruments.py: what it will select.
+        icon = ctx in ("gui", "ground", "fixed", "on_shelf")
+        return Model(f"instruments:item/{name}{'' if icon else '_3d'}{WEARS[wear]}")
+    root = json.loads(file.read_text())["model"]
     return Model(resolve_item(root, ctx, (0.0, 0.6, 0.9)[wear]))
 
 
@@ -971,8 +982,10 @@ def view_first_person(name, sig, wear=0, left=False, size=(400, 225)):
 
 def instrument_sheet(name):
     pose = pose_of(name)
-    mid = {"trumpet": 61, "trombone": 50, "euphonium": 50, "sousaphone": 38, "alto_sax": 66}.get(name)
-    low = {"trumpet": 54, "trombone": 40, "euphonium": 40, "sousaphone": 28, "alto_sax": 49}.get(name)
+    mid = {"trumpet": 61, "trombone": 50, "euphonium": 50, "sousaphone": 38, "alto_sax": 66, "tenor_sax": 54,
+           "baritone_sax": 47, "mellophone": 56, "flute": 83, "clarinet": 70}.get(name)
+    low = {"trumpet": 54, "trombone": 40, "euphonium": 40, "sousaphone": 28, "alto_sax": 49, "tenor_sax": 38,
+           "baritone_sax": 38, "mellophone": 47, "flute": 59, "clarinet": 47}.get(name)
     rest = signals(pose)
     beat = signals(pose, note=mid, beat=1, side=0, held=1)
     other = signals(pose, note=mid, beat=1, side=1, held=1)
@@ -1013,12 +1026,17 @@ def instrument_sheet(name):
 
 
 def board():
+    """Played, from the side and held: nine instruments a band of rows."""
     size = dict(size=(200, 380), scale=95)
-    return [
-        [(n.replace("_", " "), view_player(playing_scene(n), -35, **size)) for n in INSTRUMENTS],
-        [(n.replace("_", " ") + ", side", view_player(playing_scene(n), -90, **size)) for n in INSTRUMENTS],
-        [(n.replace("_", " ") + ", held", view_player(resting_scene(n), -35, **size)) for n in INSTRUMENTS],
-    ]
+    rows = []
+    for k in range(0, len(INSTRUMENTS), 9):
+        names = INSTRUMENTS[k:k + 9]
+        rows += [
+            [(n.replace("_", " "), view_player(playing_scene(n), -35, **size)) for n in names],
+            [(n.replace("_", " ") + ", side", view_player(playing_scene(n), -90, **size)) for n in names],
+            [(n.replace("_", " ") + ", held", view_player(resting_scene(n), -35, **size)) for n in names],
+        ]
+    return rows
 
 
 def view_accessory(accessory, size=(140, 140)):

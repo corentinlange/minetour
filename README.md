@@ -8,7 +8,7 @@ Download it once, it updates itself (details in [Play](#play)):
 - **macOS**: [minetour-launcher-macos.zip](https://github.com/corentinlange/minetour/releases/latest/download/minetour-launcher-macos.zip), unzip and move **Minetour** to Applications. First launch: **Done**, then **System Settings > Privacy & Security > Open Anyway**.
 - **Linux**: [minetour-launcher-linux](https://github.com/corentinlange/minetour/releases/latest/download/minetour-launcher-linux), then `chmod +x minetour-launcher-linux`.
 
-The mods we play with on our [Horizon](https://playhorizon.dev) server (Minecraft Java 26.3 in Rust):
+The mods we play with on our [Horizon](https://playhorizon.dev) server (Minecraft Java 26.4.1 in Rust):
 proximity voice chat in game and a smartphone to take real screenshots and send them to friends.
 
 ## Play
@@ -177,7 +177,7 @@ source first if you don't know us.
 | `server/voice-server` | Voice Server: the server side of that voice chat | server |
 | `server/fast-leaf-decay` | Fast Leaf Decay: leaves fall within a second or two once their tree's trunk is cut | server |
 | `both/smartphone` | Smartphone: photos, messages, video messages, video calls, music and videos | both |
-| `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons; also a delivery courier and a brass band | both |
+| `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons; also a delivery courier, a brass band, and the happening, a band in red that plays the instruments mod's tunes, which a thrown Fanfareball catches and lets out again elsewhere | both |
 | `both/instruments` | Instruments: a brass band's seven instruments to play alone or together in time, in five qualities, for an audience that dances and tips in bottle caps; they also make fine clubs | both |
 | `both/screens` | Screens: screen blocks that join into big screens on a wall or a floor, showing a leaderboard of the players' stats (and the instruments' ones), a title and lines of text, who is online or the time, in colours chosen with a right click | both |
 | `both/vehicles` | Vehicles: a five-seat car and a nine-seat minibus to drive together, off-road (they climb a block or two), with keys to lock, unlock and start them, a horn, a boot to keep things in (a chest in the car, a double chest in the minibus), and an engine that may cough on a bad day, more often the worse the vehicle (one to five stars) | both |
@@ -185,6 +185,7 @@ source first if you don't know us.
 | `both/beto` | Beto: an orange concrete mixer, two blocks a side, full of Jacqueline (white wine and grenadine) that fills ecocups, crafted and dyed any colour; each Jacqueline drunk adds a level and twenty seconds of nausea, and the view sways more | both |
 | `both/frames` | Frames: picture frames, televisions and projectors that show a picture or a video (YouTube or a direct link) for every player, sized, moved, turned and lit from their menu, with a remote; the sound through the voice chat. Inspired by WaterFrames, none of its code or assets | both |
 | `both/animations` | Animations: players walk, run, sneak and breathe with bending knees and elbows, a bounce in each step and a lean into a run, in the style of Smooth Player Animations and Fresh Animations (none of their code or files); eight dances the police band and the instruments' audience dance to the music; and a library other mods add their own animations to, procedural or made in Blockbench | both |
+| `both/hub` | Hub: a floating square with a bandstand and a fountain, set down by one command, and a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps | both |
 
 `both` mods are checked when you join: a player without the server's version is refused, with the
 mod's name. `resourcepacks/mamapack` is the resource pack the server offers on join.

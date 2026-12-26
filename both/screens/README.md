@@ -41,7 +41,9 @@ ones seen of everybody are kept in `screens/scores.tsv` in the server's folder (
 
 With the `instruments` mod (0.1.3 or later) installed, screens adds its boards: *Temps de
 musique* (all instruments together), one per instrument (*Trompette*, *Trombone*, *Euphonium*,
-*Soubassophone*, *Saxophone alto*, *Caisse claire*, *Grosse caisse*) and *Bières bues*.
+*Soubassophone*, *Saxophone alto*, *Caisse claire*, *Grosse caisse*, and from `instruments` 0.1.18
+*Saxophone ténor*, *Saxophone baryton*, *Mellophone*, *Flûte*, *Clarinette*, *Marimba*) and *Bières
+bues*.
 Players with none of it are left out.
 
 **Trying it out**: `/screens essai` (operators) adds three trial boards with made-up players

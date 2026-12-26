@@ -1,6 +1,6 @@
-//! A visit by the courier or the brass band, without the world: what the
-//! visitors do next ([`Trip`]), where they stand, and what the courier
-//! brings. Time is counted in server ticks.
+//! A visit by the courier, the brass band or the happening, without the
+//! world: what the visitors do next ([`Trip`]), where they stand, and what
+//! the courier brings. Time is counted in server ticks.
 use crate::patrol::{ARRIVE_TICKS, LEAVE_TICKS, TICKS_PER_SECOND, flat_distance};
 
 /// The longest visitors who were hit run before they vanish.
@@ -18,6 +18,16 @@ pub enum Errand {
     Fleeing,
     /// Gone: the visitors are removed.
     Done,
+}
+
+/// How long a band waits for its last musicians before it plays.
+pub const BAND_WAIT_TICKS: u64 = 20 * TICKS_PER_SECOND;
+
+/// Whether a band can play: three quarters of its `count` musicians are in
+/// place, or it has waited `BAND_WAIT_TICKS`. One musician stuck behind a
+/// tree doesn't keep the others waiting.
+pub fn band_ready(in_place: usize, count: usize, elapsed: u64) -> bool {
+    in_place * 4 >= count * 3 || elapsed >= BAND_WAIT_TICKS
 }
 
 /// What the visitors see at a step.
@@ -75,9 +85,16 @@ impl Trip {
     }
 }
 
+/// Whether a band's music stops: once it was hit, or isn't with the caller
+/// any more (walking off, running away, gone). Then it stops at once, for
+/// everyone, players who joined in too.
+pub fn music_stops(errand: Errand, hit: bool) -> bool {
+    hit || errand != Errand::Visiting
+}
+
 /// The way from `caller` towards `from`, flat and of length 1 (south when
 /// they stand on each other).
-fn towards(caller: [f64; 3], from: [f64; 3]) -> (f64, f64) {
+pub fn towards(caller: [f64; 3], from: [f64; 3]) -> (f64, f64) {
     let distance = flat_distance(caller, from);
     if distance < 1e-6 {
         return (0.0, 1.0);
@@ -169,6 +186,31 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_stops_the_music_at_once_and_so_does_leaving() {
+        let errands = [
+            Errand::Arriving,
+            Errand::Visiting,
+            Errand::Leaving,
+            Errand::Fleeing,
+            Errand::Done,
+        ];
+        for errand in errands {
+            assert!(music_stops(errand, true), "{errand:?}");
+            assert_eq!(music_stops(errand, false), errand != Errand::Visiting);
+        }
+        // Hit while playing: they run off, and the music stops then.
+        let mut t = Trip {
+            errand: Errand::Visiting,
+            since: 0,
+        };
+        let hit = Seen {
+            hit: true,
+            ..here()
+        };
+        assert!(music_stops(t.step(10, hit, STAY), false));
+    }
+
+    #[test]
     fn no_caller_sends_them_away_and_no_way_there_keeps_them_short() {
         let mut t = Trip::new(0);
         assert_eq!(t.step(10, Seen::default(), STAY), Errand::Leaving);
@@ -210,5 +252,14 @@ mod tests {
                 assert!(flat_distance(spots[a], spots[b]) >= 1.5 - 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn a_band_plays_without_its_stragglers() {
+        assert!(!band_ready(12, 17, 0));
+        assert!(band_ready(13, 17, 0));
+        assert!(band_ready(8, 8, 0));
+        assert!(!band_ready(5, 8, BAND_WAIT_TICKS - 1));
+        assert!(band_ready(0, 8, BAND_WAIT_TICKS));
     }
 }

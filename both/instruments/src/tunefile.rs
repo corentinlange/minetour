@@ -1,7 +1,6 @@
 //! The server's own tunes: `instruments/tunes/*.toml` in the server's
 //! folder, read when it starts. Their format is in MORCEAUX.md. A file that
 //! is wrong is left out, with what is wrong in the log.
-use crate::instrument::Instrument;
 use crate::tunes::{self, Source, Tune};
 use std::path::Path;
 
@@ -48,7 +47,10 @@ pub fn read(text: &str) -> Result<Tune, String> {
 
 /// The tune a file writes, not compiled yet.
 pub fn source(text: &str) -> Result<Source, String> {
-    let mut source = Source::default();
+    let mut source = Source {
+        grid: 4,
+        ..Source::default()
+    };
     let mut seen: Vec<String> = Vec::new();
     for entry in parse(text)? {
         let Entry {
@@ -58,6 +60,13 @@ pub fn source(text: &str) -> Result<Source, String> {
             line,
         } = entry;
         let at = |what: &str| format!("line {line}: {what}");
+        // `trumpet_1` is `trumpet`.
+        let key = match tunes::read_part_name(&key) {
+            Some((instrument, Some(0))) if table.as_deref() == Some("parts") => {
+                instrument.id().to_owned()
+            }
+            _ => key,
+        };
         let full = match &table {
             Some(t) => format!("{t}.{key}"),
             None => key.clone(),
@@ -83,11 +92,21 @@ pub fn source(text: &str) -> Result<Source, String> {
             (None, "meter") => {
                 source.meter = pairs(value).ok_or_else(|| at("meter = [[bar, steps], …]"))?
             }
+            (None, "grid") => match value {
+                Value::Int(n) if tunes::GRIDS.iter().any(|g| i64::from(*g) == n) => {
+                    source.grid = n as u32
+                }
+                _ => return Err(at(&format!("grid is one of {:?}", tunes::GRIDS))),
+            },
             (Some("parts"), name) => {
-                let instrument = Instrument::from_id(name)
+                let (instrument, voice) = tunes::read_part_name(name)
                     .ok_or_else(|| at(&format!("no instrument {name}")))?;
-                source.parts[usize::from(instrument.index())] =
-                    string(value).ok_or_else(|| at("a part is a string"))?;
+                let voice = usize::from(voice.unwrap_or(0));
+                let parts = &mut source.parts[usize::from(instrument.index())];
+                if parts.len() <= voice {
+                    parts.resize(voice + 1, String::new());
+                }
+                parts[voice] = string(value).ok_or_else(|| at("a part is a string"))?;
             }
             _ => return Err(at(&format!("unknown key {full}"))),
         }
@@ -385,6 +404,7 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instrument::Instrument;
 
     const EXAMPLE: &str = include_str!("../../../scripts/morceaux/au_clair_de_la_lune.toml");
 
@@ -393,7 +413,7 @@ mod tests {
         let tune = read(EXAMPLE).unwrap();
         assert_eq!(tune.id, "au_clair_de_la_lune");
         assert_eq!(tune.name, "Au clair de la lune");
-        assert!(!tune.part(Instrument::Trumpet).is_empty());
+        assert!(!tune.part(Instrument::Trumpet, 0).is_empty());
         assert!(tune.bar_count() >= 8);
     }
 
@@ -418,11 +438,36 @@ snare_drum = '| S:4 S S S | S:16 |'
         let source = source(text).unwrap();
         assert_eq!(source.tempo, [(1, 180)]);
         assert_eq!(source.meter, [(1, 16)]);
-        assert!(source.parts[0].contains("@f F5:4~"));
+        assert!(source.parts[0][0].contains("@f F5:4~"));
         let tune = tunes::compile(&source).unwrap();
-        assert!(tune.part(Instrument::Trombone).is_empty());
-        assert_eq!(tune.part(Instrument::Trumpet).len(), 4);
+        assert!(tune.part(Instrument::Trombone, 0).is_empty());
+        assert_eq!(tune.voices(Instrument::Trombone), 0);
+        assert_eq!(tune.part(Instrument::Trumpet, 0).len(), 4);
         assert_eq!(tune.bar_count(), 2);
+    }
+
+    #[test]
+    fn numbered_parts_and_a_grid() {
+        let text = "format = 1\nid = \"a\"\nname = \"A\"\nlooping = true\n\
+                    tempo = [[1, 120]]\nmeter = [[1, 24]]\ngrid = 6\n[parts]\n\
+                    trumpet = \"| C5:24 |\"\ntrumpet_2 = \"| A4:12 A4 |\"\n\
+                    snare_drum_2 = \"| S:24 |\"\nmarimba = \"| C6:2 D6 E6 F6:18 |\"\n";
+        let tune = read(text).unwrap();
+        assert_eq!(tune.voices(Instrument::Trumpet), 2);
+        assert_eq!(tune.part(Instrument::Trumpet, 1).len(), 2);
+        assert_eq!(tune.voices(Instrument::SnareDrum), 2);
+        assert!(tune.part(Instrument::SnareDrum, 0).is_empty());
+        assert_eq!(tune.part(Instrument::Marimba, 0).len(), 4);
+        // 120 to the quarter: a bar of 4 quarters is 40 ticks, whatever the grid.
+        assert_eq!(tune.bars, [0, 40]);
+        let twice = text.replace("trumpet_2", "trumpet_1");
+        assert!(
+            read(&twice)
+                .unwrap_err()
+                .contains("parts.trumpet given twice")
+        );
+        assert!(read(&text.replace("grid = 6", "grid = 7")).is_err());
+        assert!(read(&text.replace("trumpet_2", "trumpet_9")).is_err());
     }
 
     #[test]

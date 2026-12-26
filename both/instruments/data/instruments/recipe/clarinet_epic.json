@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:clarinet_rare",
+  "addition": "minecraft:netherite_ingot",
+  "result": {
+    "id": "instruments:clarinet_epic"
+  }
+}

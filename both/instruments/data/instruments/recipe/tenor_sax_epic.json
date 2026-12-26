@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:tenor_sax_rare",
+  "addition": "minecraft:netherite_ingot",
+  "result": {
+    "id": "instruments:tenor_sax_epic"
+  }
+}

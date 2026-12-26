@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/flute_3d",
+  "textures": {
+    "0": "instruments:item/flute_3d_very_dented",
+    "particle": "instruments:item/flute_3d_very_dented"
+  }
+}

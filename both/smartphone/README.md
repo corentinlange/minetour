@@ -16,7 +16,10 @@ A phone for every player, GTA style. Installed on the server and on each player'
   and taken out again, it opens where it was (app, conversation, photo, scroll), unless that page
   has nothing to show any more: a call that ended goes back to the page before it. The world behind stays as it is: no grey veil, no blur. The home button under the
   screen (a little house in a light ring) lights up under the mouse.
-- Every player has a phone number, four random digits, unique and kept with the world.
+- Every player has a phone number, four random digits, unique and kept with the world, never one
+  of the `police` mod's secret numbers (leading zeros count: `0000` is four digits). A player whose
+  number a service took since (a number newly set in `config/police.toml`) gets a new one when they
+  next join, and is told.
 - **Photo**: the phone goes away, a viewfinder shows and the HUD hides; what the photo won't keep
   is dimmed. Left click takes a real screenshot (no file in `screenshots/`); right click goes to
   the gallery, Escape leaves. The wheel zooms (up to x8, the game's field of view). R turns to the
@@ -142,8 +145,9 @@ A phone for every player, GTA style. Installed on the server and on each player'
   and the phone shows on the other side. In the first person, its screen in the hand is the
   phone's own screen, live: every app and page, the same as at the bottom right when it is out
   (scroll, mouse over, caret included), and the page it was left on once put away. The game has
-  no way for a mod to draw its GUI into a texture: the same widgets (`ui::build`) are painted
-  into a texture by the mod (`src/screen.rs`, 20 times a second), the words drawn over it in the
+  no way for a mod to draw its GUI into a texture, nor to draw a texture of its own in the hand:
+  the same widgets (`ui::build`) are painted by the mod (`src/screen.rs`, 20 times a second) and
+  drawn as flat rectangles (a photo or a video, with larger pixels), the words drawn over it in the
   game's font and the item icons as items (flat). Each layer is set a little in front of the
   one under it, and lit by itself; the phone tilts up as the player looks ahead, so that the
   game never shades its screen (the Nether's light may still dim it a little). Seen from
@@ -186,15 +190,17 @@ A phone for every player, GTA style. Installed on the server and on each player'
 
 ### leboncoin
 
-The optional dependency `instruments` 0.1 makes the instruments and the bottle caps
+The optional dependency `instruments` 0.1 (0.1.18 for the flute, clarinet, mellophone, tenor and
+baritone sax and marimba) makes the instruments and the bottle caps
 (`instruments:bottle_cap`); the phone asks it for `instrument_stack`, `count_caps` and `take_caps`
 (`src/instruments.rs`). Without it the app says there is nothing to sell and no cap drops.
 
 Every number is in `smartphone/le-bon-plan.json`, written with the defaults on the first start;
 the offers are in `le-bon-plan-annonces.json` beside it. Defaults (`src/shop.rs`):
 
-- Price: the instrument's (caisse claire 8, trompette 10, trombone 12, saxophone alto 14, grosse caisse
-  15, euphonium 16, soubassophone 22) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 27,
+- Price: the instrument's (caisse claire 8, trompette 10, trombone 12, flûte 12, clarinette 12,
+  saxophone alto 14, mellophone 14, grosse caisse 15, euphonium 16, saxophone ténor 17, marimba 20,
+  soubassophone 22, saxophone baryton 24) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 27,
   Légendaire 81) x its condition's (neuf 1, poqué 0.6, très poqué 0.35), rounded, at least 1. A
   legendary sousaphone, new: 1782 caps.
 - Rarity of an offer: Normal 50 %, Peu commun 28 %, Rare 15 %, Épique 6 %, Légendaire 1 %;

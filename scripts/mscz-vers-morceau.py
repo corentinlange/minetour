@@ -11,17 +11,50 @@ the sounding pitch, whatever the instrument's transposition.
 
 What it does to the score:
 - each part goes to an instrument of the mod, from its instrument id and its
-  names (--pupitre "Name=instrument" to choose, "Name=-" to leave it out);
+  names (--pupitre "Name=instrument" to choose, "Name=-" to leave it out;
+  --mesures "Name=1-16,33-40" takes only those measures of it, --transposer
+  "Name=-12" moves it). Mallets (marimba, vibraphone, xylophone,
+  glockenspiel...) go to the marimba, the bass clarinet to the baritone sax
+  (the nearest range), the horns to the mellophone;
+- several parts on the same instrument (Trumpet 1, Trumpet 2) are numbered
+  parts of the tune, trumpet, trumpet_2..., in the score's order: in game the
+  players with that instrument take them in turn. --pupitre "Name=trumpet_2"
+  chooses the number ("Name=trumpet" takes the first one free; parts given
+  the same number are merged). The drums are merged into one snare drum and
+  one bass drum unless a part is given its number (snare_drum_2: all its
+  hits on that drum);
 - repeats, voltas, D.C., D.S., coda and fine are played out;
 - a chord keeps its highest note, its lowest on the instruments of
-  --grave (sousaphone by default); voices that overlap are cut short;
-- notes are rounded to the sixteenth, and brought into the instrument's
-  range by whole octaves;
+  --grave (sousaphone by default); voices that overlap are cut short. The
+  marimba keeps its chords (its four mallets): the notes starting together,
+  voices too, are a chord of up to four notes, the highest kept;
+  --diviser "Name=2" plays a part divided (chords or voices) on that many
+  numbered parts instead: the highest note sounding to the first, the
+  lowest to the last, a note alone to all of them;
+- the tune's steps are as fine as the score needs: grid = 4 (sixteenths),
+  6, 8, 12, 16 or 24 steps a quarter note, the coarsest that places every
+  note (--grille to choose it); the tempo stays in quarter notes and a bar is
+  so many steps of the grid. Notes are brought into the instrument's range
+  by whole octaves;
+- the swing of the score (staff and system texts, the style) moves the
+  off-beat notes as MuseScore plays them, on the nearest step of the grid
+  (a swing that falls between its steps picks a finer grid);
+- when the steps are finer than a sixteenth, a grace note takes a
+  thirty-second (or a step, if that is longer): an acciaccatura just before
+  its note, as MuseScore plays it, the others the start of it; and a
+  glissando that MuseScore plays is a chromatic run, a step a note, at the
+  end of its first note;
+- --staccato plays staccato notes half as long; mallets played on another
+  instrument than the marimba play their notes a sixteenth long at most
+  (the marimba's notes ring out by themselves: written lengths are kept);
 - drums: each General MIDI key becomes a hit (--frappe 51=c to change
   one); the kicks and the cymbals go to the bass drum, the rest to the
-  snare drum; with --accessoires, the drum set's cymbals, hi-hats, cowbell,
-  wood blocks, tambourine and agogo become hits on the drums' accessories
-  (+ride, +crash, +charleston...) beside the drums' own hits;
+  snare drum. A key the part names otherwise than General MIDI (marching
+  kits: rim shot, rim click, buzz, Drum 1-5, Bass Drum 1-5...) goes by its
+  name; a cymbals part plays the bass drum's cymbal. With --accessoires,
+  the drum set's cymbals, hi-hats, cowbell, wood blocks, tambourine and
+  agogo become hits on the drums' accessories (+ride, +crash,
+  +charleston...) beside the drums' own hits;
 - the tambourine, maracas, triangle, claves and guiro parts go to the hand
   percussions, each note one of their hits;
 - dynamics become @pp to @ff, tempos and time signatures the tempo and
@@ -34,7 +67,7 @@ import sys
 import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import Counter
+from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
 
@@ -47,6 +80,12 @@ RANGES = {
     "trombone": (34, 83),
     "euphonium": (34, 83),
     "sousaphone": (22, 71),
+    "tenor_sax": (34, 83),
+    "baritone_sax": (34, 83),
+    "mellophone": (46, 95),
+    "flute": (58, 107),
+    "clarinet": (46, 95),
+    "marimba": (46, 95),
     "snare_drum": None,
     "bass_drum": None,
     "tambourine": None,
@@ -75,22 +114,46 @@ ACCESSORY_HITS = ["cloche", "crash", "ride", "charleston", "charleston_ouvert",
                   "splash", "woodblock", "tambourin", "agogo"]
 DYNAMICS = ["pp", "p", "mp", "mf", "f", "ff"]
 
+# Pitched percussions: the marimba plays them.
+MALLETS = ["pitched-percussion", "marimba", "xylophone", "vibraphone", "glockenspiel", "celesta",
+           "crotales", "tubular", "chimes", "steel drum", "steel pan"]
+
 # Words in a part's instrument id, else in its names, and the instrument it
-# goes to: the first match wins.
+# goes to (None: none): the first match wins, so the longer names come
+# before the words they hold ("baritone sax" before "baritone", "bass
+# clarinet" before "clarinet"). A word between spaces is a whole word; "-"
+# and "." in the ids count as spaces (wind.reed.saxophone.tenor).
 NAMES = [
+    ("marimba", MALLETS),
     ("tambourine", ["tambourine", "tambourin", "pandeiro"]),
     ("maracas", ["maracas", "shaker"]),
     ("triangle", ["triangle"]),
     ("claves", ["claves"]),
     ("guiro", ["guiro", "güiro"]),
-    ("bass_drum", ["bass drum", "bass-drum", "bassdrum", "grosse caisse", "g.c."]),
+    ("bass_drum", ["bass drum", "bass-drum", "bassdrum", "grosse caisse", "g.c.", "cymbal", "piatti"]),
     ("snare_drum", ["snare", "caisse claire", "drum", "batterie", "percussion"]),
+    # The saxhorns are horns, not saxophones.
+    ("euphonium", ["baritone horn", "baritone saxhorn", "saxhorn baryton", "bass saxhorn", "saxhorn basse"]),
+    ("mellophone", ["saxhorn"]),
+    # The bass and contrabass clarinets have the baritone sax's range.
+    ("baritone_sax", ["baritone sax", "saxophone baritone", "bari sax", "sax baryton", "saxophone baryton",
+                      "bass sax", "saxophone bass", "bass clarinet", "clarinet bass", "clarinette basse",
+                      "contra alto clarinet", "clarinette contrebasse"]),
+    ("tenor_sax", ["tenor sax", "saxophone tenor", "sax ténor", "saxophone ténor"]),
+    ("alto_sax", ["sax"]),
+    ("clarinet", ["clarinet", "clarinette", "basset"]),
+    ("trumpet", ["piccolo trumpet", "trompette piccolo"]),
+    ("flute", ["flute", "flûte", "piccolo", "fife", "fifre"]),
     ("sousaphone", ["sousaphone", "souba", "tuba", "helicon", "contrebasse"]),
     ("euphonium", ["euphonium", "baritone", "baryton", "basse"]),
     ("trombone", ["trombone"]),
-    ("alto_sax", ["sax"]),
-    ("trumpet", ["trumpet", "trompette", "cornet", "bugle", "flugel"]),
+    ("trumpet", ["trumpet", "trompette", "cornet", "bugle", "flugel", "flügel"]),
+    (None, ["english horn", "cor anglais"]),
+    ("mellophone", ["mellophone", "horn", " cor "]),
 ]
+# A cymbals part (crash cymbals, as in a marching band): its hits are the
+# bass drum's cymbal.
+CYMBALS = ["cymbal", "cymbale", "piatti"]
 
 # General MIDI drum keys and the hit each becomes. Hi-hats and rides keep
 # time: rim clicks on the snare drum. Crashes go to the bass drum's cymbal.
@@ -111,6 +174,32 @@ KIT_ACCESSORIES = {
     56: "cloche", 54: "tambourin", 67: "agogo", 68: "agogo", 76: "woodblock", 77: "woodblock",
 }
 ON_BASS_DRUM = {"crash", "splash"}
+# The General MIDI names of the keys above: a key a part names as something
+# else (a marching kit's rim shot on 52) goes by its name instead.
+GM_NAMES = {
+    35: "acoustic bass drum", 36: "bass drum 1", 37: "side stick", 38: "acoustic snare",
+    39: "hand clap", 40: "electric snare", 41: "low floor tom", 42: "closed hi-hat",
+    43: "high floor tom", 44: "pedal hi-hat", 45: "low tom", 46: "open hi-hat",
+    47: "low-mid tom", 48: "hi-mid tom", 49: "crash cymbal 1", 50: "high tom",
+    51: "ride cymbal 1", 52: "chinese cymbal", 53: "ride bell", 54: "tambourine",
+    55: "splash cymbal", 56: "cowbell", 57: "crash cymbal 2", 59: "ride cymbal 2",
+    67: "high agogo", 68: "low agogo", 76: "hi wood block", 77: "low wood block",
+}
+# Words in a key's name, the first found wins: its hit (None: silent, as
+# the "visual" strokes of marching kits) and its accessory with --accessoires.
+NAMED_HITS = [
+    (["visual"], None, None),
+    (["rim shot", "rimshot", "stick shot"], "R", None),
+    (["rim click", "rim knock", "cross stick", "cross-stick", "side stick", "stick click", "rim",
+      "shell"], "k", None),
+    (["hi-hat", "hi hat", "hihat", "high hat", "charleston"], "k", "charleston"),  # open: _ouvert
+    (["ride"], "k", "ride"),
+    (["splash"], "c", "splash"),
+    (["crash", "cymbal", "smash", "sizzle", "zing", "choke"], "c", "crash"),
+    (["bass drum", "kick", "grosse caisse"], "B", None),
+    (["buzz", "roll"], "z", None),
+    (["snare", "drum", "tom", "spock", "tenor", "caisse"], "S", None),
+]
 # The hand percussions' General MIDI keys and their hits; any other key is
 # the first one. A ghost note is the soft hit, a tremolo the roll.
 HAND_KEYS = {
@@ -131,20 +220,41 @@ DURATIONS = {
 }
 GRACES = {"acciaccatura", "appoggiatura", "grace4", "grace16", "grace32",
           "grace8after", "grace16after", "grace32after"}
+GRACES_AFTER = {"grace8after", "grace16after", "grace32after"}
 NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 
 # The mod's limits (both/instruments/src/tunes.rs and tunefile.rs).
 MAX_NOTES = 20_000
+MAX_CHORD = 4
 MAX_BARS = 2_000
 MAX_BYTES = 256 * 1024
 MAX_LENGTH = 1024
 MAX_CHANGES = 256
 TEMPOS = (40, 300)
-METERS = (1, 64)
+# The grids (steps a quarter note) and the longest bar, in quarter notes.
+GRIDS = (4, 6, 8, 12, 16, 24)
+METER_QUARTERS = 16
+# Numbered parts: trumpet, trumpet_2... trumpet_8.
+MAX_SEATS = 8
 
 
 def is_drum(instrument):
     return RANGES[instrument] is None
+
+
+def part_name(key):
+    """(instrument, number) for a part's key, trumpet (1) or trumpet_2; None
+    when it isn't one."""
+    if key in RANGES:
+        return key, 1
+    base, _, n = key.rpartition("_")
+    if base in RANGES and n.isdigit() and str(int(n)) == n and 1 <= int(n) <= MAX_SEATS:
+        return base, int(n)
+    return None
+
+
+def part_key(instrument, n):
+    return instrument if n == 1 else f"{instrument}_{n}"
 
 
 # ---------------------------------------------------------------- reading
@@ -220,6 +330,25 @@ class Bar:
         self.markers = set()
         self.jump = None
         self.tempos = []  # (offset, quarter notes a minute)
+        self.swings = []  # (offset, staff id or None for all, swing or None)
+
+
+def named_hit(name):
+    """The hit and accessory a drum key's name says (NAMED_HITS), or None."""
+    for words, hit, accessory in NAMED_HITS:
+        if any(w in name for w in words):
+            if accessory == "charleston" and ("open" in name or "ouvert" in name):
+                accessory = "charleston_ouvert"
+            return hit, accessory
+    return None
+
+
+def swing_of(unit, ratio):
+    """(unit, ratio) from a <swing> or the style's: the unit in whole notes,
+    the ratio in percent; None for straight."""
+    unit = {"eighth": Fraction(1, 8), "16th": Fraction(1, 16)}.get(unit or "")
+    ratio = int(ratio or 50)
+    return (unit, ratio) if unit and ratio != 50 else None
 
 
 def read_bars(score):
@@ -239,6 +368,10 @@ def read_bars(score):
                         tempo = (at, float(e.findtext("tempo")) * 60)
                         if tempo not in bar.tempos:
                             bar.tempos.append(tempo)
+                    elif e.tag in ("StaffText", "SystemText") and e.find("swing") is not None:
+                        sw = e.find("swing")
+                        who = None if e.tag == "SystemText" else staff.get("id")
+                        bar.swings.append((at, who, swing_of(sw.get("unit"), sw.get("ratio"))))
                     elif e.tag == "Spanner" and e.get("type") == "Volta" and e.find("Volta") is not None:
                         endings = {int(x) for x in re.findall(r"\d+", e.findtext("Volta/endings", ""))}
                         span = e.find("next/location/measures")
@@ -343,9 +476,35 @@ class Source:
         self.drums = instrument.findtext("useDrumset") == "1" or any(
             t.get("group") == "percussion" for t in part.iter("StaffType"))
         self.instrument = guess(self.ids, self.names)
-        self.chords = {}  # measure -> [(offset, length, chord)]
+        words = " ".join([self.ids] + self.names).lower()
+        self.cymbals = self.drums and any(w in words for w in CYMBALS)
+        self.mallets = any(w in words for w in MALLETS)
+        self.seat = None  # its part's number, 1 to 8 (None: the first free)
+        self.divided = 1  # with --diviser, how many parts it is shared out to
+        self.parts = []  # the keys of its parts: trumpet, trumpet_2...
+        # The drum set's own names for its keys.
+        self.drum_names = {int(d.get("pitch")): clean(d.findtext("name")).lower()
+                           for d in instrument.findall("Drum") if d.get("pitch")}
+        self.chords = {}  # measure -> [Event]
         self.dynamics = []  # (measure, offset, dynamic)
         self.hairpins = 0
+        self.measures = None  # with --mesures, the measures taken (from 0)
+        self.transpose = 0
+        self.graces_after = 0
+
+
+class Event:
+    """A chord of a part: where it is in its measure and how long it is (in
+    whole notes), the grace notes before it, and how long the chords or
+    rests before and after it in its voice are (None at the ends)."""
+
+    def __init__(self, at, length, chord, graces, before):
+        self.at = at
+        self.length = length
+        self.chord = chord
+        self.graces = graces
+        self.before = before
+        self.after = None
 
 
 def text(element):
@@ -358,8 +517,10 @@ def clean(name):
 
 def guess(ids, names):
     for texts in ([ids], names):
+        texts = [f" {t.lower()} " for t in texts]
+        texts += [re.sub(r"[-._]", " ", t) for t in texts]
         for instrument, words in NAMES:
-            if any(w in t.lower() for t in texts for w in words):
+            if any(w in t for t in texts for w in words):
                 return instrument
     return None
 
@@ -374,9 +535,23 @@ def read_sources(score):
                 continue
             for i, measure in enumerate(staff.findall("Measure")):
                 for voice in measure.findall("voice"):
+                    graces = []
+                    last = None  # the last Event of the voice
+                    before = None  # the length of the last chord or rest
                     for at, e, length in walk(voice):
-                        if e.tag == "Chord":
-                            source.chords.setdefault(i, []).append((at, length, e))
+                        if e.tag == "Chord" and length == 0:
+                            if any(c.tag in GRACES_AFTER for c in e):
+                                source.graces_after += 1
+                            else:
+                                graces.append(e)
+                        elif e.tag in ("Chord", "Rest"):
+                            if last is not None and last.after is None:
+                                last.after = length
+                            if e.tag == "Chord":
+                                last = Event(at, length, e, graces, before)
+                                source.chords.setdefault(i, []).append(last)
+                            graces = []
+                            before = length
                         elif e.tag == "Dynamic":
                             source.dynamics.append((i, at, e.findtext("subtype", "")))
                         elif e.tag == "Spanner" and e.get("type") == "HairPin" and e.find("HairPin") is not None:
@@ -404,16 +579,79 @@ class Note:
         self.end = end
         self.what = what  # a MIDI key, or a hit letter
         self.spelling = spelling  # its letter and accidental in the score: Bb
+        self.below = []  # a chord's other notes, (key, spelling), highest first
 
 
-def to_step(x):
-    """Whole notes to the nearest sixteenth, half up."""
-    return int(x * 16 + Fraction(1, 2))
+class Grid:
+    """Where the chords of the score fall in the tune: in steps of a
+    `per_quarter`-th of a quarter note, the swing in force moving the
+    off-beat notes as MuseScore plays them."""
+
+    def __init__(self, per_quarter=4, swings=(), swing=None, staccato=False):
+        self.per_quarter = per_quarter
+        # (measure, offset, staff id or None for all, swing), in order.
+        self.swings = sorted(swings, key=lambda x: (x[0], x[1]))
+        self.swing = swing  # the style's, before any text
+        self.staccato = staccato
+
+    def step(self, x):
+        """Whole notes to the nearest step, half up."""
+        return int(x * 4 * self.per_quarter + Fraction(1, 2))
+
+    def finer(self, *xs):
+        """Whether any of these lengths falls between two steps."""
+        return any((x * 4 * self.per_quarter).denominator != 1 for x in xs)
+
+    def name(self):
+        return {4: "the sixteenth", 6: "the sixteenth triplet", 8: "the thirty-second",
+                12: "the thirty-second triplet", 16: "the sixty-fourth",
+                24: "the sixty-fourth triplet"}[self.per_quarter]
+
+    def swing_at(self, staves, measure, at):
+        """The swing in force on these staves at that point of a measure."""
+        swing = self.swing
+        for m, offset, staff, value in self.swings:
+            if (m, offset) > (measure, at):
+                break
+            if staff is None or staff in staves:
+                swing = value
+        return swing
+
+    def times(self, source, measure, event):
+        """The event's start and end in its measure, in whole notes, as
+        MuseScore plays them; and whether the start is swung."""
+        at, end = event.at, event.at + event.length
+        swing = self.swing_at(source.staves, measure, at)
+        swung = False
+        if swing:
+            # As MuseScore: a note on the off-beat of the unit is late, one
+            # ending there lasts as much longer; not when it or the one
+            # before (after) it is shorter than the unit.
+            unit, ratio = swing
+            late = 2 * unit * Fraction(ratio - 50, 100)
+            if event.length >= unit:
+                if at % (2 * unit) == unit and (event.before is None or event.before >= unit):
+                    at += late
+                    swung = True
+                if end % (2 * unit) == unit and (event.after is None or event.after >= unit):
+                    end += late
+        return at, end, swung
+
+    def place(self, source, measure, start, event, report):
+        """The event's start and end in steps, `start` the step its measure
+        starts at."""
+        at, end, swung = self.times(source, measure, event)
+        s = start + self.step(at)
+        e = max(start + self.step(end), s + 1)
+        if swung and not self.finer(event.at) and self.step(at) == self.step(event.at):
+            report["swung notes played straight (a finer --grille keeps them)"] += 1
+        elif any(x == straight and self.finer(x) for x, straight in ((at, event.at), (end, event.at + event.length))):
+            report[f"notes rounded to {self.name()}"] += 1
+        return s, e
 
 
-def finer(*xs):
-    """Whether any of these lengths is finer than a sixteenth."""
-    return any((x * 16).denominator != 1 for x in xs)
+def is_staccato(chord):
+    return any("staccat" in a.findtext("subtype", "").lower() for a in chord.findall("Articulation"))
 
 
 def dynamic_name(subtype):
@@ -428,34 +666,110 @@ def dynamic_name(subtype):
     return None
 
 
-def pitched_notes(source, timeline, lowest, report):
-    """The source's notes, one at a time, tied notes joined, in steps."""
+def pitched_notes(source, timeline, lowest, grid, report, every=False):
+    """The source's notes, tied notes joined, in steps: one a chord, or with
+    `every` all of them."""
     notes = []
     tied = {}
+    sliding = None  # the note a glissando starts from
+
+    def top(chord):
+        keys = [(int(n.findtext("pitch")) + source.transpose, ties_on(n), spelling(n.findtext("tpc")), n)
+                for n in chord.findall("Note")]
+        return keys, (min if lowest else max)(keys, key=lambda x: x[0])
+
     for measure, start in timeline:
-        for at, length, chord in sorted(source.chords.get(measure, []), key=lambda c: c[0]):
-            if length == 0:
-                report["grace notes left out"] += 1
-                continue
-            keys = [(int(n.findtext("pitch")), ties_on(n), spelling(n.findtext("tpc")))
-                    for n in chord.findall("Note")]
-            if len(keys) > 1:
+        if source.measures is not None and measure not in source.measures:
+            continue
+        for event in sorted(source.chords.get(measure, []), key=lambda c: c.at):
+            keys, chosen = top(event.chord)
+            if len(keys) > 1 and not every:
                 report["chords reduced to one note"] += 1
-            key, ties, spelled = min(keys) if lowest else max(keys)
-            s = start + to_step(at)
-            e = max(start + to_step(at + length), s + 1)
-            if finer(at, length):
-                report["notes rounded to the sixteenth"] += 1
-            held = tied.pop(key, None)
-            if held is not None and held.end == s:
-                held.end = e
-                note = held
-            else:
-                note = Note(s, e, key, spelled)
-                notes.append(note)
-            if ties:
-                tied[key] = note
+            played = keys if every else [chosen]
+            held_over = any(ties for _, ties, _, _ in played)
+            s, e = grid.place(source, measure, start, event, report)
+            graces = event.graces
+            fine = grid.per_quarter > 4
+            if graces and fine:
+                # A thirty-second each (a step if the grid is coarser): an
+                # acciaccatura just before the beat, as MuseScore plays it,
+                # the others on the beat.
+                width = max(1, grid.per_quarter // 8)
+                taken = width * len(graces)
+                before = all(any(c.tag == "acciaccatura" for c in g) for g in graces)
+                if before and s - taken >= 0:
+                    at = s - taken
+                elif e - s > taken:
+                    at = s
+                    s += taken
+                else:
+                    at = None
+                if at is None:
+                    report["grace notes left out"] += len(graces)
+                else:
+                    for n, grace in enumerate(graces):
+                        _, (g, _, g_spelled, _) = top(grace)
+                        notes.append(Note(at + n * width, at + (n + 1) * width, g, g_spelled))
+                    report["grace notes played on a step"] += len(graces)
+            elif graces:
+                report["grace notes left out"] += len(graces)
+            if grid.staccato and not held_over and is_staccato(event.chord):
+                e = s + max(1, (e - s) // 2)
+                report["staccato notes played half as long"] += 1
+            elif source.mallets and source.instrument != "marimba" and not held_over \
+                    and e - s > max(1, grid.per_quarter // 4):
+                # A struck bar rings short: not held on a wind instrument.
+                e = s + max(1, grid.per_quarter // 4)
+                report["mallet notes played a sixteenth long"] += 1
+            gliding = None
+            for key, ties, spelled, element in played:
+                held = tied.pop(key, None)
+                if held is not None and held.end == s:
+                    held.end = e
+                    note = held
+                else:
+                    note = Note(s, e, key, spelled)
+                    if sliding is not None:
+                        slide(sliding, note, notes, report)
+                        sliding = None
+                    notes.append(note)
+                if glissando(element):
+                    if fine:
+                        gliding = note
+                    else:
+                        report["glissandos left out"] += 1
+                if ties:
+                    tied[key] = note
+            sliding = gliding
+    if source.graces_after:
+        report["grace notes after a note left out"] += source.graces_after
     return notes
+
+
+def glissando(note):
+    """Whether a glissando that MuseScore plays starts from this <Note>."""
+    for spanner in note.findall("Spanner"):
+        g = spanner.find("Glissando")
+        if spanner.get("type") == "Glissando" and g is not None and g.findtext("play", "1") != "0":
+            return True
+    return False
+
+
+def slide(first, last, notes, report):
+    """A glissando from `first` to `last`: the notes between, chromatic, a
+    step each, at the end of `first` and in at most half of it."""
+    between = list(range(first.what, last.what, 1 if last.what > first.what else -1))[1:]
+    room = (first.end - first.start) // 2
+    if not between or not room:
+        report["glissandos left out"] += 1
+        return
+    if len(between) > room:
+        between = [between[i * len(between) // room] for i in range(room)]
+    at = first.end - len(between)
+    first.end = at
+    for n, key in enumerate(between):
+        notes.append(Note(at + n, at + n + 1, key))
+    report["glissandos played as chromatic runs"] += 1
 
 
 def ties_on(note):
@@ -480,6 +794,67 @@ def one_at_a_time(notes, lowest, report):
             report["notes cut short by the next one"] += 1
         out.append(note)
     return out
+
+
+def as_chords(notes, report):
+    """The marimba's chords: the notes starting on the same step are one
+    chord, its highest note and the others `below`, at most MAX_CHORD of them
+    (the highest kept); a chord still sounding when the next starts is cut
+    short."""
+    by_start = defaultdict(list)
+    for note in notes:
+        by_start[note.start].append(note)
+    out = []
+    for start in sorted(by_start):
+        kept = []
+        for note in sorted(by_start[start], key=lambda n: -n.what):
+            if any(n.what == note.what for n in kept):
+                report["notes doubled in a chord left out"] += 1
+            else:
+                kept.append(note)
+        if len(kept) > MAX_CHORD:
+            report[f"notes of chords of more than {MAX_CHORD} left out (the highest kept)"] += len(kept) - MAX_CHORD
+            kept = kept[:MAX_CHORD]
+        if len(kept) > 1:
+            report["chords"] += 1
+        chord = Note(start, max(n.end for n in kept), kept[0].what, kept[0].spelling)
+        chord.below = [(n.what, n.spelling) for n in kept[1:]]
+        if out and out[-1].end > start:
+            out[-1].end = start
+            report["notes cut short by the next one"] += 1
+        out.append(chord)
+    return out
+
+
+def divide(notes, count, report):
+    """Shares a part's notes (chords, voices) out to `count` parts: of the
+    notes sounding when one starts, highest first, the first parts take one
+    each by rank and the last part the lowest; when fewer sound than there
+    are parts, the lowest is doubled. Returns the parts' notes."""
+    parts = [[] for _ in range(count)]
+    notes = sorted(notes, key=lambda n: n.start)
+    sounding = []
+    i = 0
+    while i < len(notes):
+        start = notes[i].start
+        new = []
+        while i < len(notes) and notes[i].start == start:
+            new.append(notes[i])
+            i += 1
+        sounding = sorted([n for n in sounding if n.end > start] + new, key=lambda n: -n.what)
+        last = len(sounding) - 1
+        taken = Counter()
+        for p in range(count):
+            note = sounding[min(p, last) if p < count - 1 else last]
+            if any(note is n for n in new):
+                parts[p].append(Note(note.start, note.end, note.what, note.spelling))
+                taken[id(note)] += 1
+        for note in new:
+            if not taken[id(note)]:
+                report["notes left out of the divided parts"] += 1
+            elif taken[id(note)] > 1:
+                report["notes played by several of the divided parts"] += 1
+    return parts
 
 
 def into_range(notes, instrument, report):
@@ -514,56 +889,62 @@ def key_name(key, spelled=None):
     return f"{NOTE_NAMES[key % 12]}{key // 12 - 1}"
 
 
-def drum_hits(source, timeline, hits_for, reports):
+def drum_hits(source, timeline, hits_for, grid, reports):
     """The source's hits: {"snare_drum": [...], "bass_drum": [...]}, in steps,
-    each a (start, end, letter); what was changed goes in the report of the
-    drum it lands on."""
-    out = {"snare_drum": [], "bass_drum": []}
+    each a (start, end, letter), or all on its own part when it is numbered
+    (snare_drum_2); what was changed goes in the report of the part it lands
+    on."""
+    own = source.parts[0] if is_drum(source.instrument) and source.seat > 1 else None
+    out = {own or "snare_drum": []}
     for measure, start in timeline:
-        flam = False
-        for at, length, chord in sorted(source.chords.get(measure, []), key=lambda c: c[0]):
-            if length == 0:
-                flam = True
-                continue
-            s = start + to_step(at)
-            e = max(start + to_step(at + length), s + 1)
+        if source.measures is not None and measure not in source.measures:
+            continue
+        for event in sorted(source.chords.get(measure, []), key=lambda c: c.at):
+            chord = event.chord
+            placed = Counter()
+            s, e = grid.place(source, measure, start, event, placed)
+            flam = bool(event.graces)
             accent = any(re.search("accent|marcato", a.findtext("subtype", ""), re.I)
                          for a in chord.findall("Articulation"))
             roll = any(t.findtext("subtype", "").startswith(("r", "buzz")) for t in chord.findall("Tremolo"))
+            drums = set()
             for n in chord.findall("Note"):
                 key = int(n.findtext("pitch"))
                 hit = hits_for(source, key)
                 if hit is None:
-                    reports["snare_drum"][f"« {source.name} » key {key} left out"] += 1
+                    reports[own or "snare_drum"][f"« {source.name} » key {key} left out"] += 1
                     continue
                 ghost = n.findtext("ghost") == "1"
                 if hit == "S":
                     hit = "z" if roll else "f" if flam else "A" if accent else "g" if ghost else "S"
                 elif hit == "B" and ghost:
                     hit = "b"
-                if hit.startswith("+"):
+                if own:
+                    drum = own
+                elif hit.startswith("+"):
                     drum = "bass_drum" if hit[1:] in ON_BASS_DRUM else "snare_drum"
                 else:
                     drum = "bass_drum" if hit in BASS_HITS else "snare_drum"
-                out[drum].append((s, e, hit))
+                out.setdefault(drum, []).append((s, e, hit))
                 reports[drum][f"« {source.name} » key {key} -> {hit}"] += 1
-                if finer(at, length):
-                    reports[drum]["hits rounded to the sixteenth"] += 1
-            flam = False
+                drums.add(drum)
+            for drum in drums:
+                reports[drum].update({k.replace("notes", "hits"): v for k, v in placed.items()})
     return out
 
 
-def hand_hits(source, timeline, report):
+def hand_hits(source, timeline, grid, report):
     """A hand percussion part's hits, in steps, each a (start, end, letter)."""
     keys = HAND_KEYS[source.instrument]
     out = []
     for measure, start in timeline:
-        for at, length, chord in sorted(source.chords.get(measure, []), key=lambda c: c[0]):
-            if length == 0:
-                report["grace notes left out"] += 1
-                continue
-            s = start + to_step(at)
-            e = max(start + to_step(at + length), s + 1)
+        if source.measures is not None and measure not in source.measures:
+            continue
+        for event in sorted(source.chords.get(measure, []), key=lambda c: c.at):
+            chord = event.chord
+            if event.graces:
+                report["grace notes left out"] += len(event.graces)
+            s, e = grid.place(source, measure, start, event, report)
             roll = any(t.findtext("subtype", "").startswith(("r", "buzz")) for t in chord.findall("Tremolo"))
             for n in chord.findall("Note"):
                 key = int(n.findtext("pitch"))
@@ -574,8 +955,6 @@ def hand_hits(source, timeline, report):
                     hit = HAND_SOFT[source.instrument]
                 out.append((s, e, hit))
                 report[f"« {source.name} » key {key} -> {hit}"] += 1
-            if finer(at, length):
-                report["hits rounded to the sixteenth"] += 1
     return out
 
 
@@ -613,7 +992,7 @@ def positional(events, measure, at_start=False):
     return value
 
 
-def dynamics_in_steps(events, timeline, report):
+def dynamics_in_steps(events, timeline, grid, report):
     """(step, dynamic) for a part: those of the score, where the played bar
     has them, and the one in force at each bar that is played again."""
     events = sorted(events, key=lambda e: (e[0], e[1]))
@@ -624,7 +1003,7 @@ def dynamics_in_steps(events, timeline, report):
             out.append((start, before))
         for m, at, value in events:
             if m == measure:
-                out.append((start + to_step(at), value))
+                out.append((start + grid.step(at), value))
     named = []
     for step, value in out:
         name = dynamic_name(value)
@@ -636,7 +1015,8 @@ def dynamics_in_steps(events, timeline, report):
 
 
 def write_part(notes, bars, dynamics, drum):
-    """The part in the mod's notation: '| bar | bar |', four bars a line."""
+    """The part in the mod's notation: '| bar | bar |', four bars a line.
+    `bars` are (start, steps)."""
     lines = []
     line = []
     length = 4
@@ -660,10 +1040,10 @@ def write_part(notes, bars, dynamics, drum):
                 if wanted and wanted != current:
                     tokens.append("@" + wanted)
                     current = wanted
+            pos += n
             token = what if n == length and not first else f"{what}:{n}"
             tokens.append(token + ("~" if tie else ""))
             length = n
-            pos += n
 
         while k < len(notes) and notes[k].end <= bar_start:
             k += 1
@@ -678,7 +1058,13 @@ def write_part(notes, bars, dynamics, drum):
             if carried and drum and note.what != "z":
                 emit("-", e - s)
             else:
-                what = note.what if drum else key_name(note.what, note.spelling)
+                if drum:
+                    what = note.what
+                elif note.below:
+                    keys = [(note.what, note.spelling)] + note.below
+                    what = "[" + " ".join(key_name(k, sp) for k, sp in reversed(keys)) + "]"
+                else:
+                    what = key_name(note.what, note.spelling)
                 tie = note.end > end and (not drum or note.what == "z")
                 emit(what, e - s, tie, carried)
             j += 1
@@ -705,25 +1091,113 @@ def toml_string(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def coarsest_grid(grid, sources, order, bars):
+    """The coarsest of GRIDS that places every note of these sources (and
+    every bar line): on a step, or within a quarter of a step when swung;
+    the finest when none does."""
+    measures = set(order)
+    exact = {bars[i].length for i in measures}
+    swung = set()
+    for s in sources:
+        for measure in measures:
+            if s.measures is not None and measure not in s.measures:
+                continue
+            for event in s.chords.get(measure, []):
+                at, end, _ = grid.times(s, measure, event)
+                for x, straight in ((at, event.at), (end, event.at + event.length)):
+                    (exact if x == straight else swung).add(x)
+    for g in GRIDS:
+        if all((x * 4 * g).denominator == 1 for x in exact) \
+                and all(abs(x * 4 * g - round(x * 4 * g)) <= Fraction(1, 4) for x in swung):
+            return g
+    return GRIDS[-1]
+
+
+def number_parts(sources):
+    """Gives each played source the keys of its parts: a pitched
+    instrument's parts take the first numbers free, in the score's order; a
+    percussion's go to its first part unless numbered. Returns the sources
+    that found no number free (merged into the last ones)."""
+    used = {}
+    for s in sources:
+        if s.instrument and s.seat:
+            used.setdefault(s.instrument, set()).update(range(s.seat, s.seat + s.divided))
+    full = []
+    for s in sources:
+        if not s.instrument:
+            continue
+        if s.seat is None and (s.drums or is_drum(s.instrument)):
+            s.seat = 1
+        elif s.seat is None:
+            taken = used.setdefault(s.instrument, set())
+            s.seat = next((n for n in range(1, MAX_SEATS - s.divided + 2)
+                           if not taken & set(range(n, n + s.divided))), None)
+            if s.seat is None:
+                s.seat = MAX_SEATS - s.divided + 1
+                full.append(s)
+            taken.update(range(s.seat, s.seat + s.divided))
+        s.parts = [part_key(s.instrument, n) for n in range(s.seat, s.seat + s.divided)]
+    return full
+
+
 def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("sousaphone",), hits=(),
-            accessories=False):
-    """Returns (toml text, report lines)."""
+            accessories=False, per_quarter=None, staccato=False, measures=(), transposes=(), divisions=()):
+    """Returns (toml text, report lines). `per_quarter` is the grid, the
+    steps a quarter note (None: the coarsest that places every note)."""
     score = load_score(path)
     bars = read_bars(score)
     sources = read_sources(score)
     lines = []
 
-    for choice in choices:
-        who, _, instrument = choice.partition("=")
-        instrument = instrument.strip()
-        if instrument != "-" and instrument not in RANGES:
-            raise SystemExit(f"--pupitre {choice}: unknown instrument (one of {', '.join(RANGES)})")
+    def find(option, who):
         who = who.strip()
         found = [s for s in sources if who.lower() in [n.lower() for n in s.names] or who == str(s.number)]
         if not found:
-            raise SystemExit(f"--pupitre {choice}: no part named {who}")
-        for s in found:
-            s.instrument = None if instrument == "-" else instrument
+            raise SystemExit(f"{option}: no part named {who}")
+        return found
+
+    for choice in choices:
+        who, _, chosen = choice.partition("=")
+        chosen = chosen.strip()
+        found = part_name(chosen)
+        if chosen != "-" and found is None:
+            raise SystemExit(f"--pupitre {choice}: unknown instrument (one of {', '.join(RANGES)}, "
+                             f"or a numbered part, as trumpet_2, up to _{MAX_SEATS})")
+        for s in find(f"--pupitre {choice}", who):
+            s.instrument = found[0] if found else None
+            # trumpet: the first part free; trumpet_1, trumpet_2: that one.
+            s.seat = found[1] if found and chosen != found[0] else None
+    for choice in measures:
+        who, _, spans = choice.rpartition("=")
+        taken = set()
+        for span in spans.split(","):
+            a, _, b = span.strip().partition("-")
+            if not a.isdigit() or (b and not b.isdigit()):
+                raise SystemExit(f"--mesures {choice}: measures as 1-16,33-40")
+            taken.update(range(int(a) - 1, int(b or a)))
+        for s in find(f"--mesures {choice}", who):
+            s.measures = taken
+    for choice in transposes:
+        who, _, by = choice.rpartition("=")
+        try:
+            by = int(by)
+        except ValueError:
+            raise SystemExit(f"--transposer {choice}: semitones, as -12")
+        for s in find(f"--transposer {choice}", who):
+            s.transpose = by
+    for choice in divisions:
+        who, _, count = choice.rpartition("=")
+        if not count.strip().isdigit() or not 2 <= int(count) <= MAX_SEATS:
+            raise SystemExit(f"--diviser {choice}: 2 to {MAX_SEATS} parts, as Name=2")
+        for s in find(f"--diviser {choice}", who):
+            s.divided = int(count)
+    for s in sources:
+        if s.instrument and s.divided > 1 and (s.drums or is_drum(s.instrument)):
+            raise SystemExit(f"--diviser: « {s.name} » plays a percussion")
+        if s.instrument and s.seat and s.seat + s.divided - 1 > MAX_SEATS:
+            raise SystemExit(f"« {s.name} »: {s.divided} parts from {part_key(s.instrument, s.seat)} "
+                             f"go past {s.instrument}_{MAX_SEATS}")
+    full = number_parts(sources)
 
     extra_hits = {}
     for h in hits:
@@ -733,30 +1207,54 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
         extra_hits[int(key)] = None if letter == "-" else letter
 
     def hits_for(source, key):
-        if accessories and source.drums and source.instrument != "bass_drum" \
-                and key in KIT_ACCESSORIES and key not in extra_hits:
-            return "+" + KIT_ACCESSORIES[key]
-        hit = extra_hits[key] if key in extra_hits else DRUM_HITS.get(key, "S" if source.drums else None)
+        if key in extra_hits:
+            hit = extra_hits[key]
+        elif source.cymbals:
+            if accessories:
+                return "+crash"
+            hit = "c"
+        else:
+            accessory = KIT_ACCESSORIES.get(key)
+            hit = DRUM_HITS.get(key, "S" if source.drums else None)
+            named = named_hit(source.drum_names.get(key, ""))
+            if named and named != named_hit(GM_NAMES.get(key, "")):
+                hit, accessory = named
+            if accessories and source.drums and source.instrument != "bass_drum" and accessory:
+                return "+" + accessory
         if source.instrument == "bass_drum" and hit is not None and hit not in BASS_HITS:
             hit = "B"  # a bass drum part plays its own drum
-        if not source.drums:
+        if source.instrument == "snare_drum" and source.seat > 1 and hit is not None and hit not in SNARE_HITS:
+            hit = "S"  # so does a numbered snare drum part
+        if not source.drums and hit is not None:
             hit = "B" if source.instrument == "bass_drum" else "S"
         return hit
 
+    style = score.find("Style")
+    swings = [(i, off, who, value) for i, b in enumerate(bars) for off, who, value in b.swings]
+    style_swing = swing_of(style.findtext("swingUnit"), style.findtext("swingRatio")) \
+        if style is not None else None
+    grid = Grid(per_quarter or 4, swings, style_swing, staccato)
+
     order = unroll(bars)
+    forced = per_quarter is not None
+    if not forced:
+        grid.per_quarter = coarsest_grid(grid, [s for s in sources if s.instrument], order, bars)
+    g = grid.per_quarter
     steps = []
     timeline = []
     at = 0
     odd_lengths = 0
     for i in order:
-        n = bars[i].length * 16
+        n = bars[i].length * 4 * g
         if n.denominator != 1:
             odd_lengths += 1
         n = max(1, round(n))
         timeline.append((i, at))
         steps.append(n)
         at += n
-    bar_spans = list(zip([t for _, t in timeline], steps))
+    if max(steps) > METER_QUARTERS * g:
+        raise SystemExit(f"a bar of {max(steps)} steps: at most {METER_QUARTERS} quarter notes "
+                         f"({METER_QUARTERS * g} steps of grid {g})")
 
     # A bar plays at the tempo in force at its start: a change in mid-bar
     # waits for the next one.
@@ -774,77 +1272,116 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
     if any(abs(c - q) >= 0.5 for c, q in zip(clamped, filled)):
         lines.append("tempo brought within 40 to 300 a minute")
 
-    by_instrument = {}
-    for s in sources:
-        if s.instrument:
-            by_instrument.setdefault(s.instrument, []).append(s)
-
-    seconds = sum(n / 4 * 60 / t for n, t in zip(steps, clamped))
+    seconds = sum(n / g * 60 / t for n, t in zip(steps, clamped))
     lines.insert(0, f"{path}: {len(bars)} measures, {len(order)} bars played out, "
                     f"{int(seconds // 60)} min {round(seconds % 60):02d} s")
+    lines.append(f"grid = {g}: steps of {grid.name()}" + (" (--grille)" if forced else ""))
     if len(order) != len(bars):
         lines.append(f"repeats and jumps played out: measures {fold(order)}")
     if odd_lengths:
-        lines.append(f"{odd_lengths} bars not a whole number of sixteenths, rounded")
+        lines.append(f"{odd_lengths} bars not a whole number of steps, rounded")
     if moved_tempos:
         lines.append(f"{moved_tempos} tempo changes in mid-bar moved to the next bar")
+    staves = [st.get("id") for st in score.findall("Staff")]
+    swung = sorted({i for i in order if grid.swing_at(staves, i, Fraction(0))
+                    or any(value for _, _, value in bars[i].swings)})
+    if swung:
+        lines.append(f"swing in measures {fold(swung)}")
     for s in sources:
-        to = s.instrument or "left out"
-        lines.append(f"part {s.number} « {s.name} » ({' / '.join(n for n in s.names if n)}) -> {to}")
+        to = ", ".join(s.parts) if s.instrument else "left out"
+        extra = ""
+        if s.instrument and s.divided > 1:
+            extra += ", divided"
+        if s.instrument and s.measures is not None:
+            extra += f", measures {fold(sorted(s.measures))}"
+        if s.instrument and s.transpose:
+            extra += f", {s.transpose:+d} semitones"
+        lines.append(f"part {s.number} « {s.name} » ({' / '.join(n for n in s.names if n)}) -> {to}{extra}")
+    for s in full:
+        lines.append(f"« {s.name} »: no {s.instrument} part free, merged into {', '.join(s.parts)}")
 
-    parts = {}
-    drum_hits_by = {i: [] for i in RANGES if is_drum(i)}
-    drum_dynamics = {i: [] for i in RANGES if is_drum(i)}
-    reports = {i: Counter() for i in RANGES}
+    # The parts, by their keys: trumpet, trumpet_2, snare_drum...
+    reports = defaultdict(Counter)
+    hit_lists = {}
+    drum_sources = {}  # part -> [(whether it is the source's own part, source)]
+    pitched = {}
+    pitched_sources = {}
     for s in sources:
         if not s.instrument:
             continue
         if s.instrument in HAND:
-            drum_hits_by[s.instrument] += hand_hits(s, timeline, reports[s.instrument])
-            drum_dynamics[s.instrument].append((True, s))
+            key = s.parts[0]
+            hit_lists.setdefault(key, []).extend(hand_hits(s, timeline, grid, reports[key]))
+            drum_sources.setdefault(key, []).append((True, s))
         elif s.drums or is_drum(s.instrument):
-            found = drum_hits(s, timeline, hits_for, reports)
-            for drum, hs in found.items():
-                drum_hits_by[drum] += hs
-                if hs:
-                    drum_dynamics[drum].append((s.instrument == drum, s))
-
-    for instrument in RANGES:
-        if instrument in HAND and instrument not in by_instrument:
-            continue  # no part for it: it isn't written at all
-        report = reports[instrument]
-        if is_drum(instrument):
-            notes = merge_hits(drum_hits_by[instrument], instrument, report)
-            sources_here = sorted(drum_dynamics[instrument], key=lambda x: not x[0])
-            chosen = next((s for _, s in sources_here if s.dynamics), None)
+            for drum, hs in drum_hits(s, timeline, hits_for, grid, reports).items():
+                hit_lists.setdefault(drum, []).extend(hs)
+                if hs or drum == s.parts[0]:
+                    drum_sources.setdefault(drum, []).append((drum == s.parts[0], s))
         else:
-            here = by_instrument.get(instrument, [])
-            here = [s for s in here if not s.drums]
-            low = instrument in lowest
-            notes = []
-            for s in here:
-                notes += pitched_notes(s, timeline, low, report)
+            low = s.instrument in lowest
+            report = reports[s.parts[0]]
+            if s.divided > 1:
+                shares = divide(pitched_notes(s, timeline, low, grid, report, every=True), s.divided, report)
+            else:
+                # The marimba keeps all the notes of its chords.
+                every = s.instrument == "marimba"
+                shares = [pitched_notes(s, timeline, low, grid, report, every=every)]
+            for key, notes in zip(s.parts, shares):
+                pitched.setdefault(key, []).extend(notes)
+                pitched_sources.setdefault(key, []).append(s)
+
+    instruments = list(RANGES)
+    keys = sorted(set(drum_sources) | set(pitched),
+                  key=lambda k: (instruments.index(part_name(k)[0]), part_name(k)[1]))
+    played = {}  # part -> (notes, dynamics)
+    for key in keys:
+        instrument = part_name(key)[0]
+        report = reports[key]
+        if is_drum(instrument):
+            notes = merge_hits(hit_lists.get(key, []), instrument, report)
+            here = [s for _, s in sorted(drum_sources[key], key=lambda x: not x[0])]
+        else:
+            here = pitched_sources[key]
             if len(here) > 1:
                 report[f"{len(here)} parts merged"] += 1
-            notes = one_at_a_time(notes, low, report)
-            into_range(notes, instrument, report)
-            chosen = next((s for s in here if s.dynamics), None)
-        dynamics = []
-        if chosen:
-            dynamics = dynamics_in_steps(chosen.dynamics, timeline, report)
-            if chosen.hairpins:
-                report["crescendos and diminuendos left out"] += chosen.hairpins
-        if not notes:
-            parts[instrument] = ""
-            lines.append(f"{instrument}: nothing to play")
-            continue
-        parts[instrument] = write_part(notes, bar_spans, dynamics, is_drum(instrument))
-        played = Counter(n.what for n in notes)
-        if is_drum(instrument):
-            what = ", ".join(f"{h} {c}" for h, c in played.most_common())
+            low = instrument in lowest
+            if instrument == "marimba" and all(s.divided == 1 for s in here):
+                notes = pitched[key]
+                into_range(notes, instrument, report)
+                notes = as_chords(notes, report)
+            else:
+                notes = one_at_a_time(pitched[key], low, report)
+                into_range(notes, instrument, report)
+        # The dynamics of the first part that has some; of each part in its
+        # measures when some are taken from it (--mesures).
+        if any(s.measures is not None for s in here):
+            chosen = here
         else:
-            what = f"{key_name(min(played))} to {key_name(max(played))}"
-        lines.append(f"{instrument}: {len(notes)} notes ({what})")
+            chosen = [s for s in here if s.dynamics][:1]
+        events = set()
+        for s in chosen:
+            events.update(e for e in s.dynamics if s.measures is None or e[0] in s.measures)
+            if s.hairpins:
+                report["crescendos and diminuendos left out"] += s.hairpins
+        played[key] = (notes, dynamics_in_steps(list(events), timeline, grid, report))
+
+    bar_spans = [(t, n) for (_, t), n in zip(timeline, steps)]
+    parts = {}
+    for key, (notes, dynamics) in played.items():
+        report = reports[key]
+        drum = is_drum(part_name(key)[0])
+        if not notes:
+            parts[key] = ""
+            lines.append(f"{key}: nothing to play")
+            continue
+        parts[key] = write_part(notes, bar_spans, dynamics, drum)
+        counts = Counter([n.what for n in notes] + [k for n in notes for k, _ in n.below])
+        if drum:
+            what = ", ".join(f"{h} {c}" for h, c in counts.most_common())
+        else:
+            what = f"{key_name(min(counts))} to {key_name(max(counts))}"
+        lines.append(f"{key}: {counts.total()} notes ({what})")
         for k, v in sorted(report.items()):
             lines.append(f"    {k}: {v}")
 
@@ -855,13 +1392,17 @@ def convert(path, tune_id=None, name=None, looping=False, choices=(), lowest=("s
         f"id = {toml_string(tune_id)}",
         f"name = {toml_string(name)}",
         f"looping = {'true' if looping else 'false'}",
+    ]
+    if g != 4:
+        out.append(f"grid = {g}")
+    out += [
         f"tempo = {runs(clamped)}",
         f"meter = {runs(steps)}",
         "",
         "[parts]",
     ]
-    for instrument, part in parts.items():
-        out.append(f'{instrument} = """\n{part}\n"""' if part else f'{instrument} = ""')
+    for key, part in parts.items():
+        out.append(f'{key} = """\n{part}\n"""' if part else f'{key} = ""')
     return "\n".join(out) + "\n", lines
 
 
@@ -890,14 +1431,21 @@ def read_key(what):
 
 
 def read_part(source, instrument, meter):
-    """The notes of a part in format 1: (at, length, sound, dynamic), where
-    sound is a MIDI key or a hit letter; and how many bars it has. Raises
-    ValueError on the first thing wrong with it."""
-    tokens = source.split()
-    if not tokens:
+    """The notes of a part in format 1: (at, length, sounds, dynamic), where
+    sounds are MIDI keys (a chord's, the highest first) or a hit letter; and
+    how many bars it has. Raises ValueError on the first thing wrong with it."""
+    words = source.split()
+    if not words:
         return [], 0
-    if tokens[0] != "|" or tokens[-1] != "|":
+    if words[0] != "|" or words[-1] != "|":
         raise ValueError("a part starts and ends with |")
+    # A chord's notes are between brackets, spaces and all (not a bar line).
+    tokens = []
+    for word in words:
+        if tokens and tokens[-1].startswith("[") and "]" not in tokens[-1] and word != "|":
+            tokens[-1] += " " + word
+        else:
+            tokens.append(word)
     notes = []
     at = bar_start = 0
     bar = 0
@@ -938,34 +1486,47 @@ def read_part(source, instrument, meter):
             if ties:
                 raise ValueError(f"bar {bar + 1}: {token}: a tied rest")
         else:
-            if is_drum(instrument):
+            if what.startswith("["):
+                if instrument != "marimba":
+                    raise ValueError(f"bar {bar + 1}: {token}: only the marimba plays chords")
+                if not what.endswith("]"):
+                    raise ValueError(f"bar {bar + 1}: {token}: a chord ends with ]")
+                sounds = [read_key(k) for k in what[1:-1].split()]
+                if not 1 <= len(sounds) <= MAX_CHORD:
+                    raise ValueError(f"bar {bar + 1}: {token}: 1 to {MAX_CHORD} notes in a chord")
+                if len(set(sounds)) != len(sounds):
+                    raise ValueError(f"bar {bar + 1}: {token}: a note twice in a chord")
+            elif is_drum(instrument):
                 if what.startswith("+"):
                     if instrument not in ("snare_drum", "bass_drum") or what[1:] not in ACCESSORY_HITS:
                         raise ValueError(f"bar {bar + 1}: {token}: not an accessory of the {instrument}")
                 elif what not in HITS[instrument]:
                     raise ValueError(f"bar {bar + 1}: {token}: not a hit of the {instrument}")
-                sound = what
+                sounds = [what]
             else:
-                sound = read_key(what)
-                if sound is None:
+                sounds = [read_key(what)]
+            if not is_drum(instrument):
+                if None in sounds:
                     raise ValueError(f"bar {bar + 1}: bad note {token}")
                 low, high = RANGES[instrument]
-                if not low <= sound <= high:
+                if not all(low <= k <= high for k in sounds):
                     raise ValueError(f"bar {bar + 1}: {token} is out of the {instrument}'s range")
+                sounds.sort(reverse=True)
             if tied:
-                if notes[-1][2] != sound:
+                if notes[-1][2] != sounds:
                     raise ValueError(f"bar {bar + 1}: {token}: tied to another note")
                 notes[-1][1] += length
             else:
-                notes.append([at, length, sound, dynamic])
+                notes.append([at, length, sounds, dynamic])
         tied = ties
         at += length
     if tied:
         raise ValueError("the part ends on a tie")
     if at != bar_start:
         raise ValueError(f"notes after the last |")
-    if len(notes) > MAX_NOTES:
-        raise ValueError(f"{len(notes)} notes, more than {MAX_NOTES}")
+    count = sum(len(n[2]) for n in notes)
+    if count > MAX_NOTES:
+        raise ValueError(f"{count} notes, more than {MAX_NOTES}")
     return notes, bar
 
 
@@ -1020,35 +1581,45 @@ def check(path):
     if not isinstance(tune.get("looping"), bool):
         problems.append("looping: true or false")
     for key in tune:
-        if key not in ("format", "id", "name", "looping", "tempo", "meter", "parts"):
+        if key not in ("format", "id", "name", "looping", "grid", "tempo", "meter", "parts"):
             problems.append(f"unknown key {key}")
+    grid = tune.get("grid", 4)
+    if type(grid) is not int or grid not in GRIDS:
+        return problems + [f"grid: one of {', '.join(map(str, GRIDS))}"], tune
+    meters = (1, METER_QUARTERS * grid)
     parts = tune.get("parts", {})
     if not isinstance(parts, dict):
         return problems + ["[parts] is not a table"], tune
     meter = tune.get("meter")
     try:
-        changes(meter, "meter", None, *METERS)
+        changes(meter, "meter", None, *meters)
     except ValueError as e:
         return problems + [str(e)], tune
     counts = {}
-    for instrument, source in parts.items():
-        if instrument not in RANGES:
-            problems.append(f"unknown instrument {instrument}")
+    seen = {}
+    for key, source in parts.items():
+        found = part_name(key)
+        if found is None:
+            problems.append(f"unknown instrument {key}")
             continue
+        if found in seen:
+            problems.append(f"{key}: given twice ({seen[found]})")
+            continue
+        seen[found] = key
         if not isinstance(source, str):
-            problems.append(f"{instrument}: not a string")
+            problems.append(f"{key}: not a string")
             continue
         try:
-            _, counts[instrument] = read_part(source, instrument, meter)
+            _, counts[key] = read_part(source, found[0], meter)
         except ValueError as e:
-            problems.append(f"{instrument}: {e}")
+            problems.append(f"{key}: {e}")
     bars = max(counts.values(), default=0)
     if not bars and not problems:
         problems.append("no part has any bar")
-    for instrument, n in counts.items():
+    for key, n in counts.items():
         if n and n != bars:
-            problems.append(f"{instrument}: {n} bars, the longest part has {bars}")
-    for what, (low, high) in (("tempo", TEMPOS), ("meter", METERS)):
+            problems.append(f"{key}: {n} bars, the longest part has {bars}")
+    for what, (low, high) in (("tempo", TEMPOS), ("meter", meters)):
         try:
             changes(tune.get(what), what, bars, low, high)
         except ValueError as e:
@@ -1064,13 +1635,25 @@ def main():
     p.add_argument("--nom", help="its name, in French")
     p.add_argument("--boucle", action="store_true", help="it starts over at the end")
     p.add_argument("--pupitre", action="append", default=[], metavar="NOM=INSTRUMENT",
-                   help="plays the part NOM (or its number) on INSTRUMENT, - to leave it out")
+                   help="plays the part NOM (or its number) on INSTRUMENT, or on a numbered part of it "
+                        "(trumpet_2), - to leave it out")
     p.add_argument("--grave", default="sousaphone", metavar="INSTRUMENTS",
                    help="instruments keeping a chord's lowest note (comma-separated)")
     p.add_argument("--frappe", action="append", default=[], metavar="TOUCHE=FRAPPE",
                    help="General MIDI drum key and the hit it becomes (51=c), - to leave it out")
     p.add_argument("--accessoires", action="store_true",
                    help="the drum set's cymbals, hi-hats and the like as accessory hits (+ride, +crash...)")
+    p.add_argument("--mesures", action="append", default=[], metavar="NOM=MESURES",
+                   help="takes only these measures of the part NOM (1-16,33-40), the others rest")
+    p.add_argument("--transposer", action="append", default=[], metavar="NOM=DEMI-TONS",
+                   help="moves the part NOM by so many semitones (-12: an octave down)")
+    p.add_argument("--grille", type=int, choices=GRIDS,
+                   help="steps a quarter note (else the coarsest that places every note): "
+                        "4 sixteenths, 8 thirty-seconds, 6 or 12 triplets and swing")
+    p.add_argument("--diviser", action="append", default=[], metavar="NOM=PARTIES",
+                   help="shares the part NOM's chords and voices out to so many numbered parts, "
+                        "the highest note to the first")
+    p.add_argument("--staccato", action="store_true", help="staccato notes played half as long")
     p.add_argument("--verifier", metavar="FICHIER", help="checks a tune file and stops")
     args = p.parse_args()
 
@@ -1085,7 +1668,8 @@ def main():
         p.error("a score, or --verifier")
     text, report = convert(args.partition, args.id, args.nom, args.boucle, args.pupitre,
                            [x.strip() for x in args.grave.split(",") if x.strip()], args.frappe,
-                           args.accessoires)
+                           args.accessoires, args.grille, args.staccato, args.mesures, args.transposer,
+                           args.diviser)
     if args.sortie:
         Path(args.sortie).write_text(text)
         problems, _ = check(args.sortie)

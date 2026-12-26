@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/marimba_mallet_left",
+  "textures": {
+    "0": "instruments:item/marimba_3d_very_dented",
+    "particle": "instruments:item/marimba_3d_very_dented"
+  }
+}

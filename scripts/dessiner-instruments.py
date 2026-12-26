@@ -390,6 +390,138 @@ def guiro():
     return c
 
 
+# ---- Added later ----
+
+
+def sax_keys(c, keys):
+    """Pearls on silver cups, down the front of a sax."""
+    for x, y in keys:
+        c.ellipse(x, y, 1.3, 1.3, "silver", base=2.6)
+        c.put(int(x), int(y), "head", 4)
+
+
+def tenor_sax():
+    """The alto's shape, bigger, its neck with the tenor's hump before the
+    mouthpiece."""
+    c = Canvas()
+    c.tube([(12.5, 9), (12.2, 5), (10, 2.6), (7, 3), (5.2, 4.4)], 1.0, "brass")
+    c.tube([(5.2, 4.4), (2.2, 6.4)], 1.0, "black", 1.25)
+    c.tube([(12.5, 9), (14, 17), (15.5, 24.5)], 1.8, "brass", 2.7)
+    c.tube([(15.5, 24.5), (17, 28.6), (21.5, 29.2), (24.3, 26)], 2.7, "brass", 3.1)
+    c.tube([(24.3, 26), (25, 20), (25.6, 15)], 3.1, "brass", 4.4)
+    c.ellipse(25.6, 12.6, 5.4, 2.6, "brass", base=2.8)
+    c.ellipse(25.6, 12.4, 4.2, 1.6, "hole", hollow=True)
+    sax_keys(c, [(11.3, 12), (11.9, 15.5), (12.6, 19), (13.2, 22.5), (19.6, 27.6)])
+    c.outline()
+    return c
+
+
+def baritone_sax():
+    """A big body, the loop of its neck above it, the mouthpiece on the
+    left and the bell up on the right."""
+    c = Canvas()
+    loop = [(10.5 + 3.2 * math.cos(t / 12 * math.tau), 6 + 3.2 * math.sin(t / 12 * math.tau)) for t in range(3, 16)]
+    c.tube([(11, 13)] + loop[::-1][:1], 1.3, "brass")
+    c.tube(loop, 1.1, "brass")
+    c.tube([loop[0], (6, 9.5), (4.2, 10.2)], 1.0, "brass")
+    c.tube([(4.2, 10.2), (1.8, 11)], 0.9, "black", 1.2)
+    c.tube([(11, 13), (11.6, 20), (12.4, 26)], 2.2, "brass", 2.9)
+    c.tube([(12.4, 26), (14, 29.6), (19.5, 30), (22.4, 27)], 2.9, "brass", 3.2)
+    c.tube([(22.4, 27), (23.2, 22), (24, 17.5)], 3.2, "brass", 4.6)
+    c.ellipse(24.2, 15, 5.8, 2.6, "brass", base=2.8)
+    c.ellipse(24.2, 14.8, 4.5, 1.6, "hole", hollow=True)
+    sax_keys(c, [(9.2, 16.5), (9.5, 20), (9.9, 23.5), (17.8, 28.7)])
+    c.outline()
+    return c
+
+
+def mellophone():
+    """A big trumpet: its round wrap behind the valves and a wide bell."""
+    c = Canvas()
+    o = (14.5, 17.5)
+    p = lambda a, b: along(o, a, b)
+    wrap = [p(-3 + 4.2 * math.cos(t / 12 * math.tau), 3.6 + 3.2 * math.sin(t / 12 * math.tau)) for t in range(13)]
+    c.tube(wrap, 1.2, "brass")
+    c.tube([p(-13, 0), p(4, 0)], 1.4, "brass")
+    bell(c, p, 3, 14, 0, 1.5, 6.6)
+    c.tube([p(-16, 0), p(-12.6, 0)], 1.0, "silver", 1.6)
+    for a in (-5.6, -3.0, -0.4):
+        c.tube([p(a, -2.6), p(a, 3)], 1.05, "silver")
+        c.tube([p(a, -3.2), p(a, -4.6)], 0.6, "silver")
+        c.ellipse(*p(a, -5.0), 1.2, 1.2, "silver", base=3.0)
+    c.outline()
+    return c
+
+
+def flute():
+    """A silver flute along the diagonal: the crown and the lip plate up on
+    the right, its keys down its length, the foot down on the left."""
+    c = Canvas()
+    c.tube([(3, 29), (28.5, 3.5)], 1.45, "silver")
+    c.tube([(27.5, 4.5), (30, 2)], 1.6, "silver", 1.6)
+    # The lip plate and its hole, the joints' rings.
+    c.ellipse(24, 8, 2.6, 1.7, "silver", angle=math.radians(-45), base=3.6)
+    c.ellipse(24.4, 7.6, 1.3, 0.8, "hole", angle=math.radians(-45), level=0)
+    for x in (21, 8):
+        c.tube([(x + 0.5, 32 - x - 0.5), (x - 0.5, 32 - x + 0.5)], 1.75, "silver", base=3.0)
+    # The keys, open rings on its top side.
+    for k in range(6):
+        x = 18.5 - 2.3 * k
+        c.ellipse(x - 0.8, 32 - x - 1.6, 1.25, 1.25, "silver", level=4)
+        c.put(int(x - 0.8), int(32 - x - 1.6), "hole", 1)
+    c.outline()
+    return c
+
+
+def clarinet():
+    """A black clarinet along the diagonal: its mouthpiece up on the right,
+    the silver rings and keys, the bell down on the left."""
+    c = Canvas()
+    c.tube([(26.5, 5.5), (7, 25)], 1.4, "black")
+    c.tube([(9, 23), (4.5, 27.5), (3, 29)], [1.5, 2.4, 3.2], "black")
+    c.tube([(26.5, 5.5), (29.5, 2.5)], 1.3, "black", 0.8)
+    for x in (26.2, 22, 15.5, 8.4):
+        c.tube([(x + 0.4, 32 - x - 0.4), (x - 0.4, 32 - x + 0.4)], 1.55, "silver")
+    for k in range(6):
+        x = 20 - 2.2 * k
+        c.ellipse(x - 1.2, 32 - x - 1.2, 0.8, 0.8, "silver", base=3.0)
+    c.outline()
+    return c
+
+
+def marimba():
+    """A carried marimba from the front, a little above: rosewood bars, the
+    sharps behind on their rail and the naturals in front, shorter toward
+    the high notes, the resonators hanging under them, and its two yarn
+    mallets."""
+    c = Canvas()
+    # The resonators under the front rail, longer on the left.
+    for k, x in enumerate(range(3, 29, 5)):
+        c.box(x, 24, x + 3, 31 - k // 2, "silver", 2)
+        c.box(x, 24, x + 1, 31 - k // 2, "silver", 3)
+    c.box(1, 22, 31, 24, "black", 2)
+    c.box(1, 22, 31, 23, "black", 3)
+    # The sharps on their rail, then the naturals.
+    c.box(3, 10, 29, 11, "black", 2)
+    for k in (0, 1, 3, 4, 5):
+        x = 4 + 4 * k
+        top = 4 + k // 2
+        c.box(x, top, x + 3, 10, "wood", 2)
+        c.box(x, top, x + 3, top + 1, "wood", 3)
+    for k in range(7):
+        x = 2 + 4 * k
+        top = 12 + k * 2 // 3
+        c.box(x, top, x + 3, 22, "wood", 2)
+        c.box(x, top, x + 3, top + 1, "wood", 4)
+        c.box(x, top + 1, x + 1, 22, "wood", 3)
+    # Two mallets from above, their yarn heads on the naturals.
+    for top, head in (((8.5, 0.5), (10.5, 15)), ((23.5, 0.5), (21.5, 16))):
+        c.tube([top, head], 0.65, "wood", base=3.6)
+        c.ellipse(*head, 2.5, 2.2, "cap_red", base=2.6)
+    c.outline()
+    return c
+
+
 INSTRUMENTS = {
     "trumpet": trumpet,
     "trombone": trombone,
@@ -403,6 +535,12 @@ INSTRUMENTS = {
     "triangle": triangle,
     "claves": claves,
     "guiro": guiro,
+    "tenor_sax": tenor_sax,
+    "baritone_sax": baritone_sax,
+    "mellophone": mellophone,
+    "flute": flute,
+    "clarinet": clarinet,
+    "marimba": marimba,
 }
 
 

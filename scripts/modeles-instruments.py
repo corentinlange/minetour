@@ -5,7 +5,7 @@ both/instruments/MODELES.md.
 
     python3 scripts/modeles-instruments.py [INSTRUMENT ...]
 
-Without a name, all twelve, and the drums' accessories.
+Without a name, all eighteen, and the drums' accessories.
 """
 import importlib
 import sys
@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "modeles"))
 import commun  # noqa: E402
 
 INSTRUMENTS = ["trumpet", "trombone", "euphonium", "sousaphone", "alto_sax", "snare_drum", "bass_drum",
-               "tambourine", "maracas", "triangle", "claves", "guiro"]
+               "tambourine", "maracas", "triangle", "claves", "guiro",
+               "tenor_sax", "baritone_sax", "mellophone", "flute", "clarinet", "marimba"]
 
 
 def main():

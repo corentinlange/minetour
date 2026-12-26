@@ -29,6 +29,9 @@ pub const OCTAVE_UP_PAGE_KEY: &str = "octave_up_page";
 pub const TUNES_KEY: &str = "tune_menu";
 /// The key that opens the instrument's panel.
 pub const PANEL_KEY: &str = "panel";
+/// The setting (Options > Mods) of how others' notes are placed: 0 soft
+/// (`spatial`), 1 where they are.
+pub const SPATIAL_SETTING: &str = "spatialisation";
 /// The Octave enchantment, which unlocks the octaves around the tonic's.
 pub const OCTAVE: &str = "instruments:octave";
 /// Instruments carry this far: 16 blocks a unit of volume.
@@ -58,19 +61,31 @@ struct Sounding {
     /// The note's number for free play; for a session, its id.
     seq: u32,
     session: bool,
-    sounds: Vec<SoundRef>,
+    /// Its held samples, and what each plays, to start it again.
+    sounds: Vec<(SoundRef, Voice)>,
+    /// They play relative to the listener (`spatial`).
+    relative: bool,
     started: i64,
+    /// When its samples last started (`play::renew_after`).
+    renewed: i64,
+    /// A session's note: the tick it ends on. Free play's end when let go.
+    until: Option<i64>,
 }
 
-/// A snare roll going on: a stroke every tick.
+/// A roll going on: a snare's stroke every tick, or a marimba's note held
+/// struck again and again.
 struct Roll {
     entity: u32,
     seq: u32,
     session: bool,
     instrument: Instrument,
     quality: Quality,
+    /// `Hit::Roll` for a drum's, the note for the marimba's.
+    sound: Sound,
     luck: u64,
     strokes: u32,
+    /// The tick of its next stroke.
+    next: i64,
     /// The tick it ends on, for a session's; free rolls end when let go.
     until: i64,
 }
@@ -111,7 +126,6 @@ pub struct Client {
     holding: Option<Instrument>,
     sounding: Vec<Sounding>,
     rolls: Vec<Roll>,
-    fades: Vec<(i64, SoundRef)>,
     pub(crate) sessions: Vec<Known>,
     /// The tick each player last played a note, for their arm.
     played: Vec<(u32, i64)>,
@@ -131,6 +145,8 @@ pub struct Client {
     pub(crate) record: Option<proto::TuneRecord>,
     /// The teuf the bar shows, following the band's.
     pub(crate) teuf: f64,
+    /// Others' notes are heard in the soft spatialisation (`spatial`).
+    soft: bool,
 }
 
 impl Client {
@@ -147,6 +163,7 @@ impl Client {
         }
         self.now = now;
         self.ticked = Some(std::time::Instant::now());
+        self.soft = host.setting_choice(SPATIAL_SETTING) != Some(1);
         let holding = held(&*host).map(|(i, _, _)| i);
         if holding != self.holding {
             self.release_all(host);
@@ -189,15 +206,9 @@ impl Client {
         self.teuf += (teuf - self.teuf) * 0.1;
         self.play_sessions(&*host);
         self.play_rolls(&*host);
-        let fades = std::mem::take(&mut self.fades);
-        for (at, sound) in fades {
-            if at <= now {
-                sound.fade(&*host, 0.0, RELEASE);
-            } else {
-                self.fades.push((at, sound));
-            }
-        }
-        self.sounding.retain(|s| now - s.started < LONGEST);
+        self.end_notes(&*host);
+        self.renew_notes(&*host);
+        self.follow_notes(&*host);
         self.sessions.retain(|k| now - k.heard < FORGET);
         self.played.retain(|(_, at)| now - at < 40);
         let bands: Vec<(u32, i64, u32)> = self
@@ -261,12 +272,10 @@ impl Client {
             let end = now + (ticks - 1).max(1);
             for s in self
                 .sounding
-                .iter()
+                .iter_mut()
                 .filter(|s| s.entity == entity && s.session && s.started == now)
             {
-                for sound in &s.sounds {
-                    self.fades.push((end, *sound));
-                }
+                s.until = Some(end);
             }
             if let Some(roll) = self
                 .rolls
@@ -283,14 +292,27 @@ impl Client {
         self.rolls
             .retain(|r| now < r.until && r.strokes < LONGEST as u32);
         for roll in &mut self.rolls {
-            let hit = play::roll_stroke(roll.strokes);
+            if now < roll.next {
+                continue;
+            }
+            // A drum's strokes strong and soft in turn; a marimba's hands too.
+            let (stroke, volume, gap) = match roll.sound {
+                Sound::Note(_) if roll.strokes % 2 == 1 => (roll.sound, 0.8, play::ROLL_GAP),
+                Sound::Note(_) => (roll.sound, 1.0, play::ROLL_GAP),
+                _ => (Sound::Hit(play::roll_stroke(roll.strokes)), 1.0, 1),
+            };
+            roll.next = now + gap;
             let luck = play::seed(&[roll.luck, u64::from(roll.strokes)]);
-            let voices = play::voices(roll.instrument, roll.quality, Sound::Hit(hit), luck);
+            let voices = play::voices(roll.instrument, roll.quality, stroke, luck);
             roll.strokes += 1;
-            crate::looks::note(roll.entity, roll.instrument, Sound::Hit(hit), now);
-            if let Some(at) = position(host, roll.entity) {
+            crate::looks::note(roll.entity, roll.instrument, stroke, now);
+            if let Some(at) = position(host, roll.entity, self.soft) {
                 for voice in &voices {
-                    sound(host, voice, at);
+                    let voice = Voice {
+                        volume: voice.volume * volume,
+                        ..voice.clone()
+                    };
+                    sound(host, &voice, at);
                 }
             }
         }
@@ -315,27 +337,36 @@ impl Client {
     ) {
         mark(&mut self.played, entity, self.now);
         crate::looks::note(entity, instrument, what, self.now);
+        let roll = |sound, next| Roll {
+            entity,
+            seq,
+            session: in_session,
+            instrument,
+            quality,
+            sound,
+            luck,
+            strokes: 0,
+            next,
+            until: i64::MAX,
+        };
         if what == Sound::Hit(crate::instrument::Hit::Roll) {
-            self.rolls.push(Roll {
-                entity,
-                seq,
-                session: in_session,
-                instrument,
-                quality,
-                luck,
-                strokes: 0,
-                until: i64::MAX,
-            });
+            self.rolls.push(roll(what, self.now));
             return;
         }
-        let Some(at) = position(host, entity) else {
+        // The marimba's note held (by hand) rolls after a moment.
+        if instrument.is_struck() && !instrument.is_drum() && !in_session {
+            let mut roll = roll(what, self.now + play::ROLL_AFTER);
+            roll.strokes = 1;
+            self.rolls.push(roll);
+        }
+        let Some(at) = position(host, entity, self.soft) else {
             return;
         };
         let mut sounds = Vec::new();
         for voice in play::voices(instrument, quality, what, luck) {
             let playing = sound(host, &voice, at);
             if voice.held {
-                sounds.extend(playing);
+                sounds.extend(playing.map(|p| (p, voice.clone())));
             }
         }
         self.sounding.push(Sounding {
@@ -343,8 +374,78 @@ impl Client {
             seq,
             session: in_session,
             sounds,
+            relative: at.relative,
             started: self.now,
+            renewed: self.now,
+            until: None,
         });
+    }
+
+    /// Session notes that end fade out; notes held too long are let go.
+    fn end_notes(&mut self, host: &dyn ClientHost) {
+        let now = self.now;
+        self.sounding.retain(|s| {
+            let over = s.until.is_some_and(|end| end <= now);
+            if over {
+                for (sound, _) in &s.sounds {
+                    sound.fade(host, 0.0, RELEASE);
+                }
+            }
+            !over && now - s.started < LONGEST
+        });
+    }
+
+    /// Held samples about to run out start again, fading in as the last ones
+    /// fade out: a held note lasts longer than its sample.
+    fn renew_notes(&mut self, host: &dyn ClientHost) {
+        let now = self.now;
+        for s in &mut self.sounding {
+            let Some((_, first)) = s.sounds.first() else {
+                continue;
+            };
+            if now - s.renewed < play::renew_after(first.pitch) {
+                continue;
+            }
+            // A note about to end plays out the sample it has.
+            let overlap = i64::from(play::RENEW_OVERLAP);
+            if s.until.is_some_and(|end| end - now <= overlap) {
+                continue;
+            }
+            let Some(at) = position(host, s.entity, s.relative) else {
+                continue;
+            };
+            s.renewed = now;
+            s.relative = at.relative;
+            for (playing, voice) in &mut s.sounds {
+                let quiet = Voice {
+                    volume: voice.volume * play::RENEW_FROM,
+                    ..voice.clone()
+                };
+                let Some(again) = sound(host, &quiet, at) else {
+                    continue;
+                };
+                again.fade(host, VOLUME * voice.volume, play::RENEW_OVERLAP);
+                playing.fade(host, 0.0, play::RENEW_OVERLAP);
+                *playing = again;
+            }
+        }
+    }
+
+    /// Held notes follow their player, and in the soft spatialisation the
+    /// listener's head too (`spatial`): their place, each tick.
+    fn follow_notes(&self, host: &dyn ClientHost) {
+        for s in self.sounding.iter().filter(|s| !s.sounds.is_empty()) {
+            let Some(at) = position(host, s.entity, s.relative) else {
+                continue;
+            };
+            if at.relative != s.relative {
+                // The camera went (no world drawn): it stays where it is.
+                continue;
+            }
+            for (sound, _) in &s.sounds {
+                sound.set_position(host, at.at);
+            }
+        }
     }
 
     /// Ends note `seq` of `entity`: its held samples fade, its roll stops.
@@ -354,7 +455,7 @@ impl Client {
             .iter()
             .filter(|s| s.entity == entity && s.seq == seq && !s.session)
         {
-            for sound in &s.sounds {
+            for (sound, _) in &s.sounds {
                 sound.fade(host, 0.0, RELEASE);
             }
         }
@@ -663,10 +764,11 @@ impl Client {
                     .iter()
                     .filter(|s| s.session && s.entity == entity)
                 {
-                    for sound in &s.sounds {
+                    for (sound, _) in &s.sounds {
                         sound.fade(host, 0.0, RELEASE);
                     }
                 }
+                self.sounding.retain(|s| !(s.session && s.entity == entity));
                 self.rolls.retain(|r| !(r.session && r.entity == entity));
             }
         }
@@ -702,6 +804,20 @@ impl Client {
                     .iter()
                     .any(|m| m.entity == entity && m.joined <= self.now)
             })
+    }
+
+    /// The band `entity` plays in now, if this client hears one: its first
+    /// tick and its beat, in ticks.
+    pub fn band_of(&self, entity: u32) -> Option<(i64, u32)> {
+        self.sessions
+            .iter()
+            .map(|k| &k.session)
+            .find(|s| {
+                s.members
+                    .iter()
+                    .any(|m| m.entity == entity && m.joined <= self.now)
+            })
+            .map(|s| (s.start, s.tune().beat))
     }
 
     // ---- The first instrument ----
@@ -866,11 +982,12 @@ fn picker_rows([w, h]: [f32; 2]) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The picker's instruments: the band's seven.
+/// The picker's instruments: the band's first seven (the others are
+/// crafted or bought).
 fn picked() -> Vec<Instrument> {
     Instrument::ALL
         .into_iter()
-        .filter(|i| i.in_band())
+        .filter(|i| i.starter())
         .collect()
 }
 
@@ -951,15 +1068,40 @@ fn game_time(host: &dyn ClientHost) -> Option<i64> {
     host.local_player()?.entity().level(host)?.game_time(host)
 }
 
-/// Where player `entity`'s instrument sounds from: their head.
-fn position(host: &dyn ClientHost, entity: u32) -> Option<[f64; 3]> {
-    host.entity(entity)?.eye_position(host)
+/// Where a note is played from: a place in the world, or, `relative`, an
+/// offset from the listener in its own axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    at: [f64; 3],
+    relative: bool,
 }
 
-fn sound(host: &dyn ClientHost, voice: &Voice, at: [f64; 3]) -> Option<SoundRef> {
-    let play = SoundPlay::at(&voice.event, SoundSource::Records, at)
+/// Where player `entity`'s instrument sounds from: their head; when `soft`,
+/// ahead of the camera, as far away (`spatial`), unless it is the player's
+/// own instrument.
+fn position(host: &dyn ClientHost, entity: u32, soft: bool) -> Option<Place> {
+    let head = host.entity(entity)?.eye_position(host)?;
+    let me = host.local_player().map(|p| p.entity().id());
+    let offset = if soft && me != Some(entity) {
+        host.camera()
+            .and_then(|c| crate::spatial::soft(head, c.position, c.yaw, c.pitch))
+    } else {
+        None
+    };
+    Some(match offset {
+        Some(at) => Place { at, relative: true },
+        None => Place {
+            at: head,
+            relative: false,
+        },
+    })
+}
+
+fn sound(host: &dyn ClientHost, voice: &Voice, at: Place) -> Option<SoundRef> {
+    let mut play = SoundPlay::at(&voice.event, SoundSource::Records, at.at)
         .with_volume(VOLUME * voice.volume)
         .with_pitch(voice.pitch);
+    play.relative = at.relative;
     host.play_local_sound(&play, voice.delay)
 }
 

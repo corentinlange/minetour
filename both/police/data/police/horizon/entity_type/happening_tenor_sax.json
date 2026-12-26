@@ -1,0 +1,8 @@
+{
+  "template": "minecraft:wandering_trader",
+  "sounds": {
+    "ambient": "none",
+    "hurt": "minecraft:entity.player.hurt",
+    "death": "minecraft:entity.player.death"
+  }
+}

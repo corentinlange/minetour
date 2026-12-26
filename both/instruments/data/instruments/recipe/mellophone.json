@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "N  ",
+    "CCC",
+    "CGG"
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "G": "minecraft:gold_ingot",
+    "N": "minecraft:iron_nugget"
+  },
+  "result": {
+    "id": "instruments:mellophone"
+  }
+}

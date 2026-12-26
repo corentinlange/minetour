@@ -1,6 +1,6 @@
 id = "frames"
 name = "Frames"
-version = "0.1.6"
+version = "0.1.7"
 description = "Picture frames, televisions and projectors that show a picture or a video from a link (PNG, JPEG, GIF, WebP, YouTube, MP4, WebM), sized, turned and lit as you like, with a remote, the same for every player. Inspired by WaterFrames; none of its code or assets."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -16,6 +16,6 @@ voice_server = { version = "^0.4.2", optional = true }
 animations = { version = "^0.2.4", optional = true }
 
 [native]
-game = "26.3"
-horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:smithing_transform",
+  "base": "instruments:mellophone_rare",
+  "addition": "minecraft:netherite_ingot",
+  "result": {
+    "id": "instruments:mellophone_epic"
+  }
+}

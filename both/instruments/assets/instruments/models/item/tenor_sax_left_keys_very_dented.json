@@ -1,0 +1,7 @@
+{
+  "parent": "instruments:item/tenor_sax_left_keys",
+  "textures": {
+    "0": "instruments:item/tenor_sax_3d_very_dented",
+    "particle": "instruments:item/tenor_sax_3d_very_dented"
+  }
+}

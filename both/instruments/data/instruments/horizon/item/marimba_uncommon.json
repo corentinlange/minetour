@@ -1,0 +1,52 @@
+{
+  "template": "minecraft:iron_sword",
+  "max_stack_size": 1,
+  "rarity": "uncommon",
+  "components": {
+    "minecraft:item_name": {
+      "translate": "item.instruments.marimba",
+      "color": "yellow"
+    },
+    "minecraft:max_damage": 400,
+    "minecraft:attribute_modifiers": [
+      {
+        "type": "minecraft:attack_damage",
+        "id": "minecraft:base_attack_damage",
+        "amount": 5.5,
+        "operation": "add_value",
+        "slot": "mainhand"
+      },
+      {
+        "type": "minecraft:attack_speed",
+        "id": "minecraft:base_attack_speed",
+        "amount": -3.05,
+        "operation": "add_value",
+        "slot": "mainhand"
+      },
+      {
+        "type": "minecraft:attack_knockback",
+        "id": "instruments:knockback",
+        "amount": 0.6,
+        "operation": "add_value",
+        "slot": "mainhand"
+      },
+      {
+        "type": "minecraft:movement_speed",
+        "id": "instruments:weight",
+        "amount": -0.08,
+        "operation": "add_multiplied_total",
+        "slot": "mainhand"
+      }
+    ],
+    "minecraft:weapon": {
+      "item_damage_per_attack": 1,
+      "disable_blocking_for_seconds": 1.5
+    },
+    "minecraft:repairable": {
+      "items": "#minecraft:planks"
+    },
+    "minecraft:enchantable": {
+      "value": 13
+    }
+  }
+}

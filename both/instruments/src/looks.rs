@@ -534,6 +534,8 @@ struct Player {
     notes: u32,
     /// The tick of their last note.
     last: f32,
+    /// The same, whole: the notes of a chord start on one tick.
+    struck: i64,
     lowered: u8,
     valves: [bool; 3],
     /// Where the slide was when the last note started.
@@ -561,6 +563,7 @@ impl Player {
             entity,
             notes: 0,
             last: -100.0,
+            struck: i64::MIN,
             lowered: 0,
             valves: [false; 3],
             slide_from: 0.0,
@@ -696,11 +699,36 @@ pub fn tick(now: i64, me: Option<u32>, playing: bool, bands: &[(u32, i64, u32)])
     }
 }
 
+/// How `entity`, in a band that started on tick `start` with a beat every
+/// `beat` ticks, plays `partial` ticks after this tick: its last note's beat
+/// and hand, and the beats since the band started.
+pub fn band_play(entity: u32, start: i64, beat: u32, partial: f32) -> crate::BandPlay {
+    let s = state();
+    let (since, notes) = s
+        .players
+        .iter()
+        .find(|p| p.entity == entity)
+        .map_or((f32::MAX, 0), |p| {
+            (s.now as f32 - p.last + partial, p.notes)
+        });
+    crate::BandPlay {
+        beat: (1.0 - since.max(0.0) / BEAT_TICKS).clamp(0.0, 1.0),
+        // As `signals`: the right hand's after an odd number of notes.
+        right_hand: notes % 2 == 1,
+        beats: ((s.now - start) as f32 + partial) / beat.max(1) as f32,
+    }
+}
+
 /// A note (or a drum's hit) started by `entity`.
 pub fn note(entity: u32, instrument: Instrument, sound: Sound, now: i64) {
     let look = look(instrument);
     let mut s = state();
     let p = s.player(entity);
+    // A chord's notes are one stroke: one beat, one hand, one particle.
+    if p.struck == now {
+        return;
+    }
+    p.struck = now;
     let t = now as f32;
     p.slide_from = p.signals(t)[SLIDE];
     p.notes = p.notes.wrapping_add(1);
@@ -855,7 +883,7 @@ pub fn arm_pose(
 ) -> Option<ArmPose> {
     let instrument = crate::server::identify(stack).map(|(i, _)| i);
     if let Some(i) = instrument.filter(|i| look(*i).anchor == Anchor::Hand) {
-        return (playing && !i.is_drum()).then_some(ArmPose::TootHorn);
+        return (playing && !i.is_struck()).then_some(ArmPose::TootHorn);
     }
     let mut held = Vec::new();
     for (h, stack) in [
@@ -1016,7 +1044,7 @@ pub fn hand(render: &HandRender<'_>, draw: &mut dyn BlockEntityDrawContext) -> b
     let side = if left { -1.0 } else { 1.0 };
     draw.push();
     // A note pushes a wind instrument to the mouth.
-    if !instrument.is_drum() {
+    if !instrument.is_struck() {
         let beat = signals[BEAT];
         draw.translate([0.0, -0.01 * beat, 0.02 * beat]);
     }
@@ -1419,6 +1447,19 @@ mod tests {
             .map(|n| n.colour)
             .collect();
         assert_eq!(colours, [0.0, 0.5]);
+        state().notes.retain(|n| n.entity != entity);
+    }
+
+    #[test]
+    fn a_chord_is_one_stroke() {
+        let entity = 77_002;
+        let strokes = || state().player(entity).notes;
+        for key in [77, 72, 69, 65] {
+            note(entity, Instrument::Marimba, Sound::Note(key), 200);
+        }
+        assert_eq!(strokes(), 1);
+        note(entity, Instrument::Marimba, Sound::Note(72), 204);
+        assert_eq!(strokes(), 2);
         state().notes.retain(|n| n.entity != entity);
     }
 
