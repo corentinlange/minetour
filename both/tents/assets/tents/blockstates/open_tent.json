@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "tents:block/open_tent"
+    }
+  }
+}
