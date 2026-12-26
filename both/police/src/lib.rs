@@ -2,7 +2,9 @@
 //! blocks from the caller, walk up to them, stay around them for two minutes,
 //! then walk away and vanish. They carry a baton: hit one, and its patrol and
 //! the officers nearby chase the attacker and strike back for a while. They
-//! can be killed, and can't be led or traded with.
+//! can be killed, and can't be led or traded with. A few blows of theirs in a
+//! row, and the player wakes up in a cell of the hub's police station
+//! (`arrest`; with the hub mod).
 //!
 //! Other mods call them with [`dispatch`]; `/police` calls them for testing.
 //! [`dial`] also answers for more services: a delivery courier who brings
@@ -19,6 +21,7 @@
 //! `police:happening_trumpet`..., copies of the wandering trader's class),
 //! and the client draws them as people.
 mod anger;
+mod arrest;
 mod ball;
 mod ball_look;
 mod balls;

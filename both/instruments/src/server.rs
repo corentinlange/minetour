@@ -2,6 +2,7 @@
 //! sessions and their teuf, the tunes and who knows them, the scores, the
 //! bonks, and each new player's first instrument.
 use crate::audience::Audience;
+use crate::bursts::Bursts;
 use crate::config::Config;
 use crate::instrument::{Instrument, Mode, Quality, Rarity, Scale, Sound, Wear};
 use crate::play;
@@ -118,6 +119,8 @@ pub struct Server {
     pub audience: Audience,
     pub stats: Stats,
     records: Records,
+    /// The scores shown over the bands.
+    bursts: Bursts,
     /// How drunk each player is.
     drinks: Drinks,
     /// Each player entity's notes in a band lately: when, and whether right.
@@ -172,6 +175,7 @@ impl Server {
         self.band = Band::default();
         self.puppets.clear();
         self.audience.stop(host);
+        self.bursts.stop(host);
     }
 
     pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
@@ -436,10 +440,11 @@ impl Server {
         if now % 20 == 0 {
             self.audience.regroup(&*host, now);
             self.warm_up(&*host, &by_entity, now);
-            self.keep_teufs(&*host, &by_entity);
+            self.keep_teufs(host, &by_entity);
             self.tell_records(host);
             self.repertoire.save_if_due();
         }
+        self.bursts.tick(host, now);
         self.count_playing(&*host, &by_entity, now);
         let resend = now % RESEND == 0;
         let ids: Vec<u32> = if resend {
@@ -625,9 +630,10 @@ impl Server {
             .collect()
     }
 
-    /// Once a second: the bands' teufs in the stats, and the records they
-    /// beat, to tell.
-    fn keep_teufs(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
+    /// Once a second: the bands' teufs in the stats, the records they beat,
+    /// to tell, and the scores over their heads.
+    fn keep_teufs(&mut self, host: &mut dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>) {
+        let mut feats = Vec::new();
         for session in &self.band.sessions {
             // Other mods' people make no records, nor help anyone beat one.
             if session
@@ -640,13 +646,15 @@ impl Server {
             let teuf = teuf::whole(session.teuf);
             let mut names = Vec::new();
             let mut beaten = Vec::new();
+            let mut players = Vec::new();
             for member in session.members.iter().filter(|m| m.joined <= self.now) {
                 if let Some(player) = by_entity.get(&member.entity) {
                     if teuf > self.stats.best_teuf(player.uuid()) {
                         beaten.push(player.uuid());
                     }
                     self.stats.teuf(player.uuid(), member.instrument, teuf);
-                    names.extend(player.name(host));
+                    names.extend(player.name(&*host));
+                    players.push(*player);
                 }
             }
             let tune = session.tune();
@@ -654,10 +662,33 @@ impl Server {
                 continue;
             }
             let record = self.stats.tune_record(&tune.id).map_or(0, |r| r.1);
+            if let Some(feat) = self.bursts.saw(session.id, teuf, record) {
+                feats.push((players, feat));
+            }
             let band = (teuf > record).then(|| names.clone());
             self.records
                 .saw(session.id, &tune.name, teuf, &beaten, band);
             self.stats.tune_teuf(&tune.id, &tune.name, teuf, names);
+        }
+        let sessions = &self.band.sessions;
+        self.bursts.keep(|id| sessions.iter().any(|s| s.id == id));
+        for (players, feat) in feats {
+            let at: Vec<[f64; 3]> = players
+                .iter()
+                .filter_map(|p| p.entity().position(&*host))
+                .collect();
+            let (Some(level), Some(dimension)) = (
+                players[0].level(&*host),
+                players[0].dimension(&*host).map(|d| d.to_string()),
+            ) else {
+                continue;
+            };
+            if !at.is_empty() {
+                let middle =
+                    [0, 1, 2].map(|k| at.iter().map(|p| p[k]).sum::<f64>() / at.len() as f64);
+                self.bursts
+                    .show(host, level, &dimension, middle, feat, self.now);
+            }
         }
     }
 

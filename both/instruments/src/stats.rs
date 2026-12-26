@@ -217,6 +217,14 @@ impl Stats {
         Some((&r.name, r.teuf, &r.players))
     }
 
+    /// Every tune's record: its name, teuf and who played it.
+    pub fn tune_records(&self) -> Vec<(String, u32, Vec<String>)> {
+        self.tunes
+            .values()
+            .map(|r| (r.name.clone(), r.teuf, r.players.clone()))
+            .collect()
+    }
+
     /// Everyone who has some of `measure` (on `instrument`, or on all), the
     /// most first: their UUID, name and how much.
     pub fn ranking(

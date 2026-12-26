@@ -18,6 +18,7 @@
 //! server keeps the sessions and the first instrument given to each player,
 //! and each client plays what it hears.
 mod audience;
+mod bursts;
 mod client;
 mod config;
 mod crowd;
@@ -141,6 +142,11 @@ pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bo
 /// beers drunk), the most played first; empty on a client.
 pub fn player_stats(_: &dyn ServerHost) -> Vec<PlayerStats> {
     server().stats.all()
+}
+
+/// Each tune's record: its name, the teuf and the players who made it.
+pub fn tune_records(_: &dyn ServerHost) -> Vec<(String, u32, Vec<String>)> {
+    server().stats.tune_records()
 }
 
 /// The bands playing on the server, with their teuf.
@@ -316,6 +322,10 @@ impl Hooks for Instruments {
             }
         }
         server::set_items(items);
+        bursts::set_particles(
+            r.particle_key("minecraft:note"),
+            r.particle_key("minecraft:firework"),
+        );
         percussion::register(r);
         looks::register(r);
         let mut events = r.payload_handlers();

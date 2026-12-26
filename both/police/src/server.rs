@@ -2,6 +2,7 @@
 //! second, who they fight, and where they appear; the calls to the courier,
 //! the band and the happening, whose visits `visitors` runs.
 use crate::anger::{self, Grudge, Move};
+use crate::arrest::Blows;
 use crate::balls::Balls;
 use crate::config::Config;
 use crate::happening;
@@ -106,6 +107,7 @@ pub struct Police {
     pub now: u64,
     pub desk: Desk,
     patrols: Vec<Patrol>,
+    blows: Blows,
     /// The calls to the courier, the band and the happening, with their
     /// own cooldowns.
     pub deliveries: Desk,
@@ -273,6 +275,7 @@ impl Police {
         }
         let stay = u64::from(self.config.stay_seconds) * TICKS_PER_SECOND;
         let damage = self.config.damage;
+        let mut beaten = Vec::new();
         let cooldown = u64::from(self.config.cooldown_seconds) * TICKS_PER_SECOND;
         let now = self.now;
         let mut i = 0;
@@ -282,7 +285,7 @@ impl Police {
                 i += 1;
                 continue;
             }
-            if act(host, patrol, now, stay, damage) == Phase::Done {
+            if act(host, patrol, now, stay, damage, &mut beaten) == Phase::Done {
                 let patrol = self.patrols.swap_remove(i);
                 for officer in &patrol.officers {
                     officer.entity.discard(host);
@@ -292,6 +295,9 @@ impl Police {
             } else {
                 i += 1;
             }
+        }
+        for player in beaten {
+            self.beaten(host, player);
         }
         self.visit(host, level, Service::Delivery);
         self.visit(host, level, Service::Band);
@@ -377,6 +383,28 @@ impl Police {
                     self.desk(service).cancelled(caller);
                     tell(host, player, nobody);
                 }
+            }
+        }
+    }
+
+    /// `player` took an officer's blow: the last of too many, and they are
+    /// taken to the station, and everyone calms down.
+    fn beaten(&mut self, host: &mut dyn ServerHost, player: PlayerRef) {
+        let c = &self.config;
+        let within = u64::from(c.arrest_seconds) * TICKS_PER_SECOND;
+        if host.living(player.entity()).and_then(|l| l.alive(&*host)) != Some(true)
+            || !self
+                .blows
+                .take(player.uuid(), self.now, c.arrest_blows, within)
+            || !lock_up(host, player)
+        {
+            return;
+        }
+        let id = player.entity().id();
+        for officer in self.patrols.iter_mut().flat_map(|p| &mut p.officers) {
+            if officer.grudge.is_some_and(|g| g.target == id) {
+                officer.grudge = None;
+                officer.mob.stop(host);
             }
         }
     }
@@ -616,8 +644,15 @@ pub fn spawn_npc(
 }
 
 /// A patrol's half second: its fights, what it sees, its phase, each
-/// officer's walk.
-fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64, damage: f32) -> Phase {
+/// officer's walk. The players it hits go to `beaten`.
+fn act(
+    host: &mut dyn ServerHost,
+    patrol: &mut Patrol,
+    now: u64,
+    stay: u64,
+    damage: f32,
+    beaten: &mut Vec<PlayerRef>,
+) -> Phase {
     // The killed drop out; the game takes them away once they have fallen.
     patrol.officers.retain(|o| {
         host.entity_is_valid(o.entity)
@@ -655,6 +690,7 @@ fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64, dama
                         Some(officer.entity),
                     )
                 });
+                beaten.extend(victim.and_then(|v| player_of(&*host, v)));
                 show_swings(host, patrol.level, &[officer.entity], at);
                 officer.mob.move_to(host, to, CHASE);
             }
@@ -733,6 +769,29 @@ fn act(host: &mut dyn ServerHost, patrol: &mut Patrol, now: u64, stay: u64, dama
         }
     }
     phase
+}
+
+/// Takes `player` to the hub's cell; false without one.
+#[cfg_attr(not(feature = "hub"), allow(unused_variables, unused_mut))]
+fn lock_up(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
+    let mut cell: Option<([f64; 3], f32)> = None;
+    mod_api::if_installed!(&*host, hub, {
+        cell = hub::cell(&*host);
+    });
+    let Some((at, yaw)) = cell else {
+        return false;
+    };
+    let entity = player.entity();
+    entity.stop_riding(host);
+    if !entity.teleport_to_level(host, "minecraft:overworld", at, Some([yaw, 0.0])) {
+        return false;
+    }
+    tell(
+        host,
+        player,
+        "Tu es en état d'arrestation : direction le commissariat. Le bouton ouvre la cellule.",
+    );
+    true
 }
 
 /// No officer is led away on a lead or carried off in a boat.
