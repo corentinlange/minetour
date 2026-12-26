@@ -8,10 +8,12 @@
 //! is a chest menu on the vehicle's own storage (`boot`).
 use crate::boost::{self, Boost};
 use crate::boot::{self, Viewer};
+use crate::crowd::{Crowd, Passing};
 use crate::data::{self, Key, STATE, Vehicle};
 use crate::kind::{Kind, SEAT, Spec, TRACKING};
 use crate::physics::{self, Controls, Footprint, Motion, Obstacle, Surroundings};
 use crate::proto::Act;
+use crate::solid::{self, Pose, add};
 use crate::{items, quality, seats};
 use mod_api::{
     BlockClick, Compound, EntityRef, Hand, Holder, ItemResource, ItemStack, LevelRef, MenuReplace,
@@ -24,6 +26,8 @@ use std::sync::{Mutex, MutexGuard};
 const HORN_GAP: u64 = 12;
 /// How far a key locks and unlocks its vehicle from.
 const KEY_RANGE: f64 = 24.0;
+/// What a vehicle keeps of its speed when it hits someone.
+const HIT_KEEPS: f64 = 0.8;
 /// Ticks a door opened for someone getting out stays open.
 const DOOR_OPEN: u64 = 20;
 
@@ -91,6 +95,48 @@ struct Runtime {
     /// The starter turning until a tick, and whether the engine catches then.
     starting: Option<(u64, bool)>,
     boost: Boost,
+    /// Where it was at the last tick.
+    pose: Pose,
+    /// Its speed, going down slowly: what a player says hit them a moment
+    /// ago is no faster.
+    fastest: f64,
+    crowd: Crowd,
+}
+
+impl Runtime {
+    fn new(kind: Kind, level: LevelRef, motion: Motion) -> Runtime {
+        Runtime {
+            kind,
+            level,
+            motion,
+            ready: false,
+            horn_at: 0,
+            starting: None,
+            boost: Boost::default(),
+            pose: pose_of(&motion),
+            fastest: 0.0,
+            crowd: Crowd::default(),
+        }
+    }
+
+    /// Its last tick, for the people around.
+    fn passing(&self, driver: Option<PlayerRef>) -> Passing {
+        Passing {
+            level: self.level,
+            spec: self.kind.spec(),
+            before: self.pose,
+            now: pose_of(&self.motion),
+            way: if self.motion.speed < 0.0 { -1.0 } else { 1.0 },
+            driver: driver.map(|d| d.entity()),
+        }
+    }
+}
+
+fn pose_of(m: &Motion) -> Pose {
+    Pose {
+        pos: m.pos,
+        yaw: m.yaw,
+    }
 }
 
 /// A place someone sits in.
@@ -240,15 +286,10 @@ impl Server {
         let (Some(pos), Some(rot)) = (entity.position(&*host), entity.rotation(&*host)) else {
             return;
         };
-        let mut rt = self.vehicles.remove(&id).unwrap_or(Runtime {
-            kind,
-            level: t.level,
-            motion: Motion::at(pos, f64::from(rot[0])),
-            ready: false,
-            horn_at: 0,
-            starting: None,
-            boost: Boost::default(),
-        });
+        let mut rt = self
+            .vehicles
+            .remove(&id)
+            .unwrap_or_else(|| Runtime::new(kind, t.level, Motion::at(pos, f64::from(rot[0]))));
         if !rt.ready {
             set_up(host, entity);
             rt.ready = true;
@@ -301,6 +342,11 @@ impl Server {
 
         // Where the game moved it last tick is where it starts from.
         rt.motion.pos = pos;
+        let passing = rt.passing(driver);
+        rt.pose = passing.now;
+        if rt.crowd.step(host, &passing, self.now) {
+            rt.motion.speed *= HIT_KEEPS;
+        }
         let region = physics::region(&spec.body, &spec.handling, &rt.motion);
         let blocks = t.level.collision_boxes(&*host, region).unwrap_or_default();
         let others = self.obstacles(t.level, pos);
@@ -319,6 +365,7 @@ impl Server {
         );
         let limit = spec.handling.limit();
         rt.motion.speed = rt.motion.speed.clamp(-limit, limit);
+        rt.fastest = rt.motion.speed.abs().max(rt.fastest - 0.02);
         v.boost = boosting;
         let m = rt.motion;
         v.brake = v.engine
@@ -330,6 +377,13 @@ impl Server {
         entity.set_velocity(host, velocity);
         entity.set_rotation(host, m.yaw as f32, 0.0);
         entity.set_head_yaw(host, m.yaw as f32);
+        // The game faces a rider the way of what they ride: the seat.
+        for seat in places {
+            if rider_of(&*host, seat).is_some() {
+                seat.set_rotation(host, m.yaw as f32, 0.0);
+                seat.set_head_yaw(host, m.yaw as f32);
+            }
+        }
         if report.crashed {
             let _ = t.level.play_sound(
                 host,
@@ -339,9 +393,6 @@ impl Server {
                 0.8,
                 0.8,
             );
-        }
-        if keep_out(host, t.level, &m, spec) {
-            rt.motion.speed *= 0.9;
         }
         if entity.is_on_fire(&*host) == Some(true) {
             entity.extinguish_fire(host);
@@ -465,6 +516,9 @@ impl Server {
             Act::SitIn { vehicle, place } => {
                 return self.sit_in(host, player, vehicle, usize::from(place));
             }
+            Act::Hit { vehicle, speed } => {
+                return self.hit(host, player, vehicle, f64::from(speed) / 100.0);
+            }
             _ => {}
         }
         let Some(place) = riding(&*host, player.entity()) else {
@@ -476,7 +530,31 @@ impl Server {
             Act::Boost => self.boost(host, player, place),
             Act::Seat(n) => self.move_to(host, player, place, usize::from(n)),
             Act::OwnDoor => self.own_door(host, player, place),
-            Act::Door { .. } | Act::SitIn { .. } => {}
+            Act::Door { .. } | Act::SitIn { .. } | Act::Hit { .. } => {}
+        }
+    }
+
+    /// `player`, on foot, says `vehicle` ran into them at `speed`: only they
+    /// know when they were hit, but no faster than it went.
+    fn hit(&mut self, host: &mut dyn ServerHost, player: PlayerRef, vehicle: u32, speed: f64) {
+        let who = player.entity();
+        let driver = host
+            .entity(vehicle)
+            .and_then(|v| seats_of(&*host, v).first().copied())
+            .and_then(|s| rider_of(&*host, s))
+            .and_then(|r| player_of(host, r));
+        let (Some(rt), Some(at)) = (self.vehicles.get_mut(&vehicle), who.position(&*host)) else {
+            return;
+        };
+        let away = solid::sub(at, rt.motion.pos);
+        let near = away.iter().all(|d| d.abs() < 12.0) && who.level(&*host) == Some(rt.level);
+        if !near || who.vehicle(&*host).is_some() || who.spectator(&*host) == Some(true) {
+            return;
+        }
+        let passing = rt.passing(driver);
+        let speed = speed.min(rt.fastest);
+        if rt.crowd.hit_player(host, player, &passing, speed, self.now) {
+            rt.motion.speed *= HIT_KEEPS;
         }
     }
 
@@ -658,12 +736,20 @@ impl Server {
             .iter()
             .map(|l| add(pos, seats::to_world(*l, yaw)))
             .collect();
-        let spot = seats::pick_exit(&spots, |p| standing_room(&*host, level, p)).unwrap_or([
-            pos[0],
-            pos[1] + spec.body.height,
-            pos[2],
-        ]);
+        let free = |p| standing_room(&*host, level, p).filter(|p| !self.in_a_vehicle(level, *p));
+        let spot =
+            seats::pick_exit(&spots, free).unwrap_or([pos[0], pos[1] + spec.body.height, pos[2]]);
         rider.teleport_to(host, spot, None);
+    }
+
+    fn in_a_vehicle(&self, level: LevelRef, p: [f64; 3]) -> bool {
+        self.vehicles
+            .values()
+            .filter(|r| r.level == level)
+            .any(|r| {
+                let solids = r.kind.spec().solids;
+                solid::holds(solids, pose_of(&r.motion), p, 0.3, 1.8)
+            })
     }
 
     // ---- The boot ----
@@ -1274,13 +1360,8 @@ impl Server {
         self.vehicles.insert(
             entity.id(),
             Runtime {
-                kind,
-                level,
-                motion: Motion::at(at, yaw),
                 ready: true,
-                horn_at: 0,
-                starting: None,
-                boost: Boost::default(),
+                ..Runtime::new(kind, level, Motion::at(at, yaw))
             },
         );
         if player.is_creative(&*host) != Some(true) {
@@ -1412,49 +1493,6 @@ fn set_up(host: &mut dyn ServerHost, entity: EntityRef) {
     entity.set_tracking_range(host, Some(TRACKING));
 }
 
-/// Players and mobs are kept out of the body: put back out the shortest
-/// way, or onto the roof, each tick (the game has no solid entities a mod
-/// can make). Hit at speed, they are knocked away too; true then.
-fn keep_out(host: &mut dyn ServerHost, level: LevelRef, m: &Motion, spec: &Spec) -> bool {
-    let fp = Footprint::of(&spec.body, m.pos, m.yaw);
-    let b = fp.bounds();
-    let (bottom, top) = (m.pos[1], m.pos[1] + spec.body.height);
-    let min = [b[0], bottom - 0.1, b[1]];
-    let max = [b[2], top + 0.1, b[3]];
-    let Some(near) = level.entities_in(&*host, min, max) else {
-        return false;
-    };
-    let f = physics::forward(m.yaw);
-    let mut knocked = false;
-    for e in near {
-        if host.living(e).is_none() || e.vehicle(&*host).is_some() || is_ours(&*host, e) {
-            continue;
-        }
-        let (Some(bb), Some(p)) = (e.bounding_box(&*host), e.position(&*host)) else {
-            continue;
-        };
-        let area = [bb[0][0], bb[0][1], bb[0][2], bb[1][0], bb[1][1], bb[1][2]];
-        let Some(out) = fp.push_out(bottom, top, &area) else {
-            continue;
-        };
-        e.teleport_to(host, add(p, out), None);
-        if m.speed.abs() > 0.2 && out[1] == 0.0 {
-            let len = (out[0] * out[0] + out[2] * out[2]).sqrt().max(0.01);
-            let s = m.speed;
-            e.push(
-                host,
-                [
-                    out[0] / len * 0.3 + f[0] * s,
-                    if s.abs() > 0.3 { 0.2 } else { 0.05 },
-                    out[2] / len * 0.3 + f[1] * s,
-                ],
-            );
-            knocked = true;
-        }
-    }
-    knocked
-}
-
 /// Where a player standing near `p` would stand: feet on a block, nothing
 /// in the way of their body.
 fn standing_room(host: &dyn ServerHost, level: LevelRef, p: [f64; 3]) -> Option<[f64; 3]> {
@@ -1505,10 +1543,6 @@ fn kind_id(host: &dyn ServerHost, entity: EntityRef) -> Option<String> {
 
 fn kind_of(host: &dyn ServerHost, entity: EntityRef) -> Option<Kind> {
     Kind::from_id(&kind_id(host, entity)?)
-}
-
-fn is_ours(host: &dyn ServerHost, entity: EntityRef) -> bool {
-    kind_id(host, entity).is_some_and(|k| k == SEAT || Kind::from_id(&k).is_some())
 }
 
 fn player_of(host: &mut dyn ServerHost, entity: EntityRef) -> Option<PlayerRef> {
@@ -1614,10 +1648,6 @@ pub fn key_copy(host: &dyn ServerHost, player: u128) -> Option<ItemStack> {
         return None;
     }
     key_stack(key?, 2)
-}
-
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 fn capitalize(s: &str) -> String {

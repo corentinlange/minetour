@@ -1,12 +1,12 @@
 //! What a client tells the server: the driver's pedals and wheel, the
 //! keys that do something (horn, engine, boost, change of seat) and the
-//! right clicks on a vehicle (a door, a place).
+//! right clicks on a vehicle (a door, a place), and that one ran into them.
 use crate::client::DOORS;
 use crate::physics::Controls;
 
 /// The keys the driver holds, each time they change (and once a second).
 pub const INPUT: &str = "vehicles:input";
-/// A key pressed (horn, engine, boost, a seat), or a right click.
+/// A key pressed (horn, engine, boost, a seat), a right click, or a hit.
 pub const ACT: &str = "vehicles:act";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +29,11 @@ pub enum Act {
     SitIn {
         vehicle: u32,
         place: u8,
+    },
+    /// On foot: `vehicle` ran into me, at `speed` hundredths of a block a tick.
+    Hit {
+        vehicle: u32,
+        speed: u8,
     },
 }
 
@@ -70,6 +75,7 @@ pub fn write_act(act: Act) -> Vec<u8> {
         Act::OwnDoor => vec![5],
         Act::Door { vehicle, door } => with_vehicle(6, vehicle, door),
         Act::SitIn { vehicle, place } => with_vehicle(7, vehicle, place),
+        Act::Hit { vehicle, speed } => with_vehicle(8, vehicle, speed),
     }
 }
 
@@ -94,6 +100,10 @@ pub fn read_act(bytes: &[u8]) -> Option<Act> {
         [7, a, b, c, d, n] if *n < 9 => Some(Act::SitIn {
             vehicle: u32::from_be_bytes([*a, *b, *c, *d]),
             place: *n,
+        }),
+        [8, a, b, c, d, n] => Some(Act::Hit {
+            vehicle: u32::from_be_bytes([*a, *b, *c, *d]),
+            speed: *n,
         }),
         _ => None,
     }
@@ -140,6 +150,10 @@ mod tests {
             Act::SitIn {
                 vehicle: u32::MAX,
                 place: 8,
+            },
+            Act::Hit {
+                vehicle: 70_000,
+                speed: 105,
             },
         ] {
             assert_eq!(read_act(&write_act(act)), Some(act));

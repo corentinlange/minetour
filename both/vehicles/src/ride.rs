@@ -74,6 +74,15 @@ impl Sway {
         self.lift = now[2].clamp(-MAX_LIFT, MAX_LIFT);
     }
 
+    #[cfg(test)]
+    pub fn leaning(pitch: f32, roll: f32) -> Sway {
+        Sway {
+            pitch,
+            roll,
+            ..Sway::default()
+        }
+    }
+
     pub fn lerp(self, to: Sway, t: f32) -> Sway {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         Sway {
@@ -86,10 +95,8 @@ impl Sway {
 }
 
 /// A seated person's pose, in the game's model frame (radians; x then y then
-/// z; +x their left, +y down, -z ahead), as the animations library and the
-/// game's arm poses take it.
+/// z; +x their left, +y down, -z ahead).
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(feature = "animations"), allow(dead_code))]
 pub struct Seated {
     /// Right arm, then left.
     pub arms: [[f32; 3]; 2],
@@ -111,9 +118,7 @@ const GRIP: [f32; 2] = [-120.0, 120.0];
 
 /// How someone sits in a vehicle swaying as `sway`: the driver's hands on a
 /// wheel turned `wheel` degrees (left above 0), a passenger's on the knees.
-/// Their body turned `body` radians from the vehicle's heading (right above
-/// 0), the arms and legs still reach ahead.
-pub fn seated(driver: bool, wheel: f32, sway: Sway, body: f32) -> Seated {
+pub fn seated(driver: bool, wheel: f32, sway: Sway) -> Seated {
     let arms = if driver {
         // The hands go round with the wheel, a quarter of a turn at most.
         let turned = wheel.clamp(-90.0, 90.0);
@@ -132,11 +137,10 @@ pub fn seated(driver: bool, wheel: f32, sway: Sway, body: f32) -> Seated {
     // head nods a little more than the body.
     let forward = (-sway.pitch * 0.045).clamp(-0.3, 0.3);
     let out = (sway.roll * 0.05).clamp(-0.3, 0.3);
-    let ahead = |limbs: [[f32; 3]; 2]| limbs.map(|[x, y, z]| [x, y - body, z]);
     Seated {
-        arms: ahead(arms),
+        arms,
         elbows: if driver { -0.35 } else { -0.7 },
-        legs: ahead([[-1.4, 0.08, 0.0], [-1.4, -0.08, 0.0]]),
+        legs: [[-1.4, 0.08, 0.0], [-1.4, -0.08, 0.0]],
         knees: 0.7,
         torso: [forward, out],
         head: [forward * 0.6, out * 0.8],
@@ -261,19 +265,19 @@ mod tests {
     #[test]
     fn the_hands_follow_the_wheel() {
         let level = Sway::default();
-        let straight = seated(true, 0.0, level, 0.0);
+        let straight = seated(true, 0.0, level);
         // Both arms ahead, the same either side.
         let [right, left] = straight.arms;
         assert!(right[0] < -0.6 && left[0] < -0.6);
         assert!((right[0] - left[0]).abs() < 1e-6 && (right[1] + left[1]).abs() < 1e-6);
         // Wheel turned left: the right hand rises, the left one drops.
-        let [r, l] = seated(true, 60.0, level, 0.0).arms;
+        let [r, l] = seated(true, 60.0, level).arms;
         assert!(r[0] < right[0] && l[0] > left[0]);
-        let [r2, l2] = seated(true, -60.0, level, 0.0).arms;
+        let [r2, l2] = seated(true, -60.0, level).arms;
         assert!(r2[0] > right[0] && l2[0] < left[0]);
         // A passenger's hands rest low, whatever the wheel does.
-        let p = seated(false, 90.0, level, 0.0);
-        assert_eq!(p.arms, seated(false, 0.0, level, 0.0).arms);
+        let p = seated(false, 90.0, level);
+        assert_eq!(p.arms, seated(false, 0.0, level).arms);
         assert!(p.arms[0][0] > -0.8);
     }
 
@@ -283,28 +287,19 @@ mod tests {
             pitch: -4.0,
             ..Sway::default()
         };
-        let s = seated(false, 0.0, braking, 0.0);
+        let s = seated(false, 0.0, braking);
         assert!(s.torso[0] > 0.1 && s.head[0] > 0.0, "forward");
         let speeding = Sway {
             pitch: 2.0,
             ..Sway::default()
         };
-        assert!(seated(true, 0.0, speeding, 0.0).torso[0] < 0.0, "back");
+        assert!(seated(true, 0.0, speeding).torso[0] < 0.0, "back");
         let leaning = Sway {
             roll: 3.0,
             ..Sway::default()
         };
-        assert!(
-            seated(true, 0.0, leaning, 0.0).torso[1] > 0.1,
-            "to the left"
-        );
-        let level = seated(true, 0.0, Sway::default(), 0.0);
+        assert!(seated(true, 0.0, leaning).torso[1] > 0.1, "to the left");
+        let level = seated(true, 0.0, Sway::default());
         assert_eq!(level.torso, [0.0, 0.0]);
-        // A body the game turned right: arms and legs turn back left, ahead.
-        let turned = seated(true, 0.0, Sway::default(), 0.5);
-        for i in 0..2 {
-            assert!((turned.arms[i][1] - (level.arms[i][1] - 0.5)).abs() < 1e-6);
-            assert!((turned.legs[i][1] - (level.legs[i][1] - 0.5)).abs() < 1e-6);
-        }
     }
 }

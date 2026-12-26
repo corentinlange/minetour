@@ -15,10 +15,12 @@
 //! server drives the vehicles and keeps their keys, locks and engines with
 //! them; each client sends its driver's keys, draws the vehicles and plays
 //! their engines.
+mod afoot;
 mod boost;
 mod boot;
 mod camera;
 mod client;
+mod crowd;
 mod data;
 mod doors;
 mod far;
@@ -33,21 +35,24 @@ mod ride;
 mod seats;
 mod server;
 mod shapes;
+mod solid;
+mod turn;
 
 use client::Client;
 use kind::{Kind, SEAT};
 use mod_api::{
-    ArmPoseTransformEvent, AttackEntityEvent, CameraDistanceEvent, ClientDisconnectingEvent,
-    ClientHost, ClientSetupEvent, ClientTickPostEvent, EntityInteractEvent,
-    EntityInteractSpecificEvent, EntityJoinLevelEvent, EntityLeaveLevelEvent, EntityMountEvent,
-    Flow, GetArmPoseEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, InteractionAttempt,
-    InteractionKey, InteractionKeyMappingTriggeredEvent, InteractionResult, ItemKey,
-    ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration, LevelRandomHost, LevelTickPostEvent,
-    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, MenuClosedEvent,
-    ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent,
-    PrepareItemCraftEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RenderFramePreEvent, RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost,
-    ServerTickEvent, ServerTickPhase, StandaloneModelsEvent, SubmitCustomGeometryEvent,
+    AttackEntityEvent, CameraDistanceEvent, ClientDisconnectingEvent, ClientHost,
+    ClientTickPostEvent, EntityInteractEvent, EntityInteractSpecificEvent, EntityJoinLevelEvent,
+    EntityLeaveLevelEvent, EntityMountEvent, Flow, Hooks, HostSide, IPayloadContext,
+    IPayloadHandler, InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent,
+    InteractionResult, ItemKey, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration,
+    LevelRandomHost, LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent,
+    LivingIncomingDamageEvent, LoopContext, MenuClosedEvent, ModelBakingCompletedEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, PlayerLoggedOutEvent,
+    PlayerStaysOnGroundSurfaceEvent, PlayerTickPostEvent, PrepareItemCraftEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderFramePreEvent,
+    RenderGuiPostEvent, RightClickBlockEvent, RightClickItemEvent, ServerHost, ServerTickEvent,
+    ServerTickPhase, SetPlayerPoseEvent, StandaloneModelsEvent, SubmitCustomGeometryEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -113,7 +118,6 @@ impl Hooks for Vehicles {
                     .category("key.category.vehicles"),
             );
         }
-        people::register(r);
         // The boot is the vehicle's items, ahead of the game's answer for a
         // mob (its equipment).
         for kind in Kind::ALL {
@@ -371,23 +375,27 @@ impl Hooks for Vehicles {
         far::resolve(&*host);
     }
 
-    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
-        // The people seated move the animations mod's way when it is installed.
-        mod_api::if_installed!(host, animations, {
-            people::animate();
-        });
+    fn set_player_pose(&self, host: &dyn ClientHost, event: &mut SetPlayerPoseEvent<'_>) {
+        client().pose_rider(host, event);
     }
 
-    fn get_arm_pose(
+    /// The window's own player, right after its move.
+    fn player_tick_post(&self, host: HostSide, event: &mut PlayerTickPostEvent) {
+        if let HostSide::Client(host) = host
+            && host.local_player() == Some(event.player)
+        {
+            client().walk(host, event.player.entity());
+        }
+    }
+
+    /// Sneaking on a vehicle, one still walks: asked in the middle of a
+    /// move, with the client already locked.
+    fn player_stays_on_ground_surface(
         &self,
-        _: &dyn ClientHost,
-        event: &mut GetArmPoseEvent<'_>,
-    ) -> Option<mod_api::ArmPose> {
-        people::arm_pose(event.entity_id)
-    }
-
-    fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
-        people::arm_angles(event);
+        _: &dyn LoopContext,
+        event: &mut PlayerStaysOnGroundSurfaceEvent,
+    ) {
+        event.staying &= !afoot::stands(event.entity);
     }
 
     /// The boost's gauge, at the wheel.
