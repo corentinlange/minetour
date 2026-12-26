@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/geraniums"
+    },
+    "facing=east": {
+      "model": "villages:block/geraniums",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/geraniums",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/geraniums",
+      "y": 270
+    }
+  }
+}

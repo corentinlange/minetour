@@ -1,0 +1,93 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "flag": "villages:block/flag",
+    "iron": "villages:block/iron",
+    "gold_handle": "villages:block/gold_handle",
+    "particle": "villages:block/flag"
+  },
+  "elements": [
+    {
+      "from": [
+        7.5,
+        2,
+        0
+      ],
+      "to": [
+        8.5,
+        3,
+        16
+      ],
+      "rotation": {
+        "origin": [
+          8,
+          2.5,
+          16
+        ],
+        "axis": "x",
+        "angle": 22.5
+      },
+      "faces": {
+        "north": {
+          "texture": "#iron"
+        },
+        "south": {
+          "texture": "#iron"
+        },
+        "west": {
+          "texture": "#iron"
+        },
+        "east": {
+          "texture": "#iron"
+        },
+        "up": {
+          "texture": "#iron"
+        },
+        "down": {
+          "texture": "#iron"
+        }
+      }
+    },
+    {
+      "from": [
+        8,
+        1,
+        1
+      ],
+      "to": [
+        8,
+        17,
+        16.9
+      ],
+      "rotation": {
+        "origin": [
+          8,
+          2.5,
+          16
+        ],
+        "axis": "x",
+        "angle": 22.5
+      },
+      "faces": {
+        "west": {
+          "texture": "#flag",
+          "uv": [
+            16,
+            0,
+            0,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#flag",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+id = "bar"
+name = "Bar"
+version = "0.1.0"
+description = "What a bar and a corner shop sell: pints, kombucha, packs of 6 to 144 Kro to put down and empty one by one, and schmegs to smoke."
+authors = ["Corentin Lange"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[dependencies]
+# The Kro in the packs and the bottle caps they are paid with.
+instruments = "^0.1.24"
+
+[native]
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

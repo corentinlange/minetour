@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/fridge"
+    },
+    "facing=east": {
+      "model": "villages:block/fridge",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/fridge",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/fridge",
+      "y": 270
+    }
+  }
+}

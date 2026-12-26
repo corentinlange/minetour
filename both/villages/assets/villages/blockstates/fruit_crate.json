@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/fruit_crate"
+    },
+    "facing=east": {
+      "model": "villages:block/fruit_crate",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/fruit_crate",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/fruit_crate",
+      "y": 270
+    }
+  }
+}

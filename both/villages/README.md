@@ -9,7 +9,8 @@ entity types of this mod, drawn by the client as people.
 ## The villages
 
 - A structure of this mod, `villages:bourg`, in the biomes where the game puts its villages
-  (plains, desert, savanna, taiga, snowy plains), one style each. Four regions of 48 × 48 chunks
+  (plains, desert, savanna, taiga, snowy plains), one style each, and a French one for half of
+  those in plains and meadows and all of those in sunflower plains (see below). Four regions of 48 × 48 chunks
   in five get one (`structure_set/bourgs.json`, `structure::CHANCE`), never within 10
   chunks of a game village. Sizes 1, 2 and 3 come four, four and three times in eleven
   (`structure::SIZES`).
@@ -20,8 +21,31 @@ entity types of this mod, drawn by the client as people.
   isn't built.
 - Every resident has a bed. A house sleeps two, a big house four; the station has two beds for
   its officers.
-- Everything is built with the game's blocks, in the style's woods and stones. No block of this
-  mod is placed.
+- Everything is built with the game's blocks, in the style's woods and stones; the French style
+  adds blocks of this mod.
+
+## The French style
+
+- Around the square, always: the church (a nave with stained glass, a bell tower, a slate spire
+  and its rooster), the PMU, the mairie-école and the supérette. Then the bakery, the police
+  station (sizes 2 and 3) and a grocer's, and houses of plaster and cut stone, with shutters,
+  geraniums, chimneys and roofs of tile or slate.
+- On the square: plane trees, a fountain, benches, a war memorial, a pétanque pitch, street lamps.
+- It is a structure of its own, `villages:bourg_french`, so a village is French from the start or
+  never: those already found or built keep their style, and the numbers saved in their markers
+  didn't change.
+- Its 31 blocks (signs, shutters, awnings, zinc counter, shelves, fridge, bistro chairs…) are in
+  the creative tab "Village français", drawn by `scripts/dessiner-bourg.py`. Their front turns to whoever puts
+  them down; the three blocks of a sign go from left to right.
+
+## The barman and the cashier
+
+- Right-click the barman of any village's bar, or the cashier of a supérette, while they are at
+  their counter: the game's trading screen, for the instruments mod's bottle caps. The barman
+  sells pints, kombucha, Kro and schmegs; the cashier Kro by the unit and in packs, cheaper per
+  bottle the bigger the pack, and bags of 64 caps for the dearest ones (`src/trade.rs`).
+- What they sell comes from the bar and instruments mods; what isn't installed isn't sold.
+  Offers run out and come back each day.
 
 ## The people
 
@@ -58,6 +82,9 @@ With the instruments mod installed:
   pushed below. Never toward water, lava, fire or a drop of more than two blocks (nor off a
   pier): the push turns, up to a right angle, or there is none; below three hearts, no push at
   all near danger. Creative and spectator players are left alone.
+- With the hub mod and its square set down, five blows, each within eight seconds of the last
+  (those that only push count), and the player is taken to the cell of the spawn's police
+  station. The police leave them alone for the rest of that music.
 - Eight seconds of quiet and the police walk back; forty and the lights go off and the village is
   asleep again.
 - The game rule `villages:night_police` (true by default) turns the police off, or
@@ -67,8 +94,9 @@ With the instruments mod installed:
 
 For operators:
 
-- `/village ici [taille]`: builds a village of size 1 to 3 (2 by default) here.
-- `/village poser <x y z> [taille]`: the same, there.
+- `/village ici [taille] [style]`: builds a village of size 1 to 3 (2 by default) here, in the
+  biome's style or in `plains`, `desert`, `savanna`, `taiga`, `snowy` or `french`.
+- `/village poser <x y z> [taille] [style]`: the same, there.
 - `/village heure <heure>`: sets the time of day, 0 to 23.
 - `/village debug`: what the nearest village is doing, the time each tick takes; above each
   person, what they do.

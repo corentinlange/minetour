@@ -1,0 +1,84 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "cloth": "villages:block/awning_green",
+    "valance": "villages:block/valance_green",
+    "particle": "villages:block/awning_green"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        14.6,
+        -1.4
+      ],
+      "to": [
+        16,
+        15.4,
+        16
+      ],
+      "rotation": {
+        "origin": [
+          8,
+          15,
+          16
+        ],
+        "axis": "x",
+        "angle": -22.5
+      },
+      "faces": {
+        "north": {
+          "texture": "#cloth"
+        },
+        "south": {
+          "texture": "#cloth"
+        },
+        "west": {
+          "texture": "#cloth"
+        },
+        "east": {
+          "texture": "#cloth"
+        },
+        "up": {
+          "texture": "#cloth"
+        },
+        "down": {
+          "texture": "#cloth"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        2.4,
+        0
+      ],
+      "to": [
+        16,
+        8.6,
+        0.4
+      ],
+      "faces": {
+        "north": {
+          "texture": "#valance",
+          "uv": [
+            0,
+            0,
+            16,
+            7
+          ],
+          "cullface": "north"
+        },
+        "south": {
+          "texture": "#valance",
+          "uv": [
+            0,
+            0,
+            16,
+            7
+          ]
+        }
+      }
+    }
+  ]
+}

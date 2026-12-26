@@ -1,0 +1,309 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "bakery_wood": "villages:block/bakery_wood",
+    "loaves": "villages:block/loaves",
+    "particle": "villages:block/bakery_wood"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        14
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#bakery_wood",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#bakery_wood",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#bakery_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        2
+      ],
+      "to": [
+        1,
+        16,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        15,
+        0,
+        2
+      ],
+      "to": [
+        16,
+        16,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#bakery_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        0.2,
+        3
+      ],
+      "to": [
+        15,
+        1.0,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        5.4,
+        3
+      ],
+      "to": [
+        15,
+        6.2,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        10.6,
+        3
+      ],
+      "to": [
+        15,
+        11.4,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        11.4,
+        6
+      ],
+      "to": [
+        15,
+        15.8,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#loaves",
+          "uv": [
+            1,
+            0,
+            15,
+            5
+          ]
+        },
+        "up": {
+          "texture": "#loaves",
+          "uv": [
+            1,
+            1,
+            15,
+            2
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        6.2,
+        6
+      ],
+      "to": [
+        15,
+        10.600000000000001,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#loaves",
+          "uv": [
+            1,
+            5,
+            15,
+            10
+          ]
+        },
+        "up": {
+          "texture": "#loaves",
+          "uv": [
+            1,
+            6,
+            15,
+            7
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        1,
+        6
+      ],
+      "to": [
+        15,
+        5.4,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#loaves",
+          "uv": [
+            1,
+            10,
+            15,
+            15
+          ]
+        },
+        "up": {
+          "texture": "#loaves",
+          "uv": [
+            1,
+            11,
+            15,
+            12
+          ]
+        }
+      }
+    }
+  ]
+}

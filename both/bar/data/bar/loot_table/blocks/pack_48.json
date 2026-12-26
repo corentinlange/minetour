@@ -1,0 +1,34 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "bar:pack_48",
+          "modifier": [
+            {
+              "type": "minecraft:copy_state",
+              "block": "bar:pack_48",
+              "properties": [
+                "left"
+              ],
+              "condition": {
+                "type": "minecraft:inverted",
+                "term": {
+                  "type": "minecraft:match_block",
+                  "blocks": "bar:pack_48",
+                  "state": {
+                    "left": "48"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "bar:blocks/pack_48"
+}

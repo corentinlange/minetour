@@ -1,0 +1,110 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "panelling": "villages:block/panelling",
+    "zinc": "villages:block/zinc",
+    "particle": "villages:block/panelling"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        1.5
+      ],
+      "to": [
+        16,
+        14,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#panelling"
+        },
+        "south": {
+          "texture": "#panelling",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#panelling",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#panelling",
+          "cullface": "east"
+        },
+        "down": {
+          "texture": "#panelling",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        14,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#zinc",
+          "uv": [
+            0,
+            0,
+            16,
+            2
+          ],
+          "cullface": "north"
+        },
+        "south": {
+          "texture": "#zinc",
+          "uv": [
+            0,
+            0,
+            16,
+            2
+          ],
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#zinc",
+          "uv": [
+            0,
+            0,
+            16,
+            2
+          ],
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#zinc",
+          "uv": [
+            0,
+            0,
+            16,
+            2
+          ],
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#zinc",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#zinc",
+          "uv": [
+            0,
+            0,
+            16,
+            2
+          ]
+        }
+      }
+    }
+  ]
+}

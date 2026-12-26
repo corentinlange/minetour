@@ -1,0 +1,51 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "face": "villages:block/sign_epicerie_middle",
+    "back": "villages:block/sign_epicerie_back",
+    "particle": "villages:block/sign_epicerie_middle"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        1,
+        13
+      ],
+      "to": [
+        16,
+        15,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#face",
+          "uv": [
+            0,
+            1,
+            16,
+            15
+          ]
+        },
+        "south": {
+          "texture": "#back",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#back",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#back",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#back"
+        },
+        "down": {
+          "texture": "#back"
+        }
+      }
+    }
+  ]
+}

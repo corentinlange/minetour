@@ -1,0 +1,47 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "fridge_side": "villages:block/fridge_side",
+    "fridge_front": "villages:block/fridge_front",
+    "particle": "villages:block/fridge_side"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        1
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#fridge_front"
+        },
+        "south": {
+          "texture": "#fridge_side",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#fridge_side",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#fridge_side",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#fridge_side",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#fridge_side",
+          "cullface": "down"
+        }
+      }
+    }
+  ]
+}

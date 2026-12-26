@@ -54,8 +54,8 @@ const STARTER_DELAY: i64 = 60;
 pub const STARTER_WEAR: f64 = 0.85;
 /// The trumpet's blast blinds whoever it hits one time in this many.
 const BLAST_ODDS: u64 = 4;
-/// The beer, counted in the stats when drunk.
-pub const BEER: &str = "instruments:beer";
+/// The item tag of the beers, counted in the stats when drunk.
+pub const BEERS: &str = "instruments:beers";
 /// The bottle cap, the players' money.
 pub const BOTTLE_CAP: &str = "instruments:bottle_cap";
 /// A tune's score for an instrument: which, in its custom model data's

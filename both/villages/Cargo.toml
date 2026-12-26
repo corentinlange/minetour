@@ -1,6 +1,6 @@
 [package]
 name = "villages"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -10,8 +10,8 @@ publish = false
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 log = "0.4"
 
-# The launcher turns on the features `animations` and `instruments` when those
+# The launcher turns on the features `animations`, `hub` and `instruments` when those
 # mods are installed (`if_installed!`); without them they are unknown to a
 # plain `cargo check`.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("animations", "instruments"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("animations", "hub", "instruments"))'] }

@@ -100,7 +100,7 @@ pub fn residents(plan: &Plan) -> Vec<Resident> {
                 hire(Job::Bar(n), &mut out);
                 hire(Job::Bar(n), &mut out);
             }
-            Kind::Shop => hire(Job::Shop(n), &mut out),
+            Kind::Shop | Kind::Superette | Kind::Bakery => hire(Job::Shop(n), &mut out),
             Kind::Field => hire(Job::Field(n), &mut out),
             _ => {}
         }

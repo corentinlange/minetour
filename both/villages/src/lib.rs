@@ -5,15 +5,19 @@
 //! the music wakes the neighbours, then brings the police.
 //!
 //! - `plan`: where the square, streets and buildings go, from a seed;
-//!   `build` and `palette`: their blocks; `structure`: in new chunks.
+//!   `build`, `french` and `palette`: their blocks; `structure`: in new
+//!   chunks; `decor`: the mod's own blocks in a player's hands.
 //! - `people`, `names`, `schedule`: who lives there and what they do when.
 //! - `music`, `night`: how they take a player's music, by day and by night.
+//! - `trade`: what the barman and the cashier sell.
 //! - `server`: the people in the world, near the players only.
 //! - `client`, `look`: how they are drawn.
 //!
 //! Installed on the server and on every client (`side = "both"`).
 mod build;
 mod client;
+mod decor;
+mod french;
 mod look;
 mod music;
 mod names;
@@ -25,17 +29,19 @@ mod rng;
 mod schedule;
 mod server;
 mod structure;
+mod trade;
 mod walk;
 
 use mod_api::{
     ChunkLoadEvent, ChunkUnloadEvent, ClientHost, ClientSetupEvent, ClientTickPreEvent, Command,
-    CommandArgumentValue, CommandSource, EntityInteractEvent, EntityJoinLevelEvent, Flow, Hooks,
-    HostSide, IPayloadContext, IPayloadHandler, InteractionResult, LevelRandomHost,
-    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerRef, RegisterCommandsEvent, RegisterEntityRenderersEvent,
-    Registrar, RegistrationContext, RunModCommandEvent, ServerHost, ServerStartedEvent,
-    ServerStoppingEvent, ServerTickEvent, ServerTickPhase, Text,
+    CommandArgumentValue, CommandSource, EntityInteractEvent, EntityJoinLevelEvent, Flow, Hand,
+    Hooks, HostSide, IPayloadContext, IPayloadHandler, Identifier, InteractionResult,
+    LevelRandomHost, LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
+    PayloadBytes, PayloadHandleError, PayloadId, PlayerRef, RegisterCommandsEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RunModCommandEvent, ServerHost,
+    ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase, Text,
 };
+use plan::Style;
 use server::Villages;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -60,6 +66,7 @@ impl Hooks for VillagesMod {
             keys.insert(name, r.block_key(name));
         }
         structure::set_keys(keys);
+        decor::register(r);
         r.register_structure_type("bourg", structure::Bourg);
         if r.game_rule_category("villages:villages").is_ok()
             && let Ok(key) = r.game_rule_bool("night_police", "villages:villages", true)
@@ -162,19 +169,36 @@ impl Hooks for VillagesMod {
         }
     }
 
-    /// No trading with them, nor tying them up.
+    /// No trading with them but the barmen and cashiers, nor tying them up.
     fn entity_interact(
         &self,
-        _: HostSide,
+        host: HostSide,
         event: &mut EntityInteractEvent<'_>,
     ) -> Option<InteractionResult> {
-        is_ours(event.kind).then_some(InteractionResult::Fail)
+        if !is_ours(event.kind) {
+            return None;
+        }
+        if event.hand != Hand::Main {
+            return Some(InteractionResult::Fail);
+        }
+        if let HostSide::Server(host) = host {
+            // No name tag nor lead on them: the game would use it first.
+            let teased = ["minecraft:name_tag", "minecraft:lead"].iter().any(|id| {
+                let key = Identifier::parse(id).ok().and_then(|id| host.item_key(&id));
+                key.is_some() && event.stack.map(|s| s.item()) == key
+            });
+            let player = host.players().acting_player()?;
+            if teased || !villages().trade(host, player, event.entity) {
+                return Some(InteractionResult::Fail);
+            }
+        }
+        None
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         for line in [
-            "village ici [taille:integer]",
-            "village poser <pos:block_pos> [taille:integer]",
+            "village ici [taille:integer] [style:word]",
+            "village poser <pos:block_pos> [taille:integer] [style:word]",
             "village heure <heure:integer>",
             "village debug",
             "village musique <secondes:integer> [teuf:integer]",
@@ -203,12 +227,18 @@ impl Hooks for VillagesMod {
             _ => None,
         };
         let size = integer("taille").unwrap_or(2).clamp(1, 3) as u8;
+        let style = match event.command.argument("style") {
+            Some(CommandArgumentValue::String(name)) => Style::from_name(name),
+            _ => None,
+        };
         let lines = match words.get(1).copied() {
             Some("ici") => match me.and_then(|p| where_player(host, p)) {
                 Some((dimension, at)) => {
                     let center = at.map(|c| c.floor() as i32);
                     let center = [center[0], center[1] - 1, center[2]];
-                    vec![answer(villages().place(host, &dimension, center, size))]
+                    vec![answer(
+                        villages().place(host, &dimension, center, size, style),
+                    )]
                 }
                 None => vec!["Seul un joueur peut poser un village ici.".into()],
             },
@@ -217,7 +247,9 @@ impl Hooks for VillagesMod {
                     let dimension = me
                         .and_then(|p| where_player(host, p))
                         .map_or("minecraft:overworld".into(), |(d, _)| d);
-                    vec![answer(villages().place(host, &dimension, *pos, size))]
+                    vec![answer(
+                        villages().place(host, &dimension, *pos, size, style),
+                    )]
                 }
                 _ => vec!["Où ?".into()],
             },

@@ -16,6 +16,11 @@ pub const STREET_LENGTH: [i32; 3] = [36, 48, 60];
 pub const CROSS_AT: [&[i32]; 3] = [&[20], &[20, 36], &[20, 36, 52]];
 /// The square's half width, by size.
 pub const SQUARE: [i32; 3] = [7, 8, 9];
+/// The French villages' own: room for the church and the town hall on a
+/// bigger square, so the streets run longer and are crossed farther out.
+const FRENCH_LENGTH: [i32; 3] = [46, 54, 62];
+const FRENCH_CROSS_AT: [&[i32]; 3] = [&[36], &[36, 50], &[36, 50]];
+const FRENCH_SQUARE: [i32; 3] = [10, 10, 11];
 /// A street's half width: three blocks wide.
 pub const HALF_STREET: i32 = 1;
 /// A lot this uneven (highest less lowest ground) is left empty.
@@ -78,16 +83,25 @@ pub enum Kind {
     Shop,
     Police,
     Field,
+    // Of the French villages. New ones go last: worlds keep the numbers.
+    Church,
+    Townhall,
+    Superette,
+    Bakery,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 10] = [
         Kind::House,
         Kind::BigHouse,
         Kind::Bar,
         Kind::Shop,
         Kind::Police,
         Kind::Field,
+        Kind::Church,
+        Kind::Townhall,
+        Kind::Superette,
+        Kind::Bakery,
     ];
 
     /// Width along the street and depth back from it, walls included.
@@ -99,6 +113,10 @@ impl Kind {
             Kind::Shop => (7, 7),
             Kind::Police => (9, 9),
             Kind::Field => (9, 9),
+            Kind::Church => (11, 19),
+            Kind::Townhall => (9, 9),
+            Kind::Superette => (11, 9),
+            Kind::Bakery => (7, 7),
         }
     }
 }
@@ -188,6 +206,9 @@ impl Building {
     /// The light in the ceiling.
     pub fn lamp(&self) -> [i32; 3] {
         let (w, d) = self.kind.size();
+        if self.kind == Kind::Church {
+            return self.at3(w / 2, 7, 11);
+        }
         self.at3(w / 2, 3, d / 2)
     }
 
@@ -197,14 +218,15 @@ impl Building {
         let (w, d) = self.kind.size();
         match self.kind {
             Kind::Bar => vec![self.at3(w / 2, 1, d - 2), self.at3(w / 2 - 2, 1, d - 2)],
-            Kind::Shop => vec![self.at3(w / 2, 1, 3)],
+            Kind::Shop | Kind::Bakery => vec![self.at3(w / 2, 1, 3)],
+            Kind::Superette => vec![self.at3(2, 1, 2)],
             Kind::Police => vec![self.at3(2, 1, 2), self.at3(2, 1, 4)],
             Kind::Field => vec![
                 self.at3(1, 1, 2),
                 self.at3(w - 2, 1, 6),
                 self.at3(2, 1, d - 2),
             ],
-            Kind::House | Kind::BigHouse => vec![self.inside()],
+            Kind::House | Kind::BigHouse | Kind::Church | Kind::Townhall => vec![self.inside()],
         }
     }
 
@@ -222,7 +244,10 @@ impl Building {
                 spots
             }
             Kind::House | Kind::BigHouse => vec![self.at3(w / 2, 1, 2), self.at3(2, 1, 3)],
-            Kind::Shop => vec![self.at3(2, 1, 1), self.at3(w - 3, 1, 1)],
+            Kind::Shop | Kind::Bakery => vec![self.at3(2, 1, 1), self.at3(w - 3, 1, 1)],
+            Kind::Superette => vec![self.at3(4, 1, 2), self.at3(5, 1, 5)],
+            Kind::Church => vec![self.at3(w / 2, 1, 13)],
+            Kind::Townhall => vec![self.at3(w / 2, 1, 2)],
             Kind::Police => vec![self.at3(w / 2, 1, 2)],
             Kind::Field => Vec::new(),
         }
@@ -282,15 +307,17 @@ pub enum Style {
     Savanna,
     Taiga,
     Snowy,
+    French,
 }
 
 impl Style {
-    pub const ALL: [Style; 5] = [
+    pub const ALL: [Style; 6] = [
         Style::Plains,
         Style::Desert,
         Style::Savanna,
         Style::Taiga,
         Style::Snowy,
+        Style::French,
     ];
 
     pub fn from_name(name: &str) -> Option<Style> {
@@ -304,10 +331,12 @@ impl Style {
             Style::Savanna => "savanna",
             Style::Taiga => "taiga",
             Style::Snowy => "snowy",
+            Style::French => "french",
         }
     }
 
-    /// From a biome's name: the closest look.
+    /// From a biome's name: the closest look. The French style is never the
+    /// land's: its own structure or the command asks for it.
     pub fn of_biome(biome: &str) -> Style {
         let b = biome.trim_start_matches("minecraft:");
         if b.contains("desert") || b.contains("badlands") || b.contains("beach") {
@@ -413,8 +442,12 @@ impl Plan {
         let mut rng = Rng::new(seed);
         let [cx, cz] = center;
         let cy = ground.height(cx, cz)?;
-        let square = SQUARE[s];
-        let length = STREET_LENGTH[s];
+        let french = style == Style::French;
+        let (square, length, cross_at) = if french {
+            (FRENCH_SQUARE[s], FRENCH_LENGTH[s], FRENCH_CROSS_AT[s])
+        } else {
+            (SQUARE[s], STREET_LENGTH[s], CROSS_AT[s])
+        };
         let mut streets = Vec::new();
         // The four streets, each a little longer or shorter.
         for facing in Facing::ALL {
@@ -429,7 +462,7 @@ impl Plan {
             let to = [cx + dx * reach, cz + dz * reach];
             streets.push(rect(from, to, HALF_STREET));
             // The cross streets, on both sides of it.
-            for &at in CROSS_AT[s] {
+            for &at in cross_at {
                 if at + 6 > reach {
                     continue;
                 }
@@ -486,11 +519,38 @@ impl Plan {
             })
             .collect();
         order.sort();
-        let mut wanted = vec![Kind::Bar];
+        let mut buildings: Vec<Building> = Vec::new();
+        let mut wanted = Vec::new();
+        if french {
+            // Around the square first; what has no room there goes along
+            // the streets like the rest.
+            let mut corners = square_corners(&mut rng);
+            for kind in [Kind::Church, Kind::Bar, Kind::Townhall, Kind::Superette] {
+                let lot = corners.iter().position(|&(side, along)| {
+                    let p = square_front(kind, center, square, side, along);
+                    match lot_at(kind, p, side, &taken, ground, cy) {
+                        Some(b) => {
+                            taken.push(area_of(&b).grown(1));
+                            buildings.push(b);
+                            true
+                        }
+                        None => false,
+                    }
+                });
+                match lot {
+                    Some(n) => drop(corners.remove(n)),
+                    None => wanted.push(kind),
+                }
+            }
+            wanted.push(Kind::Bakery);
+        } else {
+            wanted.push(Kind::Bar);
+        }
         if size >= 2 {
             wanted.push(Kind::Police);
         }
-        wanted.extend(std::iter::repeat_n(Kind::Shop, SHOPS[s]));
+        let shops = if french { s } else { SHOPS[s] };
+        wanted.extend(std::iter::repeat_n(Kind::Shop, shops));
         for n in 0..HOUSES[s] {
             wanted.push(if n % 3 == 2 {
                 Kind::BigHouse
@@ -498,7 +558,6 @@ impl Plan {
                 Kind::House
             });
         }
-        let mut buildings: Vec<Building> = Vec::new();
         for kind in wanted {
             let lot = order.iter().find_map(|&(_, _, i)| {
                 let (p, side) = fronts[i];
@@ -657,6 +716,38 @@ fn rect(a: [i32; 2], b: [i32; 2], half: i32) -> Street {
     }
 }
 
+/// The places around the square, each a side of it and which way along that
+/// side from its street, in the seed's order.
+fn square_corners(rng: &mut Rng) -> Vec<(Facing, Facing)> {
+    let mut out: Vec<(u64, Facing, Facing)> = Facing::ALL
+        .into_iter()
+        .flat_map(|side| [(side, side.cw()), (side, side.ccw())])
+        .map(|(side, along)| (rng.next(), side, along))
+        .collect();
+    out.sort_by_key(|c| c.0);
+    out.into_iter()
+        .map(|(_, side, along)| (side, along))
+        .collect()
+}
+
+/// The point `lot_at` takes for a `kind` of building to look on the square
+/// from its `side`, right beside the street there.
+fn square_front(
+    kind: Kind,
+    center: [i32; 2],
+    square: i32,
+    side: Facing,
+    along: Facing,
+) -> [i32; 2] {
+    let (out, off) = (side.step(), along.step());
+    let far = square - HALF_STREET;
+    let beside = HALF_STREET + 2 + kind.size().0 / 2;
+    [
+        center[0] + out[0] * far + off[0] * beside,
+        center[1] + out[1] * far + off[1] * beside,
+    ]
+}
+
 /// A `kind` of building on the lot that fronts the street at `p` on its
 /// `side`, its door toward the street; None when it doesn't fit there.
 fn lot_at(
@@ -765,8 +856,9 @@ mod tests {
 
     #[test]
     fn lots_never_overlap_streets_or_each_other() {
-        for seed in 0..30 {
-            let p = Plan::generate(seed, 3, Style::Plains, [100, -50], &mut flat).unwrap();
+        for seed in 0..60 {
+            let style = [Style::Plains, Style::French][seed as usize % 2];
+            let p = Plan::generate(seed, 3, style, [100, -50], &mut flat).unwrap();
             for (i, a) in p.buildings.iter().enumerate() {
                 let (w, d) = a.extent();
                 for x in a.x..a.x + w {
@@ -785,6 +877,52 @@ mod tests {
                 });
                 assert!(near, "seed {seed}: {a:?} far from the street");
             }
+        }
+    }
+
+    #[test]
+    fn a_french_village_has_its_church_town_hall_and_shops() {
+        for size in 1..=3 {
+            let s = usize::from(size - 1);
+            for seed in 0..60 {
+                let p = Plan::generate(seed, size, Style::French, [40, -90], &mut flat).unwrap();
+                for kind in [
+                    Kind::Church,
+                    Kind::Townhall,
+                    Kind::Bar,
+                    Kind::Superette,
+                    Kind::Bakery,
+                ] {
+                    let b = p.first(kind).map(|n| p.buildings[n]);
+                    let b = b.unwrap_or_else(|| panic!("seed {seed}, size {size}: no {kind:?}"));
+                    // The first four look on the square.
+                    let [x, _, z] = b.doorstep();
+                    let out = (x - 40).abs().max((z + 90).abs());
+                    assert!(
+                        kind == Kind::Bakery || out == p.square + 1,
+                        "seed {seed}: {b:?}"
+                    );
+                }
+                assert_eq!(p.first(Kind::Police).is_some(), size >= 2);
+                let homes = |b: &&Building| matches!(b.kind, Kind::House | Kind::BigHouse);
+                let houses = p.buildings.iter().filter(homes).count();
+                assert!(houses >= HOUSES[s] - 2, "seed {seed}: {houses} houses");
+                assert!(p.radius() <= REACH, "seed {seed}: {}", p.radius());
+            }
+        }
+    }
+
+    /// What worlds hold of the villages built before the French style.
+    #[test]
+    fn the_numbers_kept_in_worlds_stay_the_same() {
+        assert_eq!(Kind::ALL[..6].iter().map(|k| *k as i32).max(), Some(5));
+        assert_eq!(Kind::ALL[5], Kind::Field);
+        assert_eq!(Style::ALL[4], Style::Snowy);
+        for (n, kind) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, n);
+        }
+        for (n, style) in Style::ALL.into_iter().enumerate() {
+            assert_eq!(style as usize, n);
         }
     }
 
