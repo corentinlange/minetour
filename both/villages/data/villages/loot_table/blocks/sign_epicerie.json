@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "villages:sign_epicerie"
+        }
+      ],
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "villages:blocks/sign_epicerie"
+}

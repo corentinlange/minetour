@@ -1,0 +1,72 @@
+{
+  "template": "minecraft:stone",
+  "properties": {
+    "hardness": 0.6,
+    "explosion_resistance": 1.0,
+    "sounds": "minecraft:iron_block",
+    "requires_tool": false
+  },
+  "occludes": false,
+  "item": true,
+  "state_properties": {
+    "facing": {
+      "type": "enum",
+      "values": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ]
+    }
+  },
+  "default_state": {
+    "facing": "north"
+  },
+  "shapes": {
+    "properties": [
+      "facing"
+    ],
+    "values": {
+      "north": [
+        [
+          0.1875,
+          0.0,
+          0.1875,
+          0.8125,
+          0.9375,
+          0.75
+        ]
+      ],
+      "east": [
+        [
+          0.25,
+          0.0,
+          0.1875,
+          0.8125,
+          0.9375,
+          0.8125
+        ]
+      ],
+      "south": [
+        [
+          0.1875,
+          0.0,
+          0.25,
+          0.8125,
+          0.9375,
+          0.8125
+        ]
+      ],
+      "west": [
+        [
+          0.1875,
+          0.0,
+          0.1875,
+          0.75,
+          0.9375,
+          0.8125
+        ]
+      ]
+    }
+  }
+}

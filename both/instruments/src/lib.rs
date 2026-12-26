@@ -484,10 +484,12 @@ impl Hooks for Instruments {
         let HostSide::Server(host) = host else {
             return;
         };
-        let beer = Identifier::parse(server::BEER)
+        let tags = host.tags();
+        let beer = Identifier::parse(server::BEERS)
             .ok()
-            .and_then(|id| host.item_key(&id));
-        if event.entity.is_some() || beer != Some(event.stack.item()) {
+            .and_then(|id| tags.key(&id))
+            .is_some_and(|beers| tags.is_in_tag(event.stack.item(), beers) == Some(true));
+        if event.entity.is_some() || !beer {
             return;
         }
         if let Some(player) = host.players().acting_player() {

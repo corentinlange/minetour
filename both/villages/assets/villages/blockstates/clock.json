@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/clock"
+    },
+    "facing=east": {
+      "model": "villages:block/clock",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/clock",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/clock",
+      "y": 270
+    }
+  }
+}

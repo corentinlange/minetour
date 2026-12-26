@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "instruments:beer",
+    "instruments:beer",
+    "instruments:beer",
+    "instruments:beer",
+    "instruments:beer",
+    "instruments:beer",
+    "minecraft:paper"
+  ],
+  "result": {
+    "id": "bar:pack_6",
+    "count": 1
+  }
+}

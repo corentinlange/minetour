@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/beer_tap"
+    },
+    "facing=east": {
+      "model": "villages:block/beer_tap",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/beer_tap",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/beer_tap",
+      "y": 270
+    }
+  }
+}

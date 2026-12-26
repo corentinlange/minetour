@@ -1,0 +1,46 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "shutter": "villages:block/shutter_red",
+    "particle": "villages:block/shutter_red"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        14.5
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shutter"
+        },
+        "south": {
+          "texture": "#shutter",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#shutter",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#shutter",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#shutter",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#shutter",
+          "cullface": "down"
+        }
+      }
+    }
+  ]
+}

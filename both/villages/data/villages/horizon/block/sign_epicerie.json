@@ -1,0 +1,81 @@
+{
+  "template": "minecraft:stone",
+  "properties": {
+    "hardness": 0.6,
+    "explosion_resistance": 1.0,
+    "sounds": "minecraft:oak_planks",
+    "requires_tool": false
+  },
+  "occludes": false,
+  "item": true,
+  "state_properties": {
+    "facing": {
+      "type": "enum",
+      "values": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ]
+    },
+    "part": {
+      "type": "enum",
+      "values": [
+        "left",
+        "middle",
+        "right"
+      ]
+    }
+  },
+  "default_state": {
+    "facing": "north",
+    "part": "middle"
+  },
+  "shapes": {
+    "properties": [
+      "facing"
+    ],
+    "values": {
+      "north": [
+        [
+          0.0,
+          0.0625,
+          0.8125,
+          1.0,
+          0.9375,
+          1.0
+        ]
+      ],
+      "east": [
+        [
+          0.0,
+          0.0625,
+          0.0,
+          0.1875,
+          0.9375,
+          1.0
+        ]
+      ],
+      "south": [
+        [
+          0.0,
+          0.0625,
+          0.0,
+          1.0,
+          0.9375,
+          0.1875
+        ]
+      ],
+      "west": [
+        [
+          0.8125,
+          0.0625,
+          0.0,
+          1.0,
+          0.9375,
+          1.0
+        ]
+      ]
+    }
+  }
+}

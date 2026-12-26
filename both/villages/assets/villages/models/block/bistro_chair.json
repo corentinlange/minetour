@@ -1,0 +1,225 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "rattan": "villages:block/rattan",
+    "bakery_wood": "villages:block/bakery_wood",
+    "particle": "villages:block/rattan"
+  },
+  "elements": [
+    {
+      "from": [
+        3,
+        7,
+        2.5
+      ],
+      "to": [
+        13,
+        8.5,
+        13
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#rattan",
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ]
+        },
+        "down": {
+          "texture": "#bakery_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        3,
+        11,
+        12
+      ],
+      "to": [
+        13,
+        17,
+        13
+      ],
+      "faces": {
+        "north": {
+          "texture": "#rattan",
+          "uv": [
+            3,
+            4,
+            13,
+            10
+          ]
+        },
+        "south": {
+          "texture": "#rattan",
+          "uv": [
+            3,
+            4,
+            13,
+            10
+          ]
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#bakery_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        3,
+        0,
+        3
+      ],
+      "to": [
+        4,
+        7,
+        4
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        12,
+        0,
+        3
+      ],
+      "to": [
+        13,
+        7,
+        4
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        3,
+        0,
+        12
+      ],
+      "to": [
+        4,
+        11,
+        13
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        12,
+        0,
+        12
+      ],
+      "to": [
+        13,
+        11,
+        13
+      ],
+      "faces": {
+        "north": {
+          "texture": "#bakery_wood"
+        },
+        "south": {
+          "texture": "#bakery_wood"
+        },
+        "west": {
+          "texture": "#bakery_wood"
+        },
+        "east": {
+          "texture": "#bakery_wood"
+        },
+        "up": {
+          "texture": "#bakery_wood"
+        },
+        "down": {
+          "texture": "#bakery_wood",
+          "cullface": "down"
+        }
+      }
+    }
+  ]
+}

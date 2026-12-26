@@ -51,7 +51,8 @@ pub struct Palette {
     pub planks: &'static str,
     pub door: &'static str,
     pub fence: &'static str,
-    pub path: &'static str,
+    /// The streets' block, and one of four that differs.
+    pub path: [&'static str; 2],
     pub paving: [&'static str; 3],
     pub bench: &'static str,
     pub bed: [&'static str; 4],
@@ -70,7 +71,7 @@ pub fn palette(style: Style) -> Palette {
             planks: "minecraft:oak_planks",
             door: "minecraft:oak_door",
             fence: "minecraft:oak_fence",
-            path: "minecraft:dirt_path",
+            path: ["minecraft:dirt_path", "minecraft:dirt_path"],
             paving: [
                 "minecraft:stone_bricks",
                 "minecraft:cobblestone",
@@ -95,7 +96,7 @@ pub fn palette(style: Style) -> Palette {
             planks: "minecraft:jungle_planks",
             door: "minecraft:jungle_door",
             fence: "minecraft:jungle_fence",
-            path: "minecraft:smooth_sandstone",
+            path: ["minecraft:smooth_sandstone", "minecraft:smooth_sandstone"],
             paving: [
                 "minecraft:cut_sandstone",
                 "minecraft:smooth_sandstone",
@@ -120,7 +121,7 @@ pub fn palette(style: Style) -> Palette {
             planks: "minecraft:acacia_planks",
             door: "minecraft:acacia_door",
             fence: "minecraft:acacia_fence",
-            path: "minecraft:dirt_path",
+            path: ["minecraft:dirt_path", "minecraft:dirt_path"],
             paving: [
                 "minecraft:terracotta",
                 "minecraft:cobblestone",
@@ -145,7 +146,7 @@ pub fn palette(style: Style) -> Palette {
             planks: "minecraft:spruce_planks",
             door: "minecraft:spruce_door",
             fence: "minecraft:spruce_fence",
-            path: "minecraft:coarse_dirt",
+            path: ["minecraft:coarse_dirt", "minecraft:coarse_dirt"],
             paving: [
                 "minecraft:mossy_cobblestone",
                 "minecraft:cobblestone",
@@ -170,7 +171,7 @@ pub fn palette(style: Style) -> Palette {
             planks: "minecraft:spruce_planks",
             door: "minecraft:spruce_door",
             fence: "minecraft:spruce_fence",
-            path: "minecraft:packed_ice",
+            path: ["minecraft:packed_ice", "minecraft:packed_ice"],
             paving: [
                 "minecraft:stone_bricks",
                 "minecraft:polished_diorite",
@@ -184,6 +185,31 @@ pub fn palette(style: Style) -> Palette {
                 "minecraft:blue_bed",
             ],
             snow: true,
+        },
+        Style::French => Palette {
+            floor: "minecraft:oak_planks",
+            wall: "minecraft:smooth_sandstone",
+            corner: "minecraft:stripped_oak_log",
+            foundation: "minecraft:stone_bricks",
+            roof_stairs: "minecraft:brick_stairs",
+            roof_slab: "minecraft:brick_slab",
+            planks: "minecraft:oak_planks",
+            door: "minecraft:spruce_door",
+            fence: "minecraft:spruce_fence",
+            path: ["minecraft:cobblestone", "minecraft:andesite"],
+            paving: [
+                "minecraft:stone_bricks",
+                "minecraft:polished_andesite",
+                "minecraft:cobblestone",
+            ],
+            bench: "minecraft:spruce_stairs",
+            bed: [
+                "minecraft:blue_bed",
+                "minecraft:white_bed",
+                "minecraft:red_bed",
+                "minecraft:light_gray_bed",
+            ],
+            snow: false,
         },
     }
 }
@@ -222,6 +248,7 @@ pub fn all_names() -> Vec<&'static str> {
         "minecraft:snow",
         "minecraft:oak_wall_hanging_sign",
     ];
+    names.extend(crate::french::NAMES);
     for style in Style::ALL {
         let p = palette(style);
         names.extend([
@@ -234,9 +261,9 @@ pub fn all_names() -> Vec<&'static str> {
             p.planks,
             p.door,
             p.fence,
-            p.path,
             p.bench,
         ]);
+        names.extend(p.path);
         names.extend(p.paving);
         names.extend(p.bed);
     }
@@ -252,11 +279,12 @@ mod tests {
     #[test]
     fn every_block_built_is_named_at_start() {
         let names = all_names();
-        let code = include_str!("build.rs");
-        let code = code.split("#[cfg(test)]").next().unwrap();
-        for piece in code.split('"').skip(1).step_by(2) {
-            if piece.starts_with("minecraft:") {
-                assert!(names.contains(&piece), "{piece}");
+        for code in [include_str!("build.rs"), include_str!("french.rs")] {
+            let code = code.split("#[cfg(test)]").next().unwrap();
+            for piece in code.split('"').skip(1).step_by(2) {
+                if piece.starts_with("minecraft:") || piece.starts_with("villages:") {
+                    assert!(names.contains(&piece), "{piece}");
+                }
             }
         }
     }

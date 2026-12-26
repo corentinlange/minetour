@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,part=left": {
+      "model": "villages:block/sign_pmu_left"
+    },
+    "facing=east,part=left": {
+      "model": "villages:block/sign_pmu_left",
+      "y": 90
+    },
+    "facing=south,part=left": {
+      "model": "villages:block/sign_pmu_left",
+      "y": 180
+    },
+    "facing=west,part=left": {
+      "model": "villages:block/sign_pmu_left",
+      "y": 270
+    },
+    "facing=north,part=middle": {
+      "model": "villages:block/sign_pmu_middle"
+    },
+    "facing=east,part=middle": {
+      "model": "villages:block/sign_pmu_middle",
+      "y": 90
+    },
+    "facing=south,part=middle": {
+      "model": "villages:block/sign_pmu_middle",
+      "y": 180
+    },
+    "facing=west,part=middle": {
+      "model": "villages:block/sign_pmu_middle",
+      "y": 270
+    },
+    "facing=north,part=right": {
+      "model": "villages:block/sign_pmu_right"
+    },
+    "facing=east,part=right": {
+      "model": "villages:block/sign_pmu_right",
+      "y": 90
+    },
+    "facing=south,part=right": {
+      "model": "villages:block/sign_pmu_right",
+      "y": 180
+    },
+    "facing=west,part=right": {
+      "model": "villages:block/sign_pmu_right",
+      "y": 270
+    }
+  }
+}

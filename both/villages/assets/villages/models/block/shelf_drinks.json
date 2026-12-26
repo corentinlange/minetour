@@ -1,0 +1,309 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "shelf_wood": "villages:block/shelf_wood",
+    "drinks": "villages:block/drinks",
+    "particle": "villages:block/shelf_wood"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        14
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shelf_wood"
+        },
+        "south": {
+          "texture": "#shelf_wood",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#shelf_wood",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#shelf_wood",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#shelf_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#shelf_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        2
+      ],
+      "to": [
+        1,
+        16,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shelf_wood"
+        },
+        "south": {
+          "texture": "#shelf_wood"
+        },
+        "west": {
+          "texture": "#shelf_wood",
+          "cullface": "west"
+        },
+        "east": {
+          "texture": "#shelf_wood"
+        },
+        "up": {
+          "texture": "#shelf_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#shelf_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        15,
+        0,
+        2
+      ],
+      "to": [
+        16,
+        16,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shelf_wood"
+        },
+        "south": {
+          "texture": "#shelf_wood"
+        },
+        "west": {
+          "texture": "#shelf_wood"
+        },
+        "east": {
+          "texture": "#shelf_wood",
+          "cullface": "east"
+        },
+        "up": {
+          "texture": "#shelf_wood",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#shelf_wood",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        0.2,
+        3
+      ],
+      "to": [
+        15,
+        1.0,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shelf_wood"
+        },
+        "south": {
+          "texture": "#shelf_wood"
+        },
+        "west": {
+          "texture": "#shelf_wood"
+        },
+        "east": {
+          "texture": "#shelf_wood"
+        },
+        "up": {
+          "texture": "#shelf_wood"
+        },
+        "down": {
+          "texture": "#shelf_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        5.4,
+        3
+      ],
+      "to": [
+        15,
+        6.2,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shelf_wood"
+        },
+        "south": {
+          "texture": "#shelf_wood"
+        },
+        "west": {
+          "texture": "#shelf_wood"
+        },
+        "east": {
+          "texture": "#shelf_wood"
+        },
+        "up": {
+          "texture": "#shelf_wood"
+        },
+        "down": {
+          "texture": "#shelf_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        10.6,
+        3
+      ],
+      "to": [
+        15,
+        11.4,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#shelf_wood"
+        },
+        "south": {
+          "texture": "#shelf_wood"
+        },
+        "west": {
+          "texture": "#shelf_wood"
+        },
+        "east": {
+          "texture": "#shelf_wood"
+        },
+        "up": {
+          "texture": "#shelf_wood"
+        },
+        "down": {
+          "texture": "#shelf_wood"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        11.4,
+        6
+      ],
+      "to": [
+        15,
+        15.8,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drinks",
+          "uv": [
+            1,
+            0,
+            15,
+            5
+          ]
+        },
+        "up": {
+          "texture": "#drinks",
+          "uv": [
+            1,
+            1,
+            15,
+            2
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        6.2,
+        6
+      ],
+      "to": [
+        15,
+        10.600000000000001,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drinks",
+          "uv": [
+            1,
+            5,
+            15,
+            10
+          ]
+        },
+        "up": {
+          "texture": "#drinks",
+          "uv": [
+            1,
+            6,
+            15,
+            7
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        1,
+        6
+      ],
+      "to": [
+        15,
+        5.4,
+        14
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drinks",
+          "uv": [
+            1,
+            10,
+            15,
+            15
+          ]
+        },
+        "up": {
+          "texture": "#drinks",
+          "uv": [
+            1,
+            11,
+            15,
+            12
+          ]
+        }
+      }
+    }
+  ]
+}

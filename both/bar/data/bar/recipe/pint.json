@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "instruments:beer",
+    "bar:glass"
+  ],
+  "result": {
+    "id": "bar:pint",
+    "count": 1
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/cash_register"
+    },
+    "facing=east": {
+      "model": "villages:block/cash_register",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/cash_register",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/cash_register",
+      "y": 270
+    }
+  }
+}

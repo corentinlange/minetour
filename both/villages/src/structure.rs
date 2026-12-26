@@ -125,27 +125,17 @@ impl StructureType for Bourg {
                 center: [v[6], v[7], v[8]],
                 square: v[9],
             },
-            Some(2) if v.len() == 9 => {
-                let kind = [
-                    Kind::House,
-                    Kind::BigHouse,
-                    Kind::Bar,
-                    Kind::Shop,
-                    Kind::Police,
-                    Kind::Field,
-                ];
-                Piece::Building {
-                    style,
-                    seed: u64::from(v[2] as u32) | (u64::from(v[3] as u32) << 32),
-                    building: Building {
-                        kind: *kind.get(v[4] as usize).ok_or_else(bad)?,
-                        x: v[5],
-                        y: v[6],
-                        z: v[7],
-                        facing: *Facing::ALL.get(v[8] as usize).ok_or_else(bad)?,
-                    },
-                }
-            }
+            Some(2) if v.len() == 9 => Piece::Building {
+                style,
+                seed: u64::from(v[2] as u32) | (u64::from(v[3] as u32) << 32),
+                building: Building {
+                    kind: *Kind::ALL.get(v[4] as usize).ok_or_else(bad)?,
+                    x: v[5],
+                    y: v[6],
+                    z: v[7],
+                    facing: *Facing::ALL.get(v[8] as usize).ok_or_else(bad)?,
+                },
+            },
             _ => return Err(bad()),
         };
         Ok(Arc::new(piece))
@@ -210,17 +200,20 @@ impl StructurePiece for Piece {
             Piece::Square(plan) => {
                 let [x, y, z] = plan.center;
                 let s = plan.square;
-                BoundingBox::new([x - s, y - 12, z - s], [x + s, y + 6, z + s])
+                let up = build::square_top(plan.style);
+                BoundingBox::new([x - s, y - 12, z - s], [x + s, y + up, z + s])
             }
             Piece::Street { street, center, .. } => BoundingBox::new(
                 [street.min[0], center[1] - 24, street.min[1]],
                 [street.max[0], center[1] + 24, street.max[1]],
             ),
-            Piece::Building { building: b, .. } => {
+            Piece::Building {
+                style, building: b, ..
+            } => {
                 let (w, d) = b.extent();
                 BoundingBox::new(
                     [b.x - 2, b.y - 12, b.z - 2],
-                    [b.x + w + 1, b.y + build::top(b) + 1, b.z + d + 1],
+                    [b.x + w + 1, b.y + build::top(*style, b) + 1, b.z + d + 1],
                 )
             }
         }
@@ -243,11 +236,13 @@ impl StructurePiece for Piece {
                 TerrainAdjustment::None,
                 0,
             )),
-            Piece::Building { building: b, .. } => {
+            Piece::Building {
+                style, building: b, ..
+            } => {
                 let (w, d) = b.extent();
                 let bounds = BoundingBox::new(
                     [b.x, b.y, b.z],
-                    [b.x + w - 1, b.y + build::top(b), b.z + d - 1],
+                    [b.x + w - 1, b.y + build::top(*style, b), b.z + d - 1],
                 );
                 Some(PieceBeardifier::new(
                     bounds,

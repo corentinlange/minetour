@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/shelf_food"
+    },
+    "facing=east": {
+      "model": "villages:block/shelf_food",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/shelf_food",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/shelf_food",
+      "y": 270
+    }
+  }
+}

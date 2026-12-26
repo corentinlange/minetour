@@ -1,0 +1,18 @@
+{
+  "title": "itemGroup.bar.bar",
+  "icon": "bar:pint",
+  "items": [
+    "instruments:beer",
+    "bar:pack_6",
+    "bar:pack_12",
+    "bar:pack_24",
+    "bar:pack_48",
+    "bar:pack_144",
+    "bar:pint",
+    "bar:kombucha",
+    "bar:glass",
+    "bar:schmeg",
+    "bar:schmeg_pack",
+    "bar:cap_bag"
+  ]
+}

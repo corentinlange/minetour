@@ -1,0 +1,184 @@
+{
+  "variants": {
+    "facing=north,left=1": {
+      "model": "bar:block/pack_12_1"
+    },
+    "facing=east,left=1": {
+      "model": "bar:block/pack_12_1",
+      "y": 90
+    },
+    "facing=south,left=1": {
+      "model": "bar:block/pack_12_1",
+      "y": 180
+    },
+    "facing=west,left=1": {
+      "model": "bar:block/pack_12_1",
+      "y": 270
+    },
+    "facing=north,left=2": {
+      "model": "bar:block/pack_12_2"
+    },
+    "facing=east,left=2": {
+      "model": "bar:block/pack_12_2",
+      "y": 90
+    },
+    "facing=south,left=2": {
+      "model": "bar:block/pack_12_2",
+      "y": 180
+    },
+    "facing=west,left=2": {
+      "model": "bar:block/pack_12_2",
+      "y": 270
+    },
+    "facing=north,left=3": {
+      "model": "bar:block/pack_12_3"
+    },
+    "facing=east,left=3": {
+      "model": "bar:block/pack_12_3",
+      "y": 90
+    },
+    "facing=south,left=3": {
+      "model": "bar:block/pack_12_3",
+      "y": 180
+    },
+    "facing=west,left=3": {
+      "model": "bar:block/pack_12_3",
+      "y": 270
+    },
+    "facing=north,left=4": {
+      "model": "bar:block/pack_12_4"
+    },
+    "facing=east,left=4": {
+      "model": "bar:block/pack_12_4",
+      "y": 90
+    },
+    "facing=south,left=4": {
+      "model": "bar:block/pack_12_4",
+      "y": 180
+    },
+    "facing=west,left=4": {
+      "model": "bar:block/pack_12_4",
+      "y": 270
+    },
+    "facing=north,left=5": {
+      "model": "bar:block/pack_12_5"
+    },
+    "facing=east,left=5": {
+      "model": "bar:block/pack_12_5",
+      "y": 90
+    },
+    "facing=south,left=5": {
+      "model": "bar:block/pack_12_5",
+      "y": 180
+    },
+    "facing=west,left=5": {
+      "model": "bar:block/pack_12_5",
+      "y": 270
+    },
+    "facing=north,left=6": {
+      "model": "bar:block/pack_12_6"
+    },
+    "facing=east,left=6": {
+      "model": "bar:block/pack_12_6",
+      "y": 90
+    },
+    "facing=south,left=6": {
+      "model": "bar:block/pack_12_6",
+      "y": 180
+    },
+    "facing=west,left=6": {
+      "model": "bar:block/pack_12_6",
+      "y": 270
+    },
+    "facing=north,left=7": {
+      "model": "bar:block/pack_12_7"
+    },
+    "facing=east,left=7": {
+      "model": "bar:block/pack_12_7",
+      "y": 90
+    },
+    "facing=south,left=7": {
+      "model": "bar:block/pack_12_7",
+      "y": 180
+    },
+    "facing=west,left=7": {
+      "model": "bar:block/pack_12_7",
+      "y": 270
+    },
+    "facing=north,left=8": {
+      "model": "bar:block/pack_12_8"
+    },
+    "facing=east,left=8": {
+      "model": "bar:block/pack_12_8",
+      "y": 90
+    },
+    "facing=south,left=8": {
+      "model": "bar:block/pack_12_8",
+      "y": 180
+    },
+    "facing=west,left=8": {
+      "model": "bar:block/pack_12_8",
+      "y": 270
+    },
+    "facing=north,left=9": {
+      "model": "bar:block/pack_12_9"
+    },
+    "facing=east,left=9": {
+      "model": "bar:block/pack_12_9",
+      "y": 90
+    },
+    "facing=south,left=9": {
+      "model": "bar:block/pack_12_9",
+      "y": 180
+    },
+    "facing=west,left=9": {
+      "model": "bar:block/pack_12_9",
+      "y": 270
+    },
+    "facing=north,left=10": {
+      "model": "bar:block/pack_12_10"
+    },
+    "facing=east,left=10": {
+      "model": "bar:block/pack_12_10",
+      "y": 90
+    },
+    "facing=south,left=10": {
+      "model": "bar:block/pack_12_10",
+      "y": 180
+    },
+    "facing=west,left=10": {
+      "model": "bar:block/pack_12_10",
+      "y": 270
+    },
+    "facing=north,left=11": {
+      "model": "bar:block/pack_12_11"
+    },
+    "facing=east,left=11": {
+      "model": "bar:block/pack_12_11",
+      "y": 90
+    },
+    "facing=south,left=11": {
+      "model": "bar:block/pack_12_11",
+      "y": 180
+    },
+    "facing=west,left=11": {
+      "model": "bar:block/pack_12_11",
+      "y": 270
+    },
+    "facing=north,left=12": {
+      "model": "bar:block/pack_12"
+    },
+    "facing=east,left=12": {
+      "model": "bar:block/pack_12",
+      "y": 90
+    },
+    "facing=south,left=12": {
+      "model": "bar:block/pack_12",
+      "y": 180
+    },
+    "facing=west,left=12": {
+      "model": "bar:block/pack_12",
+      "y": 270
+    }
+  }
+}

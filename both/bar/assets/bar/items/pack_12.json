@@ -1,0 +1,112 @@
+{
+  "model": {
+    "type": "minecraft:select",
+    "property": "minecraft:block_state",
+    "block_state_property": "left",
+    "cases": [
+      {
+        "when": [
+          "1"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_1"
+        }
+      },
+      {
+        "when": [
+          "2"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_2"
+        }
+      },
+      {
+        "when": [
+          "3"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_3"
+        }
+      },
+      {
+        "when": [
+          "4"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_4"
+        }
+      },
+      {
+        "when": [
+          "5"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_5"
+        }
+      },
+      {
+        "when": [
+          "6"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_6"
+        }
+      },
+      {
+        "when": [
+          "7"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_7"
+        }
+      },
+      {
+        "when": [
+          "8"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_8"
+        }
+      },
+      {
+        "when": [
+          "9"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_9"
+        }
+      },
+      {
+        "when": [
+          "10"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_10"
+        }
+      },
+      {
+        "when": [
+          "11"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "bar:block/pack_12_11"
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "bar:block/pack_12"
+    }
+  }
+}

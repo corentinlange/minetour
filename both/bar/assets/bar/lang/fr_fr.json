@@ -1,0 +1,14 @@
+{
+  "block.bar.pack_12": "Pack de 12 Kro",
+  "block.bar.pack_144": "Palette de 144 Kro",
+  "block.bar.pack_24": "Pack de 24 Kro",
+  "block.bar.pack_48": "Caisse de 48 Kro",
+  "block.bar.pack_6": "Pack de 6 Kro",
+  "item.bar.cap_bag": "Sac de capsules",
+  "item.bar.glass": "Verre à pinte",
+  "item.bar.kombucha": "Pinte de kombucha",
+  "item.bar.pint": "Pinte de bière",
+  "item.bar.schmeg": "Schmeg",
+  "item.bar.schmeg_pack": "Paquet de schmegs",
+  "itemGroup.bar.bar": "Bar"
+}

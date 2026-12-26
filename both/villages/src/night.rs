@@ -20,6 +20,10 @@ pub const HUSH_EVERY: i64 = 8;
 pub const GRACE: i64 = 5;
 /// ...this often (ticks).
 pub const STRIKE_EVERY: i64 = 30;
+/// This many blows, each within this many ticks of the last, whichever
+/// officer gives them: the player is under arrest.
+pub const ARREST: u32 = 5;
+pub const IN_A_ROW: i64 = 8 * 20;
 /// Quiet this long (seconds), the police leave; this long, the lights go off.
 pub const QUIET_POLICE: i64 = 8;
 pub const QUIET_LIGHTS: i64 = 40;
@@ -60,6 +64,8 @@ pub struct Complaint {
     pub since: i64,
     pub last_strike: i64,
     pub last_hush: i64,
+    /// Blows taken in a row.
+    pub blows: u32,
 }
 
 impl Complaint {
@@ -71,6 +77,7 @@ impl Complaint {
             since: now,
             last_strike: i64::MIN / 2,
             last_hush: i64::MIN / 2,
+            blows: 0,
         }
     }
 
@@ -126,6 +133,8 @@ impl Complaint {
             return false;
         }
         if now - self.last_strike >= STRIKE_EVERY {
+            let in_a_row = now - self.last_strike <= IN_A_ROW;
+            self.blows = if in_a_row { self.blows + 1 } else { 1 };
             self.last_strike = now;
             return true;
         }
@@ -292,6 +301,27 @@ mod tests {
         // Not while they stop, nor with the police away.
         assert!(!c.blow(t + 2 * STRIKE_EVERY, false, true));
         assert!(!c.blow(t + 2 * STRIKE_EVERY, true, false));
+    }
+
+    #[test]
+    fn five_blows_in_a_row_and_they_are_arrested() {
+        let mut c = Complaint::new(0);
+        c.stage = Stage::Striking;
+        let mut t = 1000;
+        for blows in 1..=3 {
+            assert!(c.blow(t, true, true));
+            assert_eq!(c.blows, blows);
+            t += STRIKE_EVERY;
+        }
+        // A rest starts the count over; a blow just in time doesn't.
+        t = c.last_strike + IN_A_ROW + 1;
+        assert!(c.blow(t, true, true));
+        assert_eq!(c.blows, 1);
+        for n in 1..i64::from(ARREST) {
+            assert!(c.blows < ARREST);
+            assert!(c.blow(t + n * IN_A_ROW, true, true));
+        }
+        assert_eq!(c.blows, ARREST);
     }
 
     #[test]

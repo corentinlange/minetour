@@ -1,0 +1,34 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "bar:pack_12",
+          "modifier": [
+            {
+              "type": "minecraft:copy_state",
+              "block": "bar:pack_12",
+              "properties": [
+                "left"
+              ],
+              "condition": {
+                "type": "minecraft:inverted",
+                "term": {
+                  "type": "minecraft:match_block",
+                  "blocks": "bar:pack_12",
+                  "state": {
+                    "left": "12"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "bar:blocks/pack_12"
+}
