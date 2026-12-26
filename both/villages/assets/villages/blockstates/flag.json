@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/flag"
+    },
+    "facing=east": {
+      "model": "villages:block/flag",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/flag",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/flag",
+      "y": 270
+    }
+  }
+}

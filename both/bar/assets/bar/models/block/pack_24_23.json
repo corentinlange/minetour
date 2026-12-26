@@ -1,0 +1,6 @@
+{
+  "parent": "bar:block/pack_24_open",
+  "textures": {
+    "caps": "bar:block/caps_24_23"
+  }
+}

@@ -1,0 +1,240 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "chrome": "villages:block/chrome",
+    "gold_handle": "villages:block/gold_handle",
+    "red_seat": "villages:block/red_seat",
+    "iron": "villages:block/iron",
+    "particle": "villages:block/chrome"
+  },
+  "elements": [
+    {
+      "from": [
+        3,
+        0,
+        3
+      ],
+      "to": [
+        13,
+        1,
+        10
+      ],
+      "faces": {
+        "north": {
+          "texture": "#iron"
+        },
+        "south": {
+          "texture": "#iron"
+        },
+        "west": {
+          "texture": "#iron"
+        },
+        "east": {
+          "texture": "#iron"
+        },
+        "up": {
+          "texture": "#iron"
+        },
+        "down": {
+          "texture": "#iron",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        7,
+        0,
+        9
+      ],
+      "to": [
+        9,
+        10,
+        11
+      ],
+      "faces": {
+        "north": {
+          "texture": "#chrome"
+        },
+        "south": {
+          "texture": "#chrome"
+        },
+        "west": {
+          "texture": "#chrome"
+        },
+        "east": {
+          "texture": "#chrome"
+        },
+        "up": {
+          "texture": "#chrome"
+        },
+        "down": {
+          "texture": "#chrome",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        3,
+        9,
+        8
+      ],
+      "to": [
+        13,
+        12,
+        12
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold_handle"
+        },
+        "south": {
+          "texture": "#gold_handle"
+        },
+        "west": {
+          "texture": "#gold_handle"
+        },
+        "east": {
+          "texture": "#gold_handle"
+        },
+        "up": {
+          "texture": "#gold_handle"
+        },
+        "down": {
+          "texture": "#gold_handle"
+        }
+      }
+    },
+    {
+      "from": [
+        4.5,
+        6,
+        6
+      ],
+      "to": [
+        5.5,
+        10,
+        8
+      ],
+      "faces": {
+        "north": {
+          "texture": "#chrome"
+        },
+        "south": {
+          "texture": "#chrome"
+        },
+        "west": {
+          "texture": "#chrome"
+        },
+        "east": {
+          "texture": "#chrome"
+        },
+        "up": {
+          "texture": "#chrome"
+        },
+        "down": {
+          "texture": "#chrome"
+        }
+      }
+    },
+    {
+      "from": [
+        10.5,
+        6,
+        6
+      ],
+      "to": [
+        11.5,
+        10,
+        8
+      ],
+      "faces": {
+        "north": {
+          "texture": "#chrome"
+        },
+        "south": {
+          "texture": "#chrome"
+        },
+        "west": {
+          "texture": "#chrome"
+        },
+        "east": {
+          "texture": "#chrome"
+        },
+        "up": {
+          "texture": "#chrome"
+        },
+        "down": {
+          "texture": "#chrome"
+        }
+      }
+    },
+    {
+      "from": [
+        4,
+        12,
+        9
+      ],
+      "to": [
+        6,
+        16,
+        11
+      ],
+      "faces": {
+        "north": {
+          "texture": "#red_seat"
+        },
+        "south": {
+          "texture": "#red_seat"
+        },
+        "west": {
+          "texture": "#red_seat"
+        },
+        "east": {
+          "texture": "#red_seat"
+        },
+        "up": {
+          "texture": "#red_seat",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#red_seat"
+        }
+      }
+    },
+    {
+      "from": [
+        10,
+        12,
+        9
+      ],
+      "to": [
+        12,
+        16,
+        11
+      ],
+      "faces": {
+        "north": {
+          "texture": "#iron"
+        },
+        "south": {
+          "texture": "#iron"
+        },
+        "west": {
+          "texture": "#iron"
+        },
+        "east": {
+          "texture": "#iron"
+        },
+        "up": {
+          "texture": "#iron",
+          "cullface": "up"
+        },
+        "down": {
+          "texture": "#iron"
+        }
+      }
+    }
+  ]
+}

@@ -72,18 +72,24 @@ driver's keys, draws the vehicles and plays their engines.
   as a note block's sound carries), at most every 0.6 s.
 - The three keys are in the game's **Options > Controls > Key Binds**, category *Véhicules*.
 - **Colour**: right click with a dye, carrying its key. The car starts red, the minibus white.
-- Vehicles can't be hurt or killed by hits, fire, falls or explosions. Players and mobs can't
-  walk into one: they are put back out (or onto its roof); hit at speed, they are knocked away.
+- Vehicles can't be hurt or killed by hits, fire, falls or explosions.
+- **On foot**, a vehicle is solid, turned as it is: one walks along its sides, jumps onto its
+  bonnet and from there onto its roof. Standing on it, it carries you, turns included; braking
+  hard, a boost or a crash makes you slide, or fall off. A fall onto it hurts as on the ground.
+- **Run into**: slowly (under 5 blocks/s), players and mobs are pushed out of the way. Faster,
+  they are thrown ahead and to the side, once a hit, and hurt: four hearts by the car at its top
+  speed, six by a boost, against the driver's name; the vehicle loses a fifth of its speed. In
+  creative, one is thrown and not hurt; a spectator goes through.
 - Lights: headlights and tail lights on with the engine, the tail lights brighter when the
   driver brakes (Space, or back while going forward). The wheels turn with the speed, the front
   ones and the steering wheel turn with the steering.
 - The body rides on springs: it squats as it speeds up, dives as it brakes, leans out of a turn
   and is jolted by a step, then settles.
-- The people inside, as everybody sees them: the driver's hands on the wheel, going round with
-  it; the passengers sitting up, hands on their knees; everyone pushed back, forward or aside as
-  the vehicle speeds up, brakes and turns, the head nodding a little more. Looking aside, only
-  the head turns: arms and legs stay ahead. With the *Animations* mod (optional); without it,
-  only a driver holding something gets their hands on the wheel.
+- The people inside, as everybody sees them: sitting straight in their place, facing the front
+  and leaning with the body as it is drawn; the head where they really look, as far as a neck
+  turns; the driver's hands on the wheel, going round with it, the passengers' on their knees (or
+  as the game has them when they hold something); everyone pushed back, forward or aside as the
+  vehicle speeds up, brakes and turns, the head nodding a little more.
 
 ### Quality
 
@@ -131,11 +137,25 @@ coughs (*Le moteur tousse…*) and you try again.
 - `src/quality.rs`: the stars, their odds and the chance to start.
 - `src/boost.rs`: the boost's clock (1.5 s, then 20 s to charge), the server's and the driver's
   gauge's; `Handling::boosted` and `limit` in `src/physics.rs`.
+- `src/solid.rs`: the vehicle as people on foot meet it, tested without the game: its two boxes
+  (`Spec::solids`, the lower body and the cabin), and what they do to someone over a tick, worked
+  out in the vehicle's frame from where both were a tick ago, so nobody is passed through:
+  stopped, standing and carried (a grip of 0.06 blocks a tick per tick), found inside and led
+  out the shortest free way; the damage and the throw of a hit.
+- `src/afoot.rs`: the window's own player. The game lets each client move its player and only
+  checks it, so its collisions are the client's, right after the player's own move
+  (`player_tick_post`), against the vehicles it sees: nothing comes back from the server to
+  jolt it. A hit is told to the server. The game kicks who hovers for 80 ticks and knows no
+  ground on a vehicle: once a second, the player standing there falls 0.08 blocks for a tick,
+  never drawn, which ends that count.
+- `src/crowd.rs`: the server's side: the mobs, met as the client meets its player; the players
+  hit, hurt and thrown; the falls that end on a vehicle. A vehicle standing alone looks around
+  four times a second only.
 - `src/ride.rs`: what each client works out from what it sees of a vehicle tick after tick: the
   wheels' roll and steering, the body on its springs (`Sway`), and how someone sits (`seated`).
-- `src/people.rs`: who sits where (told by `client.rs` each tick), the animations layer
-  (`vehicles:seated`, priority 50: arms, legs, torso, head) and the game's arm pose for a
-  driver holding something (`vehicles:wheel`).
+- `src/people.rs`, `src/turn.rs`: the people seated, posed each frame over the game's sitting:
+  the whole model turned and moved onto the vehicle as it is drawn this frame, then the head,
+  the arms, the legs. The *Animations* mod leaves a rider alone, so it is the same with it.
 - `src/data.rs`: what a vehicle keeps (kind, quality, key, locked, colour, engine, open doors,
   braking, boosting), in an
   attachment saved with the entity and synced to clients, and in the item's `custom_data` when
@@ -174,7 +194,8 @@ coughs (*Le moteur tousse…*) and you try again.
   `src/shapes.rs` by the tests (`VEHICLES_WRITE_MODELS=1 cargo test` writes them again).
 - `src/proto.rs`: the two messages to the server: `vehicles:input` (the driver's keys, one byte)
   and `vehicles:act` (horn, engine, boost, move to place n, one's own door; from outside, a
-  door or a place of a vehicle, by its entity id).
+  door or a place of a vehicle, by its entity id, or that it ran into them and how fast: the
+  server takes no more than the speed it had).
 
 Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, under `src/`):
 
@@ -192,7 +213,8 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | Key copies: `prepare_item_craft`, the grid read with `PlayerRef::container_menu` | `hooks/prepare_item_craft.rs`, `host/players.rs` |
 | Moving the vehicle: `EntityRef::set_no_physics`, `set_no_gravity`, `set_velocity`, `set_rotation`, `set_head_yaw`; its goals removed with `MobRef::remove_goal` | `host/entities.rs`, `host/mobs.rs` |
 | The world around: `LevelRef::collision_boxes`, `has_collisions`, `entities_in`; `EntityRef::fluid_heights` | `host/levels.rs`, `host/entities.rs` |
-| Keeping players and mobs out: `entities_in`, `EntityRef::bounding_box`, `teleport_to`, `push` (no mod-made entity type collides as a boat or a shulker does: the templates are mobs) | `host/levels.rs`, `host/entities.rs` |
+| On foot, the player: `player_tick_post` (client), `move_local_player_by`, `set_local_player_velocity`, `set_local_player_on_ground`; sneaking on a vehicle, `player_stays_on_ground_surface` (no mod-made entity collides turned: `player_entity_collisions` are straight boxes) | `host/client_motion.rs`, `host/players.rs`, `hooks/player_stays_on_ground_surface.rs` |
+| On foot, the mobs and the hits: `entities_in`, `EntityRef::previous_position`, `displace`, `set_velocity`, `hurt` (`minecraft:fly_into_wall`), `reset_fall_distance`; `PlayerRef::set_velocity` | `host/levels.rs`, `host/entities.rs`, `host/players.rs` |
 | The outline: the look from `EntityRef::eye_position` (the view's camera in the first person) and `rotation`; `crosshair_target` (a block or another entity before the vehicle wins); `submit_custom_geometry` with `WorldDrawContext::lines`, `quads` and `text` | `host/entities.rs`, `host/client_view.rs`, `client/world_draw.rs` |
 | Seats: `ServerHost::summon`, `EntityRef::start_riding` (forced), `stop_riding`, `passengers`, `vehicle`, `teleport_to`, `set_invisible` | `host/entities.rs` |
 | The vehicle's data: `AttachmentType` (`sync: true`), `get_existing`, `set` on `Holder::Entity` | `horizon-mod-runtime/src/attachments.rs` |
@@ -204,7 +226,7 @@ Hooks and calls used, as the pinned SDK documents them (`horizon-mod-vocab`, und
 | The engine: `play_local_sound` (looping, positioned), `SoundRef::fade`, `set_position` | `host/effects.rs` |
 | Drawing: `register_entity_renderers`, `EntityRenderer::submit`, `BlockEntityDrawContext::model_part`, `rotate_about`, `scale`, `set_light`; models from `MeshDefinition`, `CubeListBuilder::add_box_faces`, `LayerDefinition::bake_root` | `hooks/register_entity_renderers.rs`, `client/entity_renderers.rs`, `host/draw.rs`, `client/model_layers.rs` |
 | Client ticks: `client_tick_post`, `client_disconnecting` | `hooks/client_tick_post.rs`, `hooks/client_services.rs` |
-| The people seated: the animations mod's `add_layer` when installed (`if_installed!` in `client_setup`); else `get_arm_pose` with a pose of `register_arm_pose`, `arm_pose_transform` | `hooks/get_arm_pose.rs`, `hooks/arm_pose_transform.rs`, `parts/arm_poses.rs` |
+| The people seated: `set_player_pose` (`PlayerBodyPose::set_root`, `set`, `set_bend`) | `client/player_body_pose.rs` |
 | The boost: its flames, `particle_key`, `add_particle`; its gauge, `render_gui_post` (`Corners`); its sound, `LevelRef::play_sound` (vanilla's fire charge and rocket) | `parts/particles.rs`, `host/effects.rs`, `hooks/render_gui_post.rs` |
 | Messages: `payload_handlers`, `send_payload_to_server` | `payload/registrar.rs`, `host/payloads.rs` |
 | The vehicles left out: `standalone_models`, `model_baking_completed`, `render_assets().model`, `WorldDrawContext::draw_model_instances`; the light: `LevelRef::brightness` | `hooks/standalone_models.rs`, `client/model_instance.rs`, `host/levels.rs` |
@@ -228,9 +250,11 @@ cd both/vehicles && cargo test
 
 - The server drives: the driver feels their ping between a key and the vehicle's answer, and
   other players see it with the game's usual smoothing of mobs.
-- Players and mobs are put back out of a vehicle by the server each tick, not stopped by it as
-  by a block: walking into one jolts back, and standing on its roof jitters a little (the
-  client falls a bit each tick and is put back up).
+- On foot, someone's box is taken turned with the vehicle: a corner of the game's straight box
+  may go 0.1 block into its side. Open doors stop nobody.
+- Others see who stands on a vehicle a tick late on it, and the game tells them they are in the
+  air. An anticheat that checks the ground, or the player's moves, would not know the vehicle.
+- A client says itself that it was hit: one that lies is never hurt by a vehicle.
 - The game's own box of a vehicle is a cat's, in its middle, plus its seats' (a cat's each, at
   the places). The doors and places don't need it (the client aims with its own boxes), but a
   dye, and the key sneaking (to pick it up), go the game's way: on those boxes only (the key
@@ -254,9 +278,6 @@ cd both/vehicles && cargo test
 - The engine's pitch rises in five steps with the speed, not continuously (a playing sound's
   pitch can't change).
 - The body leans and the people sway as each client sees the vehicle move (it can't feel the
-  driver's keys): a tick or two after the driver. The people don't lean with the body.
+  driver's keys): a tick or two after the driver.
 - Left Ctrl is sprint's key too: both work, sprint on foot and the boost at the wheel (a mod's
   key hears its presses beside the game's own).
-- The animations mod shows the lean of the body only on a player without armour, cape or
-  anything in hand; their arms, legs and head move anyway. On the others, the game still turns
-  the chest toward where they look (the arms and legs are turned back ahead).

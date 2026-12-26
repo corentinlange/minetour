@@ -3,6 +3,7 @@
 //! a right click on it sent, the boost's gauge and flames, who sits where,
 //! and what the renderer needs to draw the vehicles (their colour, lights,
 //! wheels, doors, springs).
+use crate::afoot::{Afoot, Near};
 use crate::boost::Boost;
 use crate::camera;
 use crate::data::{self, Key, STATE, Vehicle};
@@ -14,11 +15,12 @@ use crate::physics::{self, Controls};
 use crate::proto::{self, Act};
 use crate::ride::{self, Push, Sway};
 use crate::seats::{self, Aim, Ray};
+use crate::solid::Pose;
 use crate::{items, quality};
 use mod_api::{
     CameraEntity, CameraType, ClientHost, Corner, Corners, CrosshairTarget, DrawContext, EntityRef,
-    EquipmentSlot, Hand, Holder, ItemResource, ItemStack, LevelRef, LightCoords, LightLayer,
-    ParticleKey, ParticleOptions, PayloadBytes, PayloadId, SoundPlay, SoundRef, SoundSource,
+    Hand, Holder, ItemResource, ItemStack, LevelRef, LightCoords, LightLayer, ParticleKey,
+    ParticleOptions, PayloadBytes, PayloadId, SetPlayerPoseEvent, SoundPlay, SoundRef, SoundSource,
     SoundState, Text, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldRenderView,
     WorldText,
 };
@@ -138,14 +140,17 @@ struct Seen {
 impl Seen {
     /// Where it is at `partial` of a tick, as the game draws it.
     fn pos_at(&self, partial: f32) -> [f64; 3] {
-        let t = f64::from(partial);
-        std::array::from_fn(|i| self.pos_before[i] + (self.pos[i] - self.pos_before[i]) * t)
+        between(self.pos_before, self.pos, partial)
     }
 
     /// The way it faces at `partial` of a tick, as the game draws it.
     fn yaw_at(&self, partial: f32) -> f32 {
         yaw_between(self.yaw_before, self.yaw, partial)
     }
+}
+
+fn between(from: [f64; 3], to: [f64; 3], t: f32) -> [f64; 3] {
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * f64::from(t))
 }
 
 /// The yaw at `t` of the way from `from` to `to` (degrees), turning the
@@ -189,6 +194,9 @@ pub struct Client {
     view_before: Option<CameraType>,
     /// What was last sent, and when.
     sent: Option<(Controls, u64)>,
+    /// The players in the vehicles seen: which, and their place.
+    riders: HashMap<u32, (u32, usize)>,
+    afoot: Afoot,
 }
 
 impl Client {
@@ -366,11 +374,11 @@ impl Client {
             };
         }
         self.seen = found;
-        people::seat(Some(self.seated(&*host, &players)));
+        self.riders = self.seated(&*host, &players);
     }
 
     /// The players sitting in the vehicles seen, and where.
-    fn seated(&self, host: &dyn ClientHost, players: &[EntityRef]) -> HashMap<u32, Rider> {
+    fn seated(&self, host: &dyn ClientHost, players: &[EntityRef]) -> HashMap<u32, (u32, usize)> {
         let mut out = HashMap::new();
         for p in players {
             let Some(seat) = p.vehicle(host) else {
@@ -388,16 +396,73 @@ impl Client {
             let Some(i) = place_of(host, seat, seen.pos, seen.yaw, seen.kind) else {
                 continue;
             };
-            let yaw = p.rotation(host).map_or(seen.yaw, |r| r[0]);
-            let rider = Rider {
-                vehicle: vehicle.id(),
-                driver: i == 0,
-                look: physics::wrap(f64::from(yaw - seen.yaw)).to_radians() as f32,
-                bare: bare(host, *p),
-            };
-            out.insert(p.id(), rider);
+            out.insert(p.id(), (vehicle.id(), i));
         }
         out
+    }
+
+    /// Someone seated, as they are drawn this frame.
+    pub fn pose_rider(&self, host: &dyn ClientHost, event: &mut SetPlayerPoseEvent<'_>) {
+        let drawn = event.player;
+        let Some(&(vehicle, place)) = self.riders.get(&drawn.id) else {
+            return;
+        };
+        let (Some(seen), Some(entity)) = (self.seen.get(&vehicle), host.entity(drawn.id)) else {
+            return;
+        };
+        let (Some(at), Some(before)) = (entity.position(host), entity.previous_position(host))
+        else {
+            return;
+        };
+        let partial = drawn.partial;
+        let look = &seen.look;
+        let rider = Rider {
+            spec: seen.kind.spec(),
+            place,
+            vehicle: Pose {
+                pos: seen.pos_at(partial),
+                yaw: f64::from(seen.yaw_at(partial)),
+            },
+            sway: look.sway_before.lerp(look.sway, partial),
+            wheel: look.steer_at(partial) * ride::STEERING_RATIO,
+            at: between(before, at, partial),
+            body: f64::from(drawn.body_yaw),
+            look: [
+                f64::from(drawn.body_yaw + drawn.head_yaw),
+                f64::from(drawn.pitch),
+            ],
+            holding: [Hand::Main, Hand::Off]
+                .into_iter()
+                .any(|hand| hand_item(host, entity, hand).is_some()),
+        };
+        if let Err(e) = people::pose(&rider, event.pose) {
+            log::warn!("vehicles: posing someone seated: {e:?}");
+        }
+    }
+
+    /// The player on foot among the vehicles, after its own move of the tick.
+    /// `seen` still has them where they were a tick ago.
+    pub fn walk(&mut self, host: &mut dyn ClientHost, me: EntityRef) {
+        let Some(at) = me.position(&*host) else {
+            return;
+        };
+        let near: Vec<Near> = self
+            .seen
+            .iter()
+            .filter(|(_, s)| {
+                let reach = s.kind.spec().body.length + 3.0;
+                (0..3).all(|i| (s.pos[i] - at[i]).abs() < reach)
+            })
+            .map(|(id, s)| Near {
+                id: *id,
+                kind: s.kind,
+                before: Pose {
+                    pos: s.pos,
+                    yaw: f64::from(s.yaw),
+                },
+            })
+            .collect();
+        self.afoot.step(host, me, &near);
     }
 
     /// The view turns with the vehicle, as in a boat: each frame, by as much
@@ -841,7 +906,8 @@ impl Client {
             }
         }
         *looks() = None;
-        people::seat(None);
+        self.riders.clear();
+        self.afoot.left_the_world();
         self.place = None;
         self.target = None;
         self.aimed = None;
@@ -913,30 +979,6 @@ fn light_at(host: &dyn ClientHost, level: LevelRef, pos: [f64; 3]) -> Option<Lig
     let block = level.brightness(host, LightLayer::Block, at)?;
     let sky = level.brightness(host, LightLayer::Sky, at)?;
     LightCoords::new(block.clamp(0, 15) as u8, sky.clamp(0, 15) as u8)
-}
-
-/// Whether a player wears and holds nothing and has no cape: the animations
-/// mod then draws the whole of them, and can turn them all.
-fn bare(host: &dyn ClientHost, player: EntityRef) -> bool {
-    let Some(living) = host.living(player) else {
-        return false;
-    };
-    let slots = [
-        EquipmentSlot::Head,
-        EquipmentSlot::Chest,
-        EquipmentSlot::Legs,
-        EquipmentSlot::Feet,
-    ];
-    let worn = slots
-        .into_iter()
-        .any(|slot| living.equipment(host, slot).is_some());
-    let held = [Hand::Main, Hand::Off]
-        .into_iter()
-        .any(|hand| living.hand_item(host, hand).is_some());
-    let cape = host
-        .player_skin(player)
-        .is_some_and(|skin| skin.cape.is_some());
-    !worn && !held && !cape
 }
 
 /// Outline colours: a free place or a door, a taken place, a locked
@@ -1052,7 +1094,7 @@ fn kind_id(host: &dyn ClientHost, entity: EntityRef) -> Option<String> {
     Some(entity.kind(host)?.id(host))
 }
 
-fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) {
+pub fn send(host: &mut dyn ClientHost, id: &str, bytes: Vec<u8>) {
     if let Err(e) = host.send_payload_to_server(&PayloadId(id.into()), PayloadBytes(bytes)) {
         log::warn!("vehicles: sending {id}: {e:?}");
     }

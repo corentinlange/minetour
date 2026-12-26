@@ -325,6 +325,22 @@ def changeur():
     return s
 
 
+def mairie():
+    s = base("e8b48f", "5a5650", "3c5a7a", "ecebe6", "26304a", "1c1b1f", cut="bob")
+    coat(s, "2c3a5c")
+    s.fill(HAT["top"], hexa("5a5650"), range(4, 8), range(2, 6), grain=8)  # the bun
+    s.fill(HAT["back"], hexa("5a5650"), range(0, 4), range(2, 6), grain=8)
+    for r in range(12):
+        # The sash, from the right shoulder to the left hip.
+        for n, colour in enumerate((hexa("2a4fa8"), WHITE, RED)):
+            c = r * 8 // 12 + n - 1
+            if 0 <= c < 8:
+                s.dots(JACKET["front"], colour, (c, r))
+                s.dots(JACKET["back"], colour, (7 - c, r))
+    glasses(s, "7a2f3a")
+    return s
+
+
 def png(rows):
     raw = b"".join(b"\0" + b"".join(bytes(p) for p in row) for row in rows)
 
@@ -364,7 +380,7 @@ def sheet(skins, zoom=8):
 
 
 KEEPERS = [luthier, telephone, garagiste, cinema, croupier, barman, gendarme, danse, guide, crieur,
-           bucheron, changeur]
+           bucheron, changeur, mairie]
 out = Path(__file__).parent.parent / "both/hub/assets/hub/textures/entity"
 out.mkdir(parents=True, exist_ok=True)
 skins = [keeper().pixels for keeper in KEEPERS]

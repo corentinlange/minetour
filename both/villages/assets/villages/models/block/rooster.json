@@ -1,0 +1,75 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "rooster": "villages:block/rooster",
+    "gold_handle": "villages:block/gold_handle",
+    "particle": "villages:block/rooster"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        8
+      ],
+      "to": [
+        16,
+        16,
+        8
+      ],
+      "faces": {
+        "north": {
+          "texture": "#rooster",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#rooster",
+          "uv": [
+            16,
+            0,
+            0,
+            16
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        7,
+        0,
+        7
+      ],
+      "to": [
+        9,
+        3,
+        9
+      ],
+      "faces": {
+        "north": {
+          "texture": "#gold_handle"
+        },
+        "south": {
+          "texture": "#gold_handle"
+        },
+        "west": {
+          "texture": "#gold_handle"
+        },
+        "east": {
+          "texture": "#gold_handle"
+        },
+        "up": {
+          "texture": "#gold_handle"
+        },
+        "down": {
+          "texture": "#gold_handle",
+          "cullface": "down"
+        }
+      }
+    }
+  ]
+}

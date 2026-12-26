@@ -1,0 +1,172 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "terracotta_box": "villages:block/terracotta_box",
+    "geraniums": "villages:block/geraniums",
+    "particle": "villages:block/terracotta_box"
+  },
+  "elements": [
+    {
+      "from": [
+        1,
+        0,
+        9
+      ],
+      "to": [
+        15,
+        5,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#terracotta_box"
+        },
+        "south": {
+          "texture": "#terracotta_box",
+          "cullface": "south"
+        },
+        "west": {
+          "texture": "#terracotta_box"
+        },
+        "east": {
+          "texture": "#terracotta_box"
+        },
+        "up": {
+          "texture": "#terracotta_box"
+        },
+        "down": {
+          "texture": "#terracotta_box",
+          "cullface": "down"
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        3,
+        10.5
+      ],
+      "to": [
+        15,
+        13,
+        10.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#geraniums",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#geraniums",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        1,
+        3,
+        13.5
+      ],
+      "to": [
+        15,
+        13,
+        13.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#geraniums",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#geraniums",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        2.5,
+        3,
+        8.5
+      ],
+      "to": [
+        2.5,
+        13,
+        15.9
+      ],
+      "faces": {
+        "west": {
+          "texture": "#geraniums",
+          "uv": [
+            0,
+            0,
+            8,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#geraniums",
+          "uv": [
+            8,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        13.5,
+        3,
+        8.5
+      ],
+      "to": [
+        13.5,
+        13,
+        15.9
+      ],
+      "faces": {
+        "west": {
+          "texture": "#geraniums",
+          "uv": [
+            0,
+            0,
+            8,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#geraniums",
+          "uv": [
+            8,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    }
+  ]
+}

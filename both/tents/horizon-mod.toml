@@ -1,0 +1,14 @@
+id = "tents"
+name = "Tents"
+version = "0.1.0"
+description = "Pop-up tents: throw the bag, it opens where it lands, two people sleep in it, and it folds back into the bag"
+authors = ["Corentin Lange"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[native]
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

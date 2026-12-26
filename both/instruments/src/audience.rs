@@ -6,9 +6,12 @@
 //! into groups (players within `group_distance` of each other's middle).
 //! After `warmup_seconds` of playing, people come to each group from about
 //! `arrival_distance` blocks away, one at a time, more often and more of
-//! them for a better show: passers-by walk past, watchers stop a few blocks
-//! away for a while, dancers stay and dance as long as the music goes on.
-//! When it stops, everyone walks away and vanishes out of sight.
+//! them for a better show. They all walk up and listen: the curious for a
+//! moment, watchers for a while, dancers as long as the music goes on. When
+//! their time is up they may be taken by the show and stay on, and a few
+//! always do. They follow a group that walks. When the music stops they
+//! wait a little for the next tune, then walk away one after the other and
+//! vanish out of sight.
 //!
 //! Each second, each player who played in the last `tip_active_seconds`
 //! and still holds an instrument earns a share of a cap; a whole one is
@@ -45,11 +48,21 @@ pub const DANCE: &str = "instruments:dance";
 pub const TOSS: &str = "instruments:toss";
 /// The audience acts every this many ticks.
 const EVERY: i64 = 10;
-/// Walking speeds, as multiples of their own.
-const STROLL: f64 = 0.5;
-const COME: f64 = 0.6;
-/// How far from the group's middle the listeners stand.
+/// Walking speeds, as multiples of their own. A mob goes about as fast as
+/// the square of it: 0.45 is a player's walk, 0.53 a sprint.
+const STROLL: f64 = 0.36;
+const COME: f64 = 0.4;
+/// How far from the group's middle the listeners stand, and the curious.
 const RING: (f64, f64) = (3.5, 6.5);
+const OUTER_RING: (f64, f64) = (6.0, 8.5);
+/// Listeners stand at least this far from each other.
+const ELBOW_ROOM: f64 = 1.3;
+/// Listeners this far from the group's middle walk up to it again.
+const LEFT_BEHIND: f64 = 13.0;
+/// How long the curious listen, and how long everyone waits for the music
+/// to start again, in ticks.
+const MOMENT: (i64, i64) = (10 * 20, 20 * 20);
+const WAIT: (i64, i64) = (8 * 20, 25 * 20);
 /// Further than this from every player, someone leaving vanishes.
 const OUT_OF_SIGHT: f64 = 24.0;
 /// Someone who couldn't get where they were going in this long gives up.
@@ -141,6 +154,27 @@ struct Listener {
     since: i64,
 }
 
+impl Listener {
+    fn leave(&mut self, now: i64) {
+        self.state = State::Leaving;
+        self.to = self.away;
+        self.since = now;
+    }
+
+    /// How long they listen from `now` on; a dancer, to the end.
+    fn until(&self, c: &Config, now: i64, roll: f64) -> Option<i64> {
+        let watch = (
+            i64::from(c.watch_min_seconds) * 20,
+            i64::from(c.watch_max_seconds) * 20,
+        );
+        match self.role {
+            Role::Curious => Some(now + between(MOMENT, roll)),
+            Role::Watcher => Some(now + between(watch, roll)),
+            Role::Dancer => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Audience {
     pub config: Config,
@@ -214,7 +248,7 @@ impl Audience {
 
     /// Once a second: who still plays, where, in which groups.
     pub fn regroup(&mut self, host: &dyn ServerHost, now: i64) {
-        let c = &self.config;
+        let c = &self.config.clone();
         let quiet = i64::from(c.quiet_seconds) * 20;
         self.musicians.retain(|_, m| {
             m.notes *= 0.9;
@@ -315,12 +349,33 @@ impl Audience {
             let key = place_key(&group.dimension, group.middle);
             self.places.entry(key).or_default().played(now, 20);
         }
-        let ids: Vec<u32> = self.groups.iter().map(|g| g.id).collect();
-        for l in &mut self.listeners {
-            if !ids.contains(&l.group) && l.state != State::Leaving {
-                l.state = State::Leaving;
-                l.to = l.away;
-                l.since = now;
+        for n in 0..self.listeners.len() {
+            let roll = self.roll();
+            let l = &mut self.listeners[n];
+            let State::Staying { until } = l.state else {
+                continue;
+            };
+            if self.groups.iter().any(|g| g.id == l.group) {
+                continue;
+            }
+            // Their group is over: they listen to one that starts there,
+            // else wait a little.
+            let at = l.entity.position(host).unwrap_or(l.to);
+            let next = self
+                .groups
+                .iter()
+                .find(|g| g.level == l.level && flat_distance(g.middle, at) <= c.group_distance);
+            if let Some(group) = next {
+                l.group = group.id;
+                l.state = State::Staying {
+                    until: l.until(c, now, roll),
+                };
+            } else if l.group != 0 {
+                l.group = 0;
+                let patience = now + between(WAIT, roll);
+                l.state = State::Staying {
+                    until: Some(until.map_or(patience, |t| t.min(patience))),
+                };
             }
         }
         self.places.retain(|_, p| now - p.last < 24 * crowd::HOUR);
@@ -379,40 +434,13 @@ impl Audience {
             return;
         };
         let from = standing_at(from);
-        let to = match role {
-            // Past the players, to the other side.
-            Role::Passerby => {
-                let side = if jitter < 0.5 { 6.0 } else { -6.0 };
-                let (dx, dz) = unit(from, middle);
-                let far = c.arrival_distance;
-                [
-                    middle[0] + dx * far - dz * side,
-                    middle[1],
-                    middle[2] + dz * far + dx * side,
-                ]
-            }
-            // Somewhere in the ring, on the side they come from.
-            _ => {
-                let (dx, dz) = unit(middle, from);
-                let turn = (jitter - 0.5) * 1.6;
-                let (dx, dz) = (
-                    dx * turn.cos() - dz * turn.sin(),
-                    dx * turn.sin() + dz * turn.cos(),
-                );
-                let r = RING.0 + (RING.1 - RING.0) * stay.fract();
-                let x = (middle[0] + dx * r).floor() as i32;
-                let z = (middle[2] + dz * r).floor() as i32;
-                match spot::in_column(&mut world, x, middle[1].floor() as i32, z) {
-                    Some(at) => standing_at(at),
-                    None => [middle[0] + dx * r, middle[1], middle[2] + dz * r],
-                }
-            }
-        };
+        let taken = self.taken(id);
+        let to = place(&mut world, role, middle, from, &taken, jitter);
         let kind = KINDS[(seed(&[self.dice]) % KINDS.len() as u64) as usize];
         let Some((entity, mob)) = spawn(host, &dimension, kind, from, to) else {
             return;
         };
-        mob.move_to(host, to, if role == Role::Passerby { STROLL } else { COME });
+        mob.move_to(host, to, COME);
         self.listeners.push(Listener {
             entity,
             mob,
@@ -421,10 +449,18 @@ impl Audience {
             role,
             state: State::Coming,
             to,
-            // A passer-by goes on the way they were going.
-            away: if role == Role::Passerby { to } else { from },
+            away: from,
             since: now,
         });
+    }
+
+    /// Where the listeners of group `id` stand or go.
+    fn taken(&self, id: u32) -> Vec<[f64; 3]> {
+        self.listeners
+            .iter()
+            .filter(|l| l.group == id && l.state != State::Leaving)
+            .map(|l| l.to)
+            .collect()
     }
 
     /// Everyone in `level` goes on: walks, stops, watches, leaves, vanishes.
@@ -436,15 +472,15 @@ impl Audience {
             .filter(|p| p.level(&*host) == Some(level))
             .filter_map(|p| p.entity().position(&*host))
             .collect();
-        let (min, max) = (self.config.watch_min_seconds, self.config.watch_max_seconds);
-        let watch = |roll: f64| i64::from(min) * 20 + (f64::from(max - min) * 20.0 * roll) as i64;
+        let c = &self.config.clone();
         let mut gone = Vec::new();
         for n in 0..self.listeners.len() {
-            let roll = self.roll();
-            let l = &mut self.listeners[n];
-            if l.level != level {
+            if self.listeners[n].level != level {
                 continue;
             }
+            let (roll, stay, dance) = (self.roll(), self.roll(), self.roll());
+            let taken = self.taken(self.listeners[n].group);
+            let l = &mut self.listeners[n];
             let Some(at) = l
                 .entity
                 .position(&*host)
@@ -467,33 +503,49 @@ impl Audience {
             let arrived = flat_distance(at, l.to) <= 1.5;
             let stuck = now - l.since > GIVE_UP;
             match l.state {
-                State::Coming if l.role == Role::Passerby => {
-                    if arrived || stuck {
-                        l.state = State::Leaving;
-                        l.since = now;
-                    } else if l.mob.is_done(&*host).unwrap_or(true) {
-                        l.mob.move_to(host, l.to, STROLL);
-                    }
-                }
                 State::Coming => {
-                    if arrived || (stuck && group.is_some()) {
+                    if arrived || stuck {
                         l.mob.stop(host);
-                        let until = (l.role == Role::Watcher).then_some(now + watch(roll));
-                        l.state = State::Staying { until };
+                        l.state = State::Staying {
+                            until: l.until(c, now, roll),
+                        };
                         l.since = now;
                     } else if l.mob.is_done(&*host).unwrap_or(true) {
                         l.mob.move_to(host, l.to, COME);
                     }
                 }
                 State::Staying { until } => {
-                    if until.is_some_and(|t| now >= t) {
-                        l.state = State::Leaving;
-                        l.since = now;
-                        l.to = l.away;
-                        l.mob.move_to(host, l.to, STROLL);
-                    } else if let Some(g) = group {
-                        let look = nearest(&players, at).unwrap_or(g.middle);
-                        l.mob.look_at(host, [look[0], look[1] + 1.6, look[2]]);
+                    let over = until.is_some_and(|t| now >= t);
+                    match group {
+                        Some(g) if flat_distance(at, g.middle) > LEFT_BEHIND => {
+                            l.to = place(&mut world, l.role, g.middle, at, &taken, roll);
+                            l.state = State::Coming;
+                            l.since = now;
+                            l.mob.move_to(host, l.to, COME);
+                        }
+                        Some(g) if over => {
+                            let role = crowd::role(g.interest, c, stay, dance);
+                            let needed = taken.len() <= crowd::faithful(g.interest, c);
+                            if role != Role::Curious {
+                                l.role = role;
+                            } else if !needed {
+                                l.leave(now);
+                                l.mob.move_to(host, l.to, STROLL);
+                                continue;
+                            }
+                            l.state = State::Staying {
+                                until: l.until(c, now, roll),
+                            };
+                        }
+                        None if over => {
+                            l.leave(now);
+                            l.mob.move_to(host, l.to, STROLL);
+                        }
+                        _ => {
+                            let middle = group.map_or(l.to, |g| g.middle);
+                            let look = nearest(&players, at).unwrap_or(middle);
+                            l.mob.look_at(host, [look[0], look[1] + 1.6, look[2]]);
+                        }
                     }
                 }
                 State::Leaving => {
@@ -503,7 +555,6 @@ impl Audience {
                     if (unseen && (arrived || now - l.since > 100)) || now - l.since > GIVE_UP {
                         gone.push(n);
                     } else if l.mob.is_done(&*host).unwrap_or(true) {
-                        l.to = l.away;
                         l.mob.move_to(host, l.to, STROLL);
                     }
                 }
@@ -597,7 +648,6 @@ impl Audience {
         }
     }
 
-    /// The server stops: everyone goes.
     /// How many listeners dance where `near` says.
     pub fn dancing(&self, host: &dyn ServerHost, near: impl Fn([f64; 3]) -> bool) -> usize {
         self.listeners
@@ -608,6 +658,7 @@ impl Audience {
             .count()
     }
 
+    /// The server stops: everyone goes.
     pub fn stop(&mut self, host: &mut dyn ServerHost) {
         for l in self.listeners.drain(..) {
             l.entity.discard(host);
@@ -711,6 +762,46 @@ fn spawn(
     entity.set_rotation(host, yaw, 0.0);
     entity.set_head_yaw(host, yaw);
     Some((entity, mob))
+}
+
+/// Where someone coming from `from` stands to listen: on their side of the
+/// `middle`, with some room from the places `taken`.
+fn place(
+    world: &mut World,
+    role: Role,
+    middle: [f64; 3],
+    from: [f64; 3],
+    taken: &[[f64; 3]],
+    roll: f64,
+) -> [f64; 3] {
+    let ring = if role == Role::Curious {
+        OUTER_RING
+    } else {
+        RING
+    };
+    let (dx, dz) = unit(middle, from);
+    let mut to = from;
+    for attempt in 0..8 {
+        // Further round at each attempt, one side then the other.
+        let roll = (roll + 0.38 * f64::from(attempt)).fract();
+        let turn = (roll - 0.5) * (1.6 + 0.4 * f64::from(attempt));
+        let r = ring.0 + (ring.1 - ring.0) * (roll * 7.0).fract();
+        let x = middle[0] + (dx * turn.cos() - dz * turn.sin()) * r;
+        let z = middle[2] + (dx * turn.sin() + dz * turn.cos()) * r;
+        let y = middle[1].floor() as i32;
+        match spot::in_column(world, x.floor() as i32, y, z.floor() as i32) {
+            Some(at) => to = standing_at(at),
+            None => continue,
+        }
+        if taken.iter().all(|t| flat_distance(*t, to) >= ELBOW_ROOM) {
+            break;
+        }
+    }
+    to
+}
+
+fn between((min, max): (i64, i64), roll: f64) -> i64 {
+    min + ((max - min) as f64 * roll) as i64
 }
 
 /// Nobody leads them away on a lead or carries them off in a boat.

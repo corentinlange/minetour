@@ -1,8 +1,9 @@
 //! The blocks of a village: its buildings, square and streets, written on
 //! a `Canvas`, the world generator's chunk or the world itself. Pure, so a
 //! test can draw a village on a map.
+use crate::french;
 use crate::palette::{AIR, Block, Palette, palette};
-use crate::plan::{Building, Facing, Kind, Plan};
+use crate::plan::{Building, Facing, Kind, Plan, Style};
 use crate::rng;
 
 /// What a canvas holds at a place, as building cares.
@@ -40,19 +41,27 @@ pub fn village(c: &mut dyn Canvas, plan: &Plan) {
 }
 
 /// The highest block a building reaches above its floor.
-pub fn top(b: &Building) -> i32 {
+pub fn top(style: Style, b: &Building) -> i32 {
     if !b.has_roof() {
         return 2;
     }
+    if style == Style::French {
+        return french::top(b);
+    }
     let (w, _) = b.kind.size();
     WALL + 1 + (w + 1) / 2 + 1
+}
+
+/// The highest block of the square.
+pub fn square_top(style: Style) -> i32 {
+    if style == Style::French { 9 } else { 6 }
 }
 
 /// One building, its foundation and the air above it.
 pub fn building(c: &mut dyn Canvas, plan: &Plan, b: &Building) {
     let p = palette(plan.style);
     let (w, d) = b.kind.size();
-    let height = top(b);
+    let height = top(plan.style, b);
     // The air it stands in and its doorstep's.
     for lx in -1..=w {
         for lz in -1..=d {
@@ -69,19 +78,25 @@ pub fn building(c: &mut dyn Canvas, plan: &Plan, b: &Building) {
     let step = b.doorstep();
     let step = [step[0], b.y, step[2]];
     foundation(c, [step[0], b.y - 1, step[2]], p.foundation);
-    c.set(step, Block::new(p.path));
+    c.set(step, Block::new(p.path[0]));
     if b.kind == Kind::Field {
         field(c, b, &p, plan.seed);
         return;
     }
-    shell(c, b, &p);
     let seed = rng::hash(&[plan.seed, b.x as u64, b.z as u64]);
+    if plan.style == Style::French {
+        french::building(c, plan.seed, b, &p, seed);
+        lamp(c, b, false);
+        return;
+    }
+    shell(c, b, &p);
     match b.kind {
         Kind::House | Kind::BigHouse => home(c, b, &p, seed),
         Kind::Bar => bar(c, b, &p),
         Kind::Shop => shop(c, b, &p),
         Kind::Police => police(c, b, &p, seed),
-        Kind::Field => {}
+        // The fields are done above, the rest is the French villages'.
+        _ => {}
     }
     lamp(c, b, false);
 }
@@ -96,7 +111,7 @@ pub fn bulb(on: bool) -> Block {
 }
 
 /// Fills down from `pos` until the ground.
-fn foundation(c: &mut dyn Canvas, pos: [i32; 3], block: &'static str) {
+pub fn foundation(c: &mut dyn Canvas, pos: [i32; 3], block: &'static str) {
     let [x, y, z] = pos;
     for down in 0..FOUNDATION {
         match c.read([x, y - down, z]) {
@@ -159,8 +174,13 @@ fn shell(c: &mut dyn Canvas, b: &Building, p: &Palette) {
 }
 
 fn pane(sides: [Facing; 2]) -> Block {
+    joined("minecraft:glass_pane", sides)
+}
+
+/// A pane, bars or a fence, joined on these sides.
+pub fn joined(name: &'static str, sides: [Facing; 2]) -> Block {
     let on = |f: Facing| if sides.contains(&f) { "true" } else { "false" };
-    Block::new("minecraft:glass_pane")
+    Block::new(name)
         .with("north", on(Facing::North))
         .with("east", on(Facing::East))
         .with("south", on(Facing::South))
@@ -219,7 +239,7 @@ fn bed(c: &mut dyn Canvas, head: [i32; 3], facing: Facing, colour: &'static str)
     c.set(foot, bed.with("part", "foot"));
 }
 
-fn home(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
+pub fn home(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
     let (w, _) = b.kind.size();
     for (n, (head, facing)) in b.beds().into_iter().enumerate() {
         let colour = p.bed[(seed as usize + n) % p.bed.len()];
@@ -286,7 +306,7 @@ fn shop(c: &mut dyn Canvas, b: &Building, p: &Palette) {
     c.set(b.at3(w - 2, 1, 3), Block::new("minecraft:composter"));
 }
 
-fn police(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
+pub fn police(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
     let (_, d) = b.kind.size();
     for (n, (head, facing)) in b.beds().into_iter().enumerate() {
         bed(c, head, facing, p.bed[(seed as usize + n) % p.bed.len()]);
@@ -337,6 +357,9 @@ fn field(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
 
 /// The square: paving, a fountain, benches and lamp posts.
 pub fn square(c: &mut dyn Canvas, plan: &Plan) {
+    if plan.style == Style::French {
+        return french::square(c, plan);
+    }
     let p = palette(plan.style);
     let [cx, y, cz] = plan.center;
     let s = plan.square;
@@ -393,6 +416,9 @@ fn wall_post() -> Block {
 /// The benches of the square, where people sit: each block and the way
 /// its back is.
 pub fn benches(plan: &Plan) -> Vec<([i32; 3], Facing)> {
+    if plan.style == Style::French {
+        return french::benches(plan);
+    }
     let [cx, y, cz] = plan.center;
     let r = plan.square - 3;
     let mut out = Vec::new();
@@ -415,6 +441,9 @@ pub fn benches(plan: &Plan) -> Vec<([i32; 3], Facing)> {
 
 /// Where groups stand and chat on the square: the middles of their circles.
 pub fn chat_spots(plan: &Plan) -> Vec<[i32; 3]> {
+    if plan.style == Style::French {
+        return french::chat_spots(plan);
+    }
     let [cx, y, cz] = plan.center;
     let r = (plan.square - 3).max(3);
     [(1, 1), (-1, 1), (1, -1), (-1, -1)]
@@ -443,7 +472,12 @@ pub fn street_column(c: &mut dyn Canvas, p: &Palette, x: i32, z: i32, near: i32)
     let Some((top, water)) = c.surface(x, z, near) else {
         return;
     };
-    let block = if water { p.planks } else { p.path };
+    let worn = rng::hash(&[x as u64, z as u64]).is_multiple_of(4);
+    let block = if water {
+        p.planks
+    } else {
+        p.path[usize::from(worn)]
+    };
     c.set([x, top, z], Block::new(block));
     for up in 1..=2 {
         if c.read([x, top + up, z]) == Cell::Plant {
@@ -492,8 +526,12 @@ pub mod tests {
     }
 
     fn built(seed: u64) -> (Plan, Map) {
+        built_as(Style::Plains, 2, seed)
+    }
+
+    fn built_as(style: Style, size: u8, seed: u64) -> (Plan, Map) {
         let mut flat = |_: i32, _: i32| Some(64);
-        let plan = Plan::generate(seed, 2, Style::Plains, [0, 0], &mut flat).unwrap();
+        let plan = Plan::generate(seed, size, style, [0, 0], &mut flat).unwrap();
         let mut map = Map {
             ground: 64,
             ..Map::default()
@@ -502,9 +540,23 @@ pub mod tests {
         (plan, map)
     }
 
+    /// A village of each kind the tests below look into.
+    fn several() -> Vec<(Plan, Map)> {
+        let mut all = vec![built(5), built(9)];
+        for (size, seed) in [(1, 1), (2, 2), (3, 3), (3, 4), (2, 5)] {
+            all.push(built_as(Style::French, size, seed));
+        }
+        all
+    }
+
     #[test]
     fn every_bed_has_its_head_and_foot() {
-        let (plan, map) = built(5);
+        for (plan, map) in several() {
+            beds_are_whole(&plan, &map);
+        }
+    }
+
+    fn beds_are_whole(plan: &Plan, map: &Map) {
         assert!(!plan.beds().is_empty());
         for (_, head, facing) in plan.beds() {
             let h = map.blocks[&head];
@@ -519,7 +571,12 @@ pub mod tests {
 
     #[test]
     fn doors_open_on_a_free_doorstep_and_a_free_room() {
-        let (plan, map) = built(9);
+        for (plan, map) in several() {
+            rooms_are_free(&plan, &map);
+        }
+    }
+
+    fn rooms_are_free(plan: &Plan, map: &Map) {
         for b in plan.buildings.iter().filter(|b| b.has_roof()) {
             let door = map.blocks[&b.door()];
             assert!(door.name.ends_with("_door"), "{b:?}");
@@ -545,19 +602,86 @@ pub mod tests {
 
     #[test]
     fn the_square_has_its_fountain_and_benches() {
+        for (plan, map) in several() {
+            square_is_whole(&plan, &map);
+        }
         let (plan, map) = built(2);
-        let [cx, y, cz] = plan.center;
-        assert_eq!(map.blocks[&[cx + 1, y, cz]].name, "minecraft:water");
-        for (bench, _) in benches(&plan) {
-            assert!(map.blocks[&bench].name.ends_with("_stairs"));
-        }
-        for spot in chat_spots(&plan) {
-            assert_eq!(map.blocks.get(&spot).copied().unwrap_or(AIR), AIR);
-        }
         // The streets are paths.
         let street = plan.streets[0];
         let (a, _) = street.ends();
         let path = map.blocks[&[a[0], 64, a[1]]];
         assert_eq!(path.name, "minecraft:dirt_path");
+    }
+
+    fn square_is_whole(plan: &Plan, map: &Map) {
+        let [cx, y, cz] = plan.center;
+        assert_eq!(map.blocks[&[cx + 1, y, cz]].name, "minecraft:water");
+        for (bench, _) in benches(plan) {
+            assert!(map.blocks[&bench].name.ends_with("_stairs"));
+        }
+        for spot in chat_spots(plan) {
+            assert_eq!(map.blocks.get(&spot).copied().unwrap_or(AIR), AIR);
+        }
+    }
+
+    /// Whether someone can stand at `pos`: nothing at their feet but a
+    /// carpet, nothing at their head.
+    fn free(map: &Map, pos: [i32; 3]) -> bool {
+        let clear = |b: Block| {
+            b.name == AIR.name || b.name.ends_with("carpet") || b.name.ends_with("_door")
+        };
+        let at = |up: i32| map.blocks.get(&[pos[0], pos[1] + up, pos[2]]).copied();
+        clear(at(0).unwrap_or(AIR)) && clear(at(1).unwrap_or(AIR))
+    }
+
+    /// From the doorstep, on foot: every place where people work, visit or
+    /// get up from their bed.
+    #[test]
+    fn every_place_in_a_building_can_be_walked_to() {
+        let french = |(plan, _): &(Plan, Map)| plan.style == Style::French;
+        for (plan, map) in several().into_iter().filter(french) {
+            for b in plan.buildings.iter().filter(|b| b.has_roof()) {
+                let mut seen = vec![b.door()];
+                let mut next = 0;
+                while next < seen.len() {
+                    let [x, y, z] = seen[next];
+                    next += 1;
+                    for f in Facing::ALL {
+                        let [dx, dz] = f.step();
+                        let to = [x + dx, y, z + dz];
+                        if b.covers(to[0], to[2]) && free(&map, to) && !seen.contains(&to) {
+                            seen.push(to);
+                        }
+                    }
+                }
+                let beside = b.beds().into_iter().map(|(head, facing)| {
+                    let [dx, dz] = facing.step();
+                    [head[0] - 2 * dx, head[1], head[2] - 2 * dz]
+                });
+                let places = b.work_spots().into_iter().chain(b.guest_spots());
+                for place in places.chain(beside) {
+                    assert!(seen.contains(&place), "{b:?}: {place:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_french_village_stays_under_its_tops() {
+        let (plan, map) = built_as(Style::French, 3, 8);
+        for b in &plan.buildings {
+            let high = b.y + top(plan.style, b);
+            let (w, d) = b.extent();
+            for ([x, y, z], block) in &map.blocks {
+                let over = *x >= b.x && *x < b.x + w && *z >= b.z && *z < b.z + d;
+                assert!(!over || *y <= high, "{b:?}: {block:?} at {y}");
+            }
+        }
+        let church = plan.buildings[plan.first(Kind::Church).unwrap()];
+        let rooster = map
+            .blocks
+            .iter()
+            .find(|(_, b)| b.name == "villages:rooster");
+        assert!(rooster.is_some_and(|(p, _)| p[1] > church.y + 25));
     }
 }

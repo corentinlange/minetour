@@ -1,0 +1,84 @@
+{
+  "template": "minecraft:stone",
+  "properties": {
+    "hardness": 0.6,
+    "explosion_resistance": 1.0,
+    "sounds": "minecraft:lantern",
+    "requires_tool": false,
+    "light": 14,
+    "occludes": false
+  },
+  "item": true,
+  "state_properties": {
+    "facing": {
+      "type": "enum",
+      "values": [
+        "north",
+        "east",
+        "south",
+        "west"
+      ]
+    }
+  },
+  "default_state": {
+    "facing": "north"
+  },
+  "shapes": {
+    "properties": [
+      "facing"
+    ],
+    "values": {
+      "north": [
+        [
+          0.3125,
+          0.25,
+          0.3125,
+          0.6875,
+          0.9375,
+          1.0
+        ]
+      ],
+      "east": [
+        [
+          0.0,
+          0.25,
+          0.3125,
+          0.6875,
+          0.9375,
+          0.6875
+        ]
+      ],
+      "south": [
+        [
+          0.3125,
+          0.25,
+          0.0,
+          0.6875,
+          0.9375,
+          0.6875
+        ]
+      ],
+      "west": [
+        [
+          0.3125,
+          0.25,
+          0.3125,
+          1.0,
+          0.9375,
+          0.6875
+        ]
+      ]
+    }
+  },
+  "collision_shapes": {
+    "properties": [
+      "facing"
+    ],
+    "values": {
+      "north": [],
+      "east": [],
+      "south": [],
+      "west": []
+    }
+  }
+}

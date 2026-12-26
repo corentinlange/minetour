@@ -39,11 +39,12 @@ Built-in leaderboards (the game's own stats): *Temps de jeu*, *Morts*, *Monstres
 ones seen of everybody are kept in `screens/scores.tsv` in the server's folder (written every
 5 minutes and when it stops), and the boards rank those who left too.
 
-With the `instruments` mod (0.1.3 or later) installed, screens adds its boards: *Temps de
+With the `instruments` mod (0.1.24 or later) installed, screens adds its boards: *Temps de
 musique* (all instruments together), one per instrument (*Trompette*, *Trombone*, *Euphonium*,
 *Soubassophone*, *Saxophone alto*, *Caisse claire*, *Grosse caisse*, and from `instruments` 0.1.18
-*Saxophone ténor*, *Saxophone baryton*, *Mellophone*, *Flûte*, *Clarinette*, *Marimba*) and *Bières
-bues*.
+*Saxophone ténor*, *Saxophone baryton*, *Mellophone*, *Flûte*, *Clarinette*, *Marimba*), *Bières
+bues*, *Record de teuf* (each player's best) and *Records par morceau* (each tune's best teuf and
+who made it).
 Players with none of it are left out.
 
 **Trying it out**: `/screens essai` (operators) adds three trial boards with made-up players
@@ -95,7 +96,7 @@ fn fish(host: &dyn ServerHost) -> Vec<(String, u64, String)> { ... }
 ```
 
 The instruments' boards go the other way: screens depends on `instruments` (optional,
-`^0.1.3`) and reads `instruments::player_stats(host)` (`src/instruments.rs`), so instruments
+`^0.1.24`) and reads `instruments::player_stats(host)` and `tune_records(host)` (`src/instruments.rs`), so instruments
 needs nothing of screens.
 
 ## How it works

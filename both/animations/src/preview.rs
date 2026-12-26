@@ -1,6 +1,7 @@
 //! The poses of a few scenes, frame by frame, to look at outside the game:
 //! `ANIMATIONS_POSES=poses.json cargo test --release -- --ignored poses`
-//! (`scripts/animations-gifs.sh` draws them as GIFs and a web page).
+//! (`scripts/animations-gifs.sh` draws them as GIFs and a web page). With
+//! `ANIMATIONS_CLIPS=file.json`, another mod's clips instead.
 //!
 //! Each scene is played tick by tick as a client sees another player: its
 //! position moves as the game moves a player (speeding up, slowing down,
@@ -340,6 +341,38 @@ fn dance(name: &str, busy: bool) -> Vec<Value> {
         .collect()
 }
 
+/// Another mod's clip, standing: twice round if it loops.
+fn clip_scene(clip: &crate::clip::Clip) -> Value {
+    let rounds = if clip.repeat == crate::clip::Repeat::Loop {
+        2.0
+    } else {
+        1.0
+    };
+    let count = (clip.length * rounds * FPS as f32).round() as u32;
+    let frames: Vec<Value> = (0..count)
+        .map(|f| {
+            let seconds = f as f32 / FPS as f32;
+            let state = State {
+                entity: 1,
+                ticks: seconds * 20.0,
+                on_ground: true,
+                ..State::default()
+            };
+            let mut laid = layered(&state);
+            laid.push(Laid {
+                priority: crate::CLIP_PRIORITY,
+                bones: &Bone::ALL,
+                pose: clip.pose(clip.time(seconds), false),
+                weight: 1.0,
+                head_adds: true,
+            });
+            let (bones, _) = pose::mix([BonePose::default(); 8], laid);
+            frame(seconds, [0.0; 3], &bones)
+        })
+        .collect();
+    json!({"name": clip.name.replace(':', "-"), "frames": frames})
+}
+
 const NAMES: [&str; 8] = [
     "head",
     "body",
@@ -397,6 +430,14 @@ fn poses() {
     }
     let frames = dance("animations:fanfare", true);
     scenes.push(json!({"name": "fanfare-instrument", "dance": true, "bpm": BPM, "frames": frames}));
+    if let Ok(path) = std::env::var("ANIMATIONS_CLIPS") {
+        let json = std::fs::read_to_string(path).unwrap();
+        scenes = crate::clip::read("clip", &json)
+            .unwrap()
+            .iter()
+            .map(clip_scene)
+            .collect();
+    }
     let out = json!({
         "fps": FPS,
         "about": "Model frame: texels, +x the player's left, +y down, -z the front; turns in \

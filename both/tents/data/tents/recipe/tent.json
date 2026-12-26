@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "WWW",
+    "BSB",
+    "WWW"
+  ],
+  "key": {
+    "W": "#minecraft:wool",
+    "B": "minecraft:bamboo",
+    "S": "minecraft:string"
+  },
+  "result": {
+    "id": "tents:tent",
+    "count": 1
+  }
+}

@@ -28,6 +28,11 @@ retaliate = true
 damage = 3
 # How long they stay angry after the last hit they took, in seconds.
 anger_seconds = 30
+# After this many blows in a row the player is taken to the hub's police
+# station (0: never). Needs the hub mod, and its square in the world.
+arrest_blows = 5
+# Blows further apart than this, in seconds, are not in a row.
+arrest_seconds = 8
 # What the courier brings: one of these items, this many of it.
 delivery_items = \"minecraft:bone_meal, minecraft:lime_dye, minecraft:green_dye\"
 delivery_count = 1
@@ -61,6 +66,9 @@ pub struct Config {
     pub retaliate: bool,
     pub damage: f32,
     pub anger_seconds: u32,
+    /// 0: nobody is arrested.
+    pub arrest_blows: u32,
+    pub arrest_seconds: u32,
     pub delivery_items: Vec<String>,
     pub delivery_count: u32,
     pub delivery_cooldown_seconds: u32,
@@ -87,6 +95,8 @@ impl Default for Config {
             retaliate: true,
             damage: 3.0,
             anger_seconds: 30,
+            arrest_blows: 5,
+            arrest_seconds: 8,
             delivery_items: ["bone_meal", "lime_dye", "green_dye"]
                 .map(|i| format!("minecraft:{i}"))
                 .to_vec(),
@@ -220,6 +230,20 @@ impl Config {
                         .filter(|v| (1..=600).contains(v))
                         .ok_or_else(|| bad("anger_seconds: 1 to 600"))?
                 }
+                "arrest_blows" => {
+                    config.arrest_blows = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 100)
+                        .ok_or_else(|| bad("arrest_blows: 0 to 100"))?
+                }
+                "arrest_seconds" => {
+                    config.arrest_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (1..=600).contains(v))
+                        .ok_or_else(|| bad("arrest_seconds: 1 to 600"))?
+                }
                 "happening_number" => {
                     config.happening_number = quoted(value)
                         .filter(|v| v.chars().all(|c| c.is_ascii_digit()))
@@ -341,6 +365,9 @@ mod tests {
         assert!(Config::parse("health = 0").is_err());
         assert!(Config::parse("damage = -1").is_err());
         assert!(Config::parse("anger_seconds = 0").is_err());
+        let c = Config::parse("arrest_blows = 0\narrest_seconds = 20").unwrap();
+        assert_eq!((c.arrest_blows, c.arrest_seconds), (0, 20));
+        assert!(Config::parse("arrest_blows = 101").is_err());
         let c = Config::parse(
             "police_number = \"18\"\ndelivery_number = \"99\"\n\
              delivery_items = \"minecraft:cake , minecraft:apple\"\ndelivery_count = 3",

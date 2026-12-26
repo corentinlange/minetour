@@ -88,6 +88,8 @@ pub const WITHOUT_ARMS: [Bone; 6] = [
     Bone::Torso,
     Bone::Root,
 ];
+/// How long someone drawn dancing counts as dancing (`people_dancing`).
+const DANCER_KEPT: Duration = Duration::from_millis(300);
 /// How long the pose a person was drawn in is kept (`drawn_parts`).
 const DRAWN_KEPT: Duration = Duration::from_secs(1);
 
@@ -122,10 +124,18 @@ pub fn clip_pose(name: &str, seconds: f32, mirror: bool) -> Option<Bones> {
 
 /// `beats` into the music, the bones of dance `name` (one of `DANCES`), or
 /// of the person's own (`own_dance`, with its lag and side), the head still
-/// looking where it does.
+/// looking where it does. Whoever asks for it is seen dancing it
+/// (`people_dancing`).
 pub fn dance_pose(name: Option<&str>, state: &State, beats: f32) -> Option<Bones> {
     let (own, lag, mirror) = own_dance(state.entity);
-    let mut bones = dance_bones(name.unwrap_or(own), state.entity, beats + lag, mirror)?;
+    let name = name.unwrap_or(own);
+    let mut bones = dance_bones(name, state.entity, beats + lag, mirror)?;
+    if !state.player
+        && let Some(dance) = DANCES.iter().position(|d| *d == name)
+    {
+        let mut client = client();
+        client.dancers.insert(state.entity, (dance, Instant::now()));
+    }
     let mut head = bones.get(Bone::Head).unwrap_or_default();
     head.rotation[0] += state.look[1];
     head.rotation[1] += state.look[0];
@@ -177,6 +187,39 @@ static DANCE_SOURCE: Mutex<Option<DanceSource>> = Mutex::new(None);
 /// head keeps looking where they look. In place of the last source set.
 pub fn set_dance_source(source: DanceSource) {
     *DANCE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+}
+
+/// A dance several players do together, the same moves at the same time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Choreography {
+    /// One of `DANCES` (its index), and how many beats into it they are.
+    pub dance: usize,
+    pub beats: f32,
+    /// Whose takes and sides they all dance: the same for the whole group.
+    pub leader: u32,
+}
+
+pub type ChoreographySource = fn(&dyn ClientHost, u32) -> Option<Choreography>;
+
+static CHOREOGRAPHY_SOURCE: Mutex<Option<ChoreographySource>> = Mutex::new(None);
+
+/// Client: the choreography a player is in, asked and shown as
+/// `set_dance_source`'s dances and before them. In place of the last one set.
+pub fn set_choreography_source(source: ChoreographySource) {
+    *CHOREOGRAPHY_SOURCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(source);
+}
+
+/// Client: the mods' people drawn dancing in the last instant: their entity
+/// and which of `DANCES`.
+pub fn people_dancing() -> Vec<(u32, usize)> {
+    client()
+        .dancers
+        .iter()
+        .filter(|(_, (_, at))| at.elapsed() < DANCER_KEPT)
+        .map(|(id, (dance, _))| (*id, *dance))
+        .collect()
 }
 
 /// Client: the pose `entity` (a player, the window's own included, or a
@@ -421,7 +464,9 @@ struct Client {
     /// What `/animer moi` made a player dance, and when it was last heard.
     own: HashMap<u32, (dance::Forced, Instant)>,
     /// The last dance each player's own source gave, kept while it goes.
-    last_dance: HashMap<u32, (&'static str, f32)>,
+    last_dance: HashMap<u32, (&'static str, f32, u32)>,
+    /// The mods' people drawn dancing: which of `DANCES`, and when.
+    dancers: HashMap<u32, (usize, Instant)>,
     /// Where each player drawn stands and faces this frame, and whether
     /// their skin has slim arms, for `render_player_post`.
     placed: HashMap<u32, ([f64; 3], f32, bool)>,
@@ -562,6 +607,7 @@ impl Client {
         self.fades.retain(|(id, _), _| motion.contains_key(id));
         self.left_handed.retain(|id, _| motion.contains_key(id));
         self.last_dance.retain(|id, _| motion.contains_key(id));
+        self.dancers.retain(|_, (_, at)| at.elapsed() < DANCER_KEPT);
         self.shown.clear();
     }
 
@@ -631,8 +677,8 @@ fn may_dance(state: &State, using: bool) -> bool {
         && !using
 }
 
-/// A player's own dance `beats` into the music, showing `weight` of it:
-/// all but the head, over the layers and under a clip.
+/// A player's own dance `beats` into the music, showing `weight` of it, with
+/// the takes of `entity`: all but the head, over the layers and under a clip.
 fn own_dance_laid(name: &str, entity: u32, beats: f32, weight: f32) -> Option<Laid<'static>> {
     Some(Laid {
         priority: FORCED_PRIORITY,
@@ -880,9 +926,9 @@ fn player_layers(host: &dyn ClientHost, seen: &Seen) -> Option<(State, Vec<Laid<
         (weight, cue.or_else(|| client.last_dance.get(&id).copied()))
     };
     if weight > 0.0
-        && let Some((name, beats)) = cue
+        && let Some((name, beats, takes)) = cue
     {
-        laid.extend(own_dance_laid(name, id, beats, weight));
+        laid.extend(own_dance_laid(name, takes, beats, weight));
     }
     if let Some((pose, weight)) = client().clip(id) {
         laid.push(Laid {
@@ -897,18 +943,27 @@ fn player_layers(host: &dyn ClientHost, seen: &Seen) -> Option<(State, Vec<Laid<
 }
 
 /// The dance player `id` does when standing still, if a mod (or
-/// `/animer moi`) says so: its clip and the beats into the music.
-fn player_dance(host: &dyn ClientHost, id: u32) -> Option<(&'static str, f32)> {
+/// `/animer moi`) says so: its clip, the beats into the music and whose
+/// takes.
+fn player_dance(host: &dyn ClientHost, id: u32) -> Option<(&'static str, f32, u32)> {
+    let together = *CHOREOGRAPHY_SOURCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = together.and_then(|f| f(host, id)) {
+        return DANCES.get(c.dance).map(|name| (*name, c.beats, c.leader));
+    }
     let source = *DANCE_SOURCE.lock().unwrap_or_else(|e| e.into_inner());
     // Asked with nothing locked: it may call back into the library.
     if let Some(dancing) = source.and_then(|f| f(host, id)) {
-        return DANCES.get(dancing.dance).map(|name| (*name, dancing.beats));
+        return DANCES
+            .get(dancing.dance)
+            .map(|name| (*name, dancing.beats, id));
     }
     let client = client();
     let (own, _) = client.own.get(&id)?;
     let name = DANCES.iter().find(|n| **n == own.name)?;
     let beats = (client.now()? - own.start as f32) / 20.0 * f32::from(own.bpm) / 60.0;
-    Some((name, beats))
+    Some((name, beats, id))
 }
 
 #[derive(Default)]

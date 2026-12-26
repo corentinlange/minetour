@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/rooster"
+    },
+    "facing=east": {
+      "model": "villages:block/rooster",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/rooster",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/rooster",
+      "y": 270
+    }
+  }
+}

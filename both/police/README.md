@@ -125,13 +125,20 @@ happening band, carry it about and let it play again elsewhere.
   their next login (« Ta Fanfareball t'attendait : la voici. »). A ball lost in the air (into the
   void, an unloaded chunk) or still flying after 30 s goes back to its thrower.
 
+## Arrest
+
+With the hub mod and its square in the world, a player who takes `arrest_blows` blows of the baton
+(5; 0 for never), each within `arrest_seconds` (8) of the last, from any officer, is taken to the
+cell of the hub's police station, and the officers calm down. A button opens the cell. Without the
+hub, the officers only hit.
+
 ## Settings
 
 `config/police.toml`, beside `server.properties`, written with the defaults on the first start:
 `police_number`, `delivery_number` and `band_number` (quoted digits; `number`, as 0.1 named the
 police's, is still read), `officers` (1 to 8), `distance` (blocks), `stay_seconds`,
 `cooldown_seconds`, `health` (half hearts), `retaliate` (`true` or `false`), `damage` (half hearts
-per blow), `anger_seconds`, `delivery_items` (quoted item ids, comma separated),
+per blow), `anger_seconds`, `arrest_blows` and `arrest_seconds` (see below), `delivery_items` (quoted item ids, comma separated),
 `delivery_count`, `delivery_cooldown_seconds`, `band_seconds`, `band_cooldown_seconds`,
 `happening_number` (quoted digits, `""` for no happening, the default), `happening_tune` (a quoted
 tune id, `"saints"` by default), `happening_seconds` (the longest it plays, 600 by default) and

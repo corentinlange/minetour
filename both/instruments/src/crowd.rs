@@ -12,8 +12,10 @@
 //!   what the instruments would give, each point of them taking
 //!   slip_weight points off, down to half.
 //!
-//! Someone who comes stays with a chance of interest^stay_exponent, and
-//! then dances with a chance of the interest, else watches a while.
+//! Everyone who comes stops to listen. With a chance of
+//! interest^stay_exponent they are taken: they dance with a chance of the
+//! interest, else watch a while. The others listen for a moment, and may
+//! still be taken when it is over.
 //!
 //! Tips, in caps an hour for each player: tips_peak_per_hour × size^1.5 ×
 //! instruments^0.5 × slips, then less in a place played for hours, and never
@@ -60,8 +62,8 @@ pub fn interest(show: &Show, c: &Config) -> f64 {
 /// What someone coming by does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Walks past without stopping.
-    Passerby,
+    /// Stops for a moment, a little further away.
+    Curious,
     /// Stops a few blocks away, watches a while, leaves.
     Watcher,
     /// Stays and dances as long as the music goes on.
@@ -72,12 +74,17 @@ pub enum Role {
 /// (0 to 1).
 pub fn role(interest: f64, c: &Config, stay: f64, dance: f64) -> Role {
     if stay >= interest.powf(c.stay_exponent) {
-        Role::Passerby
+        Role::Curious
     } else if dance < interest {
         Role::Dancer
     } else {
         Role::Watcher
     }
+}
+
+/// How many people always stay while the music goes on.
+pub fn faithful(interest: f64, c: &Config) -> usize {
+    crowd(interest, c).div_ceil(3)
 }
 
 /// How many people may be around the show at once.
@@ -201,10 +208,19 @@ mod tests {
     #[test]
     fn the_dice_give_each_role() {
         let c = Config::default();
-        assert_eq!(role(0.5, &c, 0.99, 0.0), Role::Passerby);
+        assert_eq!(role(0.5, &c, 0.99, 0.0), Role::Curious);
         assert_eq!(role(0.5, &c, 0.0, 0.1), Role::Dancer);
         assert_eq!(role(0.5, &c, 0.0, 0.9), Role::Watcher);
-        assert_eq!(role(0.0, &c, 0.0, 0.0), Role::Passerby);
+        assert_eq!(role(0.0, &c, 0.0, 0.0), Role::Curious);
+    }
+
+    #[test]
+    fn someone_always_stays_but_not_the_whole_crowd() {
+        let c = Config::default();
+        for interest in [0.0, 0.1, 0.5, 1.0] {
+            assert!(faithful(interest, &c) >= 1);
+            assert!(faithful(interest, &c) < crowd(interest, &c));
+        }
     }
 
     #[test]

@@ -1,0 +1,12 @@
+{
+  "template": "minecraft:stick",
+  "max_stack_size": 1,
+  "components": {
+    "minecraft:consumable": {
+      "consume_seconds": 1.6,
+      "animation": "none",
+      "sound": "minecraft:block.campfire.crackle",
+      "has_consume_particles": false
+    }
+  }
+}

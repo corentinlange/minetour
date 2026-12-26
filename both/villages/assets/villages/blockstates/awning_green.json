@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/awning_green"
+    },
+    "facing=east": {
+      "model": "villages:block/awning_green",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/awning_green",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/awning_green",
+      "y": 270
+    }
+  }
+}

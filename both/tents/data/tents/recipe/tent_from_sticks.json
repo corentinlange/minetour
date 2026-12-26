@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "tent",
+  "pattern": [
+    "WWW",
+    "BSB",
+    "WWW"
+  ],
+  "key": {
+    "W": "#minecraft:wool",
+    "B": "minecraft:stick",
+    "S": "minecraft:string"
+  },
+  "result": {
+    "id": "tents:tent",
+    "count": 1
+  }
+}

@@ -267,7 +267,6 @@ impl Editor {
         let field = |w: &mut Widgets, row: f32, max: usize, value: &str, hint: &str| {
             let mut f = TextField::new([x + 6.0, y + row, WIDTH - 12.0, 20.0], max);
             f.set_value(value);
-            f.suggestion = Some(hint.to_owned());
             f.message = hint.to_owned();
             w.add_text_field(f)
         };
@@ -337,6 +336,12 @@ impl Editor {
         let at = [x + (WIDTH - draw.text_width(&heading)) / 2.0, y + 7.0];
         draw.text(&heading, at, 0xFFFF_FFFF, true);
         let (background, ink) = (ui.background, ui.ink);
+        // What a field is for, until something is typed in it.
+        for &id in ui.lines.iter().chain([&ui.title]) {
+            if let Some(f) = self.widgets.text_field_mut(id) {
+                f.suggestion = f.value().is_empty().then(|| f.message.clone());
+            }
+        }
         let _ = self.widgets.draw(draw, host, mouse);
         // A sample of each colour, at the end of its button.
         for (id, rgb) in [
@@ -368,6 +373,10 @@ impl Editor {
         if let Some(i) = ui.shows.iter().position(|s| *s == id) {
             self.sync();
             self.settings.show = Show::ALL[i];
+            // A new screen's title means nothing over a leaderboard.
+            if self.settings.title == Settings::default().title {
+                self.settings.title.clear();
+            }
             // Laid out again for it before it is drawn next.
             self.ui.as_mut().unwrap().size = [-1.0, -1.0];
         } else if Some(id) == ui.board {

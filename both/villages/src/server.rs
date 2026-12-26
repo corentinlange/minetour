@@ -18,6 +18,7 @@ use crate::plan::{Facing, Kind, Plan, Style};
 use crate::rng;
 use crate::schedule::{self, Activity};
 use crate::structure;
+use crate::trade;
 use crate::walk::{self, flat, standing};
 use mod_api::{
     BlockMetadata, BlockState, BlockUpdateFlags, BoolGameRuleKey, Compound, EntityRef,
@@ -146,6 +147,8 @@ struct Body {
     shown: u8,
     asleep: bool,
     name: String,
+    /// The day their shop was last filled.
+    stocked: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -448,6 +451,7 @@ impl Villages {
         let mut room = MOST.saturating_sub(total);
         for v in self.villages.iter_mut().filter(|v| v.active) {
             targets(v, now, day_time);
+            share_counters(&*host, v);
             show(host, v, seers, &mut room, self.debug);
             lights(host, v, day_time);
         }
@@ -731,6 +735,7 @@ impl Villages {
             if !complaint.blow(now, playing, officer.is_some()) {
                 continue;
             }
+            let enough = complaint.blows >= night::ARREST;
             let Some((entity, mob, living, dimension)) = officer else {
                 continue;
             };
@@ -772,7 +777,71 @@ impl Villages {
                 let bytes = PayloadBytes(entity.id().to_le_bytes().to_vec());
                 let _ = host.send_payload_to_players(&near, &PayloadId(SWING.into()), bytes);
             }
+            if enough && lock_up(host, player) {
+                self.drop_case(uuid);
+            }
         }
+    }
+
+    /// The police are done with this musician.
+    fn drop_case(&mut self, musician: u128) {
+        self.complaints.remove(&musician);
+        for p in self.villages.iter_mut().flat_map(|v| &mut v.people) {
+            if p.duty == Some(musician) {
+                p.duty = None;
+            }
+        }
+    }
+
+    /// `player` clicks on the person `entity`. The barman and the cashier of
+    /// a supérette sell, at their counter only: true lets the game open
+    /// their shop.
+    pub fn trade(&mut self, host: &mut dyn ServerHost, player: PlayerRef, entity: i32) -> bool {
+        for v in &mut self.villages {
+            let is_them = |p: &Person| {
+                p.body
+                    .as_ref()
+                    .is_some_and(|b| b.entity.id() as i32 == entity)
+            };
+            let Some(i) = v.people.iter().position(is_them) else {
+                continue;
+            };
+            let Some((b, goods)) = v.residents[i].workplace().and_then(|b| {
+                let goods = trade::goods(v.plan.buildings[b].kind)?;
+                Some((b, goods))
+            }) else {
+                return false;
+            };
+            let name = &v.residents[i].name;
+            let p = &mut v.people[i];
+            let Some(body) = p.body.as_mut() else {
+                return false;
+            };
+            let at = body.entity.position(&*host);
+            let there = at.is_some_and(|at| walk::inside(&v.plan, at) == Some(b));
+            if p.activity != Some(Activity::Work) || p.duty.is_some() || !there {
+                let line = format!("« Je ne vends qu'à mon comptoir. » ({name})");
+                let _ = player.action_bar(host, Text::literal(line));
+                return false;
+            }
+            let Some(merchant) = host.merchant(body.entity) else {
+                return false;
+            };
+            if let Some(other) = merchant.trading_player(&*host)
+                && other != player
+            {
+                let line = format!("« Un instant, je sers quelqu'un. » ({name})");
+                let _ = player.action_bar(host, Text::literal(line));
+                return false;
+            }
+            let day = self.now.div_euclid(24000);
+            if body.stocked != Some(day) {
+                body.stocked = Some(day);
+                trade::stock(host, merchant, goods);
+            }
+            return true;
+        }
+        false
     }
 
     /// Every tick, those due act: walk, stop, sit, chat, dance, sleep.
@@ -937,10 +1006,11 @@ impl Villages {
         dimension: &str,
         center: [i32; 3],
         size: u8,
+        style: Option<Style>,
     ) -> Result<String, String> {
         let level = level_of(&*host, dimension).ok_or("Ce monde n'est pas chargé.")?;
         let biome = level.biome_at(&*host, center).unwrap_or_default();
-        let style = Style::of_biome(&biome);
+        let style = style.unwrap_or_else(|| Style::of_biome(&biome));
         let seed = rng::hash(&[center[0] as u64, center[2] as u64, self.now as u64]);
         let mut canvas = LevelCanvas {
             host: &mut *host,
@@ -1264,7 +1334,8 @@ fn targets(v: &mut Village, now: i64, day_time: i64) {
                     Target {
                         at: standing(spot),
                         pose: Pose::Stand,
-                        look: (plan.buildings[b].kind == Kind::Bar)
+                        look: trade::goods(plan.buildings[b].kind)
+                            .is_some()
                             .then(|| standing(plan.buildings[b].guest_spots()[0])),
                     }
                 }
@@ -1349,6 +1420,43 @@ fn targets(v: &mut Village, now: i64, day_time: i64) {
             });
         }
     }
+}
+
+/// Two people working behind the same counter can't pass each other: the
+/// first there takes the far place.
+fn share_counters(host: &dyn ServerHost, v: &mut Village) {
+    let mut at_work: HashMap<usize, Vec<(usize, [f64; 3])>> = HashMap::new();
+    for (i, p) in v.people.iter().enumerate() {
+        if p.activity != Some(Activity::Work) || p.duty.is_some() || p.listening.is_some() {
+            continue;
+        }
+        let at = p.body.as_ref().and_then(|b| b.entity.position(host));
+        if let (Some(b), Some(at)) = (v.residents[i].workplace(), at) {
+            at_work.entry(b).or_default().push((i, at));
+        }
+    }
+    for workers in at_work.values() {
+        for (n, &(a, a_at)) in workers.iter().enumerate() {
+            for &(b, b_at) in &workers[n + 1..] {
+                let (Some(mut to_a), Some(mut to_b)) = (v.people[a].target, v.people[b].target)
+                else {
+                    continue;
+                };
+                if better_swapped(a_at, b_at, to_a.at, to_b.at) {
+                    std::mem::swap(&mut to_a.at, &mut to_b.at);
+                    v.people[a].target = Some(to_a);
+                    v.people[b].target = Some(to_b);
+                }
+            }
+        }
+    }
+}
+
+/// Squared, the distances also favour the swap when one stands in the
+/// other's way.
+fn better_swapped(a: [f64; 3], b: [f64; 3], to_a: [f64; 3], to_b: [f64; 3]) -> bool {
+    let sq = |p: [f64; 3], q: [f64; 3]| flat(p, q).powi(2);
+    sq(a, to_b) + sq(b, to_a) + 0.01 < sq(a, to_a) + sq(b, to_b)
 }
 
 /// Into the world and out of it: the people near the players, the closest first.
@@ -1447,6 +1555,8 @@ fn spawn(
     let nbt = Compound::from([
         ("PersistenceRequired".into(), Tag::Byte(1)),
         ("CanPickUpLoot".into(), Tag::Byte(0)),
+        // Offers of their own, none yet: the game rolls none.
+        ("Offers".into(), Tag::Compound(Compound::new())),
         (
             "Tags".into(),
             Tag::List(vec![Tag::String(PERSON_TAG.into())]),
@@ -1484,6 +1594,7 @@ fn spawn(
         shown: STANDING,
         asleep: false,
         name: name.to_owned(),
+        stocked: None,
     })
 }
 
@@ -1733,6 +1844,28 @@ fn lights(host: &mut dyn ServerHost, v: &mut Village, day_time: i64) {
     v.lit = lit;
 }
 
+/// Takes `player` to the cell of the hub's police station; false without
+/// one.
+#[cfg_attr(not(feature = "hub"), allow(unused_variables, unused_mut))]
+fn lock_up(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
+    let mut cell: Option<([f64; 3], f32)> = None;
+    mod_api::if_installed!(&*host, hub, {
+        cell = hub::cell(&*host);
+    });
+    let Some((at, yaw)) = cell else {
+        return false;
+    };
+    let entity = player.entity();
+    entity.stop_riding(host);
+    if !entity.teleport_to_level(host, "minecraft:overworld", at, Some([yaw, 0.0])) {
+        return false;
+    }
+    let line =
+        "Tu es en état d'arrestation : direction le commissariat. Le bouton ouvre la cellule.";
+    let _ = player.tell(host, Text::literal(line));
+    true
+}
+
 /// Nobody leads them away on a lead or carries them off in a boat.
 fn keep_free(host: &mut dyn ServerHost, entity: EntityRef) {
     if !matches!(
@@ -1876,6 +2009,16 @@ mod tests {
             // In their own house.
             assert_eq!(walk::inside(&v.plan, p.target.unwrap().at), Some(r.home));
         }
+    }
+
+    #[test]
+    fn barmen_never_block_each_other() {
+        let (near, far) = ([2.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+        // Come from the left: the first is at the near place, the second behind.
+        assert!(better_swapped(near, [1.4, 0.0, 0.0], near, far));
+        // Once in their places, they stay.
+        assert!(!better_swapped(far, near, far, near));
+        assert!(better_swapped(far, near, near, far));
     }
 
     #[test]

@@ -4,7 +4,8 @@
     { "structure": "villages:bourg_desert", "weight": 1 },
     { "structure": "villages:bourg_savanna", "weight": 1 },
     { "structure": "villages:bourg_taiga", "weight": 1 },
-    { "structure": "villages:bourg_snowy", "weight": 1 }
+    { "structure": "villages:bourg_snowy", "weight": 1 },
+    { "structure": "villages:bourg_french", "weight": 1 }
   ],
   "placement": {
     "type": "minecraft:random_spread",

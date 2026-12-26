@@ -220,6 +220,10 @@ It moves 15 % of the way there each second. One perfect sober musician with a Ra
 11, four make 56, eight a little tipsy with ten dancers about 300. Every number is at the top of
 `src/teuf.rs`. The best teuf of each player and each tune goes to `stats.json`.
 
+**In the world.** The score springs up over the band's heads, with a sound and sparks, each time it
+passes 50, 100, 150, 200, 300, 500, 750 or 1000, and when it beats the tune's record ("RECORD
+BATTU !"), once each per tune played (`src/bursts.rs`).
+
 **Dancing.** With the `animations` mod, players standing still by a band (within 32 blocks) whose
 teuf reaches 20 dance, on the tune's beat: a calm sway up to 30, each their own dance up to 100, a
 lively one past it (`src/dancing.rs`, through the animations mod's `set_dance_source`). Not while
@@ -357,9 +361,10 @@ I        . N .    C C C    . I .        N .      P P P        N . N             
 I                 . N .    C C C                              . N .
 ```
 
-**Bière** (beer): 3 wheat, a sugar, a water bucket and 3 glass bottles make 3; found now and then
+**Kro** (`instruments:beer`): 3 wheat, a sugar, a water bucket and 3 glass bottles make 3; found now and then
 in village houses' chests. Drunk like honey, it gives a few seconds of nausea and of regeneration,
-and leaves its **Capsule de bière** (bottle cap, stacks to 64).
+and leaves its **Capsule de bière** (bottle cap, stacks to 64). Any drink of the item tag
+`c:beers` counts as one, the bar mod's pint among them.
 
 **Partition vierge** (blank score): a paper and an ink sac. A tune known is written on it from the
 tunes' menu (see Knowing a tune).
@@ -372,10 +377,12 @@ first start).
 
 - Every second, the players who played a note in the last 6 s (or are in a tune, instrument in
   hand) are gathered into groups: players within 16 blocks of a group's middle play in it.
-- After 30 s of playing, people walk in from about 28 blocks away, on solid ground (no water, lava
-  or fire), one at a time: **passers-by** walk past without stopping, **watchers** stop 3 to 6
-  blocks away and look at the players for 20 to 60 s, **dancers** stay and dance (bobbing, arms
-  up, swinging or turning round) on the beat of the tune played, or at 120 a minute to free play.
+- After 30 s of playing, people walk up from about 28 blocks away, on solid ground (no water, lava
+  or fire), one at a time, and stop to listen: the **curious** 6 to 8 blocks away for 10 to 20 s,
+  **watchers** 3 to 6 blocks away for 20 to 60 s, **dancers** as long as the music goes on, dancing
+  (bobbing, arms up, swinging or turning round) on the beat of the tune played, or at 120 a minute
+  to free play. When their time is up they may be taken by the show and stay on, dancing or not,
+  and about a third of the crowd always stays. They follow a group that walks.
   With the `animations` mod installed (optional), they walk with bending knees and elbows and
   each dances one of its eight dances instead, a little off the others' beat, some the other way
   round, still on the tune's beat; the cap they toss still flies from their right hand.
@@ -383,10 +390,10 @@ first start).
   0 to 1, is the product of its size (1 − e^(−players / 3): 28 % alone, 74 % for four), its
   instruments (1 − mean chance of a wrong note / 0.2, at least 0.15: quality, Justesse and wear
   all count) and its slips (the wrong notes actually played in the last seconds, beyond what the
-  instruments would give, cost up to half). Someone who comes stays with a chance of
-  interest^1.5 (alone with a Normal instrument: 4 %; four players with Rare ones: 50 %), and then
-  dances with a chance of the interest. At most 2 + 12 × interest of them at once, 12 in all.
-- When the music stops they walk away and vanish out of sight (24 blocks from every player).
+  instruments would give, cost up to half). Someone who comes is taken with a chance
+  of interest^1.5 (alone with a Normal instrument: 4 %; four players with Rare ones: 50 %), and then
+  dances with a chance of the interest; the others are the curious. At most 2 + 12 × interest of them at once, 12 in all.
+- When the music stops they wait 8 to 25 s for the next tune, then walk away and vanish out of sight (24 blocks from every player).
   They are never hurt, attack nobody, drop nothing, can't be traded with or led, and are never
   saved: a restart leaves none behind. Six people, each with a skin of their own
   (`assets/instruments/textures/entity/listener_1.png` to `_6`, drawn by

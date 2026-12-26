@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "bar:glass",
+    "bar:glass",
+    "bar:glass",
+    "minecraft:sugar",
+    "minecraft:brown_mushroom",
+    "minecraft:sweet_berries",
+    "minecraft:water_bucket"
+  ],
+  "result": {
+    "id": "bar:kombucha",
+    "count": 3
+  }
+}

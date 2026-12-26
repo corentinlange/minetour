@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "villages:block/shutter_red"
+    },
+    "facing=east": {
+      "model": "villages:block/shutter_red",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "villages:block/shutter_red",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "villages:block/shutter_red",
+      "y": 270
+    }
+  }
+}

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 const WORLD: &str = "minecraft:overworld";
 /// The structure's size, and its middle at the level people walk on.
-const SIZE: [i32; 3] = [97, 40, 97];
+const SIZE: [i32; 3] = [97, 48, 97];
 const MIDDLE: [i32; 3] = [48, 14, 48];
 /// Shopkeepers come out this close to a player, and go this far from all.
 const NEAR: f64 = 48.0;
@@ -128,6 +128,13 @@ impl Hub {
             "La place arrive, autour de {} {} {}...",
             middle[0], middle[1], middle[2]
         )
+    }
+
+    /// Where someone in the police station's cell stands, and the way they
+    /// look; None without a square.
+    pub fn cell(&self) -> Option<([f64; 3], f32)> {
+        let cell = shops::cell()?;
+        Some((standing(self.corner?, &cell), cell.yaw))
     }
 
     /// `/hub fermer`: the shopkeepers leave for good; the blocks stay.
@@ -335,14 +342,21 @@ impl Hub {
         }
     }
 
+    /// Which shopkeeper the entity `entity` is.
+    fn who(&self, entity: i32) -> Option<&'static str> {
+        let mut bodies = self.bodies.iter();
+        bodies
+            .find(|(_, b)| b.entity.id() as i32 == entity)
+            .map(|(who, _)| *who)
+    }
+
     /// `player` clicks the shopkeeper `entity`: they say something, and the
     /// game opens their shop. False when they are busy with someone else.
     pub fn talk(&mut self, host: &mut dyn ServerHost, player: PlayerRef, entity: i32) -> bool {
-        let Some((&who, body)) = self
-            .bodies
-            .iter_mut()
-            .find(|(_, b)| b.entity.id() as i32 == entity)
-        else {
+        let Some(who) = self.who(entity) else {
+            return false;
+        };
+        let Some(body) = self.bodies.get_mut(who) else {
             return false;
         };
         let merchant = body.merchant;
@@ -387,10 +401,150 @@ impl Hub {
     }
 }
 
+/// `player` is at the town hall's counter: the market mod's screen opens.
+/// Called without the hub's lock, which the market's calls may need.
+pub fn open_market(host: &mut dyn ServerHost, player: PlayerRef) {
+    // Only set where the mod can be there: the plain build never changes it.
+    #[allow(unused_mut)]
+    let mut installed = false;
+    mod_api::if_installed!(host, market, {
+        installed = true;
+        market::open(host, player);
+    });
+    if !installed {
+        let line = "Ah, le guichet est fermé aujourd'hui. Repasse un autre jour.";
+        let _ = player.tell(host, speech(shops::CLERK, line));
+    }
+}
+
 fn forceload(what: &str, [x, _, z]: [i32; 3]) -> String {
     format!(
         "forceload {what} {x} {z} {} {}",
         x + SIZE[0] - 1,
         z + SIZE[2] - 1
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The structure's blocks: their names by position.
+    fn blocks() -> HashMap<[i32; 3], String> {
+        let file =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/hub/structure/place.nbt");
+        let out = std::process::Command::new("gzip")
+            .arg("-dc")
+            .stdin(std::fs::File::open(file).unwrap())
+            .output()
+            .unwrap();
+        let mut nbt = Nbt(&out.stdout[3..]);
+        let (mut names, mut listed) = (Vec::new(), Vec::new());
+        nbt.compound("", &mut names, &mut listed);
+        listed
+            .into_iter()
+            .map(|(state, at)| (at, names[state].clone()))
+            .collect()
+    }
+
+    /// Reads the few tags `construire-place.py` writes.
+    struct Nbt<'a>(&'a [u8]);
+
+    impl Nbt<'_> {
+        fn take<const N: usize>(&mut self) -> [u8; N] {
+            let (head, tail) = self.0.split_first_chunk().unwrap();
+            self.0 = tail;
+            *head
+        }
+
+        fn int(&mut self) -> i32 {
+            i32::from_be_bytes(self.take())
+        }
+
+        fn text(&mut self) -> String {
+            let len = u16::from_be_bytes(self.take()) as usize;
+            let (text, tail) = self.0.split_at(len);
+            self.0 = tail;
+            String::from_utf8(text.to_vec()).unwrap()
+        }
+
+        fn compound(
+            &mut self,
+            path: &str,
+            names: &mut Vec<String>,
+            listed: &mut Vec<(usize, [i32; 3])>,
+        ) {
+            let (mut state, mut at) = (None, Vec::new());
+            loop {
+                let [kind] = self.take();
+                if kind == 0 {
+                    break;
+                }
+                let key = self.text();
+                match kind {
+                    1 => drop(self.take::<1>()),
+                    3 => {
+                        let n = self.int();
+                        if key == "state" {
+                            state = Some(n as usize);
+                        }
+                    }
+                    8 => {
+                        let text = self.text();
+                        if path == "palette" && key == "Name" {
+                            names.push(text);
+                        }
+                    }
+                    9 => {
+                        let [inner] = self.take();
+                        for _ in 0..self.int() {
+                            match inner {
+                                3 => at.push(self.int()),
+                                8 => drop(self.text()),
+                                _ => self.compound(&key, names, listed),
+                            }
+                        }
+                    }
+                    _ => self.compound(&key, names, listed),
+                }
+            }
+            if let (Some(state), Ok(at)) = (state, at.try_into()) {
+                listed.push((state, at));
+            }
+        }
+    }
+
+    #[test]
+    fn everyone_stands_on_something_with_room_for_their_head() {
+        let blocks = blocks();
+        let name = |at: [i32; 3]| blocks.get(&at).map_or("minecraft:air", String::as_str);
+        let free = |at| matches!(name(at), "minecraft:air" | "minecraft:light");
+        let cell = shops::cell().unwrap();
+        for place in shops::places().iter().chain([&cell]) {
+            let [x, y, z] = place.at;
+            assert!(free([x, y, z]) && free([x, y + 1, z]), "{}", place.who);
+            assert!(!free([x, y - 1, z]), "{}", place.who);
+        }
+        let [x, y, z] = MIDDLE;
+        assert!(free([x, y, z]) && free([x, y + 1, z]) && !free([x, y - 1, z]));
+        // The cell has a door, and a button inside that opens it.
+        let [x, y, z] = cell.at;
+        let around = |what: &str| {
+            (-2..=2).any(|i| (-2..=2).any(|k| (0..2).any(|j| name([x + i, y + j, z + k]) == what)))
+        };
+        assert!(around("minecraft:iron_door") && around("minecraft:stone_button"));
+    }
+
+    #[test]
+    fn the_cell_follows_the_square() {
+        let mut hub = Hub::default();
+        assert_eq!(hub.cell(), None);
+        hub.corner = Some([100, 90, -200]);
+        let (at, yaw) = hub.cell().unwrap();
+        let cell = shops::cell().unwrap();
+        assert_eq!(at[0], f64::from(100 + cell.at[0]) + 0.5);
+        assert_eq!(at[1], f64::from(90 + cell.at[1]));
+        assert_eq!(at[2], f64::from(cell.at[2] - 200) + 0.5);
+        assert_eq!(yaw, cell.yaw);
+    }
 }
