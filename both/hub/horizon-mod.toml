@@ -1,7 +1,7 @@
 id = "hub"
-name = "Place du Kiosque"
-version = "0.1.1"
-description = "The server's square: a bandstand, a fountain and a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps."
+name = "Cours Jean-Jau"
+version = "0.2.0"
+description = "The server's square, after Marseille's cours Julien: tall houses, a market, painted stairs and a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -11,6 +11,9 @@ capabilities = ["registries"]
 [dependencies]
 # The shopkeepers breathe and turn the animations mod's way when it is installed.
 animations = { version = "^0.2.5", optional = true }
+
+# The town hall's counter opens its screen when it is installed.
+market = { version = "^0.1", optional = true }
 
 [native]
 game = "26.4.1"

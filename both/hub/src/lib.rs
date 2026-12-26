@@ -1,5 +1,6 @@
-//! The place du Kiosque: a square with a bandstand and a shop for each mod,
-//! kept by people who sell its things for the instruments mod's bottle caps.
+//! Cours Jean-Jau: a Marseille square with a shop for each mod, kept by
+//! people who sell its things for the instruments mod's bottle caps, and a
+//! town hall where players trade through the market mod.
 //!
 //! - `shops`: who they are, what they say and sell;
 //! - `server`: the square set down, the shopkeepers in the world;
@@ -28,6 +29,12 @@ static HUB: LazyLock<Mutex<Hub>> = LazyLock::new(Default::default);
 
 fn hub() -> MutexGuard<'static, Hub> {
     HUB.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where to stand in the police station's cell, in the overworld, and the way
+/// to look; None while no square is set down.
+pub fn cell(_: &dyn ServerHost) -> Option<([f64; 3], f32)> {
+    hub().cell()
 }
 
 fn is_ours(kind: &str) -> bool {
@@ -97,7 +104,8 @@ impl Hooks for HubMod {
         }
     }
 
-    /// A word, then the game's own trading screen.
+    /// A word, then the game's own trading screen; at the town hall, the
+    /// market mod's.
     fn entity_interact(
         &self,
         host: HostSide,
@@ -109,6 +117,7 @@ impl Hooks for HubMod {
         if event.hand != Hand::Main {
             return Some(InteractionResult::Fail);
         }
+        let clerk = event.kind.strip_prefix("hub:") == Some(shops::CLERK);
         if let HostSide::Server(host) = host {
             // No name tag nor lead on them: the game would use it first.
             let teased = ["minecraft:name_tag", "minecraft:lead"].iter().any(|id| {
@@ -119,8 +128,11 @@ impl Hooks for HubMod {
             if teased || !hub().talk(host, player, event.entity) {
                 return Some(InteractionResult::Fail);
             }
+            if clerk {
+                server::open_market(host, player);
+            }
         }
-        None
+        clerk.then_some(InteractionResult::Success)
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {

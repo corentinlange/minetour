@@ -1,16 +1,19 @@
 //! Written by scripts/construire-place.py: who, x y z in the structure, yaw.
+//! `cellule` is the holding cell.
 
 pub const PLACES: &str = "\
-cinema 34 14 21 0
-luthier 48 14 21 0
-danse 62 14 21 0
-telephone 75 14 34 90
-garagiste 75 14 48 90
-crieur 75 14 62 90
-bucheron 62 14 75 180
-gendarme 34 14 75 180
-guide 21 14 62 -90
-barman 21 14 48 -90
-croupier 21 14 34 -90
-changeur 38 14 65 -90
+guide 19 14 26 -90
+telephone 19 14 37 -90
+barman 19 14 59 -90
+croupier 19 14 70 -90
+crieur 77 14 26 90
+luthier 77 14 37 90
+danse 77 14 48 90
+garagiste 77 14 59 90
+bucheron 77 14 70 90
+gendarme 38 14 91 180
+cellule 30 14 91 180
+cinema 64 14 91 180
+mairie 48 14 8 0
+changeur 41 14 77 -90
 ";
