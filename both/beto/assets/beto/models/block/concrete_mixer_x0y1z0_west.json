@@ -1,0 +1,94 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "beto:block/mixer_drum",
+    "drum": "beto:block/mixer_drum",
+    "mouth": "beto:block/mixer_mouth",
+    "metal": "beto:block/mixer_metal",
+    "tyre": "beto:block/mixer_tyre"
+  },
+  "elements": [
+    {
+      "from": [
+        10.0,
+        6,
+        10.0
+      ],
+      "to": [
+        22.0,
+        10,
+        22.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drum"
+        },
+        "south": {
+          "texture": "#drum"
+        },
+        "east": {
+          "texture": "#drum"
+        },
+        "west": {
+          "texture": "#drum"
+        },
+        "down": {
+          "texture": "#drum"
+        },
+        "up": {
+          "texture": "#drum"
+        }
+      },
+      "rotation": {
+        "origin": [
+          16.0,
+          -1,
+          16.0
+        ],
+        "axis": "z",
+        "angle": 22.5
+      }
+    },
+    {
+      "from": [
+        12.0,
+        10,
+        12.0
+      ],
+      "to": [
+        20.0,
+        14,
+        20.0
+      ],
+      "faces": {
+        "north": {
+          "texture": "#drum"
+        },
+        "south": {
+          "texture": "#drum"
+        },
+        "east": {
+          "texture": "#drum"
+        },
+        "west": {
+          "texture": "#drum"
+        },
+        "down": {
+          "texture": "#drum"
+        },
+        "up": {
+          "texture": "#mouth"
+        }
+      },
+      "rotation": {
+        "origin": [
+          16.0,
+          -1,
+          16.0
+        ],
+        "axis": "z",
+        "angle": 22.5
+      }
+    }
+  ]
+}
