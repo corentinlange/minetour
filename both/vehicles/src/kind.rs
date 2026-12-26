@@ -41,6 +41,9 @@ pub struct Spec {
     pub name: &'static str,
     pub feminine: bool,
     pub body: Body,
+    /// What people walk into and stand on, in its frame: the lower body with
+    /// the bonnet, and the cabin.
+    pub solids: &'static [Aabb],
     pub handling: Handling,
     /// The places, the driver's first. Its entity type has the same points
     /// as `passenger_attachments`.
@@ -72,6 +75,10 @@ const CAR: Spec = Spec {
         width: 1.9,
         height: 1.9,
     },
+    solids: &[
+        [-0.95, 0.0, -2.0, 0.95, 1.125, 2.0],
+        [-0.875, 1.125, -1.625, 0.875, 1.875, 0.5],
+    ],
     handling: Handling {
         max_speed: 0.75,
         reverse_speed: 0.22,
@@ -141,6 +148,10 @@ const MINIBUS: Spec = Spec {
         width: 2.25,
         height: 2.5,
     },
+    solids: &[
+        [-1.125, 0.0, -3.0, 1.125, 1.375, 3.0],
+        [-1.125, 1.375, -2.875, 1.125, 2.5, 2.0],
+    ],
     handling: Handling {
         max_speed: 0.6,
         reverse_speed: 0.18,
@@ -352,6 +363,36 @@ mod tests {
         assert_eq!(Kind::from_id(SEAT), None);
         assert_eq!(Kind::Car.spec().the(), "la voiture");
         assert_eq!(Kind::Minibus.spec().the(), "le minibus");
+    }
+
+    /// What people stand on is where it is drawn: the tops of the painted
+    /// boxes, whose front and back are the solids'.
+    #[test]
+    fn solids_match_the_drawings() {
+        for kind in Kind::ALL {
+            let spec = kind.spec();
+            let [low, cabin] = spec.solids else {
+                panic!("two boxes");
+            };
+            let drawn = |top: f64| {
+                spec.shape
+                    .paint
+                    .iter()
+                    .filter(|c| (f64::from(-c.origin[1]) / 16.0 - top).abs() < 1e-6)
+                    .map(|c| {
+                        let back = f64::from(-(c.origin[2] + c.size[2])) / 16.0;
+                        (back, f64::from(-c.origin[2]) / 16.0)
+                    })
+                    .fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)))
+            };
+            let (back, front) = drawn(cabin[4]);
+            assert_eq!((back, front), (cabin[2], cabin[5]), "{kind:?} roof");
+            let (_, bonnet) = drawn(low[4]);
+            assert!(bonnet > cabin[5] && bonnet <= low[5], "{kind:?} bonnet");
+            assert_eq!(low[4], cabin[1]);
+            assert_eq!(low[5] - low[2], spec.body.length);
+            assert_eq!(low[3] - low[0], spec.body.width);
+        }
     }
 
     #[test]
