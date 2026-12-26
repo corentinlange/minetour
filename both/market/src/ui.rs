@@ -270,9 +270,9 @@ fn list(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3], rows: &[Row]) {
         let seller = if mine {
             0.0
         } else {
-            ((w - 134.0) * 0.36).round()
+            ((w - 142.0) * 0.36).round()
         };
-        let room = w - 134.0 - seller;
+        let room = w - 142.0 - seller;
         let said = match count {
             1 => (*name).to_owned(),
             n => format!("{n} × {name}"),
@@ -284,7 +284,7 @@ fn list(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3], rows: &[Row]) {
         }
         let short = !row.own && row.price > s.view.caps;
         let colour = if short { BAD } else { TITLE };
-        b.price(x + w - 58.0, line, row.price, colour);
+        b.price(x + w - 66.0, line, row.price, colour);
         let (label, click) = if mine {
             ("Reprendre", Some(Click::Withdraw(row.id)))
         } else if row.own {
@@ -294,7 +294,7 @@ fn list(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3], rows: &[Row]) {
         } else {
             ("Acheter", Some(Click::Want(row.id)))
         };
-        b.button([x + w - 54.0, y + 2.0, 52.0, 14.0], label, false, click);
+        b.button([x + w - 62.0, y + 2.0, 60.0, 14.0], label, false, click);
     }
 }
 

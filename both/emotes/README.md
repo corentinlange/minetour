@@ -9,8 +9,9 @@ the [instruments](../instruments) mod, the dances keep the beat of the band.
 
 ## In the game
 
-- **B** opens the menu, **Y** joins or leaves the choreography close by (both can be changed in the
-  controls, under *Emotes*).
+- **Y** joins the choreography close by, if you know its dance, and otherwise opens the menu;
+  sneaking, it always opens the menu. It can be changed in the controls, under *Emotes* (**B** is
+  the game's own wheel of cosmetic emotes, which only you see).
 - **Gestures**: coucou, applaudir, montrer, bof, facepalm, révérence, victoire, dab, s'asseoir,
   réfléchir. The clapping, the sitting and the thinking go on until you move.
 - **Dances**: you start with one, *Balancement*. The others show as `???`. Watch someone who isn't

@@ -59,7 +59,7 @@ impl Hooks for Tents {
             puff: r.particle_key("minecraft:poof"),
         });
         r.item_part(keys.item, BagPart);
-        r.block_part(keys.block, TentPart);
+        // On the block as well: once is enough.
         let kind = r.block_entity_type("open_tent").blocks(&[BLOCK]).build();
         r.block_entity_part(&kind, TentPart)
             .expect("tents: the tent's part attaches to its own type");

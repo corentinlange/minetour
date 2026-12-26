@@ -9,8 +9,8 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
 pub const ID: &str = "emotes";
-pub const MENU_KEY: &str = "menu";
-pub const JOIN_KEY: &str = "join";
+/// Into the choreography close by, or the menu.
+pub const KEY: &str = "menu";
 
 /// A dancer is watched from this close, in front of the player's eyes, for
 /// this many ticks.
@@ -225,16 +225,18 @@ pub fn tick(host: &mut dyn ClientHost, clicks: Vec<([f32; 2], [f32; 2])>) {
     if asked.is_some() {
         host.close_screen();
     }
-    if host.consume_click(ID, MENU_KEY) && host.mod_screen().is_none() {
-        host.mod_screen_open(ID);
-    }
-    if host.consume_click(ID, JOIN_KEY) {
-        let c = client();
-        asked = match c.near(host) {
-            (_, Some(_)) => Some(Ask::Stop),
-            (Some(_), _) => Some(Ask::Join),
-            _ => asked,
+    if host.consume_click(ID, KEY) && host.mod_screen().is_none() {
+        let me = host.local_player().map(|p| p.entity());
+        let sneaking = me.and_then(|me| me.is_shift_key_down(&*host)) == Some(true);
+        let joins = {
+            let c = client();
+            matches!(c.near(host), (Some(g), _) if c.knows(usize::from(g.dance)))
         };
+        if joins && !sneaking {
+            asked = Some(Ask::Join);
+        } else {
+            host.mod_screen_open(ID);
+        }
     }
     if let Some(ask) = asked {
         send(host, proto::ASK, ask.write());
@@ -392,7 +394,7 @@ impl Client {
             && at.elapsed().as_secs_f32() < NEWS
         {
             let name = self.title(dance);
-            let hint = format!("{} pour la danser", key_name(host, MENU_KEY));
+            let hint = format!("{} pour la danser", key_name(host, KEY));
             let wide = [name, "Nouvelle emote !", &hint]
                 .map(|t| draw.text_width(t))
                 .into_iter()
@@ -418,12 +420,15 @@ impl Client {
             draw.fill([middle - 40.0, y + 11.0, 80.0 * done, 3.0], TITLE);
             return;
         }
-        let key = key_name(host, JOIN_KEY);
+        let key = key_name(host, KEY);
         let line = match self.near(host) {
             (_, Some(own)) if own.members.len() > 1 => {
-                format!("{key} : quitter la chorégraphie ({})", own.members.len())
+                format!(
+                    "Vous êtes {} à danser, bouge pour arrêter",
+                    own.members.len()
+                )
             }
-            (_, Some(_)) => format!("{key} : arrêter de danser"),
+            (_, Some(_)) => "Bouge pour arrêter de danser".to_owned(),
             (Some(g), _) if self.knows(usize::from(g.dance)) => {
                 let title = self.title(usize::from(g.dance));
                 format!("{key} : rejoindre « {title} » ({})", g.members.len())

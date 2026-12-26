@@ -38,16 +38,12 @@ struct Emotes;
 #[mod_api::horizon_mod]
 impl Hooks for Emotes {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        for (id, key) in [
-            (client::MENU_KEY, "key.keyboard.b"),
-            (client::JOIN_KEY, "key.keyboard.y"),
-        ] {
-            r.register_key_mapping(
-                KeyRegistration::new(id, key)
-                    .label(&format!("key.emotes.{id}"))
-                    .category("key.category.emotes"),
-            );
-        }
+        // B is the game's own emote wheel.
+        r.register_key_mapping(
+            KeyRegistration::new(client::KEY, "key.keyboard.y")
+                .label("key.emotes.menu")
+                .category("key.category.emotes"),
+        );
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         for id in [proto::ASK, proto::SEEN] {
