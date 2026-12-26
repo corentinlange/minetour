@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:crafting_dye",
+  "target": "tents:tent",
+  "dye": "#minecraft:dyes",
+  "result": {
+    "id": "tents:tent"
+  }
+}

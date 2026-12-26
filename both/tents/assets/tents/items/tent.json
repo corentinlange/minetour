@@ -1,0 +1,12 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "tents:item/tent",
+    "tints": [
+      {
+        "type": "minecraft:dye",
+        "default": -12615862
+      }
+    ]
+  }
+}
