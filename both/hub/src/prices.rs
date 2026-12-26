@@ -1,7 +1,7 @@
 //! The default prices, written to `config/hub.txt` at the first start.
 
 pub const PRICES: &str = "\
-# Les boutiques de la place du Kiosque : ce que chacun vend, et contre quoi.
+# Les boutiques du Cours Jean-Jau : ce que chacun vend, et contre quoi.
 # Une offre par ligne : prix [+ second prix] -> objet [x fois par jour]
 # Une quantité devant l'objet (1 sinon) ; « capsule » est instruments:bottle_cap.
 # Les objets d'un mod absent sont ignorés. Relu au démarrage du serveur.

@@ -9,6 +9,9 @@ const CAP: &str = "instruments:bottle_cap";
 /// How many times a day an offer can be taken, when its line doesn't say.
 const TIMES: i32 = 64;
 
+/// The holding cell's name among the places.
+const CELL: &str = "cellule";
+
 /// Where a shopkeeper stands in the structure, and the way they look.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
@@ -17,21 +20,27 @@ pub struct Place {
     pub yaw: f32,
 }
 
+/// Where the shopkeepers stand.
 pub fn places() -> Vec<Place> {
-    PLACES
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let who = words.next()?;
-            let mut number = || words.next()?.parse::<i32>().ok();
-            Some(Place {
-                who,
-                at: [number()?, number()?, number()?],
-                yaw: number()? as f32,
-            })
+    spots().filter(|p| p.who != CELL).collect()
+}
+
+/// Where someone put in the police station's cell stands.
+pub fn cell() -> Option<Place> {
+    spots().find(|p| p.who == CELL)
+}
+
+fn spots() -> impl Iterator<Item = Place> {
+    PLACES.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        let who = words.next()?;
+        let mut number = || words.next()?.parse::<i32>().ok();
+        Some(Place {
+            who,
+            at: [number()?, number()?, number()?],
+            yaw: number()? as f32,
         })
-        .collect()
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,7 +119,20 @@ pub struct Keeper {
     pub lines: [&'static str; 3],
 }
 
-pub const KEEPERS: [Keeper; 12] = [
+/// The town hall's clerk, who sells nothing: they open the market mod's counter.
+pub const CLERK: &str = "mairie";
+
+pub const KEEPERS: [Keeper; 13] = [
+    Keeper {
+        who: CLERK,
+        name: "Mireille, à la mairie",
+        call: "Hôtel de Ville, bonjour ! Pour vendre ou acheter, c'est ici.",
+        lines: [
+            "Dépose ce que tu veux vendre, fixe ton prix en capsules, et va te promener.",
+            "Ton objet part pendant ton absence ? Les capsules t'attendent au guichet.",
+            "Un tampon, une signature, et c'est à toi. Enfin, une fois payé.",
+        ],
+    },
     Keeper {
         who: "luthier",
         name: "Léonce, luthier",
@@ -166,7 +188,7 @@ pub const KEEPERS: [Keeper; 12] = [
         name: "Marcel, patron du bar",
         call: "Approche ! Elle est fraîche, et la capsule est à toi.",
         lines: [
-            "Garde tes capsules : ici, c'est la monnaie de toute la place.",
+            "Garde tes capsules : ici, c'est la monnaie de tout le Cours.",
             "Joue un air devant du public, on te laissera des capsules en pourboire.",
             "Une bière, ça va. Trois bières, tu vas chanter. Je préviens, c'est tout.",
         ],
@@ -194,7 +216,7 @@ pub const KEEPERS: [Keeper; 12] = [
     Keeper {
         who: "guide",
         name: "Basile, guide",
-        call: "Bienvenue ! Première visite sur la place ?",
+        call: "Bienvenue ! Première visite sur le Cours ?",
         lines: [
             "Cherche les bourgs, dehors : une place, un bar, des gens qui vivent à l'heure.",
             "Ne joue pas la nuit près des maisons. D'abord on râle, ensuite viennent les gendarmes.",
@@ -228,7 +250,7 @@ pub const KEEPERS: [Keeper; 12] = [
         lines: [
             "Ma caisse se remplit chaque matin. Reviens demain si elle est vide.",
             "Une capsule, c'est une capsule. Même un peu tordue.",
-            "Tous les commerçants de la place prennent mes capsules. Tous.",
+            "Tous les commerçants du Cours prennent mes capsules. Tous.",
         ],
     },
 ];
@@ -249,7 +271,8 @@ mod tests {
         assert_eq!(places.len(), KEEPERS.len());
         for k in &KEEPERS {
             assert!(places.iter().any(|p| p.who == k.who), "{}", k.who);
-            assert!(offers.iter().any(|o| o.who == k.who), "{}", k.who);
+            let sells = offers.iter().any(|o| o.who == k.who);
+            assert_eq!(sells, k.who != CLERK, "{}", k.who);
         }
         assert!(offers.iter().all(|o| keeper(&o.who).is_some()));
     }

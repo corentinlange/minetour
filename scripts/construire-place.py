@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Builds the hub mod's square: a floating island with a bandstand in the
-middle, a shop for each mod around it, a money changer's stall, a fountain and
-a gate. Writes both/hub/data/hub/structure/place.nbt, and the shopkeepers'
-places in both/hub/src/place.rs.
+"""Builds the hub mod's square, a Marseille "cours" on a limestone rock in the
+sky: two rows of tall houses with a shop for each mod, the town hall at the
+head, a basin with a footbridge, painted stairs, a market and a bandstand.
+Writes both/hub/data/hub/structure/place.nbt, and the shopkeepers' places in
+both/hub/src/place.rs.
 
     python3 scripts/construire-place.py [model-states.json]
 
@@ -17,9 +18,12 @@ from pathlib import Path
 
 HUB = Path(__file__).resolve().parent.parent / "both/hub"
 DATA_VERSION = 5023
-SIZE, HEIGHT = 97, 40
+SIZE, HEIGHT = 97, 48
 C = 48  # the middle, on both axes
 G = 13  # the ground's top block; people walk at G + 1
+# The fronts of the houses: west and east rows, then the south ones.
+WEST, EAST, SOUTH = 26, 70, 84
+DEEP = 11  # a house, front and back walls included
 
 blocks = {}  # (x, y, z) -> (name, props, nbt)
 keepers = []
@@ -35,6 +39,21 @@ def clear(x, y, z):
     blocks.pop((x, y, z), None)
 
 
+def fill(xs, ys, zs, name, **props):
+    for x in xs:
+        for y in ys:
+            for z in zs:
+                if name:
+                    put(x, y, z, name, **props)
+                else:
+                    clear(x, y, z)
+
+
+def span(a, b):
+    """a to b, both included."""
+    return range(a, b + 1)
+
+
 def noise(*at):
     """0 to 1, always the same at the same place."""
     n = 2166136261
@@ -42,6 +61,16 @@ def noise(*at):
         n = ((n ^ (a & 0xFFFF)) * 16777619) & 0xFFFFFFFF
         n ^= n >> 13
     return (n * 2654435761 & 0xFFFFFFFF) / 2**32
+
+
+def hills(x, z, step, seed):
+    """Noise without edges, `step` blocks from one hill to the next."""
+    i, j = x // step, z // step
+    a, b = x / step - i, z / step - j
+    a, b = a * a * (3 - 2 * a), b * b * (3 - 2 * b)
+    north = noise(i, j, seed) * (1 - a) + noise(i + 1, j, seed) * a
+    south = noise(i, j + 1, seed) * (1 - a) + noise(i + 1, j + 1, seed) * a
+    return north * (1 - b) + south * b
 
 
 def pick(choices, *at):
@@ -54,251 +83,505 @@ def sign_text(lines, color="white"):
     return {"id": "minecraft:sign", "front_text": side, "back_text": side, "is_waxed": True}
 
 
-# ---- The island ----
+# ---- The rock and the ground ----
 
 
-def edge(x, z):
+def inland(x, z):
+    """How far from the edge of the rock: 0 on it, 1 in the middle."""
     a = math.atan2(z - C, x - C)
-    return 44.5 + 1.8 * math.sin(3 * a + 1) + 1.2 * math.sin(7 * a) + 0.8 * math.sin(13 * a + 2)
+    ragged = 0.018 * math.sin(5 * a + 1) + 0.014 * math.sin(11 * a) + 0.01 * math.sin(23 * a + 2)
+    return 1 + ragged - ((abs(x - C) / 43) ** 7 + (abs(z - C) / 47) ** 7) ** (1 / 7)
 
 
-def dist(x, z):
-    return math.hypot(x - C, z - C)
-
-
-def paved(x, z):
-    dx, dz = abs(x - C), abs(z - C)
-    return (max(dx, dz) <= 21 and dist(x, z) <= 27) or (dx <= 2 and z > C)
+def on_square(x, z):
+    return (WEST < x < EAST and 3 <= z < SOUTH) or (abs(x - C) <= 4 and z >= SOUTH)
 
 
 def paving(x, z):
-    r, dx, dz = dist(x, z), abs(x - C), abs(z - C)
-    if z > C + 21:
-        return "polished_andesite" if dx == 2 else pick(["stone_bricks", "stone_bricks", "cobblestone"], x, z)
-    if 8.5 <= r < 9.5 or 18.5 <= r < 19.5:
-        return "deepslate_tiles"
-    if min(dx, dz) <= 1:
-        return "smooth_stone" if min(dx, dz) == 0 else "polished_diorite"
-    if r < 8.5:
-        return "polished_andesite"
-    if abs(dx - dz) == 0:
-        return "polished_diorite"
-    return pick(["stone_bricks", "stone_bricks", "stone_bricks", "andesite", "cobblestone", "cracked_stone_bricks"], x, z)
+    dx = abs(x - C)
+    if z >= SOUTH:
+        return "polished_andesite" if dx >= 3 else pick(["stone_bricks", "smooth_stone"], x, z // 2)
+    if z < 18 and dx > 12:
+        return "smooth_sandstone" if dx in (13, 16) else "dirt_path" if dx < 16 else "grass_block"
+    if dx >= 15:
+        return "stone_bricks" if dx > 15 else "polished_granite"
+    if dx == 10 or (z - 20) % 8 == 0 and dx < 10:
+        return "polished_granite"
+    return "smooth_stone" if (x // 2 + z // 2) % 2 else "polished_andesite"
 
 
-def island():
+def garrigue(x, z):
+    n = hills(x, z, 5, 6) + 0.25 * noise(x, z)
+    return "calcite" if n > 0.88 else "coarse_dirt" if n < 0.36 else "grass_block"
+
+
+def rock():
+    lime = ["calcite", "calcite", "calcite", "diorite", "bone_block", "smooth_sandstone"]
     for x in range(SIZE):
         for z in range(SIZE):
-            r, e = dist(x, z), edge(x, z)
+            inner = inland(x, z)
             lane = abs(x - C) <= 2 and z > C
-            if r > e and not lane:
+            if inner < 0 and not lane:
                 continue
-            deep = 2 if lane and r > e else max(1, int((1 - (r / e) ** 2) * 9 + noise(x // 2, z // 2, 5) * 3))
-            for n in range(deep + 1):
-                y = G - n
+            # Cliffs that go down at once, then hang in points.
+            deep = 6 + min(inner * 40, 2) + 7 * hills(x, z, 9, 1) * min(1, inner * 9) - 3 * hills(x, z, 3, 8)
+            if inner < 0:
+                deep = 1
+            for n in range(int(deep) + 1):
                 if n == 0:
-                    block = paving(x, z) if paved(x, z) else "grass_block"
-                elif lane and r > e:
+                    block = paving(x, z) if on_square(x, z) else garrigue(x, z)
+                elif inner < 0:
                     block = "stone_bricks"
-                elif n < 3:
-                    block = "dirt"
                 else:
-                    block = pick(["stone", "stone", "andesite", "tuff"], x, y, z)
-                put(x, y, z, block)
-    # A railing all round, open at the path.
+                    # Layers, as in the calanques.
+                    block = pick(lime, x // 3, G - n, z // 3) if (n + int(3 * hills(x, z, 12, 2))) % 4 else "andesite"
+                put(x, G - n, z, block, **({"axis": "y"} if block == "bone_block" else {}))
     rim = [(x, z) for x in range(SIZE) for z in range(SIZE)
-           if (x, G, z) in blocks and any((x + i, G, z + j) not in blocks for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+           if (x, G, z) in blocks and any((x + i, G, z + j) not in blocks for i in (-1, 0, 1) for j in (-1, 0, 1))]
     for x, z in rim:
         if abs(x - C) <= 1 and z > C:
             continue
-        put(x, G + 1, z, "spruce_fence")
-    for n, (x, z) in enumerate(rim):
-        if n % 9 == 4 and (x, G + 1, z) in blocks:
-            put(x, G + 2, z, "lantern", hanging=False)
+        if z < 20 or z >= 88 and abs(x - C) <= 5:
+            put(x, G, z, "smooth_sandstone")
+            put(x, G + 1, z, "iron_bars")
+        else:
+            # A dry-stone wall.
+            put(x, G + 1, z, pick(["calcite", "diorite_wall", "diorite_wall", "andesite_wall"], x, z))
 
 
-def meadow():
-    """Tall grass and flowers where nothing stands, and unseen lights so that
-    no monster comes."""
-    flowers = ["poppy", "dandelion", "cornflower", "oxeye_daisy", "azure_bluet", "allium", "pink_tulip"]
+def scrub():
+    """The garrigue behind the houses: rocks, low bushes, umbrella pines."""
+    for x, z, height in ((8, 27, 7), (7, 66, 8), (10, 80, 6), (89, 22, 8), (88, 41, 6), (89, 60, 8), (87, 78, 7), (11, 14, 6), (84, 8, 6)):
+        pine(x, z, height)
     for x in range(SIZE):
         for z in range(SIZE):
-            if blocks.get((x, G, z), ("",))[0] != "minecraft:grass_block" or (x, G + 1, z) in blocks:
+            if (x, G + 1, z) in blocks or blocks.get((x, G, z), ("",))[0] != "minecraft:grass_block":
                 continue
             n = noise(x, z, 9)
-            if n < 0.22:
+            if n < 0.13:
                 put(x, G + 1, z, "short_grass")
-            elif n < 0.29:
-                put(x, G + 1, z, pick(flowers, x // 5, z // 5))
-            elif x % 6 == 0 and z % 6 == 0:
-                put(x, G + 1, z, "light", level=13)
+            elif n < 0.2:
+                put(x, G + 1, z, pick(["allium", "oxeye_daisy", "azure_bluet", "dandelion"], x // 5, z // 5))
+            elif n < 0.26:
+                leaves(x, G + 1, z, pick(["azalea_leaves", "oak_leaves", "flowering_azalea_leaves"], x, z))
 
 
-def tree(x, z, wood="oak", height=5, y=G, wide=2.6):
-    log, leaves = f"{wood}_log", f"{wood}_leaves"
-    top = y + height
-    for i in range(-4, 5):
-        for j in range(-3, 4):
-            for k in range(-4, 5):
-                d = math.sqrt(i * i + (j * 1.25) ** 2 + k * k)
-                at = (x + i, top + j, z + k)
-                if d <= wide + 0.7 * noise(*at) and at not in blocks:
-                    put(*at, leaves, persistent=True, distance=1)
-    for n in range(1, height + 1):
-        put(x, y + n, z, log, axis="y")
+# ---- Trees ----
 
 
-def lamp(x, z, height=4):
-    put(x, G + 1, z, "polished_blackstone_bricks")
+def leaves(x, y, z, kind):
+    if (x, y, z) not in blocks:
+        put(x, y, z, kind, persistent=True, distance=1)
+
+
+def crown(x, y, z, kinds, wide, tall):
+    for i in range(-5, 6):
+        for j in range(-4, 5):
+            for k in range(-5, 6):
+                at = x + i, y + j, z + k
+                if math.sqrt((i * i + k * k) / wide**2 + j * j / tall**2) <= 0.85 + 0.3 * noise(*at):
+                    leaves(*at, pick(kinds, *at))
+
+
+def grate(x, z):
+    """The square of earth a tree grows from."""
+    for i in (-1, 0, 1):
+        for k in (-1, 0, 1):
+            put(x + i, G, z + k, "coarse_dirt" if i == k == 0 else "waxed_weathered_copper_grate")
+            put(x + i, G - 1, z + k, "dirt")
+
+
+def plane(x, z):
+    """A plane tree: a pale trunk that forks, a high round crown."""
+    grate(x, z)
+    height = 6 + int(noise(x, z) * 2)
+    for n in span(1, height):
+        put(x, G + n, z, "birch_log" if n % 3 else "stripped_pale_oak_log", axis="y")
+    for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        put(x + i, G + height, z + k, "stripped_pale_oak_log", axis="x" if i else "z")
+    crown(x, G + height + 2, z, ["oak_leaves", "oak_leaves", "azalea_leaves"], 3.3, 2.4)
+
+
+def cypress(x, z, height, y=G):
+    put(x, y, z, "coarse_dirt")
+    for n in span(1, height):
+        if n < height:
+            put(x, y + n, z, "spruce_log", axis="y")
+        else:
+            leaves(x, y + n, z, "spruce_leaves")
+        if n > 1:
+            for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                if n < height - 1 or noise(x + i, n, z + k) < 0.4:
+                    leaves(x + i, y + n, z + k, "spruce_leaves")
+
+
+def olive(x, z, y=G):
+    put(x, y, z, "coarse_dirt")
+    for n, i in ((1, 0), (2, 0), (3, 1)):
+        put(x + i, y + n, z, "stripped_dark_oak_wood" if n < 3 else "dark_oak_wood", axis="y")
+    put(x - 1, y + 3, z, "dark_oak_wood", axis="x")
+    crown(x, y + 4, z, ["pale_oak_leaves", "pale_oak_leaves", "azalea_leaves"], 2.1, 1.5)
+
+
+def palm(x, z, height):
+    put(x, G, z, "coarse_dirt")
+    for n in span(1, height):
+        put(x, G + n, z, "jungle_log", axis="y")
+    leaves(x, G + height + 1, z, "jungle_leaves")
+    for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for far, up in ((1, 1), (2, 1), (3, 0), (3, -1)):
+            leaves(x + i * far, G + height + up, z + k * far, "jungle_leaves")
+    for i in (-1, 1):
+        for k in (-1, 1):
+            leaves(x + i, G + height + 1, z + k, "jungle_leaves")
+            leaves(x + i * 2, G + height, z + k * 2, "jungle_leaves")
+
+
+def pine(x, z, height):
+    if (x, G, z) not in blocks:
+        return
+    for n in span(1, height):
+        put(x, G + n, z, "spruce_log", axis="y")
+    crown(x, G + height + 1, z, ["spruce_leaves", "azalea_leaves"], 3.8, 1.3)
+
+
+# ---- The square ----
+
+
+def lamp(x, z, height=5):
+    put(x, G + 1, z, "polished_deepslate_wall", up=True)
     for n in range(2, height + 1):
         put(x, G + n, z, "dark_oak_fence")
-    put(x, G + height + 1, z, "dark_oak_planks")
-    for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        put(x + i, G + height + 1, z + j, "dark_oak_slab", type="top")
-        put(x + i, G + height, z + j, "lantern", hanging=True)
+    put(x, G + height + 1, z, "ochre_froglight", axis="y")
+    put(x, G + height + 2, z, "dark_oak_slab", type="bottom")
 
 
-# ---- The middle of the square ----
+def bench(x, z, facing, along):
+    """Three seats, their back on the `facing` side."""
+    for n in (-1, 0, 1):
+        put(x + n * (along == "x"), G + 1, z + n * (along == "z"), "spruce_stairs", facing=facing, half="bottom")
+
+
+def basin():
+    """Dark green water, two fountains and trees standing in it, and the
+    wooden footbridge across."""
+    x0, x1, z0, z1 = C - 8, C + 8, 23, 39
+    for x in span(x0, x1):
+        for z in span(z0, z1):
+            corner = min(x - x0, x1 - x) + min(z - z0, z1 - z)
+            if corner < 2:
+                continue
+            if x in (x0, x1) or z in (z0, z1) or corner == 2:
+                put(x, G, z, "smooth_sandstone")
+                put(x, G + 1, z, "smooth_sandstone_slab", type="bottom")
+            else:
+                put(x, G - 1, z, "sea_lantern" if x % 4 == 0 and z % 4 == 2 else pick(["dark_prismarine", "dark_prismarine", "prismarine_bricks"], x, z))
+                put(x, G, z, "water", level=0)
+    for x, z in ((C, 27), (C, 35)):
+        for i in (-1, 0, 1):
+            for k in (-1, 0, 1):
+                put(x + i, G, z + k, "smooth_sandstone")
+        put(x, G, z, "sea_lantern")
+        # Jets: a pane without neighbours is a thin post.
+        for i in (-1, 0, 1):
+            for k in (-1, 0, 1):
+                for n in span(1, 4 - abs(i) - abs(k)):
+                    put(x + i, G + n, z + k, pick(["white", "light_blue"], i, n, k) + "_stained_glass_pane")
+    for x, z in ((43, 26), (53, 36)):
+        fill(span(x - 1, x + 1), [G], span(z - 1, z + 1), "smooth_sandstone")
+        put(x, G + 1, z, "moss_block")
+        for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            put(x + i, G + 1, z + k, "smooth_sandstone_slab", type="bottom")
+        olive(x, z, G + 1)
+    for x in span(x0 - 1, x1 + 1):
+        far = min(x - x0 + 1, x1 + 1 - x)
+        for z in range(29, 34):
+            clear(x, G + 1, z)
+            put(x, G + 1, z, "spruce_slab", type="top" if far else "bottom")
+            if z in (29, 33) and 0 < far:
+                put(x, G + 2, z, "spruce_fence")
+                if far in (1, 8):
+                    put(x, G + 3, z, "lantern", hanging=False)
+
+
+def dance_floor():
+    """A sun in the paving, in front of the bandstand."""
+    for x in span(C - 7, C + 7):
+        for z in span(C - 7, C + 7):
+            i, k = x - C, z - C
+            r, a = math.hypot(i, k), math.atan2(k, i)
+            if r > 7.3:
+                continue
+            ray = abs(math.sin(4 * a)) < 0.42
+            if r > 6.4:
+                block = "polished_granite"
+            elif r <= 2.3:
+                block = "smooth_red_sandstone" if r > 1.2 else "ochre_froglight"
+            else:
+                block = "waxed_cut_copper" if ray and r < 5.6 else "smooth_sandstone"
+            put(x, G, z, block, **({"axis": "y"} if block == "ochre_froglight" else {}))
 
 
 def bandstand():
-    y = G + 1
-    for x in range(C - 9, C + 10):
-        for z in range(C - 9, C + 10):
-            r = dist(x, z)
-            if r <= 6.4:
-                put(x, y, z, "spruce_planks" if r <= 5.4 else "smooth_quartz")
-                if r <= 5.4 and (x - C) % 4 == 0 and (z - C) % 4 == 0:
-                    put(x, y, z, "sea_lantern")
-            for up, wide in enumerate((7.2, 6.2, 5.0, 3.7, 2.3, 1.0)):
-                inner = (5.9, 4.6, 3.3, 1.9, 0, 0)[up]
-                if inner <= r <= wide:
-                    shade = "waxed_oxidized_cut_copper" if up % 2 else "waxed_weathered_cut_copper"
-                    put(x, y + 6 + up, z, shade)
-    for turn, (i, j) in enumerate(((0, 1), (-1, 0), (0, -1), (1, 0))):
-        facing = ("north", "east", "south", "west")[turn]
-        for side in (-1, 0, 1):
-            put(C + 7 * i + side * abs(j), y, C + 7 * j + side * abs(i), "quartz_stairs", facing=facing, half="bottom")
-    posts = [(6, 2), (6, -2), (-6, 2), (-6, -2), (2, 6), (-2, 6), (2, -6), (-2, -6)]
-    for i, j in posts:
+    """A small one, open towards the dance floor and the painted stairs."""
+    cx, cz = 60, C
+    for x in span(cx - 6, cx + 6):
+        for z in span(cz - 6, cz + 6):
+            r = math.hypot(x - cx, z - cz)
+            if r <= 4.5:
+                put(x, G + 1, z, "spruce_planks" if r <= 3.7 else "smooth_quartz")
+            for up, wide, hole in ((0, 5.3, 4.2), (1, 4.3, 3.0), (2, 3.1, 1.8), (3, 1.9, 0)):
+                if hole <= r <= wide:
+                    put(x, G + 6 + up, z, "waxed_oxidized_cut_copper" if up % 2 == 0 else "waxed_weathered_cut_copper")
+    for i, k in ((4, 2), (4, -2), (-4, 2), (-4, -2), (2, 4), (-2, 4), (2, -4), (-2, -4)):
         for n in range(1, 6):
-            put(C + i, y + n, C + j, "quartz_pillar", axis="y")
-    # The railing between the posts, the four stairs left open.
-    for i, j in ((5, 3), (4, 4), (3, 5)):
-        for a in (-1, 1):
-            for b in (-1, 1):
-                put(C + a * i, y, C + b * j, "smooth_quartz")
-                put(C + a * i, y + 1, C + b * j, "dark_oak_fence")
-    for i, j in ((4, 0), (-4, 0), (0, 4), (0, -4)):
-        put(C + i, y + 7, C + j, "waxed_weathered_cut_copper")
-        put(C + i, y + 6, C + j, "iron_chain", axis="y")
-        put(C + i, y + 5, C + j, "lantern", hanging=True)
-    put(C, y + 12, C, "gold_block")
-    put(C, y + 13, C, "lightning_rod", facing="up")
-    # Music stands on stage: chairs in an arc and note blocks.
-    for i, j in ((-3, -2), (-1, -3), (1, -3), (3, -2)):
-        put(C + i, y + 1, C + j, "dark_oak_stairs", facing="north", half="bottom")
-    put(C, y + 1, C + 2, "lectern", facing="south", has_book=False)
+            put(cx + i, G + n, cz + k, "waxed_oxidized_cut_copper" if n == 1 else "polished_blackstone_wall", **({} if n == 1 else {"up": True}))
+    for i, k in ((4, -1), (4, 0), (4, 1), (-1, 4), (0, 4), (1, 4), (-1, -4), (0, -4), (1, -4), (3, 3), (3, -3), (-3, 3), (-3, -3)):
+        put(cx + i, G + 2, cz + k, "iron_bars")
+    for k in (-1, 0, 1):
+        put(cx - 5, G + 1, cz + k, "quartz_stairs", facing="east", half="bottom")
+    put(cx, G + 10, cz, "waxed_oxidized_cut_copper")
+    put(cx, G + 11, cz, "waxed_oxidized_copper_grate")
+    for i, k in ((2, 2), (2, -2), (-2, 2), (-2, -2)):
+        put(cx + i, G + 6, cz + k, "lantern", hanging=True)
+        put(cx + i, G + 7, cz + k, "waxed_weathered_cut_copper")
+    for i, k in ((2, -2), (3, 0), (2, 2)):
+        put(cx + i, G + 2, cz + k, "dark_oak_stairs", facing="east", half="bottom")
+    put(cx + 1, G + 2, cz + 1, "note_block")
 
 
-def fountain(cz):
-    y = G + 1
-    for i in range(-3, 4):
-        for j in range(-3, 4):
-            r = math.hypot(i, j)
-            if r > 3.3:
-                continue
-            put(C + i, G, cz + j, "prismarine_bricks")
-            if r > 2.4:
-                put(C + i, y, cz + j, "smooth_quartz")
-            else:
-                put(C + i, y - 1, cz + j, "sea_lantern" if (i + j) % 2 else "prismarine_bricks")
-                put(C + i, y, cz + j, "water", level=0)
-    for n in range(3):
-        put(C, y + n, cz, "quartz_pillar", axis="y")
-    put(C, y + 3, cz, "chiseled_quartz_block")
-    for i, j, f in ((1, 0, "east"), (-1, 0, "west"), (0, 1, "south"), (0, -1, "north")):
-        put(C + i, y + 2, cz + j, "smooth_quartz_stairs", facing={"east": "west", "west": "east", "south": "north", "north": "south"}[f], half="top")
-    put(C, y + 4, cz, "gold_block")
+BUNTING = ["red", "yellow", "light_blue", "white", "orange", "magenta"]
 
 
-def planter(cx, cz, wood):
-    for i in range(-2, 3):
-        for j in range(-2, 3):
-            if max(abs(i), abs(j)) == 2:
-                put(cx + i, G + 1, cz + j, "stone_brick_slab", type="bottom")
-            else:
-                put(cx + i, G + 1, cz + j, "moss_block")
-                if i or j:
-                    put(cx + i, G + 2, cz + j, pick(["azalea", "flowering_azalea", "pink_tulip", "oxeye_daisy", "fern"], cx + i, cz + j))
-    clear(cx, G + 2, cz)
-    tree(cx, cz, wood, 6, G + 1, 3.1)
-    for i, j, facing in ((0, 3, "north"), (0, -3, "south"), (3, 0, "west"), (-3, 0, "east")):
-        # Benches, looking away from the tree.
-        for side in (-1, 0, 1):
-            put(cx + i + side * (j != 0), G + 1, cz + j + side * (i != 0), "spruce_stairs", facing=facing, half="bottom")
+def garland(x0, x1, z, y=G + 8):
+    """Paper flags and lamps on a chain, from one post to the other."""
+    for x in (x0, x1):
+        put(x, G + 1, z, "polished_deepslate_wall", up=True)
+        for n in range(2, y - G + 1):
+            put(x, G + n, z, "dark_oak_fence")
+    for x in range(x0 + 1, x1):
+        put(x, y, z, "iron_chain", axis="x")
+        if (x - x0) % 3 == 0:
+            put(x, y - 1, z, "lantern", hanging=True)
+        elif x % 2 == 0:
+            put(x, y - 1, z, pick(BUNTING, x, z) + "_stained_glass_pane", east=True, west=True)
 
 
-PENNANTS = ["red", "yellow", "light_blue", "lime", "orange", "magenta"]
+def terrace(x, z, shade, wood="spruce", out=1):
+    """Two chairs and their table under a parasol; `out` is the side of the
+    square."""
+    put(x, G + 1, z - 1, f"{wood}_stairs", facing="north", half="bottom")
+    put(x, G + 1, z, f"{wood}_fence")
+    put(x, G + 2, z, f"{wood}_pressure_plate")
+    put(x, G + 1, z + 1, f"{wood}_stairs", facing="south", half="bottom")
+    for n in (1, 2, 3):
+        put(x + out, G + n, z, f"{wood}_fence")
+    for i in (-1, 0, 1):
+        for k in (-1, 0, 1):
+            put(x + out + i, G + 4, z + k, f"{shade}_wool" if (i + k) % 2 == 0 else "white_wool")
+    put(x + out, G + 5, z, f"{shade}_carpet")
 
 
-def garlands():
-    y = G + 9
-    for side in (-4, 4):
-        for sign in (-1, 1):
-            for n in range(7, 22):
-                for x, z, axis in ((C + side, C + sign * n, "z"), (C + sign * n, C + side, "x")):
-                    if sign == 1 and axis == "z" and n > 20:
-                        continue
-                    put(x, y, z, "iron_chain", axis=axis)
-                    if n % 4 == 0:
-                        put(x, y - 1, z, "lantern", hanging=True)
-                    elif n % 2 == 0:
-                        # A flat pennant, along the chain.
-                        ends = ("north", "south") if axis == "z" else ("east", "west")
-                        put(x, y - 1, z, pick(PENNANTS, x, z) + "_stained_glass_pane", **{end: True for end in ends})
+def wallace(x, z):
+    """The little green drinking fountain."""
+    put(x, G + 1, z, "dark_prismarine")
+    for i, k, facing in ((1, 0, "west"), (-1, 0, "east"), (0, 1, "north"), (0, -1, "south")):
+        put(x + i, G + 1, z + k, "dark_prismarine_stairs", facing=facing, half="bottom")
+        put(x + i, G + 4, z + k, "waxed_oxidized_cut_copper_stairs", facing=facing, half="bottom")
+    put(x, G + 2, z, "waxed_oxidized_copper_grate")
+    put(x, G + 3, z, "waxed_oxidized_copper_grate")
+    put(x, G + 4, z, "waxed_oxidized_cut_copper")
+    put(x, G + 5, z, "waxed_oxidized_cut_copper_slab", type="bottom")
 
 
-def gate():
-    for side in (-1, 1):
-        for i in range(4, 7):
-            for z in range(C + 21, C + 24):
-                for n in range(1, 11):
-                    post = i in (4, 6) and z in (C + 21, C + 23)
-                    put(C + side * i, G + n, z, "stripped_dark_oak_log" if post else "bricks", **({"axis": "y"} if post else {}))
-                put(C + side * i, G + 11, z, "waxed_oxidized_cut_copper")
-        put(C + side * 5, G + 12, C + 22, "waxed_oxidized_cut_copper")
-        put(C + side * 5, G + 13, C + 22, "lantern", hanging=False)
-        for z, f in ((C + 20, "north"), (C + 24, "south")):
-            put(C + side * 5, G + 6, z, "yellow_wall_banner", facing=f)
-    for x in range(C - 3, C + 4):
-        for z in range(C + 21, C + 24):
-            put(x, G + 9, z, "dark_oak_planks")
-            put(x, G + 10, z, "waxed_oxidized_cut_copper_slab", type="bottom")
-        if abs(x - C) in (2, 3):
-            put(x, G + 8, C + 22, "dark_oak_stairs", facing="west" if x < C else "east", half="top")
-    for x in (C - 1, C + 1):
-        put(x, G + 8, C + 22, "lantern", hanging=True)
-    put(C, G + 8, C + 22, "dark_oak_hanging_sign", sign_text(["Bienvenue", "place du", "Kiosque", "♪"], "yellow"), rotation=0, attached=False)
+def stall(lot, colours, goods, sign, keeper=None):
+    """A market stall, 5 wide and 4 deep, its canopy towards the alley."""
+    a, b = colours
+    for u in range(5):
+        for d, n in ((0, 5), (1, 5), (2, 5), (3, 4)):
+            lot.put(u, n, d, f"{a if u % 2 == 0 else b}_wool")
+    for u in (0, 4):
+        for d, top in ((0, 4), (3, 3)):
+            for n in span(1, top):
+                lot.put(u, n, d, "spruce_fence")
+    for u in (1, 2, 3):
+        name, up = goods[u - 1], goods[u + 2]
+        lot.put(u, 1, 2, name, **AS_PLACED.get(name, {}))
+        if up:
+            lot.put(u, 2, 2, up, **AS_PLACED.get(up, {}))
+    lot.put(1, 1, 0, "composter")
+    lot.put(3, 1, 0, "composter")
+    lot.text(2, 4, 2, "spruce", sign, "yellow")
+    if keeper:
+        lot.keeper(keeper, 2, 1)
 
 
-# ---- The shops ----
+AS_PLACED = {"barrel": {"facing": "up"}, "hay_block": {"axis": "y"}, "spruce_slab": {"type": "top"}, "melon": {}, "candle": {"candles": 4, "lit": True}}
+
+
+def market():
+    west, east = C - 8, C + 8
+    stall(Lot(3, west + 3, 79, 5, 4), ("yellow", "white"), ("barrel", "spruce_slab", "barrel", "raw_gold_block", None, "emerald_block"),
+          ["Le", "Changeur", "émeraudes", "→ capsules"], "changeur")
+    stall(Lot(3, west + 3, 71, 5, 4), ("lime", "white"), ("hay_block", "melon", "pumpkin", "melon", "pumpkin", None),
+          ["Primeur", "melons, blettes", "tout du pays", ""])
+    stall(Lot(3, west + 3, 63, 5, 4), ("light_blue", "white"), ("smooth_quartz", "green_terracotta", "smooth_sandstone", "green_terracotta", "smooth_sandstone", "pink_terracotta"),
+          ["Savons", "de Marseille", "72 % d'huile", ""])
+    stall(Lot(1, east - 3, 75, 5, 4), ("orange", "white"), ("moss_block", "moss_block", "moss_block", "potted_red_tulip", "potted_cornflower", "potted_allium"),
+          ["Fleurs", "bouquets", "et mimosa", ""])
+    stall(Lot(1, east - 3, 67, 5, 4), ("blue", "white"), ("snow_block", "light_gray_concrete", "snow_block", "dead_tube_coral_block", None, "dead_brain_coral_block"),
+          ["Poissons", "du matin", "vivants", "ou presque"])
+    stall(Lot(1, east - 3, 59, 5, 4), ("red", "white"), ("bookshelf", "bookshelf", "magenta_wool", "potted_dead_bush", None, "cyan_wool"),
+          ["Fripes", "et bouquins", "tout à une", "capsule"])
+
+
+def notice_board():
+    """On the right when coming in: who is where."""
+    x = C + 5
+    for z in span(80, 82):
+        put(x, G + 1, z, "stone_bricks")
+        for n in (2, 3):
+            put(x, G + n, z, "spruce_planks")
+        put(x, G + 4, z, "spruce_slab", type="bottom")
+    texts = [
+        (3, 80, ["Tout au fond", "Hôtel de Ville", "achats, ventes", "entre voisins"]),
+        (3, 81, ["À gauche", "Tourisme, Combiné", "Chez Marcel", "Cornet à Dés"]),
+        (3, 82, ["À droite", "Radio, Pavillon", "Bal, Garage", "Scierie"]),
+        (2, 80, ["À l'entrée", "le Commissariat", "le Ciné Lumen", ""]),
+        (2, 81, ["Ici, on paie", "en capsules", "de bière :", "jouez, buvez !"]),
+        (2, 82, ["Le Changeur", "prend l'or et", "les émeraudes", "juste en face"]),
+    ]
+    for n, z, lines in texts:
+        put(x - 1, G + n, z, "spruce_wall_sign", sign_text(lines), facing="west")
+
+
+# ---- Painting on walls ----
+
+PAINT = {"g": "gold_block", "y": "yellow_concrete", "w": "white_concrete", "k": "black_concrete", "r": "red_concrete", "b": "light_blue_concrete",
+         "s": "light_gray_concrete", "o": "orange_concrete", "n": "brown_concrete", "e": "green_concrete", "m": "magenta_concrete", "l": "sea_lantern",
+         "d": "blue_concrete", "p": "pink_concrete", "c": "cyan_concrete", "i": "lime_concrete", "t": "white_terracotta", "a": "orange_terracotta",
+         "u": "purple_concrete", "h": "yellow_terracotta"}
+
+OCTOPUS = """
+ccccccccccc
+cccoooooccc
+ccooooooocc
+ccowwowwocc
+ccowkowkocc
+ccooooooocc
+cccopppoccc
+ccooooooocc
+coocoococoo
+ococoocoocc
+ocoocccooco
+ccoccoccoco
+coocooccccc
+bbbbobbbbbb
+""".split()
+CICADA = """
+yyyyyyyyyyy
+yyyyeeeyyyy
+yyyreeeryyy
+yyyyeeeyyyy
+yyyeeeeeyyy
+yywenenewyy
+yywwenewwyy
+ywwwenewwwy
+ywbwenewbwy
+ywwwenewwwy
+ywbwyeywbwy
+yywwyeywwyy
+yyywyyywyyy
+ooooooooooo
+""".split()
+GUARDIAN = """
+ooooooooooo
+oooooyooooo
+ooooogooooo
+ooooogooooo
+oooootooooo
+yyyyywyyyyy
+yyyywkwyyyy
+yyyywwwyyyy
+yyyywkwyyyy
+ppphwwwhppp
+pphwswswhpp
+phhwwwwwhhp
+eehhhhhhhee
+eeeeeeeeeee
+""".split()
+SARDINES = """
+ddddddddddd
+ddsssssddsd
+dswksssssds
+dsssssssssd
+ddwwwwwddsd
+ddddddddddd
+dsddsssssdd
+ddsssssswkd
+dssssssssss
+dsddwwwwwdd
+ddddddddddd
+ddsssssddsd
+dswksssssds
+ccwwwwwcccc
+""".split()
+FACE = """
+mmmkkkkkmmm
+mmkkkkkkkmm
+mkkkktkkkkm
+mkktttttkkm
+mkttttttkkm
+mktkktkkttm
+mktwdtwdtkm
+mkttttttttm
+ykttthtttky
+yykttttttky
+yykttrrrtky
+uuykttttkuu
+uuuyktttuuu
+uuiiiiiiiuu
+""".split()
+SUN = """
+bbbbbybbbbb
+bybbbbbbbyb
+bbboyyyobbb
+bboyyyyyobb
+bbyykykyybb
+ybyyyyyyyby
+bbyykkkyybb
+bboyyyyyobb
+bbboyyyobbb
+bybbbbbbbyb
+bwwwbybbwww
+wddwwwwwddw
+ddddddddddd
+cdcdcdcdcdc
+""".split()
+TAGS = [
+    ["wmmkbbw", "mkmwbkb", "wmmwbbw"], ["yykooky", "ykyokok", "yykooky"], ["ckckwww", "ccckwkw", "ckckwww"], ["iipiipp", "ipiwpip", "iipiipp"],
+]
+LETTERS = {"C": ["###", "#..", "#..", "#..", "###"], "I": ["#", "#", "#", "#", "#"], "N": ["#..#", "##.#", "#.##", "#..#", "#..#"], "E": ["###", "#..", "##.", "#..", "###"]}
+
+
+# ---- The houses ----
 
 TURN = {"south": "west", "west": "north", "north": "east", "east": "south", "up": "up", "down": "down"}
 
 
 class Lot:
-    """A shop's ground, 11 wide and 9 deep: u goes from its left to its right
-    as seen from the square, d from its back (0) to its front (8)."""
+    """A house's ground: u goes from its left to its right as seen from the
+    square, d from its back (0) to its front. `x` and `z` are its front left
+    corner; it looks south (side 0), west, north or east."""
 
-    def __init__(self, side, off, front=30):
-        self.side, self.off, self.front = side, off, front
+    def __init__(self, side, x, z, wide, deep=DEEP):
+        self.side, self.x, self.z, self.wide, self.deep = side, x, z, wide, deep
 
     def at(self, u, d):
-        x, z = u - 5 + self.off, d - self.front
+        x, z = u, d - self.deep + 1
         for _ in range(self.side):
             x, z = -z, x
-        return C + x, C + z
+        return self.x + x, self.z + z
 
     def way(self, name):
         way = {"front": "south", "back": "north", "left": "west", "right": "east"}.get(name, name)
@@ -322,139 +605,184 @@ class Lot:
     def text(self, u, n, d, wood, lines, color="white"):
         self.put(u, n, d, f"{wood}_hanging_sign", sign_text(lines, color), rotation=self.side * 4, attached=False)
 
+    def yaw(self):
+        return {0: 0, 1: 90, 2: 180, 3: -90}[self.side]
+
     def keeper(self, name, u, d):
         x, z = self.at(u, d)
-        yaw = {0: 0, 1: 90, 2: 180, 3: -90}[self.side]
-        keepers.append((name, x, G + 1, z, yaw))
+        keepers.append((name, x, G + 1, z, self.yaw()))
+
+
+def windows(lot, h, front):
+    """A side's upper floors: tall windows between their shutters."""
+    d, out, facing = (lot.deep - 1, lot.deep, "front") if front else (0, -1, "back")
+    trim, shutter = h.get("trim", "smooth_quartz"), h["shutter"] + "_trapdoor"
+    for floor in range(h["floors"]):
+        low = 6 + 4 * floor
+        for u in range(1, lot.wide - 1):
+            if h.get("bands", True) or floor == h["floors"] - 1:
+                lot.put(u, low + 3, d, trim)
+        balcony = front and floor in h.get("balcony", ())
+        for u in range(2, lot.wide - 1, 3):
+            if low > 6:
+                lot.put(u, low - 1, d, trim)
+            lot.put(u, low + 3, d, trim)
+            closed = noise(u, floor, lot.x, lot.z, front) < 0.16 and not balcony
+            for n in range(low, low + 3):
+                lot.put(u, n, d, "glass_pane")
+                for side in ((0,) if closed else (-1, 1)):
+                    lot.put(u + side, n, out, shutter, facing=facing, half="bottom", open=True)
+            if balcony:
+                for side in (-1, 0, 1):
+                    for far in (0, 1):
+                        lot.put(u + side, low - 1, out + far, "smooth_stone_slab", type="top")
+                    lot.put(u + side, low, out + 1, "iron_bars")
+            elif front and not closed and noise(u, floor, lot.z, 7) < 0.13 and low > 6:
+                # The washing, out of the window.
+                lot.put(u, low - 1, out, pick(["white", "light_blue", "red", "yellow", "pink"], u, floor, lot.z) + "_wall_banner", facing="front")
+
+
+def tiles(lot, h, top):
+    """A low roof of curved tiles, its eaves on a row of bricks, and the
+    chimneys on the walls between houses."""
+    roof = h["roof"]
+    full = {"brick": "bricks", "waxed_cut_copper": "waxed_cut_copper"}.get(roof, roof)
+    for u in range(lot.wide):
+        lot.put(u, top, lot.deep, "brick_stairs", facing="back", half="top")
+        lot.put(u, top, -1, "brick_stairs", facing="front", half="top")
+        for d in range(-1, lot.deep + 1):
+            step = min(d + 1, lot.deep - d)
+            n = top + 1 + step // 2
+            if step % 2:
+                lot.put(u, n, d, full)
+            else:
+                lot.put(u, n, d, f"{roof}_slab", type="bottom")
+            if u in (0, lot.wide - 1) and 0 <= d < lot.deep:
+                for low in range(top + 1, n):
+                    lot.put(u, low, d, h["wall"])
+    for u, d in ((0, 3), (lot.wide - 1, 7)):
+        if noise(u, d, lot.x, lot.z) < 0.75:
+            for n in range(top + 2, top + 6):
+                lot.put(u, n, d, "bricks")
+            lot.put(u, top + 6, d, "brick_wall", up=True)
+    if noise(lot.x, lot.z, 4) < 0.6:
+        u = lot.wide // 2
+        for n in range(top + 4, top + 8):
+            lot.put(u, n, 4, "iron_bars")
+        for side in (-1, 1):
+            lot.put(u + side, top + 7, 4, "iron_chain", axis="u")
+
+
+def house(lot, h):
+    wall, wood = h["wall"], h.get("wood", "spruce")
+    top = 5 + 4 * h["floors"]
+    wide, deep = lot.wide, lot.deep
+    corner = h.get("corner", wall)
+    for u in range(wide):
+        for d in range(deep):
+            lot.put(u, 0, d, h.get("floor", "smooth_stone"))
+            for n in range(1, top + 1):
+                if u in (0, wide - 1) and d in (0, deep - 1):
+                    lot.put(u, n, d, corner if n % 2 or n < 5 else wall)
+                elif u in (0, wide - 1) or d in (0, deep - 1):
+                    lot.put(u, n, d, wall)
+                elif n % 4 == 1 and n > 4:
+                    lot.put(u, n, d, f"{wood}_planks")
+                else:
+                    lot.clear(u, n, d)
+    if not h.get("blind"):
+        windows(lot, h, True)
+    windows(lot, h, False)
+    for u in range(2, wide - 1, 3):
+        lot.put(u, 2, 0, "glass_pane")
+        lot.put(u, 3, 0, "glass_pane")
+    # Someone is home, here and there.
+    for floor in range(h["floors"]):
+        for u in range(2, wide - 1, 3):
+            if noise(u, floor, lot.z, lot.x, 5) < 0.6:
+                lot.put(u, 9 + 4 * floor, deep - 3, "shroomlight")
+    tiles(lot, h, top)
+    if h.get("mural"):
+        paint(lot, *h["mural"])
+
+
+def paint(lot, u, rows, low=1):
+    """A mural on the side wall at `u`, from the front to the back as read."""
+    for row, line in enumerate(reversed(rows)):
+        for n, c in enumerate(line):
+            d = lot.deep - 1 - n if u <= 0 else n
+            lot.put(u, low + row, d, PAINT[c])
+
+
+def shopfront(lot, s):
+    """The ground floor's painted front, its open door and its awning."""
+    front, colour, wood = lot.deep - 1, s["paint"], s["wood"]
+    for u in range(lot.wide):
+        for n in (1, 4, 5):
+            lot.put(u, n, front, colour)
+        for n in (2, 3):
+            lot.put(u, n, front, colour if u % 10 == 0 or u == lot.wide - 1 else "glass_pane")
+    for u in (4, 5, 6):
+        for n in (1, 2, 3):
+            lot.clear(u, n, front)
+    if s.get("arch"):
+        lot.put(4, 3, front, f"{wood}_stairs", facing="left", half="top")
+        lot.put(6, 3, front, f"{wood}_stairs", facing="right", half="top")
+    a, b = s["awning"]
+    for u in range(lot.wide):
+        stripe = f"{a if u % 2 == 0 else b}_wool"
+        lot.put(u, 5, front + 1, stripe)
+        lot.put(u, 5 if u in (4, 5, 6) else 4, front + 2, stripe)
+    lot.text(5, 4, front + 1, wood, s["sign"], "yellow")
+    for u in (3, 7):
+        lot.put(u, 1, front + 1, "polished_blackstone_bricks")
+        lot.put(u, 2, front + 1, "lantern", hanging=False)
+    for u in (1, 9):
+        lot.put(u, 1, front + 1, "flowering_azalea_leaves", persistent=True, distance=1)
+
+
+def emblem(lot, rows):
+    """The shop's sign, hung across the pavement."""
+    for row, line in enumerate(rows):
+        for n, c in enumerate(line):
+            if c != ".":
+                lot.put(0, 11 - row, lot.deep + 1 + n, PAINT[c])
+    lot.put(0, 10, lot.deep, "polished_blackstone")
+    lot.put(0, 8, lot.deep, "polished_blackstone")
 
 
 def shop(lot, s):
-    wall, wood, floor = s["wall"], s["wood"], s["floor"]
-    log = f"stripped_{wood}_log"
-    a, b = s["awning"]
-    for u in range(11):
-        for d in range(9):
-            lot.put(u, 0, d, floor)
-            lot.put(u, 5, d, f"{wood}_planks")
-            lot.put(u, 11, d, f"{wood}_planks")
-            edge_u, edge_d = u in (0, 10), d in (0, 8)
-            for n in range(1, 11):
-                if n == 5:
-                    if edge_u or edge_d:
-                        lot.put(u, 5, d, log, axis="u" if edge_d else "d")
-                elif edge_u and edge_d:
-                    lot.put(u, n, d, log, axis="y")
-                elif edge_u or edge_d:
-                    lot.put(u, n, d, s["upper"] if n > 5 else wall)
-                else:
-                    lot.clear(u, n, d)
-    # The shopfront: a wide door, a window each side, flower boxes.
-    for u in (4, 5, 6):
-        for n in (1, 2, 3):
-            lot.clear(u, n, 8)
-    for u in (1, 2, 3, 7, 8, 9):
-        lot.put(u, 1, 8, f"{wood}_planks")
-        for n in (2, 3):
-            lot.put(u, n, 8, "glass_pane")
-        lot.put(u, 1, 9, pick(["flowering_azalea_leaves", "azalea_leaves"], u, lot.side, lot.off), persistent=True, distance=1)
-    for u in (3, 7):
-        lot.put(u, 1, 9, "polished_blackstone_bricks")
-        lot.put(u, 2, 9, "lantern", hanging=False)
-    # The striped awning, and the shop's sign under it.
-    for u in range(11):
-        stripe = f"{a if u % 2 == 0 else b}_wool"
-        lot.put(u, 5, 9, stripe)
-        if u not in (4, 5, 6):
-            lot.put(u, 4, 10, stripe)
-        else:
-            lot.put(u, 5, 10, stripe)
-    lot.text(5, 4, 9, wood, s["sign"], "yellow")
-    # Side windows.
-    for u in (0, 10):
-        for d in (3, 4, 5):
-            for n in (2, 3):
-                lot.put(u, n, d, "glass_pane")
-        for d in (3, 5):
-            for n in (7, 8):
-                lot.put(u, n, d, "glass_pane")
-    # The emblem on the front, a board of blocks, lit from above.
-    for u in range(1, 10):
-        for n in range(6, 11):
-            lot.put(u, n, 8, s["board"])
-    for row, line in enumerate(s["emblem"]):
-        for u, c in enumerate(line):
-            if c != ".":
-                lot.put(2 + u, 10 - row, 8, s["paint"][c])
-    for u in (0, 10):
-        lot.put(u, 9, 9, "lantern", hanging=True)
-        lot.put(u, 10, 9, f"{wood}_fence")
-    # Upstairs isn't open: kept lit.
-    for u, d in ((3, 4), (7, 4)):
-        lot.put(u, 10, d, "shroomlight")
+    house(lot, s)
+    shopfront(lot, s)
+    if "emblem" in s:
+        emblem(lot, s["emblem"])
     # The counter, the shopkeeper behind it, lights.
     for u in range(2, 9):
-        lot.put(u, 1, 4, s.get("counter", f"{wood}_planks"))
-    lot.put(5, 1, 4, f"{wood}_slab", type="top")
-    for u, d in ((2, 6), (8, 6), (2, 2), (8, 2)):
+        lot.put(u, 1, 4, s.get("counter", f"{s['wood']}_planks"))
+    lot.put(5, 1, 4, f"{s['wood']}_slab", type="top")
+    for u, d in ((2, 7), (8, 7), (2, 2), (8, 2)):
         lot.put(u, 4, d, "lantern", hanging=True)
     lot.keeper(s["keeper"], 5, 3)
     s["inside"](lot)
-    s["roof"](lot, s)
 
 
-FULL = {"deepslate_tile": "deepslate_tiles", "brick": "bricks", "purpur": "purpur_block", "quartz": "quartz_block", "stone_brick": "stone_bricks",
-        "prismarine_brick": "prismarine_bricks", "deepslate_brick": "deepslate_bricks"}
+def closed(lot, h):
+    """A house whose shop has its shutter down, and what was painted on it."""
+    house(lot, h)
+    front = lot.deep - 1
+    tag = pick(TAGS, lot.x, lot.z)
+    for u in range(lot.wide):
+        for n in range(1, 6):
+            lot.put(u, n, front, h["paint"])
+    left = (lot.wide - 7) // 2
+    for u in range(7):
+        lot.put(left + u, 4, front, "smooth_stone")
+        for n in (1, 2, 3):
+            lot.put(left + u, n, front, PAINT[tag[3 - n][u]])
+    lot.put(lot.wide // 2, 5, lot.deep, "spruce_wall_sign", sign_text(h["sign"], "yellow"), facing="front")
 
 
-def roof_long(lot, s):
-    """The ridge along the front."""
-    for step in range(6):
-        for u in range(-1, 12):
-            for d, facing in ((-1 + step, "front"), (9 - step, "back")):
-                if step < 5:
-                    lot.put(u, 11 + step, d, s["roof_block"] + "_stairs", facing=facing, half="bottom")
-            if step == 5:
-                lot.put(u, 16, 4, s["roof_block"] + "_slab", type="bottom")
-        for u in (0, 10):
-            for d in range(step, 9 - step):
-                lot.put(u, 11 + step, d, s["upper"])
-    for u in (3, 7):
-        lot.put(u, 13, 8, FULL.get(s["roof_block"], s["roof_block"]))
-    chimney(lot, 8, 2)
-
-
-def roof_gable(lot, s):
-    """The ridge from back to front: a pointed front on the square."""
-    for step in range(6):
-        for d in range(-1, 10):
-            for u, facing in ((-1 + step, "right"), (11 - step, "left")):
-                lot.put(u, 11 + step, d, s["roof_block"] + "_stairs", facing=facing, half="bottom")
-            lot.put(5, 17, d, s["roof_block"] + "_slab", type="bottom")
-        for d in (0, 8):
-            for u in range(step, 11 - step):
-                lot.put(u, 11 + step, d, s["upper"])
-    for u in (4, 5, 6):
-        lot.put(u, 12, 8, s["window"])
-    lot.put(5, 13, 8, s["window"])
-    chimney(lot, 2, 2)
-
-
-def roof_flat(lot, s):
-    """A terrace with a parapet, and the shop's thing on top."""
-    for u in range(-1, 12):
-        for d in range(-1, 10):
-            if u in (-1, 11) or d in (-1, 9):
-                lot.put(u, 11, d, s["roof_block"] + "_slab", type="top")
-                lot.put(u, 12, d, FULL.get(s["roof_block"], s["roof_block"]) if (u + d) % 2 else s["roof_block"] + "_slab")
-    for u, d in ((0, 0), (10, 0)):
-        lot.put(u, 12, d, "lantern", hanging=False)
-    s["top"](lot)
-
-
-def chimney(lot, u, d):
-    for n in range(12, 18):
-        lot.put(u, n, d, "bricks")
-    lot.put(u, 18, d, "campfire", lit=True, signal_fire=False)
+# ---- Inside the shops ----
 
 
 def shelves(lot, *things):
@@ -467,16 +795,20 @@ def shelves(lot, *things):
 
 def pots(lot, *names):
     for u, name in zip((1, 9), names):
-        lot.put(u, 1, 7, name)
+        lot.put(u, 1, 9, name)
+
+
+def carpet(lot, colour):
+    for u in (4, 5, 6):
+        for d in range(5, 10):
+            lot.put(u, 1, d, f"{colour}_carpet")
 
 
 def in_music(lot):
     shelves(lot, "note_block", ("jukebox", "bookshelf", "note_block"), "bookshelf", ("barrel", "barrel", "gold_block"),
             ("barrel", "note_block", "bell"), ("barrel", "barrel", "gold_block"), "bookshelf", ("jukebox", "bookshelf", "note_block"), "note_block")
     lot.put(5, 3, 1, "bell", attachment="single_wall", facing="back")
-    for u in (4, 5, 6):
-        for d in (5, 6, 7):
-            lot.put(u, 1, d, "red_carpet")
+    carpet(lot, "red")
     pots(lot, "potted_red_tulip", "potted_red_tulip")
 
 
@@ -491,15 +823,15 @@ def in_phone(lot):
 
 def in_garage(lot):
     shelves(lot, ("blast_furnace", "iron_block", None), ("crafting_table", None, None), ("barrel", "barrel", None), ("smithing_table", None, None),
-            None, ("cauldron", None, None), ("barrel", "barrel", "barrel"), ("anvil", None, None), ("iron_block", "blast_furnace", None))
+            None, ("cauldron", None, None), ("barrel", "barrel", "barrel"), ("smithing_table", None, None), ("iron_block", "blast_furnace", None))
     lot.put(5, 2, 1, "black_concrete")
     for u in (1, 9):
         # Piles of tyres.
         for n in (1, 2):
-            lot.put(u, n, 6, "black_concrete")
-        lot.put(u, 3, 6, "black_carpet")
+            lot.put(u, n, 7, "black_concrete")
+        lot.put(u, 3, 7, "black_carpet")
     for u in range(4, 7):
-        for d in (5, 6, 7):
+        for d in range(5, 10):
             lot.put(u, 0, d, "yellow_concrete" if (u + d) % 2 else "black_concrete")
 
 
@@ -511,12 +843,21 @@ def in_cinema(lot):
     lot.put(3, 1, 2, "black_concrete")
     lot.put(7, 2, 2, "screens:screen")
     lot.put(7, 1, 2, "black_concrete")
-    for u in (1, 2, 8, 9):
-        for d in (6, 7):
-            lot.put(u, 1, d, "crimson_stairs", facing="front", half="bottom")
-    for u in (4, 5, 6):
-        for d in (5, 6, 7):
-            lot.put(u, 1, d, "red_carpet")
+    carpet(lot, "red")
+    # The room on the right: a white wall and three rows of seats.
+    for d in range(1, 10):
+        for n in span(1, 4):
+            if d not in (8, 9) or n == 4:
+                lot.put(10, n, d, "black_concrete")
+    for u in range(11, 16):
+        for n in (2, 3, 4):
+            lot.put(u, n, 1, "white_concrete")
+        lot.put(u, 1, 1, "black_concrete")
+        for d in (4, 6, 8):
+            if u != 15:
+                lot.put(u, 1, d, "crimson_stairs", facing="front", half="bottom")
+    for u, d in ((11, 3), (15, 3), (11, 9), (15, 9)):
+        lot.put(u, 4, d, "lantern", hanging=True)
 
 
 def in_dice(lot):
@@ -524,20 +865,22 @@ def in_dice(lot):
             "bookshelf", ("bookshelf", "bookshelf", "white_concrete"), ("chiseled_bookshelf",) * 3, ("barrel", "barrel", "red_concrete"), "bookshelf")
     for u in range(2, 9):
         lot.put(u, 1, 4, "green_wool")
-    lot.put(5, 1, 4, "green_wool")
     for u in (2, 8):
-        lot.put(u, 1, 6, "dark_oak_fence")
-        lot.put(u, 2, 6, "green_carpet")
+        lot.put(u, 1, 7, "dark_oak_fence")
+        lot.put(u, 2, 7, "green_carpet")
+        for d, facing in ((6, "back"), (8, "front")):
+            lot.put(u, 1, d, "dark_oak_stairs", facing=facing, half="bottom")
     pots(lot, "potted_dead_bush", "potted_dead_bush")
 
 
 def in_bar(lot):
     shelves(lot, ("barrel",) * 3, ("brewing_stand", None, "barrel"), ("barrel",) * 3, ("cauldron", None, "decorated_pot"), ("barrel", None, "decorated_pot"),
             ("cauldron", None, "decorated_pot"), ("barrel",) * 3, ("brewing_stand", None, "barrel"), ("barrel",) * 3)
-    for u, d in ((2, 6), (8, 6)):
-        lot.put(u, 1, d, "spruce_fence")
-        lot.put(u, 2, d, "spruce_pressure_plate")
-        lot.put(u, 1, d + 1, "spruce_stairs", facing="front", half="bottom")
+    for u in (2, 8):
+        lot.put(u, 1, 7, "spruce_fence")
+        lot.put(u, 2, 7, "spruce_pressure_plate")
+        lot.put(u, 1, 6, "spruce_stairs", facing="back", half="bottom")
+        lot.put(u, 1, 8, "spruce_stairs", facing="front", half="bottom")
     lot.put(3, 2, 4, "candle", candles=3, lit=True)
     lot.put(8, 2, 4, "candle", candles=2, lit=True)
 
@@ -547,19 +890,51 @@ def in_police(lot):
             ("bookshelf", "bookshelf", "red_concrete"), ("chiseled_bookshelf",) * 3, "iron_bars", "iron_bars")
     lot.put(3, 2, 4, "bell", attachment="floor", facing="front")
     for u in (1, 9):
-        lot.put(u, 1, 7, "spruce_stairs", facing="back", half="bottom")
+        lot.put(u, 1, 8, "spruce_stairs", facing="back", half="bottom")
+    cell(lot)
+
+
+def cell(lot):
+    """The holding cell. An iron door only opens to redstone: a button on each
+    side of its post, so nobody stays stuck."""
+    for d in range(1, 6):
+        for n in span(1, 4):
+            lot.put(10, n, d, "stone_bricks")
+            lot.put(16, n, d, "stone_bricks")
+    for u in (11, 12, 15):
+        for n in span(1, 4):
+            lot.put(u, n, 5, "iron_bars")
+    for n in span(1, 4):
+        lot.put(14, n, 5, "stone_bricks")
+    for n, half in ((1, "lower"), (2, "upper")):
+        lot.put(13, n, 5, "iron_door", facing="back", half=half, hinge="left", open=False, powered=False)
+        lot.put(13, n + 2, 5, "stone_bricks")
+    lot.put(14, 2, 6, "stone_button", face="wall", facing="front", powered=False)
+    lot.put(14, 2, 4, "stone_button", face="wall", facing="back", powered=False)
+    for u in (11, 12):
+        lot.put(u, 1, 1, "stone_brick_stairs", facing="back", half="bottom")
+    lot.put(15, 1, 1, "cauldron")
+    lot.put(12, 4, 3, "lantern", hanging=True)
+    lot.put(12, 4, 8, "lantern", hanging=True)
+    # High windows, barred.
+    for u in (11, 14):
+        lot.put(u, 2, 0, "stone_bricks")
+        lot.put(u, 3, 0, "iron_bars")
+    x, z = lot.at(13, 3)
+    keepers.append(("cellule", x, G + 1, z, lot.yaw()))
 
 
 def in_dance(lot):
     colours = ["magenta", "light_blue", "yellow", "lime", "orange", "purple"]
     for u in range(1, 10):
-        for d in range(1, 8):
+        for d in range(1, 10):
             lot.put(u, 0, d, "sea_lantern" if (u + d) % 4 == 0 else colours[(u + 2 * d) % 6] + "_concrete")
     for u in range(2, 9):
         lot.clear(u, 1, 4)
     shelves(lot, ("note_block", "jukebox", "note_block"), None, "light_blue_stained_glass", "light_blue_stained_glass",
             "light_blue_stained_glass", "light_blue_stained_glass", "light_blue_stained_glass", None, ("note_block", "jukebox", "note_block"))
-    lot.put(5, 4, 5, "glowstone")
+    # The mirror ball.
+    lot.put(5, 4, 6, "sea_lantern")
 
 
 def in_tourism(lot):
@@ -579,172 +954,387 @@ def in_wood(lot):
     shelves(lot, "oak_log", ("birch_log",) * 3, ("stonecutter", None, None), ("spruce_log", "spruce_log", None), ("barrel", None, None),
             ("cherry_log", "cherry_log", None), ("crafting_table", None, None), ("dark_oak_log",) * 3, "acacia_log")
     pots(lot, "potted_spruce_sapling", "potted_oak_sapling")
-    for u, d in ((2, 6), (8, 6)):
-        lot.put(u, 1, d, "stripped_oak_log", axis="d")
+    for u in (2, 8):
+        for d in (6, 7):
+            lot.put(u, 1, d, "stripped_oak_log", axis="d")
 
 
-def top_phone(lot):
-    # A phone mast.
-    for n in range(12, 19):
-        lot.put(5, n, 4, "iron_bars")
-    for u in (4, 6):
-        lot.put(u, 17, 4, "white_concrete")
-        lot.put(u, 16, 4, "white_concrete")
-    lot.put(5, 19, 4, "redstone_block")
-    lot.put(5, 20, 4, "lightning_rod", facing="up")
+# ---- Who is where ----
 
-
-def top_garage(lot):
-    # A big wheel, standing.
-    for u in range(2, 9):
-        for n in range(12, 19):
-            r = math.hypot(u - 5, n - 15)
-            if r <= 3.4:
-                lot.put(u, n, 4, "black_concrete" if r > 2.2 else "light_gray_concrete" if r > 0.8 else "iron_block")
-
-
-def top_police(lot):
-    for u, colour in ((3, "blue"), (4, "blue"), (6, "red"), (7, "red")):
-        lot.put(u, 12, 7, "sea_lantern")
-        lot.put(u, 13, 7, f"{colour}_stained_glass")
-    lot.put(5, 12, 7, "white_concrete")
-    lot.put(5, 13, 7, "bell", attachment="floor", facing="front")
-    for n in range(12, 18):
-        lot.put(5, n, 2, "dark_oak_fence")
-    for n in (16, 17):
-        for u, colour in ((6, "blue"), (7, "white"), (8, "red")):
-            lot.put(u, n, 2, f"{colour}_wool")
-
-
-def top_dance(lot):
-    # A mirror ball.
-    for u in range(2, 9):
-        for d in range(1, 8):
-            for n in range(12, 19):
-                r = math.sqrt((u - 5) ** 2 + (d - 4) ** 2 + (n - 15) ** 2)
-                if 2.0 < r <= 3.2:
-                    lot.put(u, n, d, pick(["light_blue_stained_glass", "white_stained_glass", "sea_lantern", "magenta_stained_glass"], u, n, d))
-
-
-def top_voice(lot):
-    # A radio dish.
-    for n in (12, 13):
-        lot.put(5, n, 4, "iron_block")
-    for u in range(2, 9):
-        for n in range(13, 20):
-            r = math.hypot(u - 5, n - 16)
-            if r <= 3.3:
-                lot.put(u, n, 5 if r > 2.2 else 4, "white_concrete" if r > 1 else "light_gray_concrete")
-    lot.put(5, 16, 5, "end_rod", facing="front")
-    lot.put(5, 16, 6, "redstone_block")
-
-
-GOLD = {"g": "gold_block", "y": "yellow_concrete", "w": "white_concrete", "k": "black_concrete", "r": "red_concrete", "b": "light_blue_concrete",
-        "s": "light_gray_concrete", "o": "orange_concrete", "n": "brown_concrete", "e": "green_concrete", "m": "magenta_concrete", "l": "sea_lantern", "d": "blue_concrete"}
-
-SHOPS = [
-    # Behind the bandstand, then along the three other sides.
-    (0, -14, {"keeper": "cinema", "sign": ["Ciné", "Lumen", "télés, cadres", "écrans"], "wall": "red_nether_bricks", "upper": "polished_blackstone_bricks", "wood": "dark_oak",
-              "floor": "black_terracotta", "awning": ("red", "white"), "board": "black_concrete", "roof": roof_long, "roof_block": "blackstone", "window": "red_stained_glass", "inside": in_cinema,
-              "paint": GOLD, "emblem": ["w.w.w.w", "lllllll", "llkllll", "llkklll", "w.w.w.w"]}),
-    (0, 0, {"keeper": "luthier", "sign": ["Au Bon", "Pavillon", "instruments", "♪ ♫"], "wall": "bricks", "upper": "white_terracotta", "wood": "spruce",
-            "floor": "spruce_planks", "awning": ("red", "yellow"), "board": "red_terracotta", "roof": roof_gable, "roof_block": "deepslate_tile", "window": "yellow_stained_glass", "inside": in_music,
-            "paint": GOLD, "emblem": ["......g", ".....gg", "ggggggg", ".g.g.gg", ".ggg..g"]}),
-    (0, 14, {"keeper": "danse", "sign": ["Le Bal", "Perdu", "école de", "danse"], "wall": "purple_terracotta", "upper": "pink_terracotta", "wood": "cherry",
-             "floor": "white_concrete", "awning": ("magenta", "white"), "board": "purple_concrete", "roof": roof_flat, "roof_block": "purpur", "window": "magenta_stained_glass", "inside": in_dance, "top": top_dance,
-             "paint": GOLD, "emblem": ["..wwwww", "..w...w", "..w...w", "www.www", "www.www"]}),
-    (1, -14, {"keeper": "telephone", "sign": ["Le", "Combiné", "téléphones", "réparations"], "wall": "white_concrete", "upper": "smooth_quartz", "wood": "birch",
-              "floor": "smooth_quartz", "awning": ("light_blue", "white"), "board": "light_blue_concrete", "roof": roof_flat, "roof_block": "quartz", "window": "light_blue_stained_glass", "inside": in_phone, "top": top_phone,
-              "paint": GOLD, "emblem": ["..kkk..", "..klk..", "..klk..", "..klk..", "..kwk.."]}),
-    (1, 0, {"keeper": "garagiste", "sign": ["Garage", "Piston", "voitures", "et minibus"], "wall": "light_gray_concrete", "upper": "light_gray_concrete", "wood": "dark_oak",
-            "floor": "smooth_stone", "awning": ("yellow", "black"), "board": "gray_concrete", "roof": roof_flat, "roof_block": "polished_deepslate", "window": "gray_stained_glass", "inside": in_garage, "top": top_garage,
-            "paint": GOLD, "emblem": [".......", "..rrr..", ".rbrbr.", "rrrrrry", ".k...k."]}),
-    (1, 14, {"keeper": "crieur", "sign": ["Radio", "Kiosque", "chat vocal", "à l'antenne"], "wall": "cyan_terracotta", "upper": "light_gray_terracotta", "wood": "oak",
-             "floor": "gray_wool", "awning": ("cyan", "white"), "board": "cyan_concrete", "roof": roof_flat, "roof_block": "prismarine_brick", "window": "cyan_stained_glass", "inside": in_voice, "top": top_voice,
-             "paint": GOLD, "emblem": ["..sss..", "..sks..", "w.sss.w", ".w.w.w.", "..www.."]}),
-    (2, -14, {"keeper": "bucheron", "sign": ["La", "Scierie", "haches et", "pousses"], "wall": "spruce_planks", "upper": "stripped_spruce_wood", "wood": "spruce",
-              "floor": "coarse_dirt", "awning": ("green", "brown"), "board": "stripped_oak_wood", "roof": roof_gable, "roof_block": "mossy_cobblestone", "window": "green_stained_glass", "inside": in_wood,
-              "paint": GOLD, "emblem": ["...e...", "..eee..", ".eeeee.", "eeeeeee", "...n..."]}),
-    (2, 14, {"keeper": "gendarme", "sign": ["Gendarmerie", "de la place", "composez", "le 17"], "wall": "smooth_sandstone", "upper": "sandstone", "wood": "dark_oak",
-             "floor": "polished_andesite", "awning": ("blue", "white"), "board": "blue_concrete", "roof": roof_flat, "roof_block": "stone_brick", "window": "blue_stained_glass", "inside": in_police, "top": top_police,
-             "paint": GOLD, "emblem": ["...g...", "..ggg..", "ggggggg", "..ggg..", ".gg.gg."]}),
-    (3, -14, {"keeper": "guide", "sign": ["Office du", "Tourisme", "cartes et", "villages"], "wall": "calcite", "upper": "white_terracotta", "wood": "oak",
-              "floor": "oak_planks", "awning": ("lime", "white"), "board": "lime_terracotta", "roof": roof_long, "roof_block": "brick", "window": "lime_stained_glass", "inside": in_tourism,
-              "paint": GOLD, "emblem": ["...r...", "..rrr..", ".rrrrr.", ".wwnww.", ".wwnww."]}),
-    (3, 0, {"keeper": "barman", "sign": ["Chez", "Marcel", "bières", "fraîches"], "wall": "mud_bricks", "upper": "yellow_terracotta", "wood": "spruce",
-            "floor": "dark_oak_planks", "awning": ("orange", "white"), "board": "brown_terracotta", "roof": roof_gable, "roof_block": "deepslate_tile", "window": "orange_stained_glass", "inside": in_bar,
-            "paint": GOLD, "emblem": [".wwwww.", ".yyyyww", ".yyyy.w", ".yyyyww", ".yyyy.."]}),
-    (3, 14, {"keeper": "croupier", "sign": ["Le Cornet", "à Dés", "faites", "vos jeux"], "wall": "green_terracotta", "upper": "terracotta", "wood": "dark_oak",
-             "floor": "dark_oak_planks", "awning": ("green", "red"), "board": "green_concrete", "roof": roof_long, "roof_block": "deepslate_brick", "window": "red_stained_glass", "inside": in_dice,
-             "paint": GOLD, "emblem": ["wwwww..", "wkwkw..", "wwkww..", "wkwkw..", "wwwww.."]}),
+WEST_ROW = [  # from the town hall down to the lane; the painted stairs are between the third and the fourth
+    ("closed", 8, {"sign": ["Boulangerie", "navettes", "fermé le lundi", ""], "wall": "white_terracotta", "floors": 3, "shutter": "poplar", "roof": "brick", "paint": "yellow_terracotta", "balcony": (1,)}),
+    ("shop", 11, {"keeper": "guide", "sign": ["Office du", "Tourisme", "cartes et", "villages"], "wall": "yellow_terracotta", "wood": "oak", "floors": 2, "shutter": "warped", "roof": "waxed_cut_copper",
+                  "floor": "oak_planks", "paint": "lime_terracotta", "awning": ("lime", "white"), "arch": True, "corner": "smooth_quartz", "inside": in_tourism,
+                  "emblem": ["ddddd", "ddwdd", "ddddd", "ddwdd", "ddwdd"]}),
+    ("shop", 11, {"keeper": "telephone", "sign": ["Le", "Combiné", "téléphones", "réparations"], "wall": "smooth_sandstone", "wood": "birch", "floors": 3, "shutter": "waxed_oxidized_copper", "roof": "brick",
+                  "floor": "smooth_quartz", "paint": "light_blue_concrete", "awning": ("light_blue", "white"), "balcony": (1, 2), "inside": in_phone, "mural": (0, OCTOPUS[:-1], 5),
+                  "emblem": [".www.", ".wbw.", ".wbw.", ".wbw.", ".wkw."]}),
+    ("stairs", 11, None),
+    ("shop", 11, {"keeper": "barman", "sign": ["Chez", "Marcel", "bières", "fraîches"], "wall": "orange_terracotta", "wood": "spruce", "floors": 3, "shutter": "pale_oak", "roof": "waxed_cut_copper",
+                  "floor": "dark_oak_planks", "paint": "red_terracotta", "awning": ("orange", "white"), "arch": True, "trim": "smooth_sandstone", "inside": in_bar, "mural": (10, FACE[:-1], 5),
+                  "emblem": ["wwww.", "yyyyw", "yyy.w", "yyyyw", "yyyy."]}),
+    ("shop", 11, {"keeper": "croupier", "sign": ["Le Cornet", "à Dés", "faites", "vos jeux"], "wall": "bone_block", "wood": "dark_oak", "floors": 2, "shutter": "spruce", "roof": "brick",
+                  "floor": "dark_oak_planks", "paint": "green_terracotta", "awning": ("green", "red"), "balcony": (1,), "inside": in_dice,
+                  "emblem": ["wwwww", "wkwkw", "wwkww", "wkwkw", "wwwww"]}),
+    ("closed", 8, {"sign": ["Disquaire", "vinyles, 45 t", "ouvert quand", "on est là"], "wall": "pink_terracotta", "floors": 3, "shutter": "weathered_copper", "roof": "waxed_cut_copper", "paint": "purple_terracotta"}),
 ]
+EAST_ROW = [
+    ("closed", 8, {"sign": ["Savonnerie", "du Cours", "", ""], "wall": "stripped_cherry_wood", "floors": 2, "shutter": "pale_oak", "roof": "waxed_cut_copper", "paint": "green_terracotta"}),
+    ("shop", 11, {"keeper": "crieur", "sign": ["Radio", "Kiosque", "chat vocal", "à l'antenne"], "wall": "smooth_sandstone", "wood": "oak", "floors": 3, "shutter": "warped", "roof": "brick",
+                  "floor": "gray_wool", "paint": "cyan_terracotta", "awning": ("cyan", "white"), "balcony": (1,), "inside": in_voice,
+                  "emblem": [".sss.", ".sks.", "wsssw", ".www.", "..w.."]}),
+    ("shop", 11, {"keeper": "luthier", "sign": ["Au Bon", "Pavillon", "instruments", "♪ ♫"], "wall": "white_terracotta", "wood": "spruce", "floors": 2, "shutter": "mangrove", "roof": "waxed_cut_copper",
+                  "floor": "spruce_planks", "paint": "red_concrete", "awning": ("red", "yellow"), "arch": True, "balcony": (1,), "inside": in_music,
+                  "emblem": ["..ggg", "..g.g", "..g.g", "ggggg", "gg.gg"]}),
+    ("shop", 11, {"keeper": "danse", "sign": ["Le Bal", "Perdu", "école de", "danse"], "wall": "yellow_terracotta", "wood": "cherry", "floors": 3, "shutter": "waxed_oxidized_copper", "roof": "brick",
+                  "floor": "white_concrete", "paint": "magenta_concrete", "awning": ("magenta", "white"), "corner": "smooth_sandstone", "inside": in_dance,
+                  "emblem": [".mmm.", "mpppm", "mpwpm", "mpppm", ".mmm."]}),
+    ("shop", 11, {"keeper": "garagiste", "sign": ["Garage", "Piston", "voitures", "et minibus"], "wall": "mushroom_stem", "wood": "dark_oak", "floors": 2, "shutter": "poplar", "roof": "waxed_cut_copper",
+                  "floor": "smooth_stone", "paint": "yellow_concrete", "awning": ("yellow", "black"), "balcony": (1,), "inside": in_garage,
+                  "emblem": ["..rr.", ".rbbr", "rrrrr", "rrrrr", ".k.k."]}),
+    ("shop", 11, {"keeper": "bucheron", "sign": ["La", "Scierie", "haches et", "pousses"], "wall": "terracotta", "wood": "spruce", "floors": 3, "shutter": "birch", "roof": "brick",
+                  "floor": "coarse_dirt", "paint": "stripped_spruce_wood", "awning": ("green", "brown"), "trim": "smooth_sandstone", "inside": in_wood,
+                  "emblem": ["..e..", ".eee.", ".eee.", "eeeee", "..n.."]}),
+    ("closed", 8, {"sign": ["Friperie", "retour dans", "5 minutes", "(depuis mars)"], "wall": "bone_block", "floors": 3, "shutter": "warped", "roof": "waxed_cut_copper", "paint": "pink_concrete", "balcony": (1,)}),
+]
+POLICE = {"keeper": "gendarme", "sign": ["Commissariat", "du Cours", "composez", "le 17"], "wall": "smooth_sandstone", "wood": "dark_oak", "floors": 2, "shutter": "poplar", "roof": "brick",
+          "floor": "polished_andesite", "paint": "blue_concrete", "awning": ("blue", "white"), "corner": "smooth_quartz", "inside": in_police}
+CINEMA = {"keeper": "cinema", "sign": ["Ciné", "Lumen", "télés, cadres", "écrans"], "wall": "smooth_quartz", "wood": "dark_oak", "floors": 2, "shutter": "crimson", "roof": "brick",
+          "floor": "black_terracotta", "paint": "red_concrete", "awning": ("red", "white"), "blind": True, "inside": in_cinema}
 
 
-def stall():
-    """The money changer's cart, on the left when coming in."""
-    lot = Lot(3, -17, 12)
-    for u in range(3, 8):
-        for d in (0, 1, 2, 3):
-            stripe = "yellow_wool" if u % 2 else "white_wool"
-            if d in (0, 3):
-                lot.put(u, 4, d, stripe)
+def rows():
+    build = {"shop": shop, "closed": closed}
+    z = 13
+    for kind, wide, h in WEST_ROW:
+        if kind != "stairs":
+            build[kind](Lot(3, WEST, z + wide - 1, wide), h)
+        z += wide
+    z = 13
+    for kind, wide, h in EAST_ROW:
+        build[kind](Lot(1, EAST, z, wide), h)
+        z += wide
+    # The ends of the rows, over the gardens and over the lane.
+    paint(Lot(3, WEST, 20, 8), 7, GUARDIAN, 2)
+    paint(Lot(1, EAST, 13, 8), 0, SARDINES[3:], 1)
+    shop(Lot(2, 43, SOUTH, 17), POLICE)
+    paint(Lot(2, 43, SOUTH, 17), -1, SUN)
+    lot = Lot(2, 69, SOUTH, 17)
+    shop(lot, CINEMA)
+    paint(lot, 17, CICADA)
+    marquee(lot)
+    flag(35, G + 17, 85, ["bwr"] * 2)
+    for x, side in ((16, "white_terracotta"), (EAST, "yellow_terracotta")):
+        lot = Lot(0, x, 94, 11)
+        house(lot, {"wall": side, "floors": 2, "shutter": "warped" if x == 16 else "spruce", "roof": "waxed_cut_copper" if x == 16 else "brick", "corner": "smooth_sandstone", "balcony": (1,)})
+        for u in (2, 5, 8):
+            for n in (2, 3):
+                lot.put(u, n, 10, "glass_pane")
+
+
+def marquee(lot):
+    """The cinema's name in lights."""
+    front = lot.deep - 1
+    for u in range(1, lot.wide - 1):
+        lot.put(u, 6, front, "black_concrete")
+        lot.put(u, 13, front, "red_concrete")
+        lot.put(u, 6, front + 1, "ochre_froglight" if u % 2 else "red_concrete", **({"axis": "y"} if u % 2 else {}))
+    u = 2
+    for letter in "CINE":
+        rows_ = LETTERS[letter]
+        for row, line in enumerate(rows_):
+            for n, c in enumerate(line):
+                if c == "#":
+                    lot.put(u + n, 12 - row, front, "red_concrete")
+        u += len(rows_[0]) + 1
+
+
+def flag(x, y, z, rows_):
+    for n in range(6):
+        put(x, y + n, z, "polished_blackstone_wall", up=True)
+    colours = {"b": "blue", "w": "white", "r": "red", "l": "light_blue"}
+    for row, line in enumerate(rows_):
+        for n, c in enumerate(line):
+            put(x + 1 + n, y + 5 - row, z, f"{colours[c]}_wool")
+
+
+# ---- The town hall ----
+
+
+def town_hall():
+    lot = Lot(0, 37, 17, 23, 13)
+    stone, pale = "smooth_sandstone", "smooth_quartz"
+    for u in range(23):
+        for d in range(13):
+            lot.put(u, 0, d, "smooth_quartz" if (u + d) % 2 else "polished_andesite")
+            side = u in (0, 22) or d in (0, 12)
+            for n in range(1, 15):
+                if n in (7, 14):
+                    lot.put(u, n, d, pale if side else "birch_planks")
+                elif side:
+                    lot.put(u, n, d, "cut_sandstone" if n < 7 and n % 2 else stone)
+                else:
+                    lot.clear(u, n, d)
+    openings = (2, 6, 15, 19)
+    for d, out, facing in ((12, 13, "front"), (0, -1, "back")):
+        for low, high in ((2, 5), (9, 12)):
+            for u in openings:
+                for n in range(low, high):
+                    lot.put(u, n, d, "glass_pane")
+                    lot.put(u + 1, n, d, "glass_pane")
+                lot.put(u, high, d, "smooth_quartz_stairs", facing="left", half="top")
+                lot.put(u + 1, high, d, "smooth_quartz_stairs", facing="right", half="top")
+                for side in (0, 1):
+                    lot.put(u + side, low - 1, d, pale)
+        for u in ((0, 8, 14, 22) if out > 0 else (0, 22)):
+            for n in range(1, 14):
+                lot.put(u, n, out, "quartz_pillar" if n not in (1, 6, 8, 13) else "chiseled_quartz_block", **({"axis": "y"} if n not in (1, 6, 8, 13) else {}))
+        for u in range(-1, 24):
+            lot.put(u, 14, out, "smooth_quartz_stairs", facing="back" if facing == "front" else "front", half="top")
+            if 0 <= u < 23:
+                lot.put(u, 7, out, "smooth_quartz_slab", type="top")
+    for u, facing in ((-1, "right"), (23, "left")):
+        for d in range(13):
+            lot.put(u, 14, d, "smooth_quartz_stairs", facing=facing, half="top")
+    for d in (3, 6, 9):
+        for u in (0, 22):
+            for n in (3, 4, 9, 10, 11):
+                lot.put(u, n, d, "glass_pane")
+    # The door, the balcony over it, and the pediment.
+    for u in (10, 11, 12):
+        for n in range(1, 5):
+            lot.clear(u, n, 12)
+        for n in range(8, 12):
+            lot.put(u, n, 12, "glass_pane")
+    for n in (5, 12):
+        lot.put(10, n, 12, "smooth_quartz_stairs", facing="left", half="top")
+        lot.put(11, n, 12, "chiseled_quartz_block")
+        lot.put(12, n, 12, "smooth_quartz_stairs", facing="right", half="top")
+    for u in range(8, 15):
+        for d in (13, 14):
+            lot.put(u, 7, d, "smooth_quartz")
+        lot.put(u, 8, 14, "sandstone_wall")
+    for u in (8, 14):
+        lot.put(u, 6, 14, "smooth_quartz_stairs", facing="back", half="top")
+        for n in range(1, 6):
+            lot.put(u, n, 14, "quartz_pillar", axis="y")
+        lot.put(u, 9, 14, "lantern", hanging=False)
+    for step in range(4):
+        for u in range(7 + step, 16 - step):
+            lot.put(u, 15 + step, 12, stone if step < 3 else pale)
+            lot.put(u, 15 + step, 13, pale if u in (7 + step, 15 - step) else stone)
+    lot.put(11, 16, 13, "light_blue_glazed_terracotta", facing="front")
+    lot.put(11, 19, 13, "chiseled_quartz_block")
+    for u in (9, 13):
+        lot.put(u, 12, 13, "white_wall_banner", {"patterns": [{"pattern": "minecraft:straight_cross", "color": "light_blue"}]}, facing="front")
+    # A balustrade, then the tiles.
+    for u in range(-1, 24):
+        for d in range(-1, 14):
+            edge = min(u + 1, 23 - u, d + 1, 13 - d)
+            if edge == 0 and not (d == 13 and 7 <= u <= 15):
+                lot.put(u, 15, d, "smooth_quartz" if (u + d) % 4 == 0 else "sandstone_wall")
+            elif edge > 0:
+                n = 15 + (edge - 1) // 2
+                if not (d >= 12 and 7 <= u <= 15):
+                    lot.put(u, n, d, "waxed_cut_copper" if edge % 2 == 0 else "waxed_cut_copper_slab", **({} if edge % 2 == 0 else {"type": "bottom"}))
+    for u in (3, 19):
+        for n in range(16, 20):
+            lot.put(u, n, 5, "bricks")
+    x, z = lot.at(11, 6)
+    flag(x, G + 18, z, ["wwlww", "lllll", "wwlww"])
+    for u in (8, 14):
+        lot.put(u, 1, 13, "smooth_quartz")
+    # The hall.
+    for u in range(5, 18):
+        lot.put(u, 1, 5, "dark_oak_planks")
+        lot.put(u, 1, 1, "chiseled_bookshelf" if u % 3 == 0 else "bookshelf", **({"facing": "front"} if u % 3 == 0 else {}))
+        lot.put(u, 2, 1, "barrel" if u % 3 == 0 else "bookshelf", **({"facing": "front"} if u % 3 == 0 else {}))
+    for u in (10, 11, 12):
+        for n in (1, 2, 3, 4, 5):
+            lot.put(u, n, 1, "light_blue_concrete" if u == 11 or n == 3 else "white_concrete")
+        for d in range(6, 13):
+            lot.put(u, 1, d, "light_blue_carpet")
+    lot.put(11, 1, 5, "dark_oak_slab", type="top")
+    for u in (7, 15):
+        lot.put(u, 2, 5, "lantern", hanging=False)
+    lot.put(9, 2, 5, "bell", attachment="floor", facing="front")
+    for u in (4, 18):
+        for d in (4, 8):
+            for n in range(1, 7):
+                lot.put(u, n, d, "quartz_pillar", axis="y")
+    for u in (7, 11, 15):
+        lot.put(u, 6, 8, "iron_chain", axis="y")
+        lot.put(u, 5, 8, "lantern", hanging=True)
+    lot.put(11, 6, 3, "lantern", hanging=True)
+    for u, facing, inside in ((1, "right", ["À vendre", "voyez Mireille", "au guichet", ""]), (21, "left", ["Avis", "on ne crie pas", "dans le hall", "merci"])):
+        for d in (6, 7, 8):
+            lot.put(u, 2, d, "spruce_planks")
+            lot.put(u, 3, d, "spruce_planks")
+            lot.put(u, 1, d, "stripped_spruce_log", axis="y")
+        lot.put(u + (1 if u == 1 else -1), 3, 7, "spruce_wall_sign", sign_text(inside), facing=facing)
+        for d in (10, 11):
+            lot.put(u, 1, d, "dark_oak_stairs", facing="left" if u == 1 else "right", half="bottom")
+    for u in (3, 11, 19):
+        lot.put(u, 14, 6, "shroomlight")
+    for u in (4, 11, 18):
+        for n in (4, 11):
+            lot.put(u, n, 16, "light", level=13)
+    lot.text(11, 6, 13, "dark_oak", ["Hôtel", "de Ville", "achats, ventes", "entre voisins"], "yellow")
+    lot.keeper("mairie", 11, 3)
+
+
+def gardens():
+    """On both sides of the town hall, over the sea."""
+    for side in (-1, 1):
+        for z in (6, 12):
+            palm(C + side * 18, z, 7 if z == 6 else 9)
+        for z in (4, 9, 15):
+            cypress(C + side * 13, z, 9)
+        bench(C + side * 16, 9, "west" if side > 0 else "east", "z")
+        for z in (15, 16):
+            for x in (17, 18, 19):
+                leaves(C + side * x, G + 1, z, "flowering_azalea_leaves")
+        put(C + side * 20, G + 1, 9, "potted_allium")
+
+
+# ---- The painted stairs ----
+
+STAIRS = ["warped", "waxed_oxidized_cut_copper", "bamboo", "acacia", "red_sandstone", "cherry", "purpur", "crimson", "prismarine_brick"]
+
+
+def painted_stairs():
+    """Up from the square between two painted walls, the way into the metro
+    under them, and a terrace over the sea at the top."""
+    z0, z1 = 43, 53
+    climb = {28: 1, 27: 2, 26: 3, 25: 4, 21: 5, 20: 6, 19: 7, 18: 8}
+    for x in range(9, 29):
+        top = climb.get(x, 4 if x in (22, 23, 24) else 8)
+        for z in span(z0, z1):
+            for n in range(1, top + 1):
+                put(x, G + n, z, "smooth_stone")
+            if x in climb:
+                wave = (climb[x] + int(2.6 * math.sin(z * 0.9))) % len(STAIRS)
+                put(x, G + top, z, f"{STAIRS[wave]}_stairs", facing="west", half="bottom")
+            elif x < 18:
+                put(x, G + 8, z, "smooth_sandstone" if (x + z) % 4 else "polished_granite")
             else:
-                lot.put(u, 5, d, stripe)
-    for u in (3, 7):
-        for d in (0, 3):
+                put(x, G + 4, z, "polished_andesite" if (x + z) % 2 else "smooth_stone")
+    # The metro: a cut in the first flight, then a corridor.
+    for x in span(18, 28):
+        for z in (47, 48, 49):
+            put(x, G, z, "polished_andesite")
             for n in (1, 2, 3):
-                lot.put(u, n, d, "oak_fence")
-    for u in (4, 6):
-        lot.put(u, 1, 3, "barrel", facing="up")
-    lot.put(5, 1, 3, "oak_slab", type="top")
-    lot.put(4, 2, 3, "raw_gold_block")
-    lot.put(4, 1, 0, "barrel", facing="front")
-    lot.put(6, 1, 0, "barrel", facing="front")
-    lot.put(6, 2, 0, "emerald_block")
-    lot.text(5, 4, 1, "oak", ["Le", "Changeur", "émeraudes", "→ capsules"], "yellow")
-    lot.keeper("changeur", 5, 2)
+                clear(x, G + n, z)
+            if x >= 25:
+                clear(x, G + 4, z)
+    for x in span(25, 28):
+        for z in (46, 50):
+            top = climb[x]
+            for n in range(1, top + 1):
+                put(x, G + n, z, pick([PAINT[c] for c in "mbyocw"], x, n, z))
+            put(x, G + top + 1, z, "iron_bars")
+    for z in span(46, 50):
+        for n in (4, 5):
+            put(24, G + n, z, "blue_concrete")
+        put(24, G + 6, z, "iron_bars")
+    for z in (46, 50):
+        for n in (1, 2, 3):
+            put(24, G + n, z, "blue_concrete")
+    put(25, G + 4, 48, "spruce_wall_sign", sign_text(["MÉTRO", "Notre-Dame", "du Mont -", "Cours Jean-Jau"], "yellow"), facing="east")
+    put(25, G + 4, 47, "copper_wall_torch", facing="east")
+    put(25, G + 4, 49, "copper_wall_torch", facing="east")
+    for x in range(9, 18):
+        for z in span(44, 52):
+            for n in range(1, 6):
+                wall = x in (9, 17) or z in (44, 52)
+                if x == 17 and z in (47, 48, 49) and n < 4:
+                    clear(x, G + n, z)
+                    continue
+                if wall:
+                    put(x, G + n, z, "orange_concrete" if n == 3 else "smooth_quartz")
+                elif n == 5:
+                    put(x, G + n, z, "sea_lantern" if x % 4 == 1 and z % 3 == 0 else "smooth_quartz")
+                else:
+                    clear(x, G + n, z)
+            put(x, G, z, "polished_andesite")
+    for x in span(18, 24):
+        for z in (46, 50):
+            for n in (1, 2, 3):
+                put(x, G + n, z, "orange_concrete" if n == 3 else "smooth_quartz")
+        if x % 3 == 0:
+            put(x, G + 4, 48, "sea_lantern")
+    # The gates are shut, and the trains long gone.
+    for z in span(45, 51):
+        put(12, G + 1, z, "light_gray_concrete" if z % 2 else "iron_bars")
+        put(12, G + 2, z, "iron_bars")
+        put(11, G, z, "yellow_concrete")
+        put(10, G, z, "black_concrete")
+    put(16, G + 3, 45, "spruce_wall_sign", sign_text(["Ligne 2", "service terminé", "prochain métro", "demain"]), facing="south")
+    for x in (14, 15):
+        put(x, G + 1, 51, "spruce_stairs", facing="south", half="bottom")
+    # The terrace: the retaining wall, its rail, an olive tree.
+    for x in range(8, 16):
+        for z in span(39, 57):
+            if z0 <= z <= z1 and x > 8:
+                continue
+            for n in range(1, 9):
+                put(x, G + n, z, pick(["calcite", "smooth_sandstone", "diorite"], x, n // 2, z // 2))
+            put(x, G + 8, z, "smooth_sandstone")
+    for x in range(8, 16):
+        for z in span(39, 57):
+            if x == 8 or z in (39, 57):
+                put(x, G + 9, z, "iron_bars")
+    for z in (41, 55):
+        olive(12, z, G + 8)
+    for z in (45, 51):
+        put(9, G + 9, z, "spruce_stairs", facing="east", half="bottom")
+    for x, z in ((17, 43), (17, 53)):
+        put(x, G + 9, z, "polished_deepslate_wall", up=True)
+        put(x, G + 10, z, "ochre_froglight", axis="y")
 
 
-def notice_board():
-    """On the right when coming in: who is where."""
-    x = C + 10
-    for z in range(C + 14, C + 21):
-        put(x, G + 1, z, "stone_bricks")
-        for n in (2, 3):
-            put(x, G + n, z, "spruce_planks")
-        put(x, G + 4, z, "spruce_slab", type="bottom")
-    for z in (C + 14, C + 20):
-        put(x, G + 2, z, "spruce_log", axis="y")
-        put(x, G + 3, z, "spruce_log", axis="y")
-        put(x, G + 5, z, "lantern", hanging=False)
-        put(x, G + 4, z, "spruce_planks")
-    texts = [
-        (3, 15, ["Au nord", "Ciné Lumen", "Au Bon Pavillon", "Le Bal Perdu"]),
-        (3, 17, ["À l'est", "Le Combiné", "Garage Piston", "Radio Kiosque"]),
-        (3, 19, ["Au sud", "La Scierie", "Gendarmerie", ""]),
-        (2, 15, ["À l'ouest", "Le Cornet à Dés", "Chez Marcel", "Tourisme"]),
-        (2, 17, ["Ici, on paie", "en capsules", "de bière :", "jouez, buvez !"]),
-        (2, 19, ["Le Changeur", "prend l'or et", "les émeraudes", "juste en face"]),
-    ]
-    for n, dz, lines in texts:
-        put(x - 1, G + n, C + dz, "spruce_wall_sign", sign_text(lines), facing="west")
+# ---- Everything together ----
 
 
 def connect():
-    """Fences, panes and bars join their neighbours, as when placed by hand."""
+    """Fences, walls, panes and bars join their neighbours, as when placed by
+    hand."""
     sides = (("north", 0, -1), ("south", 0, 1), ("west", -1, 0), ("east", 1, 0))
-    thin = lambda n: n.endswith("_pane") or n == "minecraft:iron_bars"
-    fence = lambda n: n.endswith("_fence")
     loose = ("lantern", "carpet", "_sign", "stairs", "slab", "leaves", "light", "grass", "chain", "potted", "banner", "water", "bell",
-             "candle", "plate", "rod", "azalea", "tulip", "daisy", "poppy", "fern", "dandelion", "cornflower", "bluet", "allium",
-             "campfire", "lectern", "cauldron", "brewing", "anvil", "stonecutter", "frames:", "screens:", "decorated_pot")
-    solid = lambda n: not (thin(n) or fence(n) or any(w in n for w in loose)) or n in ("minecraft:grass_block", "minecraft:shroomlight", "minecraft:sea_lantern")
+             "candle", "plate", "azalea", "daisy", "dandelion", "bluet", "allium", "lectern", "cauldron", "brewing", "stonecutter", "frames:",
+             "screens:", "decorated_pot", "trapdoor", "button", "_door", "torch", "composter")
+
+    def thin(n):
+        return n.endswith("_pane") or n == "minecraft:iron_bars"
+
+    def fence(n):
+        return n.endswith("_fence")
+
+    def wall(n):
+        return n.endswith("_wall")
+
+    def solid(n):
+        if n in ("minecraft:grass_block", "minecraft:shroomlight", "minecraft:sea_lantern"):
+            return True
+        return not (thin(n) or fence(n) or wall(n) or any(w in n for w in loose))
+
+    def joined(name, other):
+        if not other:
+            return False
+        if thin(name) or wall(name):
+            return thin(other) or wall(other) or solid(other)
+        return fence(other) or solid(other)
+
     for (x, y, z), (name, props, _) in blocks.items():
-        kind = thin if thin(name) else fence if fence(name) else None
-        if kind and "stained_glass_pane" not in name:
-            for side, i, j in sides:
-                other = blocks.get((x + i, y, z + j), ("",))[0]
-                props[side] = "true" if other and (kind(other) or solid(other)) else "false"
+        if not (thin(name) or fence(name) or wall(name)) or "stained_glass_pane" in name:
+            continue
+        for side, i, j in sides:
+            other = blocks.get((x + i, y, z + j), ("",))[0]
+            # The jets of the fountains and the paper flags touch nothing.
+            join = joined(name, other) and "stained_glass_pane" not in other
+            props[side] = ("low" if join else "none") if wall(name) else str(join).lower()
+        if wall(name):
+            props["up"] = "true"
 
 
 # ---- Writing it ----
@@ -807,26 +1397,64 @@ def data_of(name, nbt):
     return {**(nbt or {}), "id": kind} if kind else nbt
 
 
+def hidden_lights():
+    """Unseen lights wherever someone could stand, so that no monster comes:
+    one more each time the others don't reach."""
+    clear_blocks = ("glass", "leaves", "fence", "bars", "lantern", "sign", "carpet", "chain", "grass", "banner", "trapdoor", "light")
+
+    def through(at):
+        return at not in blocks or any(w in blocks[at][0] for w in clear_blocks)
+
+    lit = set()
+    for x, y, z in sorted(blocks):
+        at = x, y + 1, z
+        if y + 2 >= HEIGHT or at in blocks or (x, y + 2, z) in blocks or at in lit or through((x, y, z)) and blocks[x, y, z][0] != "minecraft:grass_block":
+            continue
+        put(*at, "light", level=8)
+        reached = {at}
+        for _ in range(6):
+            reached |= {n for i, j, k in reached
+                        for n in ((i + 1, j, k), (i - 1, j, k), (i, j + 1, k), (i, j - 1, k), (i, j, k + 1), (i, j, k - 1)) if through(n)}
+        lit |= reached
+
+
 def main():
-    island()
-    for side, off, s in SHOPS:
-        shop(Lot(side, off), s)
+    rock()
+    dance_floor()
+    basin()
+    rows()
+    painted_stairs()
+    town_hall()
+    gardens()
     bandstand()
-    fountain(C + 14)
-    garlands()
-    gate()
-    stall()
+    market()
     notice_board()
-    for x, z, wood in ((-15, -15, "cherry"), (15, -15, "oak"), (-15, 15, "oak"), (15, 15, "cherry")):
-        planter(C + x, C + z, wood)
-    for x, z in ((-20, -7), (-20, 7), (20, -7), (20, 7), (-7, -20), (7, -20), (-10, -10), (10, -10), (-10, 10), (10, 10)):
-        lamp(C + x, C + z)
-    for x, z, wood, height in ((-27, -27, "oak", 7), (27, -27, "cherry", 7), (-27, 27, "cherry", 7), (27, 27, "oak", 7), (-22, 34, "birch", 6),
-                               (-9, 34, "oak", 6), (9, 35, "birch", 6), (23, 34, "spruce", 7), (-36, 0, "spruce", 7), (37, -8, "birch", 6),
-                               (37, 9, "oak", 6), (-37, -13, "birch", 6), (-36, 13, "oak", 6), (-9, -36, "birch", 6), (8, -37, "spruce", 7),
-                               (-22, -35, "cherry", 6), (22, -35, "oak", 6)):
-        tree(C + x, C + z, wood, height, wide=3.2)
-    meadow()
+    for x in (36, 60):
+        for z in (59, 69):
+            plane(x, z)
+        for z in (23, 26, 39):
+            cypress(x, z, 9 + int(noise(x, z) * 4))
+        for z in (32, 79):
+            olive(x, z)
+    for x in (33, 63):
+        for z in (19, 31, 43, 54, 66, 78):
+            lamp(x, z)
+    for z in (59, 62, 66, 69):
+        terrace(29, z, "orange")
+    for z in (25, 29, 36):
+        terrace(29, z, "light_blue")
+    for z in (24, 35, 39, 58, 70):
+        terrace(67, z, pick(["red", "yellow", "cyan"], z), out=-1)
+    for z in (41, 55):
+        garland(38, 56, z)
+    for z in (65, 73, 81):
+        garland(39, 57, z)
+    wallace(C, 20)
+    for z in (60, 68, 76):
+        bench(38, z, "west", "z")
+        bench(58, z, "east", "z")
+    scrub()
+    hidden_lights()
     connect()
     if len(sys.argv) > 1:
         check(sys.argv[1])
@@ -843,14 +1471,13 @@ def main():
     out = HUB / "data/hub/structure/place.nbt"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(gzip.compress(b"\x0a\0\0" + tag(root)[1], 9, mtime=0))
-    lines = ["# Written by scripts/construire-place.py: who, x y z in the structure, yaw."]
-    lines += [f"{name} {x} {y} {z} {yaw}" for name, x, y, z, yaw in keepers]
-    head, *places = lines
-    text = "\n".join(places)
+    text = "\n".join(f"{name} {x} {y} {z} {yaw}" for name, x, y, z, yaw in keepers)
     (HUB / "src/place.rs").write_text(
-        f"//! {head.lstrip('# ')}\n\npub const PLACES: &str = \"\\\n{text}\n\";\n"
+        "//! Written by scripts/construire-place.py: who, x y z in the structure, yaw.\n"
+        f"//! `cellule` is the holding cell.\n\npub const PLACES: &str = \"\\\n{text}\n\";\n"
     )
-    print(f"{len(listed)} blocks, {len(palette)} states, {len(keepers)} shopkeepers, {out.stat().st_size // 1024} kB")
+    entities = sum("nbt" in b for b in listed)
+    print(f"{len(listed)} blocks ({entities} with data), {len(palette)} states, {len(keepers)} places, {out.stat().st_size // 1024} kB")
 
 
 main()
