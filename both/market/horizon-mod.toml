@@ -1,0 +1,18 @@
+id = "market"
+name = "Market"
+version = "0.1.0"
+description = "A market between players at the town hall: put a stack up for sale for bottle caps, browse and buy what others sell, and collect what you earned, even when it sold while you were away."
+authors = ["Corentin Lange"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[dependencies]
+# Its bottle caps are the money. Only the item is used, by its id: no call into the mod.
+instruments = "^0.1.19"
+
+[native]
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
