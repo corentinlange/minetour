@@ -7,8 +7,7 @@
     "requires_tool": false,
     "occludes": false,
     "render_shape": "ENTITYBLOCK_ANIMATED",
-    "push_reaction": "IMMOVEABLE",
-    "ignited_by_lava": false
+    "push_reaction": "IMMOVEABLE"
   },
   "state_properties": {
     "side": {
