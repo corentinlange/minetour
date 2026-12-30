@@ -1,8 +1,8 @@
 """Writes the instruments mod's data and item models (both/instruments):
 its 90 instrument items (the band's 13 instruments and 5 hand percussions,
 5 qualities each), the drums' 8 accessories, the bottle cap, the beer and
-the scores (blank, and written: one item whose custom model data says the
-instrument and the tune), their recipes, tags, enchantments and creative
+the scores (blank, old, and written: one item whose custom model data says
+the instrument and the tune), their recipes, tags, enchantments and creative
 tab, the audience's entity types and the names.
 
 The instruments are melee weapons: each one's damage, speed and quirks are
@@ -173,6 +173,7 @@ LANG = {
     "key.instruments.panel": ("Panneau de l'instrument (gamme, stats)", "Instrument's panel (scale, stats)"),
     "item.instruments.score": ("Partition", "Score"),
     "item.instruments.blank_score": ("Partition vierge", "Blank Score"),
+    "item.instruments.old_score": ("Partition ancienne", "Old Score"),
     "key.category.instruments": ("Instruments", "Instruments"),
     "itemGroup.instruments.instruments": ("Fanfare", "Brass Band"),
     "subtitles.instruments.bonk": ("Bonk d'instrument", "Instrument bonks"),
@@ -390,6 +391,15 @@ def main():
         "max_stack_size": 16,
         "rarity": "uncommon",
     })
+    # An old score, found in the villages mod's houses: used, the mod
+    # deciphers it into one of the server's tunes.
+    write(DATA / "instruments/horizon/item/old_score.json", {
+        "template": "minecraft:paper",
+        "max_stack_size": 16,
+        "rarity": "uncommon",
+    })
+    write(ASSETS / "items/old_score.json", {"model": model_ref("old_score")})
+    write(ASSETS / "models/item/old_score.json", model("old_score", "minecraft:item/generated"))
 
     def score_model(path):
         return {
@@ -430,6 +440,7 @@ def main():
             "instruments:bottle_cap",
             "instruments:beer",
             "instruments:blank_score",
+            "instruments:old_score",
         ],
     })
 

@@ -1,10 +1,9 @@
 //! The blocks of a village: its buildings, square and streets, written on
 //! a `Canvas`, the world generator's chunk or the world itself. Pure, so a
 //! test can draw a village on a map.
-use crate::french;
 use crate::palette::{AIR, Block, Palette, palette};
-use crate::plan::{Building, Facing, Kind, Plan, Style};
-use crate::rng;
+use crate::plan::{Building, Facing, Kind, Plan, Street, Style};
+use crate::{french, loot, rng, town};
 
 /// What a canvas holds at a place, as building cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +23,9 @@ pub trait Canvas {
     /// The top block of a column (not a plant) and whether water covers it,
     /// looking around height `near`.
     fn surface(&mut self, x: i32, z: i32, near: i32) -> Option<(i32, bool)>;
+    /// Gives the chest just set at `pos` a loot table, rolled with `seed`
+    /// when it is first opened.
+    fn loot(&mut self, pos: [i32; 3], table: &'static str, seed: u64);
 }
 
 /// How deep a foundation goes down to the ground at most.
@@ -37,6 +39,11 @@ pub fn village(c: &mut dyn Canvas, plan: &Plan) {
     streets(c, plan);
     for b in &plan.buildings {
         building(c, plan, b);
+    }
+    if plan.ramparts() {
+        for side in Facing::ALL {
+            town::rampart(c, plan.center, side);
+        }
     }
 }
 
@@ -240,7 +247,7 @@ fn bed(c: &mut dyn Canvas, head: [i32; 3], facing: Facing, colour: &'static str)
 }
 
 pub fn home(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
-    let (w, _) = b.kind.size();
+    let (w, d) = b.kind.size();
     for (n, (head, facing)) in b.beds().into_iter().enumerate() {
         let colour = p.bed[(seed as usize + n) % p.bed.len()];
         bed(c, head, facing, colour);
@@ -256,10 +263,17 @@ pub fn home(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
         "minecraft:potted_dandelion"
     };
     c.set(b.at3(w - 2, 2, 1), Block::new(flower));
-    if b.kind == Kind::BigHouse {
+    if matches!(b.kind, Kind::BigHouse | Kind::Townhouse) {
         c.set(b.at3(w / 2, 1, 3), Block::new("minecraft:brown_carpet"));
         c.set(b.at3(1, 1, 2), Block::new("minecraft:bookshelf"));
     }
+    // At the back, between the beds.
+    let chest = b.at3(w / 2, 1, d - 2);
+    c.set(
+        chest,
+        Block::new("minecraft:chest").with("facing", b.facing.name()),
+    );
+    c.loot(chest, loot::HOUSE, seed);
 }
 
 fn bar(c: &mut dyn Canvas, b: &Building, p: &Palette) {
@@ -453,16 +467,25 @@ pub fn chat_spots(plan: &Plan) -> Vec<[i32; 3]> {
 
 /// The streets, on the ground as it is, over water as a boardwalk.
 pub fn streets(c: &mut dyn Canvas, plan: &Plan) {
+    for (n, s) in plan.streets.iter().enumerate() {
+        street(c, plan, s, &plan.crossings(n));
+    }
+}
+
+/// One street of `plan`; a town's cours with its trees, which stop where
+/// the streets cross it (`gaps`).
+pub fn street(c: &mut dyn Canvas, plan: &Plan, street: &Street, gaps: &[[i32; 2]]) {
+    if street.is_cours() {
+        return town::cours(c, plan, street, gaps);
+    }
     let p = palette(plan.style);
     let [cx, y, cz] = plan.center;
-    for street in &plan.streets {
-        for x in street.min[0]..=street.max[0] {
-            for z in street.min[1]..=street.max[1] {
-                if (x - cx).abs() <= plan.square && (z - cz).abs() <= plan.square {
-                    continue;
-                }
-                street_column(c, &p, x, z, y);
+    for x in street.min[0]..=street.max[0] {
+        for z in street.min[1]..=street.max[1] {
+            if (x - cx).abs() <= plan.square && (z - cz).abs() <= plan.square {
+                continue;
             }
+            street_column(c, &p, x, z, y);
         }
     }
 }
@@ -497,6 +520,7 @@ pub mod tests {
     pub struct Map {
         pub ground: i32,
         pub blocks: HashMap<[i32; 3], Block>,
+        pub loot: HashMap<[i32; 3], (&'static str, u64)>,
     }
 
     impl Canvas for Map {
@@ -523,6 +547,10 @@ pub mod tests {
                     _ => None,
                 })
         }
+
+        fn loot(&mut self, pos: [i32; 3], table: &'static str, seed: u64) {
+            self.loot.insert(pos, (table, seed));
+        }
     }
 
     fn built(seed: u64) -> (Plan, Map) {
@@ -540,10 +568,10 @@ pub mod tests {
         (plan, map)
     }
 
-    /// A village of each kind the tests below look into.
+    /// A village of each kind the tests below look into, the towns too.
     fn several() -> Vec<(Plan, Map)> {
         let mut all = vec![built(5), built(9)];
-        for (size, seed) in [(1, 1), (2, 2), (3, 3), (3, 4), (2, 5)] {
+        for (size, seed) in [(1, 1), (2, 2), (3, 3), (3, 4), (2, 5), (4, 6), (5, 7)] {
             all.push(built_as(Style::French, size, seed));
         }
         all
@@ -578,9 +606,14 @@ pub mod tests {
 
     fn rooms_are_free(plan: &Plan, map: &Map) {
         for b in plan.buildings.iter().filter(|b| b.has_roof()) {
-            let door = map.blocks[&b.door()];
-            assert!(door.name.ends_with("_door"), "{b:?}");
-            assert_eq!(door.prop("half"), Some("lower"));
+            // The halles are open on every side.
+            let door = map.blocks.get(&b.door()).copied().unwrap_or(AIR);
+            if b.kind == Kind::Halles {
+                assert_eq!(door, AIR, "{b:?}");
+            } else {
+                assert!(door.name.ends_with("_door"), "{b:?}");
+                assert_eq!(door.prop("half"), Some("lower"));
+            }
             for pos in [b.inside(), b.doorstep()] {
                 let at = map.blocks.get(&pos).copied().unwrap_or(AIR);
                 assert_eq!(at, AIR, "{b:?} {pos:?}");
@@ -597,6 +630,32 @@ pub mod tests {
             }
             let lamp = map.blocks[&b.lamp()];
             assert_eq!(lamp.prop("lit"), Some("false"));
+        }
+    }
+
+    #[test]
+    fn every_house_has_a_chest_of_its_own() {
+        for (plan, map) in several() {
+            let houses: Vec<_> = plan.buildings.iter().filter(|b| b.kind.is_home()).collect();
+            assert!(!houses.is_empty());
+            let mut seeds = Vec::new();
+            for b in houses {
+                let (w, d) = b.kind.size();
+                let at = b.at3(w / 2, 1, d - 2);
+                let chest = map.blocks[&at];
+                assert_eq!(chest.name, "minecraft:chest", "{b:?}");
+                assert_eq!(chest.prop("facing"), Some(b.facing.name()));
+                let (table, seed) = map.loot[&at];
+                assert_eq!(table, loot::HOUSE);
+                seeds.push(seed);
+            }
+            // Each house rolls its own.
+            let all = seeds.len();
+            seeds.sort();
+            seeds.dedup();
+            assert_eq!(seeds.len(), all);
+            // Only the houses have one.
+            assert_eq!(map.loot.len(), all);
         }
     }
 
@@ -668,20 +727,53 @@ pub mod tests {
 
     #[test]
     fn a_french_village_stays_under_its_tops() {
-        let (plan, map) = built_as(Style::French, 3, 8);
-        for b in &plan.buildings {
-            let high = b.y + top(plan.style, b);
-            let (w, d) = b.extent();
-            for ([x, y, z], block) in &map.blocks {
-                let over = *x >= b.x && *x < b.x + w && *z >= b.z && *z < b.z + d;
-                assert!(!over || *y <= high, "{b:?}: {block:?} at {y}");
+        for (size, seed, tall) in [(3, 8, Kind::Church), (5, 8, Kind::Cathedral)] {
+            let (plan, map) = built_as(Style::French, size, seed);
+            let mut lots = HashMap::new();
+            for b in &plan.buildings {
+                let (w, d) = b.extent();
+                for x in b.x..b.x + w {
+                    for z in b.z..b.z + d {
+                        lots.insert([x, z], b);
+                    }
+                }
             }
+            for ([x, y, z], block) in &map.blocks {
+                if let Some(b) = lots.get(&[*x, *z]) {
+                    let high = b.y + top(plan.style, b);
+                    assert!(*y <= high, "{b:?}: {block:?} at {y}");
+                }
+            }
+            let tall = plan.buildings[plan.first(tall).unwrap()];
+            let roosters = map
+                .blocks
+                .iter()
+                .filter(|(p, b)| b.name == "villages:rooster" && tall.covers(p[0], p[2]));
+            assert!(roosters.count() >= 1);
         }
-        let church = plan.buildings[plan.first(Kind::Church).unwrap()];
-        let rooster = map
+    }
+
+    #[test]
+    fn a_town_has_its_cours_and_a_grande_ville_its_walls() {
+        let (plan, map) = built_as(Style::French, 5, 3);
+        let n = plan.streets.iter().position(Street::is_cours).unwrap();
+        let cours = plan.streets[n];
+        let trunks = map
             .blocks
             .iter()
-            .find(|(_, b)| b.name == "villages:rooster");
-        assert!(rooster.is_some_and(|(p, _)| p[1] > church.y + 25));
+            .filter(|(p, b)| b.name == "minecraft:mushroom_stem" && cours.covers(p[0], p[2]));
+        // Rows of plane trees on both sides, five blocks up each.
+        assert!(trunks.count() >= 5 * 6);
+        let [cx, y, cz] = plan.center;
+        // Through a gate, under its lantern; the wall beside it.
+        for [dx, dz] in [[0, 1], [0, -1], [1, 0], [-1, 0]] {
+            let far = crate::plan::RAMPART;
+            let gate = [cx + dx * far, y + 1, cz + dz * far];
+            assert_eq!(map.blocks.get(&gate).copied().unwrap_or(AIR), AIR);
+            let lantern = map.blocks[&[gate[0], y + 4, gate[2]]];
+            assert_eq!(lantern.name, "minecraft:lantern");
+            let wall = [gate[0] + dz * 10, y + 3, gate[2] + dx * 10];
+            assert!(map.blocks[&wall].name.ends_with("stone_bricks"), "{wall:?}");
+        }
     }
 }

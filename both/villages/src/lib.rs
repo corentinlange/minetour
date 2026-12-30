@@ -5,10 +5,13 @@
 //! the music wakes the neighbours, then brings the police.
 //!
 //! - `plan`: where the square, streets and buildings go, from a seed;
-//!   `build`, `french` and `palette`: their blocks; `structure`: in new
-//!   chunks; `decor`: the mod's own blocks in a player's hands.
+//!   `build`, `french`, `town` and `palette`: their blocks; `structure`:
+//!   in new chunks, `spread` keeping them apart; `decor`: the mod's own
+//!   blocks in a player's hands;
+//!   `loot`: the houses' chests.
 //! - `people`, `names`, `schedule`: who lives there and what they do when.
-//! - `music`, `night`: how they take a player's music, by day and by night.
+//! - `music`, `night`: how they take a player's music, by day and by night;
+//!   `manche`: the teuf each player brought each place.
 //! - `trade`: what the barman and the cashier sell.
 //! - `server`: the people in the world, near the players only.
 //! - `client`, `look`: how they are drawn.
@@ -19,6 +22,8 @@ mod client;
 mod decor;
 mod french;
 mod look;
+mod loot;
+mod manche;
 mod music;
 mod names;
 mod night;
@@ -28,7 +33,9 @@ mod plan;
 mod rng;
 mod schedule;
 mod server;
+mod spread;
 mod structure;
+mod town;
 mod trade;
 mod walk;
 
@@ -102,8 +109,11 @@ impl Hooks for VillagesMod {
         client::tick(host);
     }
 
-    fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
-        villages().running = true;
+    fn server_started(&self, host: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        villages().start(&*host);
+        mod_api::if_installed!(host, screens, {
+            screens::register_board("villages:manchees", "Villes manchées", manched);
+        });
     }
 
     fn server_stopping(&self, host: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
@@ -207,6 +217,9 @@ impl Hooks for VillagesMod {
         ] {
             event.commands.push(Command::op(line, 2));
         }
+        // Where am I, and how much teuf have I brought here: everyone's.
+        event.commands.push(Command::new("village"));
+        event.commands.push(Command::new("village info"));
     }
 
     fn run_mod_command(
@@ -226,12 +239,16 @@ impl Hooks for VillagesMod {
             Some(CommandArgumentValue::Integer(n)) => Some(*n),
             _ => None,
         };
-        let size = integer("taille").unwrap_or(2).clamp(1, 3) as u8;
+        let size = integer("taille").unwrap_or(2).clamp(1, 5) as u8;
         let style = match event.command.argument("style") {
             Some(CommandArgumentValue::String(name)) => Style::from_name(name),
             _ => None,
         };
         let lines = match words.get(1).copied() {
+            None | Some("info") => match me.and_then(|p| Some((p, where_player(host, p)?))) {
+                Some((p, (dimension, at))) => villages().info(&dimension, at, p.uuid()),
+                None => vec!["Seul un joueur est quelque part.".into()],
+            },
             Some("ici") => match me.and_then(|p| where_player(host, p)) {
                 Some((dimension, at)) => {
                     let center = at.map(|c| c.floor() as i32);
@@ -319,7 +336,7 @@ impl Hooks for VillagesMod {
                     _ => vec!["Impossible de changer la règle villages:night_police.".into()],
                 }
             }
-            _ => vec!["/village ici|poser|heure|debug|musique|police".into()],
+            _ => vec!["/village info|ici|poser|heure|debug|musique|police".into()],
         };
         for line in lines {
             match me {
@@ -331,6 +348,17 @@ impl Hooks for VillagesMod {
         }
         Flow::Cancel
     }
+}
+
+/// The screens mod's board « Villes manchées »: how many places each
+/// player made theirs.
+#[cfg_attr(not(feature = "screens"), allow(dead_code))]
+fn manched(_: &dyn ServerHost) -> Vec<(String, u64, String)> {
+    manche::ledger()
+        .board()
+        .into_iter()
+        .map(|(name, n)| (name, n, n.to_string()))
+        .collect()
 }
 
 fn answer(result: Result<String, String>) -> String {

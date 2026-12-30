@@ -2,16 +2,18 @@
 //! tiles or slates, a church with its bell tower and spire, the PMU, the
 //! supérette, the bakery, the town hall, and a square with plane trees, a
 //! pétanque ground and a war memorial. The plan is the other styles' own
-//! (`plan`); only the blocks are here, some of them the mod's.
+//! (`plan`); only the blocks are here, some of them the mod's. The towns'
+//! own buildings and streets are in `town`.
 use crate::build::{self, Canvas, foundation, joined};
 use crate::palette::{AIR, Block, Palette, palette};
 use crate::plan::{Building, Facing, Kind, Plan};
-use crate::rng;
+use crate::{rng, town};
 
 /// The ground floor's ceiling, and the top of the walls with one floor
-/// above, over the building's floor.
+/// above, over the building's floor; a townhouse has a floor more.
 const CEILING: i32 = 4;
 const EAVES: i32 = 7;
+const FLOOR: i32 = 3;
 /// The church: the nave's walls and rows, the choir's, the tower's top.
 const NAVE_WALL: i32 = 7;
 const NAVE: [i32; 2] = [3, 14];
@@ -68,6 +70,7 @@ pub const NAMES: &[&str] = &[
     "minecraft:smooth_quartz",
     "minecraft:smooth_sandstone",
     "minecraft:smooth_stone",
+    "minecraft:smooth_stone_slab",
     "minecraft:spruce_door",
     "minecraft:spruce_slab",
     "minecraft:spruce_stairs",
@@ -115,23 +118,29 @@ pub const NAMES: &[&str] = &[
 
 /// The highest block a building reaches above its floor.
 pub fn top(b: &Building) -> i32 {
-    if b.kind == Kind::Church { 31 } else { 15 }
+    match b.kind {
+        Kind::Church => 31,
+        Kind::Cathedral => town::CATHEDRAL_TOP,
+        Kind::Halles => town::HALLES_TOP,
+        Kind::Townhouse => 15 + FLOOR,
+        _ => 15,
+    }
 }
 
 /// A roof's blocks.
 #[derive(Clone, Copy)]
-struct Roof {
-    stairs: &'static str,
-    slab: &'static str,
-    block: &'static str,
+pub struct Roof {
+    pub stairs: &'static str,
+    pub slab: &'static str,
+    pub block: &'static str,
 }
 
-const TILES: Roof = Roof {
+pub const TILES: Roof = Roof {
     stairs: "minecraft:brick_stairs",
     slab: "minecraft:brick_slab",
     block: "minecraft:bricks",
 };
-const SLATES: Roof = Roof {
+pub const SLATES: Roof = Roof {
     stairs: "minecraft:deepslate_tile_stairs",
     slab: "minecraft:deepslate_tile_slab",
     block: "minecraft:deepslate_tiles",
@@ -192,43 +201,57 @@ fn look(village: u64, b: &Building, seed: u64) -> Look {
 }
 
 /// A building being built, in its own frame (`Building::at`).
-struct Site<'a> {
-    c: &'a mut dyn Canvas,
-    b: &'a Building,
-    w: i32,
-    d: i32,
+pub struct Site<'a> {
+    pub c: &'a mut dyn Canvas,
+    pub b: &'a Building,
+    pub w: i32,
+    pub d: i32,
 }
 
 impl Site<'_> {
-    fn put(&mut self, lx: i32, up: i32, lz: i32, block: Block) {
+    pub fn put(&mut self, lx: i32, up: i32, lz: i32, block: Block) {
         self.c.set(self.b.at3(lx, up, lz), block);
     }
 
-    fn set(&mut self, lx: i32, up: i32, lz: i32, name: &'static str) {
+    pub fn set(&mut self, lx: i32, up: i32, lz: i32, name: &'static str) {
         self.put(lx, up, lz, Block::new(name));
     }
 
     /// A block with a front, looking `way`.
-    fn facing(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, way: Facing) {
+    pub fn facing(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, way: Facing) {
         self.put(lx, up, lz, Block::new(name).with("facing", way.name()));
     }
 
-    fn front(&mut self, lx: i32, up: i32, lz: i32, name: &'static str) {
+    pub fn front(&mut self, lx: i32, up: i32, lz: i32, name: &'static str) {
         self.facing(lx, up, lz, name, self.b.facing);
     }
 
     /// Stairs whose high side is `way`.
-    fn stairs(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, way: Facing) {
+    pub fn stairs(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, way: Facing) {
         let block = Block::new(name).with("facing", way.name());
         self.put(lx, up, lz, block.with("half", "bottom"));
     }
 
-    fn slab(&mut self, lx: i32, up: i32, lz: i32, name: &'static str) {
+    pub fn slab(&mut self, lx: i32, up: i32, lz: i32, name: &'static str) {
         self.put(lx, up, lz, Block::new(name).with("type", "bottom"));
     }
 
+    /// A log lying across the front (`across`) or from front to back.
+    pub fn beam(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, across: bool) {
+        let way = if across {
+            self.b.right()
+        } else {
+            self.b.facing
+        };
+        let axis = match way {
+            Facing::East | Facing::West => "x",
+            Facing::North | Facing::South => "z",
+        };
+        self.put(lx, up, lz, Block::new(name).with("axis", axis));
+    }
+
     /// A pane in a wall that runs across the front, or from front to back.
-    fn pane(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, across: bool) {
+    pub fn pane(&mut self, lx: i32, up: i32, lz: i32, name: &'static str, across: bool) {
         let sides = if across {
             [self.b.right(), self.b.right().opposite()]
         } else {
@@ -237,7 +260,7 @@ impl Site<'_> {
         self.put(lx, up, lz, joined(name, sides));
     }
 
-    fn hanging_lantern(&mut self, lx: i32, up: i32, lz: i32) {
+    pub fn hanging_lantern(&mut self, lx: i32, up: i32, lz: i32) {
         self.put(
             lx,
             up,
@@ -246,7 +269,7 @@ impl Site<'_> {
         );
     }
 
-    fn door(&mut self, name: &'static str) {
+    pub fn door(&mut self, name: &'static str) {
         let lx = self.b.door_x();
         let door = Block::new(name)
             .with("facing", self.b.back().name())
@@ -295,7 +318,7 @@ impl Site<'_> {
 /// One building of the village seeded `village`, on its lot already
 /// cleared, with its foundation.
 pub fn building(c: &mut dyn Canvas, village: u64, b: &Building, p: &Palette, seed: u64) {
-    if matches!(b.kind, Kind::House | Kind::BigHouse) {
+    if b.kind.is_home() {
         build::home(c, b, p, seed);
     } else if b.kind == Kind::Police {
         build::police(c, b, p, seed);
@@ -303,43 +326,68 @@ pub fn building(c: &mut dyn Canvas, village: u64, b: &Building, p: &Palette, see
     let (w, d) = b.kind.size();
     let l = look(village, b, seed);
     let s = &mut Site { c, b, w, d };
-    if b.kind == Kind::Church {
-        church(s);
-        return;
+    match b.kind {
+        Kind::Church => return church(s),
+        Kind::Cathedral => return town::cathedral(s),
+        Kind::Halles => return town::halles(s),
+        _ => {}
     }
     shell(s, &l, p);
     upstairs(s, seed);
     match b.kind {
         Kind::House | Kind::BigHouse => house_front(s, &l, seed),
+        Kind::Townhouse => townhouse_front(s, &l, seed),
         Kind::Bar => pmu(s, &l),
         Kind::Superette => superette(s, &l),
         Kind::Bakery => bakery(s, &l),
         Kind::Shop => grocer(s, &l),
         Kind::Townhall => townhall(s, &l),
         Kind::Police => station(s),
-        Kind::Church | Kind::Field => {}
+        Kind::Church | Kind::Cathedral | Kind::Halles | Kind::Field => {}
     }
+}
+
+/// The ceilings of its floors, over the building's floor.
+fn floors(b: &Building) -> Vec<i32> {
+    if b.kind == Kind::Townhouse {
+        vec![CEILING, CEILING + FLOOR]
+    } else {
+        vec![CEILING]
+    }
+}
+
+/// The top of its walls.
+fn eaves(b: &Building) -> i32 {
+    floors(b).last().copied().unwrap_or(CEILING) + EAVES - CEILING
 }
 
 /// Floors, walls, the windows on the sides and the back, the roof.
 fn shell(s: &mut Site, l: &Look, p: &Palette) {
     let (w, d) = (s.w, s.d);
+    let ceilings = floors(s.b);
+    let eaves = eaves(s.b);
     for lx in 0..w {
         for lz in 0..d {
             let edge = lx == 0 || lz == 0 || lx == w - 1 || lz == d - 1;
             let corner = (lx == 0 || lx == w - 1) && (lz == 0 || lz == d - 1);
             s.set(lx, 0, lz, if edge { p.foundation } else { p.floor });
             if !edge {
-                s.set(lx, CEILING, lz, p.planks);
+                for &up in &ceilings {
+                    s.set(lx, up, lz, p.planks);
+                }
                 continue;
             }
-            for up in 1..=EAVES {
-                let stone = up == 1 || up == CEILING || (corner && up % 2 == 1);
+            for up in 1..=eaves {
+                let stone = up == 1 || ceilings.contains(&up) || (corner && up % 2 == 1);
                 s.set(lx, up, lz, if stone { l.stone } else { l.wall });
             }
         }
     }
-    for up in [2, 3, 5, 6] {
+    let mut rows = vec![2, 3];
+    for &up in &ceilings {
+        rows.extend([up + 1, up + 2]);
+    }
+    for up in rows {
         for lx in [0, w - 1] {
             s.pane(lx, up, d / 2 + 1, "minecraft:glass_pane", false);
         }
@@ -349,29 +397,35 @@ fn shell(s: &mut Site, l: &Look, p: &Palette) {
     }
     s.door(l.door);
     if l.gable {
-        roof_across(s, l);
+        roof_across(s, l, eaves);
     } else {
-        roof_along(s, l);
+        roof_along(s, l, eaves);
     }
 }
 
 /// Slopes to the street and the back, the ridge along the street.
-fn roof_along(s: &mut Site, l: &Look) {
+fn roof_along(s: &mut Site, l: &Look, eaves: i32) {
     let (w, d) = (s.w, s.d);
     let (front, back) = (s.b.facing, s.b.back());
     for lz in -1..=d {
-        let up = EAVES + (lz + 1).min(d - lz);
+        let up = eaves + (lz + 1).min(d - lz);
         for lx in -1..=w {
-            slope(s, l, [lx, up, lz], (2 * lz).cmp(&(d - 1)), [back, front]);
+            slope(
+                s,
+                &l.roof,
+                [lx, up, lz],
+                (2 * lz).cmp(&(d - 1)),
+                [back, front],
+            );
         }
         if (0..d).contains(&lz) {
-            for gable in EAVES + 1..up {
+            for gable in eaves + 1..up {
                 s.set(0, gable, lz, l.wall);
                 s.set(w - 1, gable, lz, l.wall);
             }
         }
     }
-    let peak = EAVES + (d + 1) / 2;
+    let peak = eaves + (d + 1) / 2;
     chimney(s, 0, d / 2 + 1, peak);
     if w > 7 {
         chimney(s, w - 1, d / 2 + 1, peak);
@@ -379,40 +433,46 @@ fn roof_along(s: &mut Site, l: &Look) {
 }
 
 /// The gable on the street, the ridge from front to back.
-fn roof_across(s: &mut Site, l: &Look) {
+fn roof_across(s: &mut Site, l: &Look, eaves: i32) {
     let (w, d) = (s.w, s.d);
     let (right, left) = (s.b.right(), s.b.right().opposite());
     for lx in -1..=w {
-        let up = EAVES + (lx + 1).min(w - lx);
+        let up = eaves + (lx + 1).min(w - lx);
         for lz in -1..=d {
-            slope(s, l, [lx, up, lz], (2 * lx).cmp(&(w - 1)), [right, left]);
+            slope(
+                s,
+                &l.roof,
+                [lx, up, lz],
+                (2 * lx).cmp(&(w - 1)),
+                [right, left],
+            );
         }
         if (0..w).contains(&lx) {
-            for gable in EAVES + 1..up {
+            for gable in eaves + 1..up {
                 s.set(lx, gable, 0, l.wall);
                 s.set(lx, gable, d - 1, l.wall);
             }
         }
     }
-    s.pane(w / 2, EAVES + 1, 0, "minecraft:glass_pane", true);
-    chimney(s, w / 2, d - 1, EAVES + (w + 1) / 2);
+    s.pane(w / 2, eaves + 1, 0, "minecraft:glass_pane", true);
+    chimney(s, w / 2, d - 1, eaves + (w + 1) / 2);
 }
 
 /// One block of a gable roof: stairs up to the ridge (`side`: before it,
 /// on it or past it), and the ridge itself.
-fn slope(
+pub fn slope(
     s: &mut Site,
-    l: &Look,
+    roof: &Roof,
     [lx, up, lz]: [i32; 3],
     side: std::cmp::Ordering,
     ways: [Facing; 2],
 ) {
     match side {
-        std::cmp::Ordering::Less => s.stairs(lx, up, lz, l.roof.stairs, ways[0]),
-        std::cmp::Ordering::Greater => s.stairs(lx, up, lz, l.roof.stairs, ways[1]),
+        std::cmp::Ordering::Less => s.stairs(lx, up, lz, roof.stairs, ways[0]),
+        std::cmp::Ordering::Greater => s.stairs(lx, up, lz, roof.stairs, ways[1]),
         std::cmp::Ordering::Equal => {
-            s.set(lx, up - 1, lz, l.roof.block);
-            s.slab(lx, up, lz, l.roof.slab);
+            s.set(lx, up - 1, lz, roof.block);
+            s.slab(lx, up, lz, roof.slab);
         }
     }
 }
@@ -424,8 +484,8 @@ fn chimney(s: &mut Site, lx: i32, lz: i32, peak: i32) {
     s.set(lx, peak + 2, lz, "minecraft:flower_pot");
 }
 
-/// The floor above, up a ladder: a study under the roof, always lit so
-/// that nothing spawns there.
+/// The floors above, up a ladder: a study on each, always lit so that
+/// nothing spawns there.
 fn upstairs(s: &mut Site, seed: u64) {
     let (w, d) = (s.w, s.d);
     let left = s.b.right().opposite();
@@ -436,19 +496,22 @@ fn upstairs(s: &mut Site, seed: u64) {
         Kind::Shop | Kind::Bakery => 4,
         _ => 2,
     };
-    for up in 1..=CEILING {
+    let ceilings = floors(s.b);
+    for up in 1..=ceilings.last().copied().unwrap_or(CEILING) {
         s.facing(w - 2, up, foot, "minecraft:ladder", left);
     }
-    let up = CEILING + 1;
-    for lx in 1..=2 {
-        s.set(lx, up, d - 2, "minecraft:bookshelf");
-    }
-    s.set(1, up + 1, d - 2, "minecraft:lantern");
-    let flower = ["minecraft:potted_red_tulip", "minecraft:potted_cornflower"];
-    s.set(2, up + 1, d - 2, flower[(seed % 2) as usize]);
-    s.stairs(1, up, 2, "minecraft:oak_stairs", left);
-    for lx in 3..w - 3 {
-        s.set(lx, up, d / 2, "minecraft:light_gray_carpet");
+    for ceiling in ceilings {
+        let up = ceiling + 1;
+        for lx in 1..=2 {
+            s.set(lx, up, d - 2, "minecraft:bookshelf");
+        }
+        s.set(1, up + 1, d - 2, "minecraft:lantern");
+        let flower = ["minecraft:potted_red_tulip", "minecraft:potted_cornflower"];
+        s.set(2, up + 1, d - 2, flower[(seed % 2) as usize]);
+        s.stairs(1, up, 2, "minecraft:oak_stairs", left);
+        for lx in 3..w - 3 {
+            s.set(lx, up, d / 2, "minecraft:light_gray_carpet");
+        }
     }
 }
 
@@ -475,6 +538,35 @@ fn house_front(s: &mut Site, l: &Look, seed: u64) {
         if !flowers {
             s.pane(3, CEILING + 2, 0, "minecraft:glass_pane", true);
         }
+    }
+    if seed.is_multiple_of(3) {
+        s.front(s.b.door_x(), 3, -1, "villages:street_lamp");
+    }
+}
+
+/// A town's house: two floors over the street, a balcony on the top one.
+fn townhouse_front(s: &mut Site, l: &Look, seed: u64) {
+    let w = s.w;
+    for lx in [1, w - 2] {
+        s.window(lx, 2, Some(l.shutter));
+    }
+    front_windows(s, l, &[1, 4, 7], !seed.is_multiple_of(4));
+    let top = CEILING + FLOOR;
+    for lx in [1, w - 2] {
+        s.window(lx, top + 1, Some(l.shutter));
+    }
+    // The balcony, before the middle window, a railing round it.
+    s.window(4, top + 1, None);
+    let (right, left) = (s.b.right(), s.b.right().opposite());
+    for lx in 3..=5 {
+        let slab = Block::new("minecraft:smooth_stone_slab").with("type", "top");
+        s.put(lx, top, -1, slab);
+        let sides = match lx {
+            3 => [right, right],
+            5 => [left, left],
+            _ => [right, left],
+        };
+        s.put(lx, top + 1, -1, joined("minecraft:iron_bars", sides));
     }
     if seed.is_multiple_of(3) {
         s.front(s.b.door_x(), 3, -1, "villages:street_lamp");
@@ -696,12 +788,12 @@ fn church(s: &mut Site) {
     nave(s);
     choir(s);
     tower(s);
-    spire(s);
+    spire(s, [5, 2], TOWER + 1);
     s.door("minecraft:dark_oak_door");
 }
 
 /// The church's walls: rendered, on a foot of stone.
-fn church_wall(up: i32) -> &'static str {
+pub fn church_wall(up: i32) -> &'static str {
     if up == 1 {
         "minecraft:stone_bricks"
     } else {
@@ -709,7 +801,7 @@ fn church_wall(up: i32) -> &'static str {
     }
 }
 
-const GLASS: [&str; 3] = [
+pub const GLASS: [&str; 3] = [
     "minecraft:blue_stained_glass_pane",
     "minecraft:red_stained_glass_pane",
     "minecraft:yellow_stained_glass_pane",
@@ -734,7 +826,7 @@ fn nave(s: &mut Site) {
         for lz in first - 1..=last + 1 {
             slope(
                 s,
-                &church_look(),
+                &SLATES,
                 [lx, up, lz],
                 (2 * lx).cmp(&(w - 1)),
                 [right, left],
@@ -811,7 +903,7 @@ fn choir(s: &mut Site) {
     for lx in 1..=9 {
         let up = CHOIR_WALL + lx.min(10 - lx);
         for lz in first..=d {
-            slope(s, &church_look(), [lx, up, lz], lx.cmp(&5), [right, left]);
+            slope(s, &SLATES, [lx, up, lz], lx.cmp(&5), [right, left]);
         }
         if (2..=8).contains(&lx) {
             for gable in CHOIR_WALL + 1..up {
@@ -865,17 +957,6 @@ fn choir(s: &mut Site) {
     s.set(7, 1, 15, "minecraft:lantern");
 }
 
-fn church_look() -> Look {
-    Look {
-        wall: "minecraft:smooth_sandstone",
-        stone: "minecraft:stone_bricks",
-        shutter: "villages:shutter_grey",
-        door: "minecraft:dark_oak_door",
-        roof: SLATES,
-        gable: true,
-    }
-}
-
 fn tower(s: &mut Site) {
     for up in 1..=TOWER {
         for lx in 3..=7 {
@@ -918,10 +999,12 @@ fn tower(s: &mut Site) {
     s.hanging_lantern(5, 4, 2);
 }
 
-/// The slates over the tower, narrower and narrower up to the weathercock.
-fn spire(s: &mut Site) {
-    ring(s, 3, TOWER + 1);
-    let mut up = TOWER + 1;
+/// The slates over a tower whose middle is `mid`, from `from` up,
+/// narrower and narrower up to the weathercock: 14 blocks high.
+pub fn spire(s: &mut Site, mid: [i32; 2], from: i32) {
+    let [mx, mz] = mid;
+    ring(s, mid, 3, from);
+    let mut up = from;
     // Each step: how far from the middle, its corners cut or not, how high.
     for (half, cut, high) in [
         (2, false, 2),
@@ -934,7 +1017,7 @@ fn spire(s: &mut Site) {
             for lx in -half..=half {
                 for lz in -half..=half {
                     if !(cut && i32::abs(lx) == half && i32::abs(lz) == half) {
-                        s.set(5 + lx, up, 2 + lz, SLATES.block);
+                        s.set(mx + lx, up, mz + lz, SLATES.block);
                     }
                 }
             }
@@ -942,13 +1025,13 @@ fn spire(s: &mut Site) {
         up += high;
     }
     for up in up..up + 2 {
-        s.set(5, up, 2, "minecraft:deepslate_tile_wall");
+        s.set(mx, up, mz, "minecraft:deepslate_tile_wall");
     }
-    s.facing(5, up + 2, 2, "villages:rooster", s.b.right());
+    s.facing(mx, up + 2, mz, "villages:rooster", s.b.right());
 }
 
 /// Stairs all around the spire's middle, their high side in.
-fn ring(s: &mut Site, half: i32, up: i32) {
+fn ring(s: &mut Site, [mx, mz]: [i32; 2], half: i32, up: i32) {
     let (right, left) = (s.b.right(), s.b.right().opposite());
     let (front, back) = (s.b.facing, s.b.back());
     for n in -half..=half {
@@ -959,7 +1042,7 @@ fn ring(s: &mut Site, half: i32, up: i32) {
             (half, n, left),
         ] {
             if n.abs() < half {
-                s.stairs(5 + lx, up, 2 + lz, SLATES.stairs, way);
+                s.stairs(mx + lx, up, mz + lz, SLATES.stairs, way);
             }
         }
     }
@@ -974,7 +1057,7 @@ fn ring(s: &mut Site, half: i32, up: i32) {
             .with("facing", way.name())
             .with("half", "bottom")
             .with("shape", "outer_left");
-        s.put(5 + lx, up, 2 + lz, block);
+        s.put(mx + lx, up, mz + lz, block);
     }
 }
 
@@ -1003,6 +1086,12 @@ pub fn square(c: &mut dyn Canvas, plan: &Plan) {
     for [dx, dz] in TREES {
         plane_tree(c, [cx + dx, y, cz + dz]);
     }
+    // A town's square is bigger: a plane tree in each corner too.
+    if plan.is_town() {
+        for [dx, dz] in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
+            plane_tree(c, [cx + dx * (half - 3), y, cz + dz * (half - 3)]);
+        }
+    }
     for (bench, facing) in benches(plan) {
         let seat = Block::new(p.bench).with("facing", facing.name());
         c.set(bench, seat.with("half", "bottom"));
@@ -1028,7 +1117,7 @@ fn paving(dx: i32, dz: i32, half: i32) -> &'static str {
     }
 }
 
-fn fountain(c: &mut dyn Canvas, [cx, y, cz]: [i32; 3]) {
+pub fn fountain(c: &mut dyn Canvas, [cx, y, cz]: [i32; 3]) {
     for dx in -2i32..=2 {
         for dz in -2i32..=2 {
             let at = |up| [cx + dx, y + up, cz + dz];
@@ -1090,7 +1179,7 @@ fn petanque(c: &mut dyn Canvas, [cx, y, cz]: [i32; 3]) {
 }
 
 /// A plane tree, cut flat as in every village square.
-fn plane_tree(c: &mut dyn Canvas, [x, y, z]: [i32; 3]) {
+pub fn plane_tree(c: &mut dyn Canvas, [x, y, z]: [i32; 3]) {
     c.set([x, y, z], Block::new("minecraft:grass_block"));
     for dx in -2i32..=2 {
         for dz in -2i32..=2 {

@@ -10,17 +10,30 @@ entity types of this mod, drawn by the client as people.
 
 - A structure of this mod, `villages:bourg`, in the biomes where the game puts its villages
   (plains, desert, savanna, taiga, snowy plains), one style each, and a French one for half of
-  those in plains and meadows and all of those in sunflower plains (see below). Four regions of 48 × 48 chunks
-  in five get one (`structure_set/bourgs.json`, `structure::CHANCE`), never within 10
-  chunks of a game village. Sizes 1, 2 and 3 come four, four and three times in eleven
-  (`structure::SIZES`).
+  those in plains and meadows and all of those in sunflower plains (see below). Four regions of
+  56 × 56 chunks in five get one (`structure_set/bourgs.json`, `structure::CHANCE`), never within
+  10 chunks of a game village. Sizes 1, 2 and 3 come four, four and three times in eleven
+  (`structure::SIZES`); the French style also has its towns, sizes 4 and 5, twice each in
+  fifteen.
+- Each region's place is in its first 24 × 24 chunks, so two places of this mod are always 33
+  chunks (528 blocks) apart or more. A grande ville goes only where none of the eight regions
+  around can put a place within 800 blocks (`spread::roomy`); elsewhere it is a size 3 bourg. The
+  tests in `src/spread.rs` work the places out as the game does and check both distances.
+- Worlds made before keep their villages: those already found stay where they are; the new
+  numbers only place the ones in land still to come.
 - A square in the middle (a fountain, benches, lanterns, a tree), four streets out of it and cross
   streets, as long as the land lasts: no street goes out over a lake. Then, along the streets,
-  closest to the square first: the bar, the police station (sizes 2 and 3), shops, houses (9, 15
-  or 22) and fields. Steep or wet ground is left empty; a village with fewer than 8 buildings
-  isn't built.
+  closest to the square first: the bar, the police station (sizes 2 and up), shops, houses (9, 15,
+  22, 44 or 70) and fields. Steep or wet ground is left empty; a village with fewer than 8
+  buildings isn't built.
+- Each place has a French name of its own, from its plan (`src/names.rs`): Roquebrune,
+  Saint-Cyr-sur-Loire, Castelnau-la-Gaillarde… Walking in shows it above the hotbar.
 - Every resident has a bed. A house sleeps two, a big house four; the station has two beds for
   its officers.
+- Each house has a chest at the back, between the beds: bread, apples, candles, paper, now and
+  then an emerald (`loot_table/chests/house.json`), rolled once, when it is first opened. With the
+  instruments mod, an old score in about two houses in seven. Houses already in the world stay as
+  they were.
 - Everything is built with the game's blocks, in the style's woods and stones; the French style
   adds blocks of this mod.
 
@@ -37,6 +50,25 @@ entity types of this mod, drawn by the client as people.
 - Its 31 blocks (signs, shutters, awnings, zinc counter, shelves, fridge, bistro chairs…) are in
   the creative tab "Village français", drawn by `scripts/dessiner-bourg.py`. Their front turns to whoever puts
   them down; the three blocks of a sign go from left to right.
+
+## The towns
+
+The French style's sizes 4 and 5: a ville (44 houses) and a grande ville (70), on a bigger square.
+
+- A cathedral instead of the church (`src/town.rs`): two towers with their bells, slate spires and
+  a clock, a rose window over the doors, a nave on pillars with pews and a lamp hanging over the
+  aisle, a choir and its altar.
+- Covered halles on the square: open on all sides, posts and beams under a tile roof, two rows of
+  stalls, two shopkeepers.
+- A cours from the square: a street eleven blocks wide between two rows of plane trees, with
+  lamp posts, benches and a fountain halfway.
+- More shops along the streets: bakeries, bars, supérettes and grocers (5 in a ville, 9 in a
+  grande ville), each with its staff. Half the houses are townhouses, two floors and a balcony.
+- A grande ville stands in its ramparts, 104 blocks from the middle every way: walls of stone
+  bricks with merlons, towers at the corners, and a gate between two towers where each of the
+  four streets goes out.
+- The structure's pieces stay within the 8 chunks of its start the game builds around it; the
+  ramparts are one piece per side.
 
 ## The barman and the cashier
 
@@ -72,6 +104,24 @@ With the instruments mod installed:
 - They count as dancers for the instruments mod's teuf.
 - Four seconds after the music stops, everyone goes back to their day.
 
+## Villes manchées
+
+With the instruments mod installed (0.1.26 or later: it tells which band each player plays in):
+
+- Each tune played in a place (within its radius) adds, for each player of the band, the tune's
+  highest teuf there (0 to 100) to their total in that place. Free play adds nothing.
+- At 500, the place is theirs: a big title for them (« Ville manchée ! » or « Village manché ! »
+  and the place's name), and everyone on the server reads « Pseudo a manché Nom-de-la-ville ! ».
+  Each player can manche each place once.
+- From then on, walking in shows « … manchée par toi », and now and then a resident close by
+  greets them above the hotbar (at most once in three minutes).
+- `/village` (or `/village info`), for everyone: the place's name, what it is, its people, and
+  « Ta teuf ici : 320/500 de teuf. ».
+- The totals are kept in the world's folder, `villages/manche.txt`: written every 30 seconds when
+  they change, at once when a place is manchée, and when the server stops. The test music of
+  `/village musique` counts for nothing.
+- With the screens mod installed, its board « Villes manchées »: who manched how many places.
+
 ## At night
 
 - Playing within 20 to 40 blocks (by the teuf) of a sleeper wakes them: lights go on in the
@@ -92,10 +142,15 @@ With the instruments mod installed:
 
 ## Commands
 
+For everyone:
+
+- `/village` or `/village info`: the place the player is in, and their teuf there.
+
 For operators:
 
 - `/village ici [taille] [style]`: builds a village of size 1 to 3 (2 by default) here, in the
-  biome's style or in `plains`, `desert`, `savanna`, `taiga`, `snowy` or `french`.
+  biome's style or in `plains`, `desert`, `savanna`, `taiga`, `snowy` or `french`; 4 and 5, a
+  ville and a grande ville, in the French style.
 - `/village poser <x y z> [taille] [style]`: the same, there.
 - `/village heure <heure>`: sets the time of day, 0 to 23.
 - `/village debug`: what the nearest village is doing, the time each tick takes; above each
@@ -107,7 +162,7 @@ For operators:
 
 - Nothing is computed for a village with no player within its radius plus 48 blocks. Only the
   people near a player are in the world: within 48 blocks (20 for sleepers), at most 32 per village
-  and 64 in all. The others are only a schedule.
+  (48 in a town) and 64 in all. The others are only a schedule.
 - They are sent to the players within 64 blocks only, not the 160 blocks of the wandering trader
   they copy: a player far from the others isn't sent their village.
 - People within 24 blocks of a player move every 10 ticks, the others every 40. The schedule, the

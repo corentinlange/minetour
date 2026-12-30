@@ -56,7 +56,7 @@ pub fn residents(plan: &Plan) -> Vec<Resident> {
     let beds = plan.beds();
     let mut out = Vec::new();
     for (home, b) in plan.buildings.iter().enumerate() {
-        if !matches!(b.kind, Kind::House | Kind::BigHouse) {
+        if !b.kind.is_home() {
             continue;
         }
         let family = names::family(&mut rng);
@@ -99,6 +99,11 @@ pub fn residents(plan: &Plan) -> Vec<Resident> {
             Kind::Bar => {
                 hire(Job::Bar(n), &mut out);
                 hire(Job::Bar(n), &mut out);
+            }
+            // A stall each.
+            Kind::Halles => {
+                hire(Job::Shop(n), &mut out);
+                hire(Job::Shop(n), &mut out);
             }
             Kind::Shop | Kind::Superette | Kind::Bakery => hire(Job::Shop(n), &mut out),
             Kind::Field => hire(Job::Field(n), &mut out),
@@ -163,5 +168,25 @@ mod tests {
         assert_eq!(lone.len(), 1);
         assert_eq!(lone[0].job, Job::Police(None));
         assert_eq!(residents(&p), people);
+    }
+
+    #[test]
+    fn a_town_lives_in_its_townhouses_and_works_in_its_shops() {
+        let mut flat = |_: i32, _: i32| Some(64);
+        let p = Plan::generate(6, 5, Style::French, [0, 0], &mut flat).unwrap();
+        let people = residents(&p);
+        assert!(people.len() > 150, "{}", people.len());
+        let townhouse = |r: &&Resident| p.buildings[r.home].kind == Kind::Townhouse;
+        assert!(people.iter().filter(townhouse).count() > 30);
+        // Two barmen in every bar, two at the halles, one in each shop.
+        for (n, b) in p.buildings.iter().enumerate() {
+            let workers = people.iter().filter(|r| r.workplace() == Some(n)).count();
+            let wanted = match b.kind {
+                Kind::Bar | Kind::Halles | Kind::Police => 2,
+                Kind::Shop | Kind::Superette | Kind::Bakery => 1,
+                _ => 0,
+            };
+            assert_eq!(workers, wanted, "{b:?}");
+        }
     }
 }
