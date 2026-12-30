@@ -609,22 +609,28 @@ impl Server {
 
     /// The players playing lately, with their band's teuf and beat.
     pub fn playing(&self, host: &dyn ServerHost) -> Vec<crate::Playing> {
-        let teufs: HashMap<u32, u32> = self
+        let bands: HashMap<u32, (u32, u32)> = self
             .band
             .sessions
             .iter()
-            .flat_map(|s| s.members.iter().map(|m| (m.entity, teuf::whole(s.teuf))))
+            .flat_map(|s| {
+                s.members
+                    .iter()
+                    .map(|m| (m.entity, (s.id, teuf::whole(s.teuf))))
+            })
             .collect();
         self.audience
             .recent(self.now - PLAYING_LATELY)
             .into_iter()
             .filter_map(|r| {
+                let band = bands.get(&r.player.entity().id()).copied();
                 Some(crate::Playing {
                     player: r.player.uuid(),
                     dimension: r.player.dimension(host)?.to_string(),
                     at: r.player.entity().position(host).unwrap_or(r.at),
-                    teuf: teufs.get(&r.player.entity().id()).copied().unwrap_or(0),
+                    teuf: band.map_or(0, |b| b.1),
                     beat: r.beat.unwrap_or((FREE_BEAT, 0)),
+                    band: band.map(|b| b.0),
                 })
             })
             .collect()

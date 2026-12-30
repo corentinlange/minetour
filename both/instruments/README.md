@@ -481,7 +481,8 @@ pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf>;
 // On a client: the teuf of the band it hears closest to `at` (32 blocks at most).
 pub fn teuf_near(host: &dyn ClientHost, at: [f64; 3]) -> Option<u32>;
 // The players who played in the last 2 s or play a tune: uuid, dimension, where,
-// their band's teuf (0 alone or in free play), the beat (ticks, a tick on it).
+// their band's teuf (0 alone or in free play), the beat (ticks, a tick on it), and
+// their band's id, the same for the whole tune (None in free play).
 pub fn playing(host: &dyn ServerHost) -> Vec<Playing>;
 // Another mod's people dancing now: they count as dancers in the teufs around them
 // for 3 s; each call replaces the list of that `source`.

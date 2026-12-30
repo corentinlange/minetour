@@ -170,6 +170,9 @@ pub struct Playing {
     pub teuf: u32,
     /// The beat in ticks and a game tick on it (120 a minute in free play).
     pub beat: (i64, i64),
+    /// The band they play a tune in, the same from its first note to its
+    /// last (as `start_band` numbers them); None in free play. Since 0.1.26.
+    pub band: Option<u32>,
 }
 
 /// The players who played a note in the last two seconds or play a tune.
