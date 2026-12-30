@@ -442,33 +442,15 @@ impl Hooks for Instruments {
         }
     }
 
-    /// A beer or two, sometimes, in village houses' chests.
+    /// A beer or two, sometimes, in village houses' chests; an old score in
+    /// some of the villages mod's (`server::extra_loot`).
     fn loot_table_load(&self, _: &dyn DataLoadContext, event: &mut LootTableLoadEvent<'_>) {
-        let house = event.id.starts_with("minecraft:chests/village/village_")
-            && event.id.ends_with("_house");
-        let Some(pools) = event
-            .table
-            .get_mut("pools")
-            .and_then(|p| p.as_array_mut())
-            .filter(|_| house)
-        else {
+        let Some(pool) = server::extra_loot(event.id) else {
             return;
         };
-        pools.push(mod_api::serde_json::json!({
-            "rolls": 1,
-            "entries": [
-                {
-                    "type": "minecraft:item",
-                    "name": "instruments:beer",
-                    "weight": 1,
-                    "functions": [{
-                        "function": "minecraft:set_count",
-                        "count": { "type": "minecraft:uniform", "min": 1, "max": 2 }
-                    }]
-                },
-                { "type": "minecraft:empty", "weight": 2 }
-            ]
-        }));
+        if let Some(pools) = event.table.get_mut("pools").and_then(|p| p.as_array_mut()) {
+            pools.push(pool);
+        }
     }
 
     fn player_logged_in(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
@@ -733,15 +715,21 @@ impl Hooks for Instruments {
         panel::hud(&client(), host, &mut *event.draw, event.corners);
     }
 
-    /// A score, used: its tune learned (on the server).
+    /// A score, used: its tune learned (on the server). An old score:
+    /// deciphered into a score.
     fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow {
         let click = event.click;
         let used = match host {
             HostSide::Server(host) => {
                 let score = server::score_of(&*host, click.stack).is_some();
-                score && server().use_score(host, click.player, click.hand)
+                let old = server::is_old_score(&*host, click.stack);
+                (score && server().use_score(host, click.player, click.hand))
+                    || (old && server().use_old_score(host, click.player, click.hand))
             }
-            HostSide::Client(host) => server::score_of(&*host, click.stack).is_some(),
+            HostSide::Client(host) => {
+                server::score_of(&*host, click.stack).is_some()
+                    || server::is_old_score(&*host, click.stack)
+            }
         };
         if !used {
             return Flow::Continue;

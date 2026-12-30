@@ -6,7 +6,9 @@
 use crate::instrument::{Instrument, Quality, Sound, Wear};
 use crate::play::{self, Voice};
 use crate::proto::{self, Mine, Note};
-use crate::server::{describe, enchantment_level, material, scale_of, score_name, score_of};
+use crate::server::{
+    describe, enchantment_level, is_old_score, material, scale_of, score_name, score_of,
+};
 use crate::session::{self, Session};
 use crate::tunes::{Tune, Tunes};
 use mod_api::{
@@ -1123,6 +1125,21 @@ pub(crate) fn action_bar(host: &mut dyn ClientHost, line: &str) {
 pub fn tooltip(host: &dyn ClientHost, stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
     if let Some((instrument, id)) = score_of(host, stack) {
         score_tooltip(host, instrument, &id, lines);
+        return;
+    }
+    if is_old_score(host, stack) {
+        let said = [
+            ("Clic droit : la déchiffrer.", "yellow"),
+            (
+                "Pour l'instrument de l'autre main, sinon un au hasard.",
+                "gray",
+            ),
+        ];
+        for (n, (said, color)) in said.into_iter().enumerate() {
+            let mut line = Text::literal(said);
+            line.style.color = Some(color.to_owned());
+            lines.insert((n + 1).min(lines.len()), (line, u32::MAX));
+        }
         return;
     }
     crate::percussion::tooltip(stack, lines);

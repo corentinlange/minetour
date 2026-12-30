@@ -182,6 +182,11 @@ A player plays only the tunes they know, instrument by instrument. Everyone know
 - from a **score** ("Partition : La Marche (trompette)"): right click, the tune is known for good on
   that instrument and the score is gone (one already known stays, and says so). The score's seal
   takes the tune's colour, its corner shows the instrument.
+- from an **old score** ("Partition ancienne"), found in about two in seven of the villages mod's
+  houses' chests (never two in one): right click deciphers it into the score of one of the server's
+  own tunes, for the instrument held in the other hand (else any instrument with a part in them),
+  one the player doesn't know on it if there is one. A server with no tune of its own leaves it
+  unread, and says so. The pool is added to `villages:chests/house` here (`server::extra_loot`).
 - by **reading** it with a band: joining a band whose tune one doesn't know reads it ("déchiffrer"),
   with many more wrong notes (30 % of the notes that would have been right go wrong). Each bar read
   in full counts; three times through the tune (`reading_times`) and it is known. The menu and the
@@ -368,6 +373,9 @@ and leaves its **Capsule de bière** (bottle cap, stacks to 64). Any drink of th
 
 **Partition vierge** (blank score): a paper and an ink sac. A tune known is written on it from the
 tunes' menu (see Knowing a tune).
+
+**Partition ancienne** (old score, `instruments:old_score`): not crafted, found in the villages
+mod's houses; deciphered into a score (see Knowing a tune).
 
 ## The audience
 

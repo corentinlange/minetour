@@ -4,7 +4,7 @@ both/instruments/assets/instruments/textures/item/*.png.
 
 Each instrument comes new, dented ("poqué") and very dented ("très poqué"),
 and there are the drums' accessories, the bottle cap, the beer, and the
-scores: the sheet (blank, and written), its wax seal in greys (the game
+scores: the sheet (blank, old, and written), its wax seal in greys (the game
 tints it in the tune's colour) and a small picture of each instrument to
 put on it. Written by hand, without libraries: every
 pixel is a material and a shade from 0 (the outline) to 4 (the shine), lit
@@ -45,6 +45,8 @@ PALETTES = {
     "cap_red": [(70, 10, 12), (150, 26, 30), (196, 44, 44), (226, 76, 70), (248, 140, 128)],
     "paper": [(92, 72, 44), (196, 172, 128), (226, 208, 168), (240, 228, 196), (252, 246, 226)],
     "ink": [(24, 20, 18), (48, 40, 34), (70, 60, 50), (96, 84, 70), (120, 108, 92)],
+    "old_paper": [(70, 46, 20), (156, 116, 62), (194, 156, 96), (216, 186, 126), (234, 212, 158)],
+    "sepia": [(56, 34, 16), (90, 58, 30), (118, 82, 46), (144, 106, 64), (168, 130, 84)],
     "seal": [(60, 60, 60), (150, 150, 150), (196, 196, 196), (226, 226, 226), (250, 250, 250)],
 }
 METALS = {"brass", "silver", "red", "blue"}
@@ -825,6 +827,40 @@ def score_sheet(written):
     return c
 
 
+def old_score():
+    """A score found in an old house: the sheet yellowed, torn at its
+    edges and stained, the staves faded, a few notes still there."""
+    rng = random.Random(11)
+    c = Canvas()
+    for y in range(3, 29):
+        for x in range(5, 27):
+            if x + y > 50 or x + y < 11:
+                continue
+            ragged = x in (5, 26) or y in (3, 28)
+            if ragged and rng.random() < 0.4:
+                continue
+            c.put(x, y, "old_paper", 3 if (x + y) % 7 else 2)
+    for x, y in ((25, 25), (24, 26), (25, 26), (26, 24)):
+        c.put(x, y, "old_paper", 1)
+    for y in range(SIZE):
+        for x in range(SIZE):
+            if math.dist((x + 0.5, y + 0.5), (19.5, 21.5)) <= 3.6 and c.mat[y][x]:
+                c.put(x, y, "old_paper", 2)
+    for top in (6, 15):
+        for line in range(5):
+            y = top + 2 * line
+            for x in range(7, 25):
+                if x + y <= 48 and c.mat[y][x] and rng.random() > 0.1:
+                    c.put(x, y, "sepia", 3)
+    for x, y in ((10, 9), (13, 11), (17, 8), (21, 10), (11, 18), (15, 20), (19, 17)):
+        c.put(x, y, "sepia", 0)
+        c.put(x + 1, y, "sepia", 0)
+        for stem in range(1, 4):
+            c.put(x + 1, y - stem, "sepia", 1)
+    c.outline()
+    return c
+
+
 def score_seal():
     """A round wax seal, in greys: the game tints it."""
     c = Canvas()
@@ -907,7 +943,9 @@ def main():
     blank = score_sheet(False).rgba()
     written = score_sheet(True).rgba()
     seal = score_seal().rgba()
+    old = old_score().rgba()
     (OUT / "blank_score.png").write_bytes(png(blank))
+    (OUT / "old_score.png").write_bytes(png(old))
     (OUT / "score.png").write_bytes(png(written))
     (OUT / "score_seal.png").write_bytes(png(seal))
     marks = []
@@ -923,7 +961,7 @@ def main():
         (out / "instruments-planche.png").write_bytes(png(enlarged(sheet, 3, 8)))
         # The scores, their seal tinted red, each instrument on one.
         red = (176, 48, 42)
-        scores = [blank]
+        scores = [blank, old]
         for mark in marks:
             layers = [written, [[(px[0] * red[0] // 255, px[1] * red[1] // 255, px[2] * red[2] // 255, px[3])
                                  for px in row] for row in seal], mark]
