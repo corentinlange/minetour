@@ -7,7 +7,8 @@
 //! - `plan`: where the square, streets and buildings go, from a seed;
 //!   `build`, `french`, `town` and `palette`: their blocks; `structure`:
 //!   in new chunks, `spread` keeping them apart; `decor`: the mod's own
-//!   blocks in a player's hands.
+//!   blocks in a player's hands;
+//!   `loot`: the houses' chests.
 //! - `people`, `names`, `schedule`: who lives there and what they do when.
 //! - `music`, `night`: how they take a player's music, by day and by night;
 //!   `manche`: the teuf each player brought each place.
@@ -21,6 +22,7 @@ mod client;
 mod decor;
 mod french;
 mod look;
+mod loot;
 mod manche;
 mod music;
 mod names;

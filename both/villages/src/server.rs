@@ -2205,6 +2205,12 @@ impl Canvas for LevelCanvas<'_> {
         }
         None
     }
+
+    fn loot(&mut self, pos: [i32; 3], table: &'static str, seed: u64) {
+        if let Some(chest) = self.host.block_entity(self.level, pos) {
+            let _ = chest.merge_data(self.host, crate::loot::waiting(table, seed));
+        }
+    }
 }
 
 #[cfg(test)]

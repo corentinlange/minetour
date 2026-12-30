@@ -13,6 +13,7 @@ use crate::session::{self, Band, Outcome, Place, Player, Session};
 use crate::stats::Stats;
 use crate::teuf::{self, Drinks};
 use crate::tunes::{Tune, Tunes, part_label};
+use mod_api::serde_json::{Value, json};
 use mod_api::{
     Compound, EntityRef, Hand, Host, Identifier, ItemKey, ItemStack, LevelRef, LivingRef,
     PayloadBytes, PayloadId, PlayerRef, ServerHost, SoundSource, Tag, Text,
@@ -64,6 +65,11 @@ pub const BOTTLE_CAP: &str = "instruments:bottle_cap";
 pub const SCORE: &str = "instruments:score";
 /// A blank score, to write one on.
 pub const BLANK_SCORE: &str = "instruments:blank_score";
+/// An old score, from a chest of the villages mod's houses: deciphered when
+/// used.
+pub const OLD_SCORE: &str = "instruments:old_score";
+/// The loot table of the villages mod's houses' chests.
+const VILLAGE_HOUSE_CHEST: &str = "villages:chests/house";
 /// The instrument's scale, in its custom data.
 const SCALE_DATA: &str = "instruments_scale";
 /// The most a server's own tune takes on the wire.
@@ -901,17 +907,76 @@ impl Server {
         }
         tell(host, player, &format!("Tu as appris « {name} » {on} !"));
         self.send_known(host, player);
-        let at = player.entity().position(&*host);
-        if let (Some(at), Some(level)) = (at, player.level(&*host)) {
-            let _ = level.play_sound(
-                host,
-                "minecraft:item.book.page_turn",
-                at,
-                SoundSource::Players,
-                1.0,
-                1.0,
-            );
+        page_turn(host, player);
+        true
+    }
+
+    /// An old score used from `hand`: deciphered into the score of one of
+    /// the server's own tunes, for the instrument in the other hand or any,
+    /// one the player doesn't know if there is one. It stays when the server
+    /// has no tune of its own. False when it isn't an old score.
+    pub fn use_old_score(&mut self, host: &mut dyn ServerHost, uuid: u128, hand: Hand) -> bool {
+        let Some(player) = host
+            .players()
+            .server_players()
+            .into_iter()
+            .find(|p| p.uuid() == uuid)
+        else {
+            return false;
+        };
+        let living = LivingRef::new(player.entity());
+        let Some(stack) = living
+            .hand_item(&*host, hand)
+            .filter(|s| is_old_score(&*host, s))
+        else {
+            return false;
+        };
+        let other = match hand {
+            Hand::Main => Hand::Off,
+            Hand::Off => Hand::Main,
+        };
+        let held = living
+            .hand_item(&*host, other)
+            .and_then(|s| identify(&s))
+            .map(|(i, _)| i);
+        let roll = play::seed(&[uuid as u64, (uuid >> 64) as u64, self.now as u64]);
+        let tunes = self.tunes.extra();
+        let Some((n, instrument)) = self.repertoire.decipher(uuid, tunes, held, roll) else {
+            let line = "Aucun morceau sur ce serveur : la partition ancienne reste illisible.";
+            action_bar(host, player, line);
+            return true;
+        };
+        let tune = tunes[n].clone();
+        let slot = match hand {
+            Hand::Main => player.selected_slot(&*host).map(|s| s as u32),
+            Hand::Off => Some(OFFHAND_SLOT),
+        };
+        let (Some(slot), Some(score)) = (slot, score_stack(&*host, &tune, instrument)) else {
+            return true;
+        };
+        // The last one turns into the score in hand; else it comes beside.
+        let done = match stack.shrink(1) {
+            None => player.set_inventory_slot(host, slot, Some(score)).is_ok(),
+            Some(rest) => {
+                player.set_inventory_slot(host, slot, Some(rest)).is_ok()
+                    && player.give_stack(host, score).is_ok()
+            }
+        };
+        if !done {
+            return true;
         }
+        let on = instrument.on_it();
+        let known = if self.repertoire.knows(uuid, &tune.id, instrument) {
+            " Tu le connais déjà."
+        } else {
+            ""
+        };
+        let line = format!(
+            "Tu déchiffres la partition ancienne : « {} » {on} !{known}",
+            tune.name
+        );
+        tell(host, player, &line);
+        page_turn(host, player);
         true
     }
 
@@ -1206,6 +1271,47 @@ pub fn score_of(host: &dyn Host, stack: &ItemStack) -> Option<(Instrument, Strin
     Some((instrument, strings.get(1)?.clone()))
 }
 
+/// Whether `stack` is an old score, still to decipher.
+pub fn is_old_score(host: &dyn Host, stack: &ItemStack) -> bool {
+    Identifier::parse(OLD_SCORE)
+        .ok()
+        .and_then(|id| host.item_key(&id))
+        .is_some_and(|key| stack.item() == key)
+}
+
+/// What the mod adds to loot table `id`: a beer or two, sometimes, in the
+/// game's village houses' chests; an old score in about two of the villages
+/// mod's houses in seven, one at most.
+pub fn extra_loot(id: &str) -> Option<Value> {
+    if id == VILLAGE_HOUSE_CHEST {
+        return Some(json!({
+            "rolls": 1,
+            "entries": [
+                { "type": "minecraft:item", "name": OLD_SCORE, "weight": 2 },
+                { "type": "minecraft:empty", "weight": 5 }
+            ]
+        }));
+    }
+    let house = id.starts_with("minecraft:chests/village/village_") && id.ends_with("_house");
+    house.then(|| {
+        json!({
+            "rolls": 1,
+            "entries": [
+                {
+                    "type": "minecraft:item",
+                    "name": "instruments:beer",
+                    "weight": 1,
+                    "functions": [{
+                        "function": "minecraft:set_count",
+                        "count": { "type": "minecraft:uniform", "min": 1, "max": 2 }
+                    }]
+                },
+                { "type": "minecraft:empty", "weight": 2 }
+            ]
+        })
+    })
+}
+
 /// A score of `tune` for `instrument`: its name, and what its picture
 /// shows (the instrument, the tune's colour).
 pub fn score_stack(host: &dyn Host, tune: &Tune, instrument: Instrument) -> Option<ItemStack> {
@@ -1489,6 +1595,21 @@ fn send(host: &mut dyn ServerHost, to: &[PlayerRef], id: &str, bytes: Vec<u8>) {
     }
 }
 
+/// A page turned, where `player` stands.
+fn page_turn(host: &mut dyn ServerHost, player: PlayerRef) {
+    let at = player.entity().position(&*host);
+    if let (Some(at), Some(level)) = (at, player.level(&*host)) {
+        let _ = level.play_sound(
+            host,
+            "minecraft:item.book.page_turn",
+            at,
+            SoundSource::Players,
+            1.0,
+            1.0,
+        );
+    }
+}
+
 fn action_bar(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
     let _ = player.action_bar(host, Text::literal(line));
 }
@@ -1510,6 +1631,35 @@ mod tests {
         set_dancers("test-a", Vec::new());
         assert_eq!(other_dancers(near), 1);
         set_dancers("test-b", Vec::new());
+    }
+
+    #[test]
+    fn an_old_score_in_two_village_houses_in_seven() {
+        let pool = extra_loot("villages:chests/house").unwrap();
+        // One roll of one item: never two old scores in a chest.
+        assert_eq!(pool["rolls"], 1);
+        let entries = pool["entries"].as_array().unwrap();
+        let weight = |kind: &str| -> f64 {
+            entries
+                .iter()
+                .filter(|e| e["type"] == kind)
+                .map(|e| e["weight"].as_f64().unwrap())
+                .sum()
+        };
+        let score =
+            weight("minecraft:item") / (weight("minecraft:item") + weight("minecraft:empty"));
+        assert!((0.25..=1.0 / 3.0).contains(&score), "{score}");
+        let item = entries
+            .iter()
+            .find(|e| e["type"] == "minecraft:item")
+            .unwrap();
+        assert_eq!(item["name"], OLD_SCORE);
+        assert!(item.get("functions").is_none());
+        // The game's village houses: a beer, sometimes.
+        let beer = extra_loot("minecraft:chests/village/village_plains_house").unwrap();
+        assert_eq!(beer["entries"][0]["name"], "instruments:beer");
+        assert!(extra_loot("minecraft:chests/village/village_weaponsmith").is_none());
+        assert!(extra_loot("minecraft:chests/simple_dungeon").is_none());
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::tunes::Tune;
 use mod_api::serde_json::{self, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const SAVE_EVERY: Duration = Duration::from_secs(60);
@@ -131,6 +132,42 @@ impl Repertoire {
         Progress::Reading(bars / tune.bar_count().max(1), self.reading_times.max(1))
     }
 
+    /// What an old score turns into for `uuid`: one of `tunes` and an
+    /// instrument with a part in it, `held` when one of them has a part for
+    /// it, else any; a tune they don't know on it if there is one. `roll`
+    /// picks. None when no tune has anything to play.
+    pub fn decipher(
+        &self,
+        uuid: u128,
+        tunes: &[Arc<Tune>],
+        held: Option<Instrument>,
+        roll: u64,
+    ) -> Option<(usize, Instrument)> {
+        let mut pieces: Vec<(usize, Instrument)> = tunes
+            .iter()
+            .enumerate()
+            .flat_map(|(n, tune)| {
+                Instrument::ALL
+                    .into_iter()
+                    .filter(move |i| tune.has_part(*i))
+                    .map(move |i| (n, i))
+            })
+            .collect();
+        if pieces.iter().any(|&(_, i)| Some(i) == held) {
+            pieces.retain(|&(_, i)| Some(i) == held);
+        }
+        let unknown: Vec<(usize, Instrument)> = pieces
+            .iter()
+            .copied()
+            .filter(|&(n, i)| !self.knows(uuid, &tunes[n].id, i))
+            .collect();
+        let from = if unknown.is_empty() { pieces } else { unknown };
+        if from.is_empty() {
+            return None;
+        }
+        Some(from[(roll % from.len() as u64) as usize])
+    }
+
     /// Writes the file when the reading's progress waited a minute.
     pub fn save_if_due(&mut self) {
         if self.saved.elapsed() >= SAVE_EVERY {
@@ -235,6 +272,79 @@ mod tests {
         // Only on that instrument.
         assert!(!r.knows(ALICE, "charge", Instrument::Trombone));
         assert!(r.learn(ALICE, "charge", Instrument::Trombone));
+    }
+
+    /// The built-in tunes, standing for a server's own: each has a part for
+    /// the band's first seven instruments, none for the flute.
+    fn server_tunes() -> Vec<Arc<Tune>> {
+        Tunes::default().iter().cloned().collect()
+    }
+
+    #[test]
+    fn an_old_score_gives_a_tune_not_known_yet() {
+        let tunes = server_tunes();
+        let mut r = Repertoire::default();
+        let last = tunes.len() - 1;
+        for tune in &tunes[..last] {
+            r.learn(ALICE, &tune.id, Instrument::Trumpet);
+        }
+        for roll in 0..50 {
+            assert_eq!(
+                r.decipher(ALICE, &tunes, Some(Instrument::Trumpet), roll),
+                Some((last, Instrument::Trumpet))
+            );
+        }
+        // Nothing in the other hand: any instrument, still a tune not known.
+        let mut instruments = BTreeSet::new();
+        for roll in 0..200 {
+            let (n, i) = r.decipher(ALICE, &tunes, None, roll).unwrap();
+            assert!(tunes[n].has_part(i));
+            assert!(!r.knows(ALICE, &tunes[n].id, i));
+            instruments.insert(i.id());
+        }
+        assert_eq!(instruments.len(), 7);
+        // All known on the trumpet: one of them all the same.
+        r.learn(ALICE, &tunes[last].id, Instrument::Trumpet);
+        let (_, i) = r
+            .decipher(ALICE, &tunes, Some(Instrument::Trumpet), 3)
+            .unwrap();
+        assert_eq!(i, Instrument::Trumpet);
+    }
+
+    #[test]
+    fn an_old_score_with_no_tune_stays_unread() {
+        let r = Repertoire::default();
+        assert_eq!(r.decipher(ALICE, &[], Some(Instrument::Trumpet), 0), None);
+        assert_eq!(r.decipher(ALICE, &[], None, 9), None);
+    }
+
+    #[test]
+    fn an_old_score_with_one_tune_gives_that_one() {
+        let one = vec![server_tunes()[2].clone()];
+        // Known by everyone: it comes all the same.
+        let mut r = Repertoire {
+            everyone: vec![one[0].id.clone()],
+            ..Repertoire::default()
+        };
+        for roll in 0..20 {
+            let (n, i) = r
+                .decipher(ALICE, &one, Some(Instrument::Trombone), roll)
+                .unwrap();
+            assert_eq!((n, i), (0, Instrument::Trombone));
+            // A flute has no part in it: another instrument, known or not.
+            let (n, i) = r
+                .decipher(ALICE, &one, Some(Instrument::Flute), roll)
+                .unwrap();
+            assert_eq!(n, 0);
+            assert!(one[0].has_part(i));
+        }
+        // Learned on the trumpet only: on another instrument.
+        r.everyone.clear();
+        r.learn(ALICE, &one[0].id, Instrument::Trumpet);
+        for roll in 0..20 {
+            let (_, i) = r.decipher(ALICE, &one, None, roll).unwrap();
+            assert_ne!(i, Instrument::Trumpet);
+        }
     }
 
     #[test]
