@@ -249,6 +249,7 @@ pub fn all_names() -> Vec<&'static str> {
         "minecraft:oak_wall_hanging_sign",
     ];
     names.extend(crate::french::NAMES);
+    names.extend(crate::town::NAMES);
     for style in Style::ALL {
         let p = palette(style);
         names.extend([
@@ -279,7 +280,11 @@ mod tests {
     #[test]
     fn every_block_built_is_named_at_start() {
         let names = all_names();
-        for code in [include_str!("build.rs"), include_str!("french.rs")] {
+        for code in [
+            include_str!("build.rs"),
+            include_str!("french.rs"),
+            include_str!("town.rs"),
+        ] {
             let code = code.split("#[cfg(test)]").next().unwrap();
             for piece in code.split('"').skip(1).step_by(2) {
                 if piece.starts_with("minecraft:") || piece.starts_with("villages:") {

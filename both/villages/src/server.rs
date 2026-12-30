@@ -10,7 +10,9 @@
 //! two seconds farther; a few new paths at most each time.
 use crate::build::{self, Canvas, Cell};
 use crate::client::{CHATTING, DANCING, SITTING, SLEEPING, STANDING};
+use crate::manche::{self, Busker, Manched, Place};
 use crate::music::{self, Phase};
+use crate::names;
 use crate::night::{self, Complaint, Event, Ground, Stage};
 use crate::palette::Block;
 use crate::people::{self, Job, Resident};
@@ -26,6 +28,7 @@ use mod_api::{
     ServerHost, SoundSource, Tag, Text,
 };
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -51,8 +54,10 @@ const HIDE: f64 = 60.0;
 /// Sent to the players within this, not the template's 160 blocks: a
 /// player far from the others isn't sent their village.
 const TRACKED: f64 = 64.0;
-/// The most people out in the world, in one village and in all.
+/// The most people out in the world, in one village (a town is busier)
+/// and in all.
 const MOST_IN_VILLAGE: usize = 32;
+const MOST_IN_TOWN: usize = 48;
 const MOST: usize = 64;
 /// New paths asked for, at most, each time a village acts.
 const PATHS: usize = 8;
@@ -90,6 +95,23 @@ const STRUCTURE: &str = "villages:bourg";
 const TEST_BEAT: i64 = 10;
 /// The tag of the people, for `/kill @e[tag=villages.person]`.
 const PERSON_TAG: &str = "villages.person";
+/// The teuf of the places manchées is written this often at most (ticks),
+/// and at once when a place is manchée.
+const SAVE_EVERY: i64 = 20 * 30;
+/// The people greet a player who manched their place: not twice within
+/// this (ticks), one second in this many, someone this close.
+const GREET_EVERY: i64 = 20 * 180;
+const GREET_ODDS: u64 = 12;
+const GREET_NEAR: f64 = 8.0;
+const GREETINGS: [&str; 7] = [
+    "Salut l'artiste !",
+    "Ah, c'est toi qui as fait danser tout le monde !",
+    "On en parle encore au PMU, de ta teuf.",
+    "Tu nous rejoues un morceau ce soir ?",
+    "Respect, {}.",
+    "{} ! Ça, c'est quelqu'un d'ici.",
+    "Quand tu veux pour la fête du village, {} !",
+];
 
 /// The game rule that lets the police come at night (`villages:night_police`).
 pub static NIGHT_POLICE: OnceLock<BoolGameRuleKey> = OnceLock::new();
@@ -179,7 +201,12 @@ struct Person {
 struct Village {
     dimension: String,
     plan: Plan,
+    /// Its name, from its plan's seed.
+    name: String,
     radius: f64,
+    /// Its square left the world while a player was there: forgotten once
+    /// nobody is.
+    unloaded: bool,
     residents: Vec<Resident>,
     people: Vec<Person>,
     benches: Vec<([i32; 3], Facing)>,
@@ -197,7 +224,9 @@ impl Village {
         let people = residents.iter().map(|_| Person::default()).collect();
         Village {
             dimension,
+            name: names::of_place(&plan),
             radius: f64::from(plan.radius()),
+            unloaded: false,
             benches: build::benches(&plan),
             chats: build::chat_spots(&plan),
             residents,
@@ -212,6 +241,20 @@ impl Village {
 
     fn center(&self) -> [f64; 3] {
         standing(self.plan.center)
+    }
+
+    fn place(&self) -> Place {
+        (self.dimension.clone(), self.plan.center)
+    }
+
+    /// What it is, in words: a bourg, a ville, a grande ville.
+    fn kind(&self) -> &'static str {
+        match self.plan.size {
+            5 => "grande ville",
+            4 => "ville",
+            _ if self.plan.style == Style::French => "bourg",
+            _ => "village",
+        }
     }
 
     fn bodies(&self) -> usize {
@@ -234,6 +277,8 @@ struct Musician {
     at: [f64; 3],
     teuf: u32,
     beat: (i64, i64),
+    /// The band they play a tune in; None in free play and test music.
+    band: Option<u32>,
 }
 
 #[derive(Default)]
@@ -261,6 +306,13 @@ pub struct Villages {
     /// `/village musique`: a player who "plays" without an instrument,
     /// until when, at what teuf.
     test_music: Option<(PlayerRef, i64, u32)>,
+    /// Where the teuf of the places manchées is kept, and when it was.
+    manche_file: Option<PathBuf>,
+    saved: i64,
+    /// The place each player is in, last time they were in one.
+    visiting: HashMap<u128, Place>,
+    /// When the people last greeted each player.
+    greeted: HashMap<u128, i64>,
 }
 
 impl Villages {
@@ -387,7 +439,9 @@ impl Villages {
         }
     }
 
-    /// The villages whose square left the world: forgotten until it comes back.
+    /// The villages whose square left the world: forgotten until it comes
+    /// back. A player at the far end of a town may see its square go: it
+    /// is forgotten once nobody is there.
     fn take_unloads(&mut self, host: &mut dyn ServerHost) {
         let gone = std::mem::take(&mut *UNLOADED.lock().unwrap_or_else(|e| e.into_inner()));
         if gone.is_empty() {
@@ -395,14 +449,17 @@ impl Villages {
         }
         let mut i = 0;
         while i < self.villages.len() {
-            let v = &self.villages[i];
+            let v = &mut self.villages[i];
             let [x, _, z] = v.plan.center;
             let chunk = [x.div_euclid(16), z.div_euclid(16)];
-            if gone.iter().any(|(d, c)| *d == v.dimension && *c == chunk) {
+            if !gone.iter().any(|(d, c)| *d == v.dimension && *c == chunk) {
+                i += 1;
+            } else if v.active {
+                v.unloaded = true;
+                i += 1;
+            } else {
                 let mut v = self.villages.swap_remove(i);
                 hide_all(host, &mut v);
-            } else {
-                i += 1;
             }
         }
     }
@@ -444,6 +501,7 @@ impl Villages {
                 }
             }
         }
+        self.villages.retain(|v| v.active || !v.unloaded);
         let mut ground = |at: [f64; 3]| standable(&*host, at);
         self.listen(now, &mut ground);
         self.night(host, day_time);
@@ -457,6 +515,194 @@ impl Villages {
         }
         self.tell_clients(host, seers);
         self.report_dancers();
+        self.busk(host, seers);
+        self.greet(host, seers);
+    }
+
+    /// The village `at` is in (or within `margin` of), the closest.
+    fn village_at(&self, dimension: &str, at: [f64; 3], margin: f64) -> Option<&Village> {
+        self.villages
+            .iter()
+            .filter(|v| v.dimension == dimension && flat(v.center(), at) <= v.radius + margin)
+            .min_by(|a, b| flat(a.center(), at).total_cmp(&flat(b.center(), at)))
+    }
+
+    /// The server started: the teuf of the places manchées, from the
+    /// world's folder.
+    pub fn start(&mut self, host: &dyn ServerHost) {
+        self.running = true;
+        self.manche_file = host.world_dir().map(|d| d.join(manche::FILE));
+        let ledger = match &self.manche_file {
+            Some(file) => match std::fs::read_to_string(file) {
+                Ok(text) => manche::Ledger::from_text(&text),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => manche::Ledger::default(),
+                Err(e) => {
+                    // Not written over: it may come back.
+                    log::error!("villages: reading {}: {e}", file.display());
+                    self.manche_file = None;
+                    manche::Ledger::default()
+                }
+            },
+            None => {
+                log::warn!("villages: no world folder, the teuf of the places won't be kept");
+                manche::Ledger::default()
+            }
+        };
+        *manche::ledger() = ledger;
+    }
+
+    /// Writes the ledger, through a file renamed over the old one.
+    fn save_ledger(&mut self) {
+        self.saved = self.now;
+        let Some(file) = &self.manche_file else {
+            return;
+        };
+        let text = {
+            let mut ledger = manche::ledger();
+            ledger.dirty = false;
+            ledger.to_text()
+        };
+        let tmp = file.with_extension("tmp");
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&tmp, text))
+            .and_then(|()| std::fs::rename(&tmp, file));
+        if let Err(e) = written {
+            log::error!("villages: writing {}: {e}", file.display());
+        }
+    }
+
+    /// The concerts played in the villages, to each player's teuf there;
+    /// whoever makes a place theirs hears it, and the whole server too.
+    fn busk(&mut self, host: &mut dyn ServerHost, seers: &[Seer]) {
+        let mut buskers = Vec::new();
+        for m in &self.musicians {
+            let (Some(band), Some(v)) = (m.band, self.village_at(&m.dimension, m.at, 0.0)) else {
+                continue;
+            };
+            let Some(s) = seers.iter().find(|s| s.player.uuid() == m.player) else {
+                continue;
+            };
+            buskers.push(Busker {
+                player: m.player,
+                name: s.player.name(&*host).unwrap_or_default(),
+                band,
+                place: v.place(),
+                place_name: v.name.clone(),
+                teuf: m.teuf,
+            });
+        }
+        let (done, dirty) = {
+            let mut ledger = manche::ledger();
+            (ledger.hear(&buskers), ledger.dirty)
+        };
+        for m in &done {
+            self.announce(host, seers, m);
+        }
+        if dirty && (!done.is_empty() || self.now - self.saved >= SAVE_EVERY) {
+            self.save_ledger();
+        }
+    }
+
+    /// A big title for the player who made `m.place` theirs, a line for
+    /// everyone.
+    fn announce(&self, host: &mut dyn ServerHost, seers: &[Seer], m: &Manched) {
+        log::info!("villages: {} manched {}", m.name, m.place_name);
+        let town = self
+            .villages
+            .iter()
+            .find(|v| v.place() == m.place)
+            .is_some_and(|v| v.plan.is_town());
+        if let Some(s) = seers.iter().find(|s| s.player.uuid() == m.player) {
+            let what = if town {
+                "Ville manchée !"
+            } else {
+                "Village manché !"
+            };
+            s.player.title_times(host, 10, 80, 30);
+            let _ = s.player.subtitle(host, Text::literal(what));
+            let _ = s.player.title(host, Text::literal(m.place_name.clone()));
+        }
+        let line = format!("{} a manché {} !", m.name, m.place_name);
+        for p in host.players().server_players() {
+            let _ = p.tell(host, Text::literal(line.clone()));
+        }
+    }
+
+    /// Who walks into a place reads its name; who manched it hears its
+    /// people greet them, now and then.
+    fn greet(&mut self, host: &mut dyn ServerHost, seers: &[Seer]) {
+        for s in seers {
+            let uuid = s.player.uuid();
+            let Some(v) = self.village_at(&s.dimension, s.at, 0.0) else {
+                if self.village_at(&s.dimension, s.at, 24.0).is_none() {
+                    self.visiting.remove(&uuid);
+                }
+                continue;
+            };
+            let place = v.place();
+            let manched = manche::ledger().manched(&place, uuid);
+            if self.visiting.get(&uuid) != Some(&place) {
+                let line = if manched {
+                    let mark = if v.plan.is_town() {
+                        "manchée"
+                    } else {
+                        "manché"
+                    };
+                    format!("{} · {} {mark} par toi", v.name, v.kind())
+                } else {
+                    format!("{} · {}", v.name, v.kind())
+                };
+                let _ = s.player.action_bar(host, Text::literal(line));
+                self.visiting.insert(uuid, place);
+                continue;
+            }
+            let last = self.greeted.get(&uuid).copied().unwrap_or(i64::MIN / 2);
+            let roll = rng::hash(&[uuid as u64, (uuid >> 64) as u64, self.now as u64]);
+            if !manched || self.now - last < GREET_EVERY || !roll.is_multiple_of(GREET_ODDS) {
+                continue;
+            }
+            let near = v.people.iter().enumerate().find_map(|(i, p)| {
+                let body = p.body.as_ref()?;
+                let free = !body.asleep && p.listening.is_none() && p.duty.is_none();
+                let at = body.entity.position(&*host)?;
+                (free && flat(at, s.at) < GREET_NEAR).then(|| v.residents[i].name.clone())
+            });
+            let Some(who) = near else {
+                continue;
+            };
+            let name = s.player.name(&*host).unwrap_or_default();
+            let line =
+                GREETINGS[(roll / GREET_ODDS) as usize % GREETINGS.len()].replace("{}", &name);
+            let _ = s
+                .player
+                .action_bar(host, Text::literal(format!("§e{who}§r : « {line} »")));
+            self.greeted.insert(uuid, self.now);
+        }
+    }
+
+    /// `/village` and `/village info`: the place `player` is in, and their
+    /// teuf there.
+    pub fn info(&self, dimension: &str, at: [f64; 3], player: u128) -> Vec<String> {
+        let Some(v) = self.village_at(dimension, at, 16.0) else {
+            return vec!["Aucun village ici.".into()];
+        };
+        let total = manche::ledger().total(&v.place(), player);
+        let teuf = if total >= manche::GOAL {
+            format!("Tu as manché {} : {total} de teuf.", v.name)
+        } else {
+            format!("Ta teuf ici : {total}/{} de teuf.", manche::GOAL)
+        };
+        vec![
+            format!(
+                "{} : {}, {} habitants.",
+                v.name,
+                v.kind(),
+                v.residents.len()
+            ),
+            teuf,
+        ]
     }
 
     /// The people who hear a player play stop, come and dance; those whose
@@ -616,8 +862,7 @@ impl Villages {
                 match event {
                     Event::Wake | Event::Hush => {
                         for (b, building) in v.plan.buildings.iter().enumerate() {
-                            if matches!(building.kind, Kind::House | Kind::BigHouse)
-                                && flat(building.middle(), at) <= reach + 4.0
+                            if building.kind.is_home() && flat(building.middle(), at) <= reach + 4.0
                             {
                                 v.woken.insert(b, now + night::QUIET_LIGHTS * 20);
                             }
@@ -961,6 +1206,7 @@ impl Villages {
             at: player.entity().position(host)?,
             teuf,
             beat: (TEST_BEAT, 0),
+            band: None,
         })
     }
 
@@ -988,11 +1234,15 @@ impl Villages {
         );
     }
 
-    /// The server stops: everyone out of the world.
+    /// The server stops: everyone out of the world, the concerts counted.
     pub fn stop(&mut self, host: &mut dyn ServerHost) {
         for v in &mut self.villages {
             hide_all(host, v);
         }
+        for m in manche::ledger().close() {
+            log::info!("villages: {} manched {}", m.name, m.place_name);
+        }
+        self.save_ledger();
         self.villages.clear();
         self.complaints.clear();
         self.running = false;
@@ -1037,7 +1287,8 @@ impl Villages {
             .ok_or("Le village est posé, mais son repère n'a pas pu être placé.")?;
         let people = people::residents(&plan).len();
         let answer = format!(
-            "Village posé : taille {}, style {}, {} bâtiments, {people} habitants, {written} blocs, au centre {} {} {}.",
+            "{} posé : taille {}, style {}, {} bâtiments, {people} habitants, {written} blocs, au centre {} {} {}.",
+            names::of_place(&plan),
             plan.size,
             plan.style.name(),
             plan.buildings.len(),
@@ -1077,7 +1328,9 @@ impl Villages {
         };
         let [x, y, z] = v.plan.center;
         lines.push(format!(
-            "Village le plus proche : {x} {y} {z} ({} blocs), taille {}, {} bâtiments, {} habitants, {} dehors{}.",
+            "Village le plus proche : {} ({}), {x} {y} {z} ({} blocs), taille {}, {} bâtiments, {} habitants, {} dehors{}.",
+            v.name,
+            v.kind(),
             flat(v.center(), at) as i32,
             v.plan.size,
             v.plan.buildings.len(),
@@ -1154,6 +1407,7 @@ fn musicians(host: &dyn ServerHost) -> Vec<Musician> {
                 at: p.at,
                 teuf: p.teuf,
                 beat: p.beat,
+                band: p.band,
             })
             .collect();
     });
@@ -1264,7 +1518,7 @@ fn nearest_house(v: &Village, at: [f64; 3]) -> Option<[f64; 3]> {
     v.plan
         .buildings
         .iter()
-        .filter(|b| matches!(b.kind, Kind::House | Kind::BigHouse))
+        .filter(|b| b.kind.is_home())
         .map(|b| standing(b.lamp()))
         .min_by(|a, b| flat(*a, at).total_cmp(&flat(*b, at)))
 }
@@ -1347,7 +1601,7 @@ fn targets(v: &mut Village, now: i64, day_time: i64) {
                     continue;
                 }
             },
-            Activity::Bar => match plan.first(Kind::Bar) {
+            Activity::Bar => match plan.nearest(Kind::Bar, home.doorstep()) {
                 Some(b) => {
                     let spots = plan.buildings[b].guest_spots();
                     let n = guests.entry(b).or_default();
@@ -1485,8 +1739,13 @@ fn show(host: &mut dyn ServerHost, v: &mut Village, seers: &[Seer], room: &mut u
     let Some(level) = level_of(&*host, &v.dimension) else {
         return;
     };
+    let most = if v.plan.is_town() {
+        MOST_IN_TOWN
+    } else {
+        MOST_IN_VILLAGE
+    };
     for (rank, (_, i)) in wanted.into_iter().enumerate() {
-        if rank >= MOST_IN_VILLAGE {
+        if rank >= most {
             if let Some(body) = v.people[i].body.take() {
                 body.entity.discard(host);
                 *room += 1;
@@ -1800,7 +2059,8 @@ fn lights(host: &mut dyn ServerHost, v: &mut Village, day_time: i64) {
                     }
                 }
                 Some(Activity::Bar) => {
-                    if let Some(b) = v.plan.first(Kind::Bar) {
+                    let home = v.plan.buildings[r.home].doorstep();
+                    if let Some(b) = v.plan.nearest(Kind::Bar, home) {
                         lit.insert(b);
                     }
                 }
@@ -2042,6 +2302,7 @@ mod tests {
             at: middle,
             teuf: 0,
             beat: (10, 0),
+            band: None,
         }];
         villages.listen(100, &mut Some);
         let v = &villages.villages[0];

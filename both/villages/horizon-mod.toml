@@ -1,7 +1,7 @@
 id = "villages"
 name = "Villages"
-version = "0.1.5"
-description = "Bigger villages, with a square, a bar, shops and a police station, some of them French with their church and their PMU, whose people live by the clock: work, chat, go home, sleep. They dance to the music; at night the police comes for the noisy."
+version = "0.1.6"
+description = "Bigger villages, with a square, a bar, shops and a police station, some of them French with their church and their PMU, and French towns with a cathedral, halles, a cours of plane trees and ramparts, whose people live by the clock: work, chat, go home, sleep. They dance to the music; play enough teuf in a place and it is yours; at night the police comes for the noisy."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -12,12 +12,16 @@ capabilities = ["registries"]
 # People walk and dance the animations mod's way when it is installed.
 animations = { version = "^0.2.5", optional = true }
 # Players playing the instruments mod's instruments draw people, who dance and
-# count in the teuf; at night, the noise wakes the village.
-instruments = { version = "^0.1.14", optional = true }
+# count in the teuf; at night, the noise wakes the village. Each concert's teuf
+# counts toward the places manchées (the band's id, since 0.1.26).
+instruments = { version = "^0.1.26", optional = true }
 
 # Someone the police have beaten five times in a row wakes up in the spawn's
 # cell.
 hub = { version = "^0.2", optional = true }
+
+# The board « Villes manchées » on the screens.
+screens = { version = "^0.1.4", optional = true }
 
 [native]
 game = "26.4.1"

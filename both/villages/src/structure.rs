@@ -7,7 +7,8 @@
 //! plan, which tells the server a village is there when its chunk loads.
 use crate::build::{self, Canvas, Cell};
 use crate::palette::Block;
-use crate::plan::{Building, Facing, Kind, Plan, Street, Style};
+use crate::plan::{Building, Facing, Kind, Plan, RAMPART, RAMPART_THICK, Street, Style};
+use crate::{spread, town};
 use mod_api::{
     BlockKey, BlockMetadata, BlockState, BoundingBox, Compound, FoundStructure, GenerationContext,
     HeightmapType, PieceBeardifier, PieceContext, StructureError, StructurePiece, StructureType,
@@ -31,8 +32,10 @@ pub fn key(name: &str) -> Option<BlockKey> {
 pub const MARKER_TAG: &str = "villages.bourg";
 /// A start has this chance to be a village, of the places its set gives.
 pub const CHANCE: f64 = 0.8;
-/// Village sizes by weight: small, middle, big.
-pub const SIZES: [u32; 3] = [4, 4, 3];
+/// Village sizes by weight: small, middle, big, and the French style's
+/// towns, a ville and a grande ville. A grande ville with a neighbour too
+/// close (`spread::roomy`) is a big bourg.
+pub const SIZES: [u32; 5] = [4, 4, 3, 2, 2];
 /// Fewer buildings than this fit (rough or wet land): no village.
 pub const FEWEST: usize = 8;
 
@@ -57,15 +60,22 @@ impl StructureType for Bourg {
             return None;
         }
         let seed = random.next_long() as u64;
-        let total: u32 = SIZES.iter().sum();
-        let mut roll = random.next_int_bound(total as i32) as u32;
-        let mut size = 1;
-        for (n, weight) in SIZES.iter().enumerate() {
-            if roll < *weight {
-                size = n as u8 + 1;
-                break;
-            }
-            roll -= weight;
+        let sizes = if style == Style::French {
+            &SIZES[..]
+        } else {
+            &SIZES[..3]
+        };
+        let mut size = size_of(
+            sizes,
+            random.next_int_bound(sizes.iter().sum::<u32>() as i32),
+        );
+        if size == 5 && !spread::roomy(ctx.seed(), [chunk.x, chunk.z]) {
+            size = 3;
+        }
+        // The game checks the biome after: no plan worked out for nothing.
+        let y = ctx.base_height(cx, cz, HeightmapType::OceanFloorWg) - 1;
+        if !ctx.column_has_valid_biome(cx, cz, y, y) {
+            return None;
         }
         let sea = ctx.sea_level();
         let mut ground = |x: i32, z: i32| {
@@ -77,26 +87,9 @@ impl StructureType for Bourg {
         if plan.buildings.len() < FEWEST {
             return None;
         }
-        let plan = Arc::new(plan);
-        let mut pieces: Vec<Arc<dyn StructurePiece>> = vec![Arc::new(Piece::Square(plan.clone()))];
-        for street in &plan.streets {
-            pieces.push(Arc::new(Piece::Street {
-                style,
-                street: *street,
-                center: plan.center,
-                square: plan.square,
-            }));
-        }
-        for b in &plan.buildings {
-            pieces.push(Arc::new(Piece::Building {
-                style,
-                seed: plan.seed,
-                building: *b,
-            }));
-        }
         Some(FoundStructure {
             position: plan.center,
-            pieces,
+            pieces: pieces(Arc::new(plan)),
         })
     }
 
@@ -116,7 +109,8 @@ impl StructureType for Bourg {
             .ok_or_else(bad)?;
         let piece = match v.first() {
             Some(0) => Piece::Square(Arc::new(Plan::decode(&ints("plan")?).ok_or_else(bad)?)),
-            Some(1) if v.len() == 10 => Piece::Street {
+            // A cours' crossings after: none in the streets of old.
+            Some(1) if v.len() >= 10 && v.len() % 2 == 0 => Piece::Street {
                 style,
                 street: Street {
                     min: [v[2], v[3]],
@@ -124,6 +118,7 @@ impl StructureType for Bourg {
                 },
                 center: [v[6], v[7], v[8]],
                 square: v[9],
+                gaps: v[10..].chunks(2).map(|g| [g[0], g[1]]).collect(),
             },
             Some(2) if v.len() == 9 => Piece::Building {
                 style,
@@ -136,10 +131,64 @@ impl StructureType for Bourg {
                     facing: *Facing::ALL.get(v[8] as usize).ok_or_else(bad)?,
                 },
             },
+            Some(3) if v.len() == 6 => Piece::Rampart {
+                style,
+                side: *Facing::ALL.get(v[2] as usize).ok_or_else(bad)?,
+                center: [v[3], v[4], v[5]],
+            },
             _ => return Err(bad()),
         };
         Ok(Arc::new(piece))
     }
+}
+
+/// The size a `roll` below the sum of the `sizes`' weights gives.
+fn size_of(sizes: &[u32], roll: i32) -> u8 {
+    let mut roll = roll as u32;
+    for (n, weight) in sizes.iter().enumerate() {
+        if roll < *weight {
+            return n as u8 + 1;
+        }
+        roll -= weight;
+    }
+    1
+}
+
+/// A village's pieces: its square, each street, each building, and a
+/// grande ville's four sides of ramparts.
+fn pieces(plan: Arc<Plan>) -> Vec<Arc<dyn StructurePiece>> {
+    let style = plan.style;
+    let mut pieces: Vec<Arc<dyn StructurePiece>> = vec![Arc::new(Piece::Square(plan.clone()))];
+    for (n, street) in plan.streets.iter().enumerate() {
+        pieces.push(Arc::new(Piece::Street {
+            style,
+            street: *street,
+            center: plan.center,
+            square: plan.square,
+            gaps: if street.is_cours() {
+                plan.crossings(n)
+            } else {
+                Vec::new()
+            },
+        }));
+    }
+    for b in &plan.buildings {
+        pieces.push(Arc::new(Piece::Building {
+            style,
+            seed: plan.seed,
+            building: *b,
+        }));
+    }
+    if plan.ramparts() {
+        for side in Facing::ALL {
+            pieces.push(Arc::new(Piece::Rampart {
+                style,
+                side,
+                center: plan.center,
+            }));
+        }
+    }
+    pieces
 }
 
 #[derive(Debug)]
@@ -150,11 +199,19 @@ enum Piece {
         street: Street,
         center: [i32; 3],
         square: i32,
+        /// Where streets cross a cours, along it.
+        gaps: Vec<[i32; 2]>,
     },
     Building {
         style: Style,
         seed: u64,
         building: Building,
+    },
+    /// One side of a grande ville's ramparts.
+    Rampart {
+        style: Style,
+        side: Facing,
+        center: [i32; 3],
     },
 }
 
@@ -168,6 +225,7 @@ impl Piece {
                 street,
                 center,
                 square,
+                ..
             } => Plan {
                 seed: 0,
                 size: 1,
@@ -189,6 +247,15 @@ impl Piece {
                 square: 0,
                 streets: Vec::new(),
                 buildings: vec![*building],
+            },
+            Piece::Rampart { style, center, .. } => Plan {
+                seed: 0,
+                size: 5,
+                style: *style,
+                center: *center,
+                square: 0,
+                streets: Vec::new(),
+                buildings: Vec::new(),
             },
         }
     }
@@ -216,6 +283,19 @@ impl StructurePiece for Piece {
                     [b.x + w + 1, b.y + build::top(*style, b) + 1, b.z + d + 1],
                 )
             }
+            Piece::Rampart { side, center, .. } => {
+                let [x, y, z] = *center;
+                let far = RAMPART + RAMPART_THICK + 2;
+                let [sx, sz] = side.step();
+                let (a, b) = (RAMPART - 1, far);
+                let (min, max) = match (sx, sz) {
+                    (1, _) => ([x + a, z - far], [x + b, z + far]),
+                    (-1, _) => ([x - b, z - far], [x - a, z + far]),
+                    (_, 1) => ([x - far, z + a], [x + far, z + b]),
+                    _ => ([x - far, z - b], [x + far, z - a]),
+                };
+                BoundingBox::new([min[0], y - 24, min[1]], [max[0], y + 36, max[1]])
+            }
         }
     }
 
@@ -231,7 +311,7 @@ impl StructurePiece for Piece {
                     1,
                 ))
             }
-            Piece::Street { .. } => Some(PieceBeardifier::new(
+            Piece::Street { .. } | Piece::Rampart { .. } => Some(PieceBeardifier::new(
                 self.bounding_box(),
                 TerrainAdjustment::None,
                 0,
@@ -269,8 +349,9 @@ impl StructurePiece for Piece {
                     canvas.ctx.entity(marker(plan));
                 }
             }
-            Piece::Street { .. } => build::streets(&mut canvas, &plan),
+            Piece::Street { street, gaps, .. } => build::street(&mut canvas, &plan, street, gaps),
             Piece::Building { building, .. } => build::building(&mut canvas, &plan, building),
+            Piece::Rampart { side, center, .. } => town::rampart(&mut canvas, *center, *side),
         }
         Ok(())
     }
@@ -286,18 +367,23 @@ impl StructurePiece for Piece {
                 street,
                 center,
                 square,
-            } => vec![
-                1,
-                *style as i32,
-                street.min[0],
-                street.min[1],
-                street.max[0],
-                street.max[1],
-                center[0],
-                center[1],
-                center[2],
-                *square,
-            ],
+                gaps,
+            } => {
+                let mut v = vec![
+                    1,
+                    *style as i32,
+                    street.min[0],
+                    street.min[1],
+                    street.max[0],
+                    street.max[1],
+                    center[0],
+                    center[1],
+                    center[2],
+                    *square,
+                ];
+                v.extend(gaps.iter().flatten());
+                v
+            }
             Piece::Building {
                 style,
                 seed,
@@ -312,6 +398,18 @@ impl StructurePiece for Piece {
                 b.y,
                 b.z,
                 b.facing as i32,
+            ],
+            Piece::Rampart {
+                style,
+                side,
+                center,
+            } => vec![
+                3,
+                *style as i32,
+                *side as i32,
+                center[0],
+                center[1],
+                center[2],
             ],
         };
         tag.insert("v".into(), Tag::IntArray(v));
@@ -486,6 +584,8 @@ mod tests {
     fn pieces_come_back_from_their_save() {
         let mut flat = |_: i32, _: i32| Some(70);
         let plan = Arc::new(Plan::generate(9, 3, Style::Snowy, [0, 0], &mut flat).unwrap());
+        let town = Plan::generate(9, 5, Style::French, [0, 0], &mut flat).unwrap();
+        let cours = town.streets.iter().position(Street::is_cours).unwrap();
         let pieces = [
             Piece::Square(plan.clone()),
             Piece::Street {
@@ -493,11 +593,24 @@ mod tests {
                 street: plan.streets[2],
                 center: plan.center,
                 square: plan.square,
+                gaps: Vec::new(),
+            },
+            Piece::Street {
+                style: Style::French,
+                street: town.streets[cours],
+                center: town.center,
+                square: town.square,
+                gaps: town.crossings(cours),
             },
             Piece::Building {
                 style: Style::Snowy,
                 seed: plan.seed,
                 building: plan.buildings[3],
+            },
+            Piece::Rampart {
+                style: Style::French,
+                side: Facing::West,
+                center: town.center,
             },
         ];
         struct NoBlocks;
@@ -542,6 +655,39 @@ mod tests {
             assert_eq!(format!("{piece:?}"), format!("{back:?}"));
             assert_eq!(piece.bounding_box(), back.bounding_box());
         }
+    }
+
+    /// The game builds a structure's pieces only within 8 chunks of its
+    /// start's chunk, whose middle is the square's.
+    #[test]
+    fn a_grande_ville_fits_in_the_chunks_the_game_builds() {
+        let mut flat = |_: i32, _: i32| Some(70);
+        for seed in 0..12 {
+            let center = [16 * 7 + 8, 16 * -3 + 8];
+            let plan = Plan::generate(seed, 5, Style::French, center, &mut flat).unwrap();
+            let chunk = [center[0].div_euclid(16), center[1].div_euclid(16)];
+            for piece in pieces(Arc::new(plan)) {
+                let b = piece.bounding_box();
+                for (i, k) in [(0, 0), (2, 1)] {
+                    let (lo, hi) = (b.min[i].div_euclid(16), b.max[i].div_euclid(16));
+                    assert!(lo >= chunk[k] - 8 && hi <= chunk[k] + 8, "{piece:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sizes_come_by_their_weights() {
+        let rolls = |sizes: &[u32]| {
+            let total: u32 = sizes.iter().sum();
+            let mut n = [0; 5];
+            for roll in 0..total {
+                n[usize::from(size_of(sizes, roll as i32)) - 1] += 1;
+            }
+            n
+        };
+        assert_eq!(rolls(&SIZES[..3]), [4, 4, 3, 0, 0]);
+        assert_eq!(rolls(&SIZES), [4, 4, 3, 2, 2]);
     }
 
     #[test]
