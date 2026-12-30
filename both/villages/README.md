@@ -21,6 +21,10 @@ entity types of this mod, drawn by the client as people.
   isn't built.
 - Every resident has a bed. A house sleeps two, a big house four; the station has two beds for
   its officers.
+- Each house has a chest at the back, between the beds: bread, apples, candles, paper, now and
+  then an emerald (`loot_table/chests/house.json`), rolled once, when it is first opened. With the
+  instruments mod, an old score in about two houses in seven. Houses already in the world stay as
+  they were.
 - Everything is built with the game's blocks, in the style's woods and stones; the French style
   adds blocks of this mod.
 

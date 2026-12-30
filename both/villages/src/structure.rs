@@ -465,6 +465,13 @@ impl Canvas for PieceCanvas<'_> {
             (floor - 1, false)
         })
     }
+
+    fn loot(&mut self, pos: [i32; 3], table: &'static str, seed: u64) {
+        if inside(&self.area, pos) {
+            self.ctx
+                .block_entity(pos, crate::loot::chest(pos, table, seed));
+        }
+    }
 }
 
 #[cfg(test)]

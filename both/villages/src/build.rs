@@ -2,6 +2,7 @@
 //! a `Canvas`, the world generator's chunk or the world itself. Pure, so a
 //! test can draw a village on a map.
 use crate::french;
+use crate::loot;
 use crate::palette::{AIR, Block, Palette, palette};
 use crate::plan::{Building, Facing, Kind, Plan, Style};
 use crate::rng;
@@ -24,6 +25,9 @@ pub trait Canvas {
     /// The top block of a column (not a plant) and whether water covers it,
     /// looking around height `near`.
     fn surface(&mut self, x: i32, z: i32, near: i32) -> Option<(i32, bool)>;
+    /// Gives the chest just set at `pos` a loot table, rolled with `seed`
+    /// when it is first opened.
+    fn loot(&mut self, pos: [i32; 3], table: &'static str, seed: u64);
 }
 
 /// How deep a foundation goes down to the ground at most.
@@ -240,7 +244,7 @@ fn bed(c: &mut dyn Canvas, head: [i32; 3], facing: Facing, colour: &'static str)
 }
 
 pub fn home(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
-    let (w, _) = b.kind.size();
+    let (w, d) = b.kind.size();
     for (n, (head, facing)) in b.beds().into_iter().enumerate() {
         let colour = p.bed[(seed as usize + n) % p.bed.len()];
         bed(c, head, facing, colour);
@@ -260,6 +264,13 @@ pub fn home(c: &mut dyn Canvas, b: &Building, p: &Palette, seed: u64) {
         c.set(b.at3(w / 2, 1, 3), Block::new("minecraft:brown_carpet"));
         c.set(b.at3(1, 1, 2), Block::new("minecraft:bookshelf"));
     }
+    // At the back, between the beds.
+    let chest = b.at3(w / 2, 1, d - 2);
+    c.set(
+        chest,
+        Block::new("minecraft:chest").with("facing", b.facing.name()),
+    );
+    c.loot(chest, loot::HOUSE, seed);
 }
 
 fn bar(c: &mut dyn Canvas, b: &Building, p: &Palette) {
@@ -497,6 +508,7 @@ pub mod tests {
     pub struct Map {
         pub ground: i32,
         pub blocks: HashMap<[i32; 3], Block>,
+        pub loot: HashMap<[i32; 3], (&'static str, u64)>,
     }
 
     impl Canvas for Map {
@@ -522,6 +534,10 @@ pub mod tests {
                     Cell::Water => Some((y, true)),
                     _ => None,
                 })
+        }
+
+        fn loot(&mut self, pos: [i32; 3], table: &'static str, seed: u64) {
+            self.loot.insert(pos, (table, seed));
         }
     }
 
@@ -597,6 +613,36 @@ pub mod tests {
             }
             let lamp = map.blocks[&b.lamp()];
             assert_eq!(lamp.prop("lit"), Some("false"));
+        }
+    }
+
+    #[test]
+    fn every_house_has_a_chest_of_its_own() {
+        for (plan, map) in several() {
+            let houses: Vec<_> = plan
+                .buildings
+                .iter()
+                .filter(|b| matches!(b.kind, Kind::House | Kind::BigHouse))
+                .collect();
+            assert!(!houses.is_empty());
+            let mut seeds = Vec::new();
+            for b in houses {
+                let (w, d) = b.kind.size();
+                let at = b.at3(w / 2, 1, d - 2);
+                let chest = map.blocks[&at];
+                assert_eq!(chest.name, "minecraft:chest", "{b:?}");
+                assert_eq!(chest.prop("facing"), Some(b.facing.name()));
+                let (table, seed) = map.loot[&at];
+                assert_eq!(table, loot::HOUSE);
+                seeds.push(seed);
+            }
+            // Each house rolls its own.
+            let all = seeds.len();
+            seeds.sort();
+            seeds.dedup();
+            assert_eq!(seeds.len(), all);
+            // Only the houses have one.
+            assert_eq!(map.loot.len(), all);
         }
     }
 

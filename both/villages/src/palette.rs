@@ -229,6 +229,7 @@ pub fn all_names() -> Vec<&'static str> {
         "minecraft:potatoes",
         "minecraft:dirt",
         "minecraft:barrel",
+        "minecraft:chest",
         "minecraft:crafting_table",
         "minecraft:flower_pot",
         "minecraft:potted_red_tulip",
