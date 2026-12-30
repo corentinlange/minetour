@@ -10,6 +10,7 @@
 //! `scripts/construire-place.py`. Installed on the server and on every
 //! client (`side = "both"`).
 mod client;
+mod ground;
 mod place;
 mod prices;
 mod server;
@@ -136,7 +137,7 @@ impl Hooks for HubMod {
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
-        for line in ["hub poser <pos:block_pos>", "hub fermer"] {
+        for line in ["hub poser <pos:block_pos> [sol:word]", "hub fermer"] {
             event.commands.push(Command::op(line, 2));
         }
     }
@@ -151,9 +152,15 @@ impl Hooks for HubMod {
             return Flow::Continue;
         }
         let answer = match (words.get(1), event.command.argument("pos")) {
-            (Some(&"poser"), Some(CommandArgumentValue::BlockPos(pos))) => hub().place(host, *pos),
+            (Some(&"poser"), Some(CommandArgumentValue::BlockPos(pos))) => {
+                let on_ground = matches!(
+                    event.command.argument("sol"),
+                    Some(CommandArgumentValue::String(w)) if w == "sol"
+                );
+                hub().place(host, *pos, on_ground)
+            }
             (Some(&"fermer"), _) => hub().close(host),
-            _ => "/hub poser <x y z> | fermer".into(),
+            _ => "/hub poser <x y z> [sol] | fermer".into(),
         };
         match event.source {
             CommandSource::Player { player, .. } => {

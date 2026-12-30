@@ -1,12 +1,13 @@
 //! The server's half: the square set down with `/hub poser`, and its
 //! shopkeepers, in the world while someone is near. They are never saved:
 //! `<world>/hub.txt` says where the square is.
+use crate::ground::{self, Square, Top};
 use crate::prices::PRICES;
 use crate::shops::{self, Offer, Place, Stack};
 
 use mod_api::{
-    Compound, EntityRef, Identifier, ItemCost, ItemStack, MerchantOffer, MerchantRef, PlayerRef,
-    ServerHost, Tag, Text,
+    BlockEdit, BlockRun, BlockState, Compound, EntityRef, Heightmap, HostBlockStates, Identifier,
+    ItemCost, ItemStack, MerchantOffer, MerchantRef, PlayerRef, ServerHost, Tag, Text,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,6 +30,10 @@ const HAIL_EVERY: i64 = 20 * 180;
 const PUSHED: f64 = 0.2;
 /// How long the ground may take to load for `/hub poser`, in ticks.
 const PATIENCE: i64 = 20 * 30;
+/// On the ground, the rim taken away: this far in from the square's edges,
+/// these blocks on its ground.
+const RIM: i32 = 8;
+const RIM_BLOCKS: [&str; 4] = ["diorite_wall", "andesite_wall", "calcite", "iron_bars"];
 const KEPT_GOALS: [&str; 1] = ["look_at_player"];
 
 struct Body {
@@ -49,8 +54,9 @@ pub struct Hub {
     hailed: HashMap<(u128, &'static str), i64>,
     /// How many times each player talked to each shopkeeper.
     talks: HashMap<(u128, &'static str), usize>,
-    /// A square to set down once its ground is loaded, and since when.
-    building: Option<([i32; 3], i64)>,
+    /// A square to set down once its ground is loaded, since when, and
+    /// whether on the ground (`sol`) rather than in the air.
+    building: Option<([i32; 3], i64, bool)>,
     now: i64,
 }
 
@@ -119,11 +125,18 @@ impl Hub {
     }
 
     /// `/hub poser`: a square around `middle`, the block people stand in at
-    /// the middle, as soon as the ground there is loaded.
-    pub fn place(&mut self, host: &mut dyn ServerHost, middle: [i32; 3]) -> String {
+    /// the middle, as soon as the ground there is loaded. On the ground
+    /// (`sol`), the land around comes to its level and its lane goes on.
+    pub fn place(
+        &mut self,
+        host: &mut dyn ServerHost,
+        middle: [i32; 3],
+        on_ground: bool,
+    ) -> String {
         let corner = [0, 1, 2].map(|i| middle[i] - MIDDLE[i]);
-        host.commands().run_command(&forceload("add", corner));
-        self.building = Some((corner, self.now));
+        host.commands()
+            .run_command(&forceload("add", area(corner, on_ground)));
+        self.building = Some((corner, self.now, on_ground));
         format!(
             "La place arrive, autour de {} {} {}...",
             middle[0], middle[1], middle[2]
@@ -209,22 +222,25 @@ impl Hub {
 
     /// Sets down the square asked for, its ground loaded.
     fn build(&mut self, host: &mut dyn ServerHost) {
-        let Some((corner, since)) = self.building else {
+        let Some((corner, since, on_ground)) = self.building else {
             return;
         };
         let Some(level) = host.level(WORLD) else {
             return;
         };
-        let loaded = (0..SIZE[0]).step_by(16).chain([SIZE[0] - 1]).all(|x| {
-            (0..SIZE[2])
+        let ([x0, z0], [x1, z1]) = area(corner, on_ground);
+        let loaded = (x0..=x1).step_by(16).chain([x1]).all(|x| {
+            (z0..=z1)
                 .step_by(16)
-                .chain([SIZE[2] - 1])
-                .all(|z| level.is_loaded(&*host, [corner[0] + x, corner[1], corner[2] + z]))
+                .chain([z1])
+                .all(|z| level.is_loaded(&*host, [x, corner[1], z]))
         });
+        let forceload_area = area(corner, on_ground);
         if !loaded {
             if self.now - since > PATIENCE {
                 log::error!("hub: the ground at {corner:?} didn't load");
-                host.commands().run_command(&forceload("remove", corner));
+                host.commands()
+                    .run_command(&forceload("remove", forceload_area));
                 self.building = None;
             }
             return;
@@ -233,16 +249,47 @@ impl Hub {
         self.dismiss(host);
         let [x, y, z] = corner;
         let (ex, ez) = (x + SIZE[0] - 1, z + SIZE[2] - 1);
-        // Three layers at a time: `/fill` stops at 32,768 blocks.
+        // Read before anything changes: the land around, as it is.
+        let columns = on_ground.then(|| ground_columns(host, corner));
+        // Three layers at a time: `/fill` stops at 32,768 blocks. On the
+        // ground, earth under the square and air above it.
         for low in (0..SIZE[1]).step_by(3) {
-            let (from, to) = (y + low, y + (low + 2).min(SIZE[1] - 1));
-            host.commands()
-                .run_command(&format!("fill {x} {from} {z} {ex} {to} {ez} air strict"));
+            for n in low..(low + 3).min(SIZE[1]) {
+                let block = match n - (MIDDLE[1] - 1) {
+                    _ if !on_ground => "air",
+                    ..-3 => "stone",
+                    -3..0 => "dirt",
+                    0 => "grass_block",
+                    _ => "air",
+                };
+                let from = y + n;
+                host.commands().run_command(&format!(
+                    "fill {x} {from} {z} {ex} {from} {ez} {block} strict"
+                ));
+            }
         }
         let placed = host.commands().run_command(&format!(
             "place template hub:place {x} {y} {z} none none 1.0 0 strict"
         ));
-        host.commands().run_command(&forceload("remove", corner));
+        if let Some(columns) = columns {
+            set_columns(host, &columns);
+            // The rock's rim, a wall over the cliffs, would shut the square in.
+            let top = y + MIDDLE[1];
+            for (a, b, c, d) in [
+                (x, z, ex, z + RIM),
+                (x, ez - RIM, ex, ez),
+                (x, z, x + RIM, ez),
+                (ex - RIM, z, ex, ez),
+            ] {
+                for block in RIM_BLOCKS {
+                    host.commands().run_command(&format!(
+                        "fill {a} {top} {b} {c} {top} {d} air replace {block}"
+                    ));
+                }
+            }
+        }
+        host.commands()
+            .run_command(&forceload("remove", forceload_area));
         if !placed {
             log::error!("hub: the square could not be placed at {corner:?}");
             return;
@@ -417,12 +464,95 @@ pub fn open_market(host: &mut dyn ServerHost, player: PlayerRef) {
     }
 }
 
-fn forceload(what: &str, [x, _, z]: [i32; 3]) -> String {
-    format!(
-        "forceload {what} {x} {z} {} {}",
-        x + SIZE[0] - 1,
-        z + SIZE[2] - 1
-    )
+/// The columns a square at `corner` takes: its own, and the land it
+/// changes around when on the ground.
+fn area(corner: [i32; 3], on_ground: bool) -> ([i32; 2], [i32; 2]) {
+    let [x, _, z] = corner;
+    if on_ground {
+        square(corner).area()
+    } else {
+        ([x, z], [x + SIZE[0] - 1, z + SIZE[2] - 1])
+    }
+}
+
+fn square(corner: [i32; 3]) -> Square {
+    Square {
+        corner: [corner[0], corner[2]],
+        size: [SIZE[0], SIZE[2]],
+        lane: MIDDLE[0],
+        ground: corner[1] + MIDDLE[1] - 1,
+    }
+}
+
+fn forceload(what: &str, ([x0, z0], [x1, z1]): ([i32; 2], [i32; 2])) -> String {
+    format!("forceload {what} {x0} {z0} {x1} {z1}")
+}
+
+/// The land around a square on the ground, worked out from its heights.
+fn ground_columns(host: &dyn ServerHost, corner: [i32; 3]) -> Vec<ground::Column> {
+    let square = square(corner);
+    let ([x0, z0], [x1, z1]) = square.area();
+    // Two more all around: the ground is smoothed over 5 × 5.
+    let (x0, z0, x1, z1) = (x0 - 2, z0 - 2, x1 + 2, z1 + 2);
+    let wanted: Vec<(i32, i32)> = (x0..=x1)
+        .flat_map(|x| (z0..=z1).map(move |z| (x, z)))
+        .collect();
+    let heights = match host.surface_heights(WORLD, &wanted, Heightmap::OceanFloor) {
+        Ok(h) => h,
+        Err(e) => {
+            log::error!("hub: the land around couldn't be read: {e}");
+            return Vec::new();
+        }
+    };
+    let width = z1 - z0 + 1;
+    // The top block: one under the height.
+    let natural = |x: i32, z: i32| {
+        if !(x0..=x1).contains(&x) || !(z0..=z1).contains(&z) {
+            return None;
+        }
+        heights[((x - x0) * width + (z - z0)) as usize].map(|h| h - 1)
+    };
+    square.columns(&natural)
+}
+
+/// Each column: earth up to its new top, grass or path on it, air above.
+fn set_columns(host: &mut dyn ServerHost, columns: &[ground::Column]) {
+    let states = host.block_states();
+    let state = |name: &str| {
+        host.block_key(name)
+            .and_then(|k| BlockState::of(&states, k, &[]).ok())
+    };
+    let palette =
+        ["air", "dirt", "grass_block", "dirt_path"].map(|n| state(&format!("minecraft:{n}")));
+    let Some(palette) = palette.into_iter().collect::<Option<Vec<_>>>() else {
+        log::error!("hub: no earth to shape the land with");
+        return;
+    };
+    let run = |x, z, y, height: i32, block| BlockRun {
+        x,
+        z,
+        y,
+        height: height.max(0) as u32,
+        surface: None,
+        block,
+        only: None,
+    };
+    let mut runs = Vec::new();
+    for c in columns {
+        runs.push(run(c.x, c.z, c.top + 1, ground::CLEARED, 0));
+        runs.push(run(c.x, c.z, c.from, c.top - c.from, 1));
+        let top = if c.kind == Top::Path { 3 } else { 2 };
+        runs.push(run(c.x, c.z, c.top, 1, top));
+    }
+    let edit = BlockEdit {
+        palette,
+        filters: Vec::new(),
+        runs,
+    };
+    match host.edit_blocks(WORLD, &edit) {
+        Ok(n) => log::info!("hub: {n} blocks of land shaped around the square"),
+        Err(e) => log::error!("hub: the land around couldn't be shaped: {e}"),
+    }
 }
 
 #[cfg(test)]
