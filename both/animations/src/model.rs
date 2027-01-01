@@ -59,24 +59,73 @@ impl Model {
             }
             let limb = &limbs[i];
             let layers = if outer[i] { 2 } else { 1 };
-            let bend = bones[bone as usize].bend;
-            let polygons = limb.polygons[..layers]
-                .iter()
-                .flatten()
-                .map(|p| {
-                    let mut p = *p;
-                    for v in &mut p.vertices {
-                        bent(v, limb.joint, bend);
-                        retexture(v, skin, sheet);
-                    }
-                    p
-                })
-                .collect();
+            let faces = limb.polygons[..layers].iter().flatten();
+            let mut polygons = bent_faces(faces, limb.joint, bones[bone as usize].bend);
+            for v in polygons.iter_mut().flat_map(|p| &mut p.vertices) {
+                retexture(v, skin, sheet);
+            }
             let part = ModelPart::new(polygons, Vec::new(), poses[i]);
             parts.push((NAMES[i].to_owned(), part));
         }
         ModelPart::new(Vec::new(), parts, PartPose::ZERO)
     }
+}
+
+/// An armour piece's faces on each of the six parts, in `Bone::PARTS`' order:
+/// the game's own model of it, its sleeves and legs cut where the limbs bend.
+pub struct Armor([Vec<ModelPolygon>; 6]);
+
+impl Armor {
+    pub fn new(model: &ModelPart) -> Self {
+        Self(std::array::from_fn(|i| {
+            let mut faces = Vec::new();
+            if let Some(part) = model.get_child(NAMES[i]) {
+                gather(part, &mut faces);
+            }
+            match part_box(Bone::PARTS[i], false).2 {
+                Some([y, _]) => faces.into_iter().flat_map(|p| split(p, y)).collect(),
+                None => faces,
+            }
+        }))
+    }
+
+    /// The piece on a person posed by `bones`, its sleeves and legs bending
+    /// with theirs.
+    pub fn posed(&self, bones: &[BonePose; 8], slim: bool) -> ModelPart {
+        let poses = part_poses(bones, slim);
+        let worn = (0..6).filter(|i| !self.0[*i].is_empty());
+        let parts = worn.map(|i| {
+            let bone = Bone::PARTS[i];
+            let polygons = match part_box(bone, slim).2 {
+                Some(joint) => bent_faces(&self.0[i], joint, bones[bone as usize].bend),
+                None => self.0[i].clone(),
+            };
+            let part = ModelPart::new(polygons, Vec::new(), poses[i]);
+            (NAMES[i].to_owned(), part)
+        });
+        ModelPart::new(Vec::new(), parts.collect(), PartPose::ZERO)
+    }
+}
+
+/// The faces of `part` and of the parts on it (a helmet's outer layer), which
+/// armour has at the same place.
+fn gather(part: &ModelPart, out: &mut Vec<ModelPolygon>) {
+    out.extend(&part.polygons);
+    for (_, child) in part.children() {
+        gather(child, out);
+    }
+}
+
+fn bent_faces<'a>(
+    faces: impl IntoIterator<Item = &'a ModelPolygon>,
+    joint: [f32; 2],
+    bend: f32,
+) -> Vec<ModelPolygon> {
+    let mut faces: Vec<ModelPolygon> = faces.into_iter().copied().collect();
+    for v in faces.iter_mut().flat_map(|p| &mut p.vertices) {
+        bent(v, joint, bend);
+    }
+    faces
 }
 
 /// The parts' names, as the game's player model has them.
@@ -365,6 +414,32 @@ mod tests {
             let above = p.vertices.iter().any(|v| v.pos[1] < 6.0 - 1e-3);
             let below = p.vertices.iter().any(|v| v.pos[1] > 6.0 + 1e-3);
             assert!(!(above && below));
+        }
+    }
+
+    #[test]
+    fn armour_bends_around_the_limb_it_covers() {
+        let (from, size, _) = part_box(Bone::RightLeg, false);
+        let mut mesh = MeshDefinition::new();
+        let boot = CubeListBuilder::create().add_box_with(from, size, CubeDeformation::new(0.9));
+        mesh.add_or_replace_child(mesh.root(), "right_leg", boot, PartPose::ZERO);
+        let boots = Armor::new(&LayerDefinition::create(mesh, 64, 32).bake_root());
+        let mut bones = [BonePose::default(); 8];
+        bones[Bone::RightLeg as usize].bend = 1.0;
+        let skin = region(0.0, 0.0, 1.0);
+        let leg = Model::new().posed(&bones, [true; 6], [false; 6], false, skin, skin);
+        let leg = leg.get_child("right_leg").unwrap();
+        let worn = boots.posed(&bones, false);
+        assert_eq!(worn.children().count(), 1);
+        let worn = worn.get_child("right_leg").unwrap();
+        assert_eq!(worn.y, leg.y);
+        assert_eq!(worn.polygons.len(), leg.polygons.len());
+        // Each corner of the boot stands just off the leg's own.
+        for (b, l) in worn.polygons.iter().zip(&leg.polygons) {
+            for (b, l) in b.vertices.iter().zip(&l.vertices) {
+                let off: f32 = (0..3).map(|i| (b.pos[i] - l.pos[i]).powi(2)).sum();
+                assert!(off.sqrt() > 0.8 && off.sqrt() < 1.6, "{}", off.sqrt());
+            }
         }
     }
 

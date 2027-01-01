@@ -57,22 +57,25 @@ Installed on the server and on each player's game (`side = "both"`).
 
 ### What stays the game's
 
-The mod draws the parts it moves itself, with the player's skin, in place of the game's. The game
-still draws armour, held items, the cape and the elytra where it posed the parts, so a part that
-carries one of them is left to the game, never hidden:
+The mod draws the parts it moves itself, with the player's skin and the armour on them, in place of
+the game's. The armour bends with the limb under it: any material, leather with its dye, trims, the
+glint, and other mods' armour that has an equipment file (`assets/<ns>/equipment/`). The game still
+draws the rest where it posed the parts, so a part that carries it is left to the game, its armour
+following it:
 
 | The player has | The game draws |
 |---|---|
-| a helmet, a pumpkin or a head | the head |
-| a chestplate or an elytra | the body and both arms |
-| leggings | the body and both legs |
-| boots | both legs |
+| a pumpkin, a head or another item on the head | the head |
+| an elytra or a cape | the body |
 | something in a hand | that arm |
-| a cape | the body |
 | a hand swinging (hitting, digging) | the body and both arms, for the swing |
+| armour whose textures the mod can't find | the parts under it, and that armour |
 
 The bounce, the lean and the turn lean move the whole body, so they show only when every part is the
-mod's: on a player without armour, cape or anything in hand. The other parts still walk.
+mod's: on a player without any of these. The other parts still walk.
+
+A client can't read the trims' registries: a data pack's trim shows if its pattern's texture and its
+material's palette have their names, as the game's own do.
 
 The game alone poses a player who is dying, asleep, swimming, crawling, gliding or riding, and an
 invisible or spectating player (the server tells every client who they are: a client can't tell
@@ -129,7 +132,7 @@ replace only those of the same name. 0.2.4 added `set_dance_source` and `drawn_p
 | `set_dance_source(fn(&dyn ClientHost, u32) -> Option<Dancing>)` | client: what a player (by entity id) dances when standing still; asked each frame for each player drawn, the window's own too. `Dancing { dance, beats }`: an index into `DANCES` and the beats into the music now, with the fraction (from a tempo alone, `seconds * bpm / 60`). The dance fades in over half a second on a player standing on the ground, not sneaking, riding or using an item, and out as soon as they move; the head keeps looking around. The last source set is the one asked |
 | `set_choreography_source(fn(&dyn ClientHost, u32) -> Option<Choreography>)` | client: a dance several players do together (the emotes mod's), asked before the dance source and shown the same way. `Choreography { dance, beats, leader }`: everyone with the same `leader` dances the same takes, the same way round |
 | `people_dancing() -> Vec<(u32, usize)>` | client: the mods' people drawn dancing in the last instant, by entity id, and which of `DANCES` |
-| `drawn_parts(entity_id: u32) -> Option<DrawnPose>` | client: the pose a player (the window's own included, in the first person too, its body turned toward where it walks and never more than 50° from where it looks, as the game turns it) or a mod's person was drawn in at the last frame, None after a second without. `DrawnPose { parts: [DrawnPart; 6], bones, slim }`, parts in `Bone::PARTS`' order; `DrawnPart { from, size, bend, joint, to_world }`: the box from its pivot (texels), the fold of its lower half about x at `joint` (height and depth from the pivot), and the 3x4 matrix from the part's frame to the world (blocks); `point([x, y, z])` gives where a point of the box was drawn, a corner bent as the model bent it. A part the game drew itself (armour, an item in hand) is where the game posed it |
+| `drawn_parts(entity_id: u32) -> Option<DrawnPose>` | client: the pose a player (the window's own included, in the first person too, its body turned toward where it walks and never more than 50° from where it looks, as the game turns it) or a mod's person was drawn in at the last frame, None after a second without. `DrawnPose { parts: [DrawnPart; 6], bones, slim }`, parts in `Bone::PARTS`' order; `DrawnPart { from, size, bend, joint, to_world }`: the box from its pivot (texels), the fold of its lower half about x at `joint` (height and depth from the pivot), and the 3x4 matrix from the part's frame to the world (blocks); `point([x, y, z])` gives where a point of the box was drawn, a corner bent as the model bent it. A part the game drew itself (an item in hand) is where the game posed it |
 | `Bone`, `BonePose`, `Bones`, `rest`, `stride`, `CLIP_PRIORITY` | the types above |
 
 ### Adding an animation from another mod

@@ -10,8 +10,9 @@
 //! The dances (`dance`) are clips a mod's people dance in time with music.
 //!
 //! Each client draws the parts the animations move itself, with the
-//! player's skin (`model`); a part that wears armour or holds something is
-//! left to the game, which draws those where it posed it.
+//! player's skin (`model`) and the armour on them (`armor`); a part that
+//! holds something is left to the game, which draws it where it posed it.
+mod armor;
 mod clip;
 mod dance;
 mod drawn;
@@ -27,16 +28,17 @@ pub use dance::{DANCE_BEAT, DANCES, dance_title, own_dance};
 pub use drawn::{DrawnPart, DrawnPose};
 pub use pose::{Bone, BonePose, Bones, Layer, State, add_layer, rest, stride};
 
+use armor::{Equipment, Piece, Worn};
 use clip::Clip;
 use mod_api::{
-    AtlasRegion, ClientDisconnectingEvent, ClientHost, ClientSetupEvent, ClientTickPreEvent,
-    Command, CommandArgumentValue, CommandSource, EntityRef, EntityRenderState, EquipmentSlot,
-    Flow, GameMode, GetArmPoseEvent, Hand, Hooks, HumanoidPart, IPayloadContext, IPayloadHandler,
-    Identifier, LivingRef, ModelPart, PartPose, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedOutEvent, PlayerRef, PlayerSkin, RegisterCommandsEvent, Registrar,
-    RegistrationContext, RenderFramePreEvent, RenderPlayerPostEvent, RenderPlayerPreEvent,
-    RunModCommandEvent, ServerAboutToStartEvent, ServerHost, ServerTickEvent, ServerTickPhase,
-    Text,
+    AtlasRegion, ClientDisconnectingEvent, ClientHost, ClientResourcesReloadedEvent,
+    ClientSetupEvent, ClientTickPreEvent, Command, CommandArgumentValue, CommandSource, EntityRef,
+    EntityRenderState, EquipmentRenderPart, EquipmentSlot, Flow, GameMode, GetArmPoseEvent, Hooks,
+    HumanoidPart, IPayloadContext, IPayloadHandler, Identifier, ModelPart, PartPose, PayloadBytes,
+    PayloadHandleError, PayloadId, PlayerLoggedOutEvent, PlayerRef, PlayerSkin,
+    RegisterCommandsEvent, Registrar, RegistrationContext, RenderFramePreEvent,
+    RenderPlayerPostEvent, RenderPlayerPreEvent, RenderWornEquipmentEvent, RunModCommandEvent,
+    ServerAboutToStartEvent, ServerHost, ServerTickEvent, ServerTickPhase, Text,
 };
 use motion::Motion;
 use play::Play;
@@ -227,8 +229,8 @@ pub fn people_dancing() -> Vec<(u32, usize)> {
 /// world; None if it wasn't drawn for a second. Each part is the box the
 /// model drew: its corners come out of `DrawnPart::point` where they were.
 /// The window's own player is posed in the first person too, though not
-/// drawn. A part the game drew itself (wearing armour, holding something)
-/// is where the game posed it.
+/// drawn. A part the game drew itself (holding something) is where the game
+/// posed it.
 pub fn drawn_parts(entity: u32) -> Option<DrawnPose> {
     let client = client();
     let (pose, at) = client.drawn.get(&entity)?;
@@ -502,6 +504,9 @@ struct Shown {
     drawn: [bool; 6],
     /// Whether the waist and root move: only with every part drawn.
     joints: bool,
+    /// The armour drawn by the mod, in `armor::SLOTS`' order: on every part,
+    /// those the game draws too.
+    armor: [Option<Arc<Piece>>; 4],
     skin: PlayerSkin,
     sheet: AtlasRegion,
 }
@@ -828,22 +833,18 @@ fn stance(host: &dyn ClientHost, entity: EntityRef) -> (bool, bool) {
 }
 
 /// Which parts the game must draw itself, in `Bone::PARTS`' order: those
-/// wearing armour or holding something, which it draws where it posed them,
-/// the body under a cape, and the arms and body while a hand swings.
-fn covered(
-    host: &dyn ClientHost,
-    living: Option<LivingRef>,
-    holding: [bool; 2],
-    cape: bool,
-    busy: bool,
-) -> [bool; 6] {
-    let worn = |slot| living.and_then(|l| l.equipment(host, slot)).is_some();
-    let chest = worn(EquipmentSlot::Chest);
-    let trousers = worn(EquipmentSlot::Legs);
-    let legs = trousers || worn(EquipmentSlot::Feet);
+/// holding something or wearing what the mod can't draw, which it draws where
+/// it posed them, the body under a cape or an elytra, and the arms and body
+/// while a hand swings.
+fn covered(worn: &[Worn; 4], holding: [bool; 2], cape: bool, busy: bool) -> [bool; 6] {
+    let foreign = |i: usize| matches!(worn[i], Worn::Foreign);
+    let item = |i: usize| matches!(worn[i], Worn::Item);
+    let chest = foreign(1);
+    let trousers = foreign(2);
+    let legs = trousers || foreign(3);
     [
-        worn(EquipmentSlot::Head),
-        chest || trousers || cape || busy,
+        foreign(0) || item(0),
+        chest || item(1) || trousers || cape || busy,
         chest || holding[0] || busy,
         chest || holding[1] || busy,
         legs,
@@ -869,7 +870,11 @@ struct Seen {
 /// their poses, a clip's and the player's own dance on top, and whether a
 /// hand swings. None while the game poses them alone: dying, asleep,
 /// lying, gliding, or unseen.
-fn player_layers(host: &dyn ClientHost, seen: &Seen) -> Option<(State, Vec<Laid<'static>>, bool)> {
+fn player_layers(
+    host: &dyn ClientHost,
+    seen: &Seen,
+    equipment: &Equipment,
+) -> Option<(State, Vec<Laid<'static>>, bool)> {
     let id = seen.id;
     let entity = host.entity(id);
     let living = entity.and_then(|e| host.living(e));
@@ -888,8 +893,8 @@ fn player_layers(host: &dyn ClientHost, seen: &Seen) -> Option<(State, Vec<Laid<
         }
         (now, busy, left)
     };
-    let hand = |h| living.and_then(|l| l.hand_item(host, h)).is_some();
-    let (main, off) = (hand(Hand::Main), hand(Hand::Off));
+    let held = |slot| equipment[slot as usize].is_some();
+    let (main, off) = (held(EquipmentSlot::MainHand), held(EquipmentSlot::OffHand));
     let state = State {
         entity: id,
         player: true,
@@ -1080,9 +1085,18 @@ impl Hooks for Animations {
 
     // ---- Client ----
 
-    fn client_setup(&self, _: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
         own_clips();
         locomotion::add();
+        armor::load(host);
+    }
+
+    fn client_resources_reloaded(
+        &self,
+        host: &mut dyn ClientHost,
+        _: &mut ClientResourcesReloadedEvent,
+    ) {
+        armor::load(host);
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
@@ -1154,7 +1168,8 @@ impl Hooks for Animations {
             on_ground: None,
             dying: false,
         };
-        let Some((_, laid, _)) = player_layers(host, &seen) else {
+        let equipment = armor::equipment(host, Some(entity));
+        let Some((_, laid, _)) = player_layers(host, &seen, &equipment) else {
             return;
         };
         let (bones, _) = pose::mix([BonePose::default(); 8], laid);
@@ -1177,7 +1192,6 @@ impl Hooks for Animations {
         let r = event.player;
         let id = r.id;
         let entity = host.entity(id);
-        let living = entity.and_then(|e| host.living(e));
         let seen = Seen {
             id,
             body_yaw: r.body_yaw,
@@ -1198,7 +1212,8 @@ impl Hooks for Animations {
                 client.placed.insert(id, (at, r.body_yaw, slim));
             }
         }
-        let Some((state, laid, busy)) = player_layers(host, &seen) else {
+        let equipment = armor::equipment(host, entity);
+        let Some((state, laid, busy)) = player_layers(host, &seen, &equipment) else {
             return Flow::Continue;
         };
         let sheet = Identifier::parse(&format!("minecraft:{}", model::SHEET))
@@ -1214,7 +1229,8 @@ impl Hooks for Animations {
                 moved[*bone as usize] = true;
             }
         }
-        let covered = covered(host, living, state.holding, skin.cape.is_some(), busy);
+        let worn = armor::worn(host, id, &equipment);
+        let covered = covered(&worn, state.holding, skin.cape.is_some(), busy);
         let joints =
             !covered.contains(&true) && (moved[Bone::Torso as usize] || moved[Bone::Root as usize]);
         let drawn: [bool; 6] =
@@ -1231,11 +1247,31 @@ impl Hooks for Animations {
             laid,
             drawn,
             joints,
+            armor: worn.map(|w| match w {
+                Worn::Piece(piece) => Some(piece),
+                _ => None,
+            }),
             skin,
             sheet,
         };
         client().shown.insert(id, shown);
         Flow::Continue
+    }
+
+    /// The armour the mod draws, the game doesn't.
+    fn render_worn_equipment(&self, _: &dyn ClientHost, event: &mut RenderWornEquipmentEvent<'_>) {
+        let mut client = client();
+        let Some(shown) = client.shown.get_mut(&event.entity.id) else {
+            return;
+        };
+        for (piece, (_, slot, ..)) in shown.armor.iter_mut().zip(armor::SLOTS) {
+            if event.equipment.hides(slot, EquipmentRenderPart::Base) {
+                // Another mod's wish.
+                *piece = None;
+            } else if piece.is_some() {
+                event.equipment.hide(slot, EquipmentRenderPart::Base);
+            }
+        }
     }
 
     fn render_player_post(&self, _: &dyn ClientHost, event: &mut RenderPlayerPostEvent<'_>) {
@@ -1267,15 +1303,14 @@ impl Hooks for Animations {
             bones[Bone::Torso as usize] = BonePose::default();
             bones[Bone::Root as usize] = BonePose::default();
         }
-        if let Some((at, yaw, slim)) = placed {
-            // The parts the game drew stay where it posed them.
-            let mut seen = bones;
-            for (i, bone) in Bone::PARTS.into_iter().enumerate() {
-                if !shown.drawn[i] {
-                    seen[bone as usize] = base[bone as usize];
-                }
+        // The parts the game drew stay where it posed them.
+        for (i, bone) in Bone::PARTS.into_iter().enumerate() {
+            if !shown.drawn[i] {
+                bones[bone as usize] = base[bone as usize];
             }
-            self::client().keep_drawn(id, drawn::drawn(&seen, slim, at, yaw, 1.0));
+        }
+        if let Some((at, yaw, slim)) = placed {
+            self::client().keep_drawn(id, drawn::drawn(&bones, slim, at, yaw, 1.0));
         }
         let outer = Bone::PARTS.map(|b| model::outer(event.parts, b));
         let (skin, sheet) = (shown.skin.skin, shown.sheet);
@@ -1292,6 +1327,7 @@ impl Hooks for Animations {
         draw.scale([0.9375; 3]);
         draw.translate([0.0, -1.501, 0.0]);
         draw.model_part(&body, model::SHEET, tint);
+        armor::draw(draw, &shown.armor, &bones, slim);
         draw.pop();
     }
 }
