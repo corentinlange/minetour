@@ -1,6 +1,6 @@
 id = "voice_chat"
 name = "Voice Chat"
-version = "1.1.6"
+version = "1.1.7"
 description = "Unofficial Simple Voice Chat client for Horizon – Minecraft proximity voice chat with positional audio, groups, push-to-talk, voice activation, and per-player volume controls. Native Rust mod."
 authors = ["JKearnsl"]
 license = "MIT"
@@ -72,17 +72,13 @@ bindings = [
 
 [[native.mixin]]
 id = "name_tag"
-target = "horizon_client::game::names::Game<'_>::styled_name_tag_quads_into"
+target = "horizon_client::game::names::Game<'_>::name_tag_geometry"
 kind = "HEAD"
 helper = "src/mixins/name_tag.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "o", ty = "glam::DVec3", value = "o" },
-  { name = "lines", ty = "&[(horizon_client::text::Text, f64)]", value = "lines" },
-  { name = "text_alpha", ty = "u32", value = "text_alpha" },
-  { name = "background", ty = "bool", value = "background" },
-  { name = "text_layer", ty = "u32", value = "text_layer" },
-  { name = "light", ty = "u32", value = "light" },
-  { name = "unit", ty = "f32", value = "unit" },
+  { name = "camera", ty = "glam::DVec3", value = "camera" },
+  { name = "alpha", ty = "f64", value = "alpha" },
   { name = "out", ty = "&mut Vec<horizon_client::mesher::Vertex>", value = "&mut *out" },
+  { name = "see_through", ty = "&mut Vec<horizon_client::mesher::Vertex>", value = "&mut *see_through" },
 ]
