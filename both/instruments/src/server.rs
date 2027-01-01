@@ -188,6 +188,10 @@ impl Server {
         self.audience.level_ticked(host, level, self.now);
     }
 
+    pub fn pass_hat(&mut self, host: &mut dyn ServerHost, player: PlayerRef, entity: i32) {
+        self.audience.pass_hat(host, player, entity, self.now);
+    }
+
     pub fn blow(&mut self, blow: Blow) {
         if self.blows.len() < 256 {
             self.blows.push(blow);
@@ -1272,6 +1276,14 @@ pub fn score_of(host: &dyn Host, stack: &ItemStack) -> Option<(Instrument, Strin
     let strings = stack.custom_model_data_strings();
     let instrument = Instrument::from_id(strings.first()?)?;
     Some((instrument, strings.get(1)?.clone()))
+}
+
+/// Whether `stack` is the hat.
+pub fn is_hat(host: &dyn Host, stack: &ItemStack) -> bool {
+    Identifier::parse(crate::hat::ITEM)
+        .ok()
+        .and_then(|id| host.item_key(&id))
+        == Some(stack.item())
 }
 
 /// Whether `stack` is an old score, still to decipher.

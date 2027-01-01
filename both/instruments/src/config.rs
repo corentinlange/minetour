@@ -51,6 +51,11 @@ farm_free_hours = 1.0
 farm_halving_hours = 1.0
 farm_floor = 0.1
 
+# The hat (a right click on someone of the audience, once each): the chance
+# they give one cap, and two. Counted in tips_max_per_hour.
+hat_one = 0.1
+hat_two = 0.05
+
 # Tunes: the ones every player knows on every instrument (the others are
 # learned from a score, or by reading them with a band), by id, between
 # spaces. The built-in ones: appel charge marche saints riff.
@@ -83,6 +88,8 @@ pub struct Config {
     pub farm_free_hours: f64,
     pub farm_halving_hours: f64,
     pub farm_floor: f64,
+    pub hat_one: f64,
+    pub hat_two: f64,
     pub known_tunes: Vec<String>,
     pub learn_by_reading: bool,
     pub reading_times: u32,
@@ -111,6 +118,8 @@ impl Default for Config {
             farm_free_hours: 1.0,
             farm_halving_hours: 1.0,
             farm_floor: 0.1,
+            hat_one: 0.1,
+            hat_two: 0.05,
             known_tunes: crate::tunes::built_in_ids()
                 .into_iter()
                 .map(str::to_owned)
@@ -164,6 +173,8 @@ impl Config {
                 "farm_free_hours" => c.farm_free_hours = number(0.0, 1000.0)?,
                 "farm_halving_hours" => c.farm_halving_hours = number(0.01, 1000.0)?,
                 "farm_floor" => c.farm_floor = number(0.0, 1.0)?,
+                "hat_one" => c.hat_one = number(0.0, 1.0)?,
+                "hat_two" => c.hat_two = number(0.0, 1.0)?,
                 "known_tunes" => {
                     c.known_tunes = value.split_whitespace().map(str::to_owned).collect()
                 }

@@ -431,6 +431,16 @@ any hour, and a place (a square of 32 blocks) played for more than an hour gives
 each hour more, down to a tenth; it recovers at half the speed it was played (counted from the
 server's start: a restart forgets it).
 
+### The hat
+
+Five leathers, the other way up from the game's helmet (`L L` over `LLL`), make a hat
+(`instruments:hat`, `src/hat.rs`). Held in the hand (never worn), a right click on one of the
+audience asks them for caps: a chance of 1 in 10 of one, 1 in 20 of two (`hat_one`, `hat_two`),
+else nothing, said in the chat to whoever asks. Each player can ask each person once. Only for
+someone who played in the last minute, or stands within 16 blocks (`group_distance`) of someone
+who did; otherwise it doesn't count as asking. The caps are tossed as the tips are and count in
+`tips_max_per_hour`: at the limit they give none.
+
 ## The first instrument
 
 A player's first time on the server, a screen asks them to choose their instrument among the

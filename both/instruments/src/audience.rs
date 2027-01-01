@@ -21,8 +21,11 @@
 //! They are entity types of this mod (`instruments:listener_1` to `_6`,
 //! copies of the wandering trader's class), never saved, never hurt, never
 //! hostile, dropping nothing.
+//!
+//! A right click on one of them with the hat (`hat`) asks them for caps.
 use crate::config::Config;
 use crate::crowd::{self, Place, Purse, Role, Show};
+use crate::hat::{self, Answer, Heard};
 use crate::play::seed;
 use crate::spot::{self, Cell, Terrain};
 use mod_api::{
@@ -71,6 +74,8 @@ const GIVE_UP: i64 = 90 * 20;
 const FREE_BEAT: i64 = 10;
 /// Players this close see the dancing and the tossing.
 const SEEN_FROM: f64 = 64.0;
+/// A click this soon after an answer is the same click, held.
+const HELD: i64 = 10;
 /// Shares of tips kept for later when nobody stays to toss them.
 const MOST_OWED: f64 = 3.0;
 /// The goals they keep of their template's: no wandering, fleeing, trading or drinking.
@@ -152,6 +157,9 @@ struct Listener {
     /// Where they go when they leave: back where they came from.
     away: [f64; 3],
     since: i64,
+    /// Who passed them the hat already, and who they last answered, when.
+    asked: Vec<u128>,
+    answered: (u128, i64),
 }
 
 impl Listener {
@@ -182,6 +190,8 @@ pub struct Audience {
     groups: Vec<Group>,
     listeners: Vec<Listener>,
     purses: HashMap<u128, Purse>,
+    /// Each player's last note, kept for the hat.
+    heard: HashMap<u128, Heard<LevelRef>>,
     owed: HashMap<u128, f64>,
     places: HashMap<(String, i32, i32), Place>,
     next_id: u32,
@@ -383,6 +393,18 @@ impl Audience {
                 };
             }
         }
+        for (&player, m) in &self.musicians {
+            if let Some(level) = m.level {
+                let heard = Heard {
+                    player,
+                    at_tick: m.last,
+                    level,
+                    at: m.at,
+                };
+                self.heard.insert(player, heard);
+            }
+        }
+        self.heard.retain(|_, h| now - h.at_tick <= hat::LATELY);
         self.places.retain(|_, p| now - p.last < 24 * crowd::HOUR);
         self.purses.retain(|_, p| !p.is_empty());
         self.owed.retain(|u, _| self.musicians.contains_key(u));
@@ -456,6 +478,8 @@ impl Audience {
             to,
             away: from,
             since: now,
+            asked: Vec::new(),
+            answered: (0, 0),
         });
     }
 
@@ -650,6 +674,71 @@ impl Audience {
             let near = near(host, group.level, group.middle);
             let _ =
                 host.send_payload_to_players(&near, &PayloadId(DANCE.into()), PayloadBytes(bytes));
+        }
+    }
+
+    /// `player` passes the hat to the entity `entity`: when it is one of the
+    /// audience, they answer, and toss what they give.
+    pub fn pass_hat(
+        &mut self,
+        host: &mut dyn ServerHost,
+        player: PlayerRef,
+        entity: i32,
+        now: i64,
+    ) {
+        let uuid = player.uuid();
+        let (Some(level), Some(at)) = (player.level(&*host), player.entity().position(&*host))
+        else {
+            return;
+        };
+        let played = hat::played_lately(
+            self.heard.values(),
+            uuid,
+            &level,
+            at,
+            self.config.group_distance,
+            now,
+        );
+        // Not the same draws after each restart.
+        let (roll, said) = (seed(&[uuid as u64, now as u64, self.dice]), self.roll());
+        let roll = (roll >> 11) as f64 / (1u64 << 53) as f64;
+        let c = &self.config;
+        let Some(l) = self
+            .listeners
+            .iter_mut()
+            .find(|l| l.entity.id() as i32 == entity)
+        else {
+            return;
+        };
+        if l.answered.0 == uuid && now - l.answered.1 < HELD {
+            return;
+        }
+        l.answered = (uuid, now);
+        let answer = hat::ask(
+            &mut l.asked,
+            uuid,
+            played,
+            self.purses.entry(uuid).or_default(),
+            c.tips_max_per_hour,
+            now,
+            (c.hat_one, c.hat_two),
+            roll,
+        );
+        let (from, level) = (l.entity, l.level);
+        let line = hat::line(answer, (said * 1e6) as u64);
+        crate::server::tell(host, player, &format!("§eSpectateur§r : {line}"));
+        if let Answer::Caps(caps) = answer {
+            for _ in 0..caps {
+                toss(host, from, level, player, at);
+            }
+            let _ = level.play_sound(
+                host,
+                "minecraft:block.metal_pressure_plate.click_on",
+                at,
+                SoundSource::Neutral,
+                0.8,
+                1.8,
+            );
         }
     }
 

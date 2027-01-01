@@ -3,7 +3,7 @@
 both/instruments/assets/instruments/textures/item/*.png.
 
 Each instrument comes new, dented ("poqué") and very dented ("très poqué"),
-and there are the drums' accessories, the bottle cap, the beer, and the
+and there are the drums' accessories, the bottle cap, the hat, the beer, and the
 scores: the sheet (blank, old, and written), its wax seal in greys (the game
 tints it in the tune's colour) and a small picture of each instrument to
 put on it. Written by hand, without libraries: every
@@ -756,6 +756,30 @@ def bottle_cap():
     return c
 
 
+def hat():
+    """The hat held out for coins: a felt hat upside down, its brim up, two
+    caps in the hollow."""
+    c = Canvas()
+    # The crown under the brim, round at the bottom, with its band.
+    c.ellipse(16, 21, 10.5, 7.5, "wood", base=2.0)
+    for x in range(6, 27):
+        u = (x + 0.5 - 16) / 10.5
+        if abs(u) < 1:
+            low = int(21 + 2.6 * (1 - u * u) ** 0.5)
+            for y in (low, low + 1):
+                c.put(x, y, "cap_red", 3 if x < 11 else 1 if x > 20 else 2)
+    # The brim, the hollow, then the caps lying in it.
+    c.ellipse(16, 13.5, 15, 8.5, "wood", base=2.6, gain=1.2)
+    c.ellipse(16, 13.5, 11, 5.5, "hole", base=2.0, hollow=True)
+    for x, y in ((12, 14.5), (20, 13)):
+        c.ellipse(x, y, 4.4, 3, "green", level=0)
+        c.ellipse(x, y - 0.4, 3.6, 2.3, "green", base=2.8)
+        c.ellipse(x, y - 0.4, 2.3, 1.4, "white", level=3)
+        c.ellipse(x, y - 0.4, 1.1, 0.8, "cap_red", level=2)
+    c.outline()
+    return c
+
+
 def beer():
     """A brown lager bottle, leaning a little: its cap, its long neck and a
     white label with a red band."""
@@ -938,6 +962,8 @@ def main():
         extras.append(rows)
     cap = bottle_cap().rgba()
     (OUT / "bottle_cap.png").write_bytes(png(cap))
+    headgear = hat().rgba()
+    (OUT / "hat.png").write_bytes(png(headgear))
     bottle = beer().rgba()
     (OUT / "beer.png").write_bytes(png(bottle))
     blank = score_sheet(False).rgba()
@@ -956,8 +982,7 @@ def main():
     if "--apercu" in sys.argv:
         out = Path(sys.argv[sys.argv.index("--apercu") + 1])
         out.mkdir(parents=True, exist_ok=True)
-        empty = [[(0, 0, 0, 0)] * SIZE for _ in range(SIZE)]
-        sheet += extras + [cap, bottle, empty]
+        sheet += extras + [cap, bottle, headgear]
         (out / "instruments-planche.png").write_bytes(png(enlarged(sheet, 3, 8)))
         # The scores, their seal tinted red, each instrument on one.
         red = (176, 48, 42)

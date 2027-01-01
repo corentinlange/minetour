@@ -1,14 +1,15 @@
 """Writes the instruments mod's data and item models (both/instruments):
 its 90 instrument items (the band's 13 instruments and 5 hand percussions,
-5 qualities each), the drums' 8 accessories, the bottle cap, the beer and
-the scores (blank, old, and written: one item whose custom model data says
+5 qualities each), the drums' 8 accessories, the bottle cap, the hat, the beer
+and the scores (blank, old, and written: one item whose custom model data says
 the instrument and the tune), their recipes, tags, enchantments and creative
 tab, the audience's entity types and the names.
 
 The instruments are melee weapons: each one's damage, speed and quirks are
 in STATS below, the qualities' in RARITIES. None beats a netherite sword or
 axe, which the script checks.
-The instruments' 3D models are written by scripts/modeles-instruments.py.
+The instruments' and the hat's 3D models are written by
+scripts/modeles-instruments.py.
 Usage: python3 scripts/donnees-instruments.py"""
 import json
 import pathlib
@@ -162,6 +163,7 @@ NAMES = {
 LANG = {
     "item.instruments.bottle_cap": ("Capsule de bière", "Bottle Cap"),
     "item.instruments.beer": ("Kro", "Kro"),
+    "item.instruments.hat": ("Chapeau", "Hat"),
     "enchantment.instruments.lustre": ("Lustré", "Lustre"),
     "enchantment.instruments.justesse": ("Justesse", "Accuracy"),
     "enchantment.instruments.octave": ("Octave", "Octave"),
@@ -323,6 +325,27 @@ def main():
     write(ASSETS / "items/bottle_cap.json", {"model": model_ref("bottle_cap")})
     write(ASSETS / "models/item/bottle_cap.json", model("bottle_cap", "minecraft:item/generated"))
 
+    # The hat, passed round the audience (src/hat.rs): held, never worn, five
+    # leathers the other way up from the game's helmet.
+    write(DATA / "instruments/horizon/item/hat.json", {
+        "template": "minecraft:iron_nugget",
+        "max_stack_size": 1,
+    })
+    write(ASSETS / "items/hat.json", {"model": {
+        "type": "minecraft:select",
+        "property": "minecraft:display_context",
+        "cases": [{"when": ["gui", "ground", "fixed", "on_shelf"], "model": model_ref("hat")}],
+        "fallback": model_ref("hat_3d"),
+    }})
+    write(ASSETS / "models/item/hat.json", model("hat", "minecraft:item/generated"))
+    write(DATA / "instruments/recipe/hat.json", {
+        "type": "minecraft:crafting_shaped",
+        "category": "equipment",
+        "pattern": ["L L", "LLL"],
+        "key": {"L": "minecraft:leather"},
+        "result": {"id": "instruments:hat"},
+    })
+
     # A beer: drunk like honey, it leaves its cap (into the inventory, or
     # dropped when full).
     write(DATA / "instruments/horizon/item/beer.json", {
@@ -438,6 +461,7 @@ def main():
         "icon": "instruments:trumpet",
         "items": ids + accessories + [
             "instruments:bottle_cap",
+            "instruments:hat",
             "instruments:beer",
             "instruments:blank_score",
             "instruments:old_score",

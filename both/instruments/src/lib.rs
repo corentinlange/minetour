@@ -11,7 +11,7 @@
 //! out ("poqué") until it is mended at an anvil.
 //!
 //! Players who play for a while draw an audience (`audience`), who may toss
-//! them bottle caps.
+//! them bottle caps; a hat passed round asks them for more (`hat`).
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! items, sounds, enchantments and the audience's people are the mod's, the
@@ -26,6 +26,7 @@ mod crowd;
 mod dancing;
 #[cfg(test)]
 mod demo;
+mod hat;
 mod instrument;
 mod looks;
 mod panel;
@@ -428,15 +429,31 @@ impl Hooks for Instruments {
         }
     }
 
-    /// ...and doesn't trade or get tied up.
+    /// ...and doesn't trade or get tied up: only the hat gets an answer.
     fn entity_interact(
         &self,
-        _: HostSide,
+        host: HostSide,
         event: &mut EntityInteractEvent<'_>,
     ) -> Option<InteractionResult> {
-        audience::KINDS
-            .contains(&event.kind)
-            .then_some(InteractionResult::Fail)
+        if !audience::KINDS.contains(&event.kind) {
+            return None;
+        }
+        // Success on both sides, so that the other hand isn't tried too.
+        let hat = match host {
+            HostSide::Server(host) => {
+                let hat = event.stack.is_some_and(|s| server::is_hat(&*host, s));
+                if hat && let Some(player) = host.players().acting_player() {
+                    server().pass_hat(host, player, event.entity);
+                }
+                hat
+            }
+            HostSide::Client(host) => event.stack.is_some_and(|s| server::is_hat(&*host, s)),
+        };
+        Some(if hat {
+            InteractionResult::Success
+        } else {
+            InteractionResult::Fail
+        })
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
