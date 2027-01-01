@@ -26,6 +26,7 @@ pub const PRICES: &str = "\
 4 capsule -> instruments:cowbell
 6 capsule -> instruments:hi_hat
 2 capsule -> instruments:blank_score
+3 capsule -> instruments:hat
 3 capsule -> 4 minecraft:copper_ingot
 
 [telephone]
