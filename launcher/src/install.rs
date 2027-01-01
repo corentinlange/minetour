@@ -334,9 +334,34 @@ fn signers(kind: &str, payload: &[u8], signatures: &[String], keys: &[String]) -
         .count()
 }
 
+/// The first Horizon launcher known to link the mods on Windows for the Horizon they pin: 0.2.109
+/// leaves out imm32, version and dinput8. Minetour turns its self-update off, so it updates it here.
+const OLDEST: &str = "0.2.183";
+
+fn too_old(launcher: &Launcher) -> bool {
+    horizon::command(&launcher.program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| older(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// Whether "horizon-launcher X.Y.Z" is before [`OLDEST`].
+fn older(said: &str) -> bool {
+    said.split_whitespace()
+        .last()
+        .is_some_and(|version| crate::update::newer(OLDEST, version))
+}
+
 /// The program, when it isn't found, is installed (unless the player chose one).
 pub fn locate_or_install(chosen: &str, progress: &mut dyn FnMut(String)) -> Result<Launcher, String> {
     match horizon::locate(chosen) {
+        Ok(launcher) if cfg!(windows) && chosen.trim().is_empty() && too_old(&launcher) => {
+            progress("Mise à jour du launcher Horizon…".into());
+            Ok(install(progress).unwrap_or_else(|e| {
+                progress(format!("Launcher Horizon non mis à jour : {e}"));
+                launcher
+            }))
+        }
         Ok(launcher) => Ok(launcher),
         Err(e) if !chosen.trim().is_empty() => Err(e),
         Err(_) => install(progress)
@@ -378,6 +403,14 @@ mod tests {
         })
         .collect();
         assert_eq!(latest_launcher(&tags).unwrap().tag, "launcher@0.2.109");
+    }
+
+    #[test]
+    fn old_launchers() {
+        assert!(older("horizon-launcher 0.2.109\n"));
+        assert!(!older("horizon-launcher 0.2.183\n"));
+        assert!(!older("horizon-launcher 0.3.0\n"));
+        assert!(!older(""));
     }
 
     #[test]
