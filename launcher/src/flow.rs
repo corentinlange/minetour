@@ -735,6 +735,10 @@ fn with_sdk(mut cli: Cli, version: Option<&str>) -> Cli {
     cli
 }
 
+/// How the Horizon launcher names the command (without `sudo`) that installs the build tools a
+/// Linux lacks.
+const INSTALL_RUNS: &str = "Install runs: ";
+
 /// A failed `native-build` in French when the cause is known. The Horizon launcher reads the mods'
 /// content itself, even when the game and SDK are Minetour's: content fields newer than it (an
 /// entity type's `width`, say) are refused until it is updated.
@@ -744,6 +748,12 @@ fn build_error(error: &str) -> String {
             "Les mods utilisent une fonction d'Horizon plus récente que le launcher Horizon installé : \
              il faut attendre sa mise à jour ou une version des mods qui s'en passe.\n({})",
             error.trim()
+        )
+    } else if let Some((_, command)) = error.split_once(INSTALL_RUNS) {
+        format!(
+            "Il manque des outils à ton Linux pour construire le jeu. Ouvre un terminal, colle cette \
+             commande, puis clique de nouveau sur « Jouer » :\nsudo {}",
+            command.trim()
         )
     } else {
         error.to_string()
@@ -844,11 +854,14 @@ impl Cli {
         if status.success() {
             return Ok(());
         }
-        // The last line, or the one that names a field the Horizon launcher doesn't know (build_error).
+        // The last line, or the one build_error knows.
         let last = tail
             .lock()
             .map(|t| {
-                let known = t.iter().rev().find(|l| l.contains("unknown field"));
+                let known = t
+                    .iter()
+                    .rev()
+                    .find(|l| l.contains("unknown field") || l.contains(INSTALL_RUNS));
                 known.or(t.back()).cloned()
             })
             .unwrap_or_default()
@@ -951,6 +964,8 @@ mod tests {
         let said = build_error(refused);
         assert!(said.starts_with("Les mods utilisent une fonction d'Horizon plus récente"));
         assert!(said.contains("unknown field `width`"));
+        let tools = "« native-build --instance » a échoué (code 1) : Install runs: apt-get install -y build-essential";
+        assert!(build_error(tools).ends_with("\nsudo apt-get install -y build-essential"));
         let other = "« native-build --instance » a échoué (code 101) : error[E0425]";
         assert_eq!(build_error(other), other);
     }
