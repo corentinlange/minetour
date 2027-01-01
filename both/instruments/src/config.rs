@@ -12,13 +12,13 @@ pub const DEFAULT: &str = "\
 # Whether people come to listen at all.
 audience = true
 # The most people around one group of players.
-audience_max = 12
+audience_max = 16
 # Seconds of playing before the first ones come.
-warmup_seconds = 30
+warmup_seconds = 12
 # How far away they appear, in blocks.
 arrival_distance = 28
 # Seconds between two arrivals, for the best of bands (longer for the others).
-arrival_seconds = 8
+arrival_seconds = 4
 # Players this close to each other play as one group, in blocks.
 group_distance = 16
 # A player who played nothing for this long stops counting, in seconds.
@@ -29,14 +29,14 @@ size_scale = 3.0
 # The rate of wrong notes at which an instrument interests nobody.
 wrong_tolerance = 0.2
 # The interest a band of bad instruments keeps anyway, 0 to 1.
-accuracy_floor = 0.15
+accuracy_floor = 0.3
 # How much the wrong notes actually played in the last seconds put people off.
 slip_weight = 1.5
 # The chance someone stays is the interest to this power: higher, fewer stay.
-stay_exponent = 1.5
+stay_exponent = 1.0
 # How long someone who stops to watch stays, in seconds.
-watch_min_seconds = 20
-watch_max_seconds = 60
+watch_min_seconds = 30
+watch_max_seconds = 90
 
 # Tips: bottle caps tossed to the players who play. Caps an hour one player
 # earns at most interest (the most players, the best instruments, no slip).
@@ -92,19 +92,19 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             audience: true,
-            audience_max: 12,
-            warmup_seconds: 30,
+            audience_max: 16,
+            warmup_seconds: 12,
             arrival_distance: 28.0,
-            arrival_seconds: 8.0,
+            arrival_seconds: 4.0,
             group_distance: 16.0,
             quiet_seconds: 6,
             size_scale: 3.0,
             wrong_tolerance: 0.2,
-            accuracy_floor: 0.15,
+            accuracy_floor: 0.3,
             slip_weight: 1.5,
-            stay_exponent: 1.5,
-            watch_min_seconds: 20,
-            watch_max_seconds: 60,
+            stay_exponent: 1.0,
+            watch_min_seconds: 30,
+            watch_max_seconds: 90,
             tips_peak_per_hour: 80.0,
             tips_max_per_hour: 60,
             tip_active_seconds: 5,

@@ -12,9 +12,12 @@
 //!   what the instruments would give, each point of them taking
 //!   slip_weight points off, down to half.
 //!
+//! The band's teuf warms it up: up to half of what it lacks, at 100
+//! ([`warmed`]), so a party that gets going draws people by itself.
+//!
 //! Everyone who comes stops to listen. With a chance of
-//! interest^stay_exponent they are taken: they dance with a chance of the
-//! interest, else watch a while. The others listen for a moment, and may
+//! interest^stay_exponent they are taken: they dance with a chance of
+//! √interest, else watch a while. The others listen for a moment, and may
 //! still be taken when it is over.
 //!
 //! Tips, in caps an hour for each player: tips_peak_per_hour × size^1.5 ×
@@ -59,6 +62,14 @@ pub fn interest(show: &Show, c: &Config) -> f64 {
     size(show, c) * accuracy(show, c) * slips(show, c)
 }
 
+/// The teuf from which a band draws people the most.
+const HOT: f64 = 100.0;
+
+/// A show's interest once its band's `teuf` is counted. Tips don't feel it.
+pub fn warmed(interest: f64, teuf: f64) -> f64 {
+    interest + (1.0 - interest) * 0.5 * (teuf / HOT).clamp(0.0, 1.0)
+}
+
 /// What someone coming by does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -75,7 +86,7 @@ pub enum Role {
 pub fn role(interest: f64, c: &Config, stay: f64, dance: f64) -> Role {
     if stay >= interest.powf(c.stay_exponent) {
         Role::Curious
-    } else if dance < interest {
+    } else if dance < interest.sqrt() {
         Role::Dancer
     } else {
         Role::Watcher
@@ -194,15 +205,34 @@ mod tests {
     fn alone_or_two_few_stop_a_good_group_keeps_many() {
         let c = Config::default();
         let stays = |s: Show| interest(&s, &c).powf(c.stay_exponent);
-        assert!(stays(show(1, Rarity::Normal)) < 0.05);
-        assert!(stays(show(2, Rarity::Normal)) < 0.1);
-        assert!(stays(show(1, Rarity::Legendary)) < 0.2);
+        assert!(stays(show(1, Rarity::Normal)) < 0.15);
+        assert!(stays(show(2, Rarity::Normal)) < 0.25);
+        assert!(stays(show(1, Rarity::Legendary)) < 0.3);
         assert!(stays(show(4, Rarity::Rare)) > 0.4);
         assert!(stays(show(6, Rarity::Legendary)) > 0.7);
         // The crowd allowed grows with the interest, within the cap.
         assert_eq!(crowd(0.0, &c), 2);
         assert_eq!(crowd(1.0, &c), c.audience_max);
         assert!(arrival_ticks(1.0, &c) < arrival_ticks(0.1, &c));
+    }
+
+    #[test]
+    fn four_beginners_get_a_crowd_going() {
+        let c = Config::default();
+        let wrong = wrong(Rarity::Normal, Wear::VeryDented);
+        let band = Show {
+            players: 4,
+            wrong,
+            slips: wrong,
+        };
+        let cold = interest(&band, &c);
+        let warm = warmed(cold, 30.0);
+        assert!(arrival_ticks(warm, &c) < 10 * 20);
+        assert!(crowd(warm, &c) >= 7, "{}", crowd(warm, &c));
+        assert!(warmed(cold, 100.0) > warm);
+        assert_eq!(warmed(cold, 0.0), cold);
+        assert_eq!(warmed(cold, 1000.0), warmed(cold, 100.0));
+        assert!(warmed(1.0, 1000.0) <= 1.0);
     }
 
     #[test]

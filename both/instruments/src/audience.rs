@@ -246,8 +246,9 @@ impl Audience {
         (seed(&[self.dice, 0x6175_6469]) >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// Once a second: who still plays, where, in which groups.
-    pub fn regroup(&mut self, host: &dyn ServerHost, now: i64) {
+    /// Once a second: who still plays, where, in which groups. `teuf` is
+    /// that of the band a player (by entity) plays in.
+    pub fn regroup(&mut self, host: &dyn ServerHost, now: i64, teuf: impl Fn(u32) -> f64) {
         let c = &self.config.clone();
         let quiet = i64::from(c.quiet_seconds) * 20;
         self.musicians.retain(|_, m| {
@@ -341,7 +342,11 @@ impl Audience {
                     wrong
                 },
             };
-            group.interest = crowd::interest(&group.show, c);
+            let teuf = members
+                .iter()
+                .map(|m| teuf(m.player.entity().id()))
+                .fold(0.0, f64::max);
+            group.interest = crowd::warmed(crowd::interest(&group.show, c), teuf);
             group.beat = members
                 .iter()
                 .find_map(|m| m.beat)

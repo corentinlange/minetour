@@ -203,15 +203,16 @@ someone learns, the reading's progress once a minute).
 ### The teuf
 
 While a band plays, the server works out its **teuf** once a second, with no top, and sends it with
-the band: its players see it with a little bar that fills 50 at a time, a colour each step, and a
-word ("calme", "ambiance", "ça chauffe", "TEUF !", "TEUF DE OUF !"). It heads for
+the band: its players see it with a little bar that fills up to the next of its sixteen levels, and
+the level's name, from "calme" through "bonne ambiance" (30), "ça chauffe" (50), "TEUF !" (100) and
+"TEUF DE OUF !" (200) to "TEUF DU SIÈCLE !" (1000). It heads for
 
 ```text
-10 × Σ musicians [ accuracy² × drunk ] × (1 + 0.1 × musicians) × (1 + 0.05 × dancers) × (0.85 + 0.05 × t)
+10 × Σ musicians [ accuracy^1.5 × drunk ] × (1 + 0.1 × musicians) × (1 + 0.05 × dancers) × (0.85 + 0.05 × t)
 ```
 
 - `accuracy`, 0 to 1: the share of a musician's notes that came out right over the last 8 bars
-  (until they played any, what their instrument gives). Squared, so precision pays.
+  (until they played any, what their instrument gives). To the power 1.5, so precision pays.
 - `drunk`: each beer is a level of drunkenness, one less every 5 minutes (kept in memory). Level 0
   ×1, 1 ×1.25, 2 ×1.4, 3 ×1.3, 4 and more ×1.1; from level 3 each level also adds 5 % of wrong
   notes, which the accuracy then feels.
@@ -226,7 +227,7 @@ It moves 15 % of the way there each second. One perfect sober musician with a Ra
 `src/teuf.rs`. The best teuf of each player and each tune goes to `stats.json`.
 
 **In the world.** The score springs up over the band's heads, with a sound and sparks, each time it
-passes 50, 100, 150, 200, 300, 500, 750 or 1000, and when it beats the tune's record ("RECORD
+reaches a level (from 30), and when it beats the tune's record ("RECORD
 BATTU !"), once each per tune played (`src/bursts.rs`).
 
 **Dancing.** With the `animations` mod, players standing still by a band (within 32 blocks) whose
@@ -385,9 +386,9 @@ first start).
 
 - Every second, the players who played a note in the last 6 s (or are in a tune, instrument in
   hand) are gathered into groups: players within 16 blocks of a group's middle play in it.
-- After 30 s of playing, people walk up from about 28 blocks away, on solid ground (no water, lava
+- After 12 s of playing, people walk up from about 28 blocks away, on solid ground (no water, lava
   or fire), one at a time, and stop to listen: the **curious** 6 to 8 blocks away for 10 to 20 s,
-  **watchers** 3 to 6 blocks away for 20 to 60 s, **dancers** as long as the music goes on, dancing
+  **watchers** 3 to 6 blocks away for 30 to 90 s, **dancers** as long as the music goes on, dancing
   (bobbing, arms up, swinging or turning round) on the beat of the tune played, or at 120 a minute
   to free play. When their time is up they may be taken by the show and stay on, dancing or not,
   and about a third of the crowd always stays. They follow a group that walks.
@@ -396,11 +397,13 @@ first start).
   round, still on the tune's beat; the cap they toss still flies from their right hand.
 - The better the show, the more of them, the more often, and the more who stay. Its interest,
   0 to 1, is the product of its size (1 − e^(−players / 3): 28 % alone, 74 % for four), its
-  instruments (1 − mean chance of a wrong note / 0.2, at least 0.15: quality, Justesse and wear
+  instruments (1 − mean chance of a wrong note / 0.2, at least 0.3: quality, Justesse and wear
   all count) and its slips (the wrong notes actually played in the last seconds, beyond what the
-  instruments would give, cost up to half). Someone who comes is taken with a chance
-  of interest^1.5 (alone with a Normal instrument: 4 %; four players with Rare ones: 50 %), and then
-  dances with a chance of the interest; the others are the curious. At most 2 + 12 × interest of them at once, 12 in all.
+  instruments would give, cost up to half). The band's teuf makes up for up to half of what it
+  lacks, at 100: a party that gets going draws people by itself. Someone who comes is taken with a
+  chance of the interest (alone with a Normal instrument: 11 %; four players with Rare ones: 63 %),
+  and then dances with a chance of √interest; the others are the curious. At most 2 + 16 × interest
+  of them at once, 16 in all, one every 4 s for the best of bands, 8 s for four beginners.
 - When the music stops they wait 8 to 25 s for the next tune, then walk away and vanish out of sight (24 blocks from every player).
   They are never hurt, attack nobody, drop nothing, can't be traded with or led, and are never
   saved: a restart leaves none behind. Six people, each with a skin of their own

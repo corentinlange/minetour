@@ -444,7 +444,10 @@ impl Server {
             }
         }
         if now % 20 == 0 {
-            self.audience.regroup(&*host, now);
+            let band = &self.band;
+            self.audience.regroup(&*host, now, |entity| {
+                band.session_of(entity).map_or(0.0, |s| s.teuf)
+            });
             self.warm_up(&*host, &by_entity, now);
             self.keep_teufs(host, &by_entity);
             self.tell_records(host);

@@ -23,10 +23,9 @@ const BUTTON: u32 = 0xc02a_2218;
 const HOVER: u32 = 0xe05a_4428;
 const CHOSEN: u32 = 0xff8a_6a2a;
 const LINE: f32 = 10.0;
-/// The teuf bar fills this much at a time.
-const STEP: u32 = 50;
-/// Its colours, step after step: blue, green, orange, red, pink, then gold.
-const STEPS: [u32; 6] = [
+/// The teuf bar's colours, three levels each: blue, green, orange, red, pink,
+/// then gold.
+const COLOURS: [u32; 6] = [
     0xff6a_9bd8,
     0xff7a_d36b,
     0xffff_b030,
@@ -607,18 +606,14 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
         let (x, y) = corners.place(Corner::BottomRight, width, height);
         draw.fill([x, y, width, height], 0x7800_0000);
         draw.text(&value, [x + 3.0, y + 3.0], TITLE, true);
-        // No top: the bar fills a step of `STEP` at a time, each step its
-        // colour over the last one's.
+        // No top: the bar fills up to the next level, then starts again.
         let bar = [x + 7.0 + draw.text_width(&value), y + 5.0, 40.0, 4.0];
-        let step = (teuf / STEP) as usize;
-        let back = match step {
-            0 => 0xff30_3030,
-            n => STEPS[(n - 1).min(STEPS.len() - 1)],
-        };
-        draw.fill(bar, back);
-        let filled = (teuf % STEP) as f32 / STEP as f32;
-        let color = STEPS[step.min(STEPS.len() - 1)];
-        draw.fill([bar[0], bar[1], bar[2] * filled, bar[3]], color);
+        let color = COLOURS[(teuf::level(teuf) / 3).min(COLOURS.len() - 1)];
+        draw.fill(bar, 0xff30_3030);
+        draw.fill(
+            [bar[0], bar[1], bar[2] * teuf::progress(teuf), bar[3]],
+            color,
+        );
         draw.text(label, [bar[0] + bar[2] + 4.0, y + 3.0], TEXT, true);
         if reading {
             draw.text("tu déchiffres", [x + 3.0, y + 13.0], GREY, true);

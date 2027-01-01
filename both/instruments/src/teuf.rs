@@ -4,13 +4,13 @@
 //! What it heads for:
 //!
 //! ```text
-//! 10 × Σ musicians [ accuracy² × drunk ] × (1 + 0.1 × musicians)
+//! 10 × Σ musicians [ accuracy^1.5 × drunk ] × (1 + 0.1 × musicians)
 //!    × (1 + 0.05 × dancers) × (0.85 + 0.05 × mean tone tier)
 //! ```
 //!
 //! - `accuracy`, 0 to 1: the share of a musician's notes that came out right
 //!   over the last 8 bars (what their instrument gives until they played
-//!   any). Squared: precision pays.
+//!   any). To the power 1.5: precision pays.
 //! - `drunk`: a little tipsy plays better, too drunk worse ([`DRUNK`]).
 //! - `musicians`: the bigger the band, the more each one counts.
 //! - `dancers`: players and listeners dancing within 16 blocks.
@@ -65,7 +65,7 @@ pub fn target(musicians: &[Musician], dancers: usize) -> f64 {
     let n = musicians.len() as f64;
     let played: f64 = musicians
         .iter()
-        .map(|m| m.accuracy.clamp(0.0, 1.0).powi(2) * drunk_factor(m.drunk))
+        .map(|m| m.accuracy.clamp(0.0, 1.0).powf(1.5) * drunk_factor(m.drunk))
         .sum();
     let tier = musicians.iter().map(|m| f64::from(m.tier)).sum::<f64>() / n;
     let band = 1.0 + PER_MUSICIAN * n;
@@ -93,15 +93,46 @@ pub fn whole(teuf: f64) -> u32 {
     teuf.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
+/// The levels of teuf: from how much, and what the bar says.
+pub const LEVELS: [(u32, &str); 16] = [
+    (0, "calme"),
+    (10, "on s'échauffe"),
+    (20, "petite ambiance"),
+    (30, "bonne ambiance"),
+    (40, "ça groove"),
+    (50, "ça chauffe"),
+    (65, "ça envoie"),
+    (80, "grosse ambiance"),
+    (100, "TEUF !"),
+    (130, "GROSSE TEUF !"),
+    (160, "TEUF DE QUARTIER !"),
+    (200, "TEUF DE OUF !"),
+    (300, "TEUF MONUMENTALE !"),
+    (500, "TEUF LÉGENDAIRE !"),
+    (750, "TEUF INTERDITE !"),
+    (1000, "TEUF DU SIÈCLE !"),
+];
+
+/// Which of the [`LEVELS`] `teuf` is at.
+pub fn level(teuf: u32) -> usize {
+    LEVELS
+        .iter()
+        .rposition(|(from, _)| *from <= teuf)
+        .unwrap_or(0)
+}
+
 /// What the bar says.
 pub fn label(teuf: u32) -> &'static str {
-    match teuf {
-        0..20 => "calme",
-        20..50 => "ambiance",
-        50..100 => "ça chauffe",
-        100..200 => "TEUF !",
-        _ => "TEUF DE OUF !",
-    }
+    LEVELS[level(teuf)].1
+}
+
+/// How far `teuf` is into its level, 0 to 1; the last one is full.
+pub fn progress(teuf: u32) -> f32 {
+    let at = level(teuf);
+    let from = LEVELS[at].0;
+    LEVELS
+        .get(at + 1)
+        .map_or(1.0, |(next, _)| (teuf - from) as f32 / (next - from) as f32)
 }
 
 /// How drunk each player is, by UUID: up a level with each beer, down one
@@ -165,10 +196,10 @@ mod tests {
     }
 
     #[test]
-    fn wrong_notes_cost_twice() {
+    fn wrong_notes_cost_more_than_their_share() {
         let right = target(&band(4, 1.0, 0, 2), 0);
         let half = target(&band(4, 0.5, 0, 2), 0);
-        assert!((half / right - 0.25).abs() < 1e-9);
+        assert!((half / right - 0.5f64.powf(1.5)).abs() < 1e-9);
     }
 
     #[test]
@@ -197,10 +228,19 @@ mod tests {
             teuf = eased(teuf, 80.0);
         }
         assert!(teuf > 79.0 && teuf <= 80.0);
+    }
+
+    #[test]
+    fn each_level_has_its_name_and_fills_up_to_the_next() {
+        assert!(LEVELS.is_sorted_by(|a, b| a.0 < b.0));
         assert_eq!(label(0), "calme");
-        assert_eq!(label(30), "ambiance");
-        assert_eq!(label(60), "ça chauffe");
-        assert_eq!(label(150), "TEUF !");
-        assert_eq!(label(400), "TEUF DE OUF !");
+        assert_eq!(label(32), "bonne ambiance");
+        assert_eq!(label(99), "grosse ambiance");
+        assert_eq!(label(100), "TEUF !");
+        assert_eq!(label(5000), "TEUF DU SIÈCLE !");
+        assert_eq!(progress(0), 0.0);
+        assert_eq!(progress(35), 0.5);
+        assert_eq!(progress(40), 0.0);
+        assert_eq!(progress(5000), 1.0);
     }
 }

@@ -1,5 +1,5 @@
 //! The teuf over a band's heads: a score springs up in the world each time
-//! the band passes a milestone, and when it beats the tune's record. Once
+//! the band reaches a level of teuf ([`teuf::LEVELS`]), and when it beats the tune's record. Once
 //! each per tune played; a text display that goes by itself.
 use crate::teuf;
 use mod_api::{
@@ -9,7 +9,8 @@ use mod_api::{
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const MILESTONES: [u32; 8] = [50, 100, 150, 200, 300, 500, 750, 1000];
+/// A level under this teuf is no feat.
+const LEVEL_FROM: u32 = 30;
 /// A record under this is no feat.
 const RECORD_FROM: u32 = 20;
 /// Ticks a score stays, a record's, and the time it takes to grow and shrink.
@@ -66,7 +67,10 @@ impl Bursts {
             milestones: 0,
             record: (record >= RECORD_FROM).then_some(record),
         });
-        let passed = MILESTONES.iter().filter(|m| teuf >= **m).count();
+        let passed = match teuf {
+            0..LEVEL_FROM => 0,
+            _ => teuf::level(teuf),
+        };
         let beaten = shown.record.is_some_and(|r| teuf > r);
         if passed <= shown.milestones && !beaten {
             return None;
@@ -254,7 +258,7 @@ mod tests {
     #[test]
     fn each_milestone_shows_once_per_tune() {
         let mut b = Bursts::default();
-        assert_eq!(b.saw(1, 49, 0), None);
+        assert_eq!(b.saw(1, 29, 0), None);
         assert_eq!(b.saw(1, 52, 0), score(52));
         assert_eq!(b.saw(1, 40, 52), None);
         assert_eq!(b.saw(1, 60, 52), None);
@@ -269,7 +273,7 @@ mod tests {
     #[test]
     fn the_record_as_the_tune_started_is_beaten_once() {
         let mut b = Bursts::default();
-        assert_eq!(b.saw(1, 30, 40), None);
+        assert_eq!(b.saw(1, 28, 40), None);
         let beaten = Some(Feat {
             teuf: 41,
             record: true,
@@ -278,7 +282,7 @@ mod tests {
         assert_eq!(b.saw(1, 45, 41), None);
         assert_eq!(b.saw(1, 50, 45), score(50));
         // A first record isn't one beaten.
-        assert_eq!(b.saw(2, 30, 0), None);
-        assert_eq!(b.saw(2, 31, 30), None);
+        assert_eq!(b.saw(2, 28, 0), None);
+        assert_eq!(b.saw(2, 29, 28), None);
     }
 }
