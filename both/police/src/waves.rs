@@ -121,6 +121,11 @@ impl Fury {
         self.counts.keys().copied().collect()
     }
 
+    /// The waves called against `player` so far.
+    pub fn called(&self, player: u128) -> u32 {
+        self.counts.get(&player).map_or(0, |c| c.called as u32)
+    }
+
     /// Dead, gone or arrested.
     pub fn forget(&mut self, player: u128) {
         self.counts.remove(&player);
@@ -168,6 +173,17 @@ mod tests {
             got,
             [(3, 2), (8, 3), (15, 4), (25, 6), (37, 6), (49, 6), (61, 6)]
         );
+    }
+
+    #[test]
+    fn the_waves_called_are_counted_until_forgotten() {
+        let mut fury = Fury::default();
+        fury.strike(1, 0, 2);
+        assert_eq!(fury.called(1), 0);
+        fury.strike(1, 1, 6);
+        assert_eq!((fury.called(1), fury.called(2)), (2, 0));
+        fury.forget(1);
+        assert_eq!(fury.called(1), 0);
     }
 
     #[test]

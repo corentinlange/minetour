@@ -29,7 +29,7 @@ damage = 3
 # How long they stay angry after the last hit they took, in seconds.
 anger_seconds = 30
 # After this many blows in a row the player is taken to the hub's police
-# station (0: never). Needs the hub mod, and its square in the world.
+# station (0: never), and as many more for each wave of reinforcements called. Needs the hub mod, and its square in the world.
 arrest_blows = 5
 # Blows further apart than this, in seconds, are not in a row.
 arrest_seconds = 8

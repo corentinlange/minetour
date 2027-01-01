@@ -451,10 +451,10 @@ impl Police {
     fn beaten(&mut self, host: &mut dyn ServerHost, player: PlayerRef) {
         let c = &self.config;
         let within = u64::from(c.arrest_seconds) * TICKS_PER_SECOND;
+        // Each wave called makes the fight longer, or nobody would see it.
+        let enough = c.arrest_blows * (1 + self.fury.called(player.uuid()));
         if host.living(player.entity()).and_then(|l| l.alive(&*host)) != Some(true)
-            || !self
-                .blows
-                .take(player.uuid(), self.now, c.arrest_blows, within)
+            || !self.blows.take(player.uuid(), self.now, enough, within)
             || !lock_up(host, player)
         {
             return;

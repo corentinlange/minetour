@@ -134,7 +134,8 @@ hub, the officers only hit.
 
 ## Reinforcements
 
-A player who keeps hitting officers gets more of them, in waves.
+A player who keeps hitting officers gets more of them, in waves. Each wave called also makes the
+fight longer: `arrest_blows` more blows before the station.
 
 - Each blow that hurts an officer counts once (a sweep too), a blow that kills one counts 3;
   creative and spectator players don't count.
