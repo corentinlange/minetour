@@ -176,6 +176,7 @@ source first if you don't know us.
 | `client/fast-chunks` | Fast Chunks: the world loads around you as fast as before Horizon 7ec3f5b (the client asks the server for 64 chunks a tick again) | client |
 | `server/voice-server` | Voice Server: the server side of that voice chat | server |
 | `server/fast-leaf-decay` | Fast Leaf Decay: leaves fall within a second or two once their tree's trunk is cut | server |
+| `server/spawn-guard` | Spawn Guard: explosions break nothing around the world spawn | server |
 | `both/smartphone` | Smartphone: photos, messages, video messages, video calls, music and videos | both |
 | `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons; also a delivery courier, a brass band, and the happening, a band in red that plays the instruments mod's tunes, which a thrown Fanfareball catches and lets out again elsewhere | both |
 | `both/instruments` | Instruments: a brass band's seven instruments to play alone or together in time, in five qualities, for an audience that dances and tips in bottle caps; they also make fine clubs | both |
