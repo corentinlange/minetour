@@ -13,7 +13,8 @@
 //! mod's tunes on its instruments.
 //!
 //! Players who play the instruments mod's instruments at night by the world
-//! spawn get a patrol too, after a neighbor's warning (`noise`).
+//! spawn get a patrol too, after a neighbor's warning (`noise`). Whoever keeps
+//! hitting officers gets waves of reinforcements (`waves`).
 //!
 //! The Fanfareball, a brass ball to throw, catches a happening band called
 //! by its thrower and lets it out again where it is thrown (`balls`).
@@ -38,17 +39,18 @@ mod spot;
 mod tune;
 mod visit;
 mod visitors;
+mod waves;
 
 use config::Config;
 use mod_api::{
     ClientHost, ClientSetupEvent, Command, CommandArgumentValue, CommandSource,
     EntityInteractEvent, EntityJoinLevelEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
     HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemStack, ItemTooltipEvent,
-    LevelRandomHost, LevelTickPostEvent, LivingDropsEvent, LivingExperienceDropEvent,
-    LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError, PayloadId, ProjectileImpactEvent,
-    RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
-    RightClickItemEvent, RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent,
-    ServerTickEvent, ServerTickPhase, Text,
+    LevelRandomHost, LevelTickPostEvent, LivingDamagePostEvent, LivingDeathEvent, LivingDropsEvent,
+    LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError,
+    PayloadId, ProjectileImpactEvent, RegisterCommandsEvent, RegisterEntityRenderersEvent,
+    Registrar, RegistrationContext, RightClickItemEvent, RunModCommandEvent, ServerHost,
+    ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase, Text,
 };
 use server::Police;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -225,6 +227,25 @@ impl Hooks for PoliceMod {
         // A Fanfareball's musicians are hit for show: back into the ball.
         if event.entity > 0 && balls::guarded(event.entity as u32) {
             return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
+    /// A blow that took health from an officer counts for reinforcements...
+    fn living_damage_post(
+        &self,
+        _: &mut dyn LevelRandomHost,
+        event: &mut LivingDamagePostEvent<'_>,
+    ) {
+        if event.container.health_damage() > 0.0 && server::KINDS.contains(&event.kind) {
+            server::struck(event.source.causing, 1);
+        }
+    }
+
+    /// ...and one that killed them for more.
+    fn living_death(&self, _: &mut dyn ServerHost, event: &mut LivingDeathEvent<'_>) -> Flow {
+        if server::KINDS.contains(&event.kind) {
+            server::struck(event.source.causing, waves::KILL);
         }
         Flow::Continue
     }

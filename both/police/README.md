@@ -132,6 +132,21 @@ With the hub mod and its square in the world, a player who takes `arrest_blows` 
 cell of the hub's police station, and the officers calm down. A button opens the cell. Without the
 hub, the officers only hit.
 
+## Reinforcements
+
+A player who keeps hitting officers gets more of them, in waves.
+
+- Each blow that hurts an officer counts once (a sweep too), a blow that kills one counts 3;
+  creative and spectator players don't count.
+- At 3, 8, 15 and 25 blows a wave of 2, 3, 4 then 6 officers is called; after that, 6 more every 12
+  blows. Never a wave without a new blow.
+- It appears 5 to 10 s later, about 30 blocks away, says so in the chat, and runs at the attacker.
+  Once calm, it leaves at once.
+- At most `waves_most` (16) officers around one player, their other patrols included (a wave waits
+  for room), and 48 out in all.
+- The count starts over after 60 s without a blow, when the player dies, leaves the game or is
+  taken to the station. `waves = false`, or `retaliate = false`: no waves.
+
 ## Night noise
 
 With the `instruments` mod: players who play music at night (from 13000 to 23000 in the day)
@@ -157,7 +172,8 @@ per blow), `anger_seconds`, `arrest_blows` and `arrest_seconds` (see below), `de
 tune id, `"saints"` by default), `happening_seconds` (the longest it plays, 600 by default) and
 `happening_cooldown_seconds` (300),
 `night_noise` (`true` or `false`), `noise_warn_seconds`, `noise_patrol_seconds`,
-`noise_silence_seconds`, `noise_stay_seconds` and `noise_cooldown_seconds` (see above). Two services can't share a number. A number is matched as
+`noise_silence_seconds`, `noise_stay_seconds`, `noise_cooldown_seconds`, `waves`
+(`true` or `false`) and `waves_most` (0 to 48; see above). Two services can't share a number. A number is matched as
 dialed, leading zeros included: `"0000"` is reached by 0000, not by 0. The phone never gives a
 player a service's number (it gives a new one to a player who had it).
 

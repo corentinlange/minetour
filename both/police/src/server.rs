@@ -11,6 +11,7 @@ use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline
 use crate::spot::{self, Cell, Terrain};
 use crate::visit::Errand;
 use crate::visitors::{self, Service, Visit};
+use crate::waves::{Fury, Wave};
 use mod_api::{
     BlockFace, Compound, EntityRef, Hand, LeashHolder, LevelRef, LivingRef, MobRef, PayloadBytes,
     PayloadId, PlayerRef, ServerHost, SupportType, Tag, Text,
@@ -26,6 +27,11 @@ pub const KINDS: [&str; 4] = [
 ];
 /// The world spawn is in this dimension.
 const OVERWORLD: &str = "minecraft:overworld";
+/// No reinforcements past this many officers out, all players together.
+const MOST_OUT: usize = 48;
+/// Reinforcements appear no further than this: an officer further than
+/// `anger::GIVE_UP` would let the attacker go.
+const REINFORCEMENT_DISTANCE: f64 = 30.0;
 /// Patrols and visitors act every this many ticks.
 pub const EVERY: u64 = 10;
 /// How far around the caller the officers stand.
@@ -92,6 +98,30 @@ pub fn hit(officer: u32, attacker: u32) {
         .push((officer, attacker));
 }
 
+/// Officers' blows taken since the last tick: the attacker's entity id and
+/// what each is worth, apart from [`Police`] as `HITS` is.
+static STRUCK: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+/// `attacker` (an entity id, 0 or less for none) struck an officer.
+pub fn struck(attacker: i32, blows: u32) {
+    if attacker > 0 {
+        STRUCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((attacker as u32, blows));
+    }
+}
+
+/// Why a patrol is out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    Called,
+    /// The night's noise.
+    Noise,
+    /// Against whoever keeps hitting officers: they leave once calm.
+    Reinforcement,
+}
+
 struct Patrol {
     caller: u128,
     level: LevelRef,
@@ -99,8 +129,7 @@ struct Patrol {
     timeline: Timeline,
     /// Where they appeared, and go back to.
     origin: [f64; 3],
-    /// Come for the night's noise: nobody called them.
-    noise: bool,
+    why: Why,
 }
 
 #[derive(Default)]
@@ -125,6 +154,8 @@ pub struct Police {
     watch: noise::Watch,
     /// Who last played there.
     offenders: Vec<u128>,
+    /// Who keeps hitting officers.
+    fury: Fury,
 }
 
 impl Police {
@@ -229,6 +260,7 @@ impl Police {
                 self.provoked(&*host, hit, attacker);
             }
         }
+        self.count_blows(&*host);
         if !self.now.is_multiple_of(EVERY) {
             return;
         }
@@ -263,7 +295,13 @@ impl Police {
             return;
         }
         for (caller, player) in callers_in(&mut self.desk, host, level) {
-            match self.send(host, level, player) {
+            match self.send(
+                host,
+                level,
+                player,
+                self.config.officers,
+                self.config.distance,
+            ) {
                 Some(patrol) => {
                     log::info!(
                         "police: {} officers sent to {caller:032x}",
@@ -285,6 +323,7 @@ impl Police {
         if self.config.night_noise && host.level(OVERWORLD) == Some(level) {
             self.listen(host, level);
         }
+        self.reinforce(host, level);
         let stay = u64::from(self.config.stay_seconds) * TICKS_PER_SECOND;
         let noise_stay = u64::from(self.config.noise_stay_seconds) * TICKS_PER_SECOND;
         let damage = self.config.damage;
@@ -298,14 +337,18 @@ impl Police {
                 i += 1;
                 continue;
             }
-            let stay = if patrol.noise { noise_stay } else { stay };
+            let stay = if patrol.why == Why::Noise {
+                noise_stay
+            } else {
+                stay
+            };
             if act(host, patrol, now, stay, damage, &mut beaten) == Phase::Done {
                 let patrol = self.patrols.swap_remove(i);
                 for officer in &patrol.officers {
                     officer.entity.discard(host);
                 }
                 log::info!("police: the patrol of {:032x} left", patrol.caller);
-                if !patrol.noise {
+                if patrol.why == Why::Called {
                     self.desk.finished(patrol.caller, now, cooldown);
                 }
             } else {
@@ -416,6 +459,7 @@ impl Police {
         {
             return;
         }
+        self.fury.forget(player.uuid());
         let id = player.entity().id();
         for officer in self.patrols.iter_mut().flat_map(|p| &mut p.officers) {
             if officer.grudge.is_some_and(|g| g.target == id) {
@@ -423,6 +467,92 @@ impl Police {
                 officer.mob.stop(host);
             }
         }
+    }
+
+    /// The blows of this tick: one per attacker, a sweep or a killing blow
+    /// counting once. Whoever died, left or is out of play is forgotten.
+    fn count_blows(&mut self, host: &dyn ServerHost) {
+        let mut struck = std::mem::take(&mut *STRUCK.lock().unwrap_or_else(|e| e.into_inner()));
+        // The dearest first for each attacker, the others dropped.
+        struck.sort_unstable_by_key(|&(attacker, blows)| (attacker, std::cmp::Reverse(blows)));
+        struck.dedup_by_key(|s| s.0);
+        if self.config.waves && self.config.retaliate {
+            for (attacker, blows) in struck {
+                let player = host.entity(attacker).and_then(|e| player_of(host, e));
+                if let Some(player) = player.filter(|&p| fair_game(host, p)) {
+                    self.fury.strike(player.uuid(), self.now, blows);
+                }
+            }
+        }
+        for uuid in self.fury.players() {
+            let standing = host.player(uuid).is_some_and(|p| {
+                fair_game(host, p)
+                    && host.living(p.entity()).and_then(|l| l.alive(host)) == Some(true)
+            });
+            if !standing {
+                self.fury.forget(uuid);
+            }
+        }
+        self.fury.tidy(self.now);
+    }
+
+    /// The waves due to the players of `level`, where there is room for them.
+    fn reinforce(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        for uuid in self.fury.players() {
+            let Some(wave) = self.fury.due(uuid, self.now) else {
+                continue;
+            };
+            let Some(player) = host.player(uuid).filter(|p| p.level(&*host) == Some(level)) else {
+                continue;
+            };
+            let id = player.entity().id();
+            let around: usize = self
+                .patrols
+                .iter()
+                .map(|p| {
+                    let theirs =
+                        |o: &&Officer| p.caller == uuid || o.grudge.is_some_and(|g| g.target == id);
+                    p.officers.iter().filter(theirs).count()
+                })
+                .sum();
+            let out: usize = self.patrols.iter().map(|p| p.officers.len()).sum();
+            let most = self.config.waves_most;
+            let officers = wave.officers.min(most);
+            if officers == 0 || around + officers > most || out + officers > MOST_OUT {
+                continue;
+            }
+            let distance = self.config.distance.min(REINFORCEMENT_DISTANCE);
+            if let Some(patrol) = self.send(host, level, player, officers, distance) {
+                self.charge(host, player, wave, patrol);
+            }
+        }
+    }
+
+    /// The officers of `wave`, just there, run at `player`.
+    fn charge(
+        &mut self,
+        host: &mut dyn ServerHost,
+        player: PlayerRef,
+        wave: Wave,
+        mut patrol: Patrol,
+    ) {
+        let anger = u64::from(self.config.anger_seconds) * TICKS_PER_SECOND;
+        let target = player.entity().id();
+        for officer in &mut patrol.officers {
+            officer.grudge = Some(Grudge::provoke(None, target, self.now, anger));
+        }
+        patrol.why = Why::Reinforcement;
+        patrol.timeline.phase = Phase::Leaving;
+        log::info!(
+            "police: wave {} of {} officers against {:032x}",
+            wave.rank + 1,
+            patrol.officers.len(),
+            patrol.caller
+        );
+        self.patrols.push(patrol);
+        self.fury.sent(player.uuid());
+        let line = wave.line(self.now / EVERY);
+        tell(host, player, &format!("Police : « {line} »"));
     }
 
     /// Officer `hit` was hit by `attacker`: its patrol and the officers
@@ -481,6 +611,7 @@ impl Police {
         self.balls_stop(host);
         self.watch = Default::default();
         self.offenders.clear();
+        self.fury.clear();
         self.running = false;
     }
 
@@ -493,7 +624,7 @@ impl Police {
             self.offenders = players;
         }
         let night = level.day_time(&*host).is_some_and(noise::night);
-        let patrol = self.patrols.iter().position(|p| p.noise);
+        let patrol = self.patrols.iter().position(|p| p.why == Why::Noise);
         let phase = patrol.map(|n| self.patrols[n].timeline.phase);
         let c = &self.config;
         let times = noise::Times::from_seconds([
@@ -518,10 +649,12 @@ impl Police {
             }
             Action::Call => {
                 let target = self.offenders.iter().find_map(|&p| host.player(p));
-                match target.and_then(|p| self.send(host, level, p)) {
+                match target.and_then(|p| {
+                    self.send(host, level, p, self.config.officers, self.config.distance)
+                }) {
                     Some(mut patrol) => {
                         log::info!("police: night noise, a patrol to {:032x}", patrol.caller);
-                        patrol.noise = true;
+                        patrol.why = Why::Noise;
                         self.patrols.push(patrol);
                     }
                     None => log::info!("police: night noise, but no patrol can get there"),
@@ -546,28 +679,23 @@ impl Police {
         }
     }
 
-    /// Officers appear about `distance` blocks from `player`, and set off.
+    /// `count` officers appear about `distance` blocks from `player`, and set off.
     fn send(
         &self,
         host: &mut dyn ServerHost,
         level: LevelRef,
         player: PlayerRef,
+        count: usize,
+        distance: f64,
     ) -> Option<Patrol> {
         let center = player.entity().position(&*host)?;
         let dimension = player.dimension(&*host)?.to_string();
         // A direction and skins that change from call to call.
         let seed = self.now / EVERY + (player.uuid() as u64 & 0xffff);
-        let spots = find_spots(
-            &*host,
-            level,
-            center,
-            self.config.distance,
-            seed,
-            self.config.officers,
-        )?;
+        let spots = find_spots(&*host, level, center, distance, seed, count)?;
         let origin = spots[0].map(f64::from);
         let mut officers = Vec::new();
-        for n in 0..self.config.officers {
+        for n in 0..count {
             let at = spots[n % spots.len()];
             let at = [
                 f64::from(at[0]) + 0.5,
@@ -589,7 +717,7 @@ impl Police {
             officers,
             timeline: Timeline::new(self.now),
             origin: [origin[0] + 0.5, origin[1], origin[2] + 0.5],
-            noise: false,
+            why: Why::Called,
         })
     }
 }

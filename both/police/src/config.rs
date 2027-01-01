@@ -63,6 +63,10 @@ noise_silence_seconds = 10
 noise_stay_seconds = 120
 # At most one such patrol every this many seconds.
 noise_cooldown_seconds = 600
+# Whether a player who keeps hitting officers gets waves of reinforcements
+# (none when `retaliate` is false), and the most officers around one player.
+waves = true
+waves_most = 16
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +101,8 @@ pub struct Config {
     pub noise_silence_seconds: u32,
     pub noise_stay_seconds: u32,
     pub noise_cooldown_seconds: u32,
+    pub waves: bool,
+    pub waves_most: usize,
 }
 
 impl Default for Config {
@@ -132,6 +138,8 @@ impl Default for Config {
             noise_silence_seconds: 10,
             noise_stay_seconds: 120,
             noise_cooldown_seconds: 600,
+            waves: true,
+            waves_most: 16,
         }
     }
 }
@@ -338,6 +346,14 @@ impl Config {
                         .filter(|v| (0..=86400).contains(v))
                         .ok_or_else(|| bad("noise_cooldown_seconds: 0 to 86400"))?
                 }
+                "waves" => config.waves = value.parse().map_err(|_| bad("waves: true or false"))?,
+                "waves_most" => {
+                    config.waves_most = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 48)
+                        .ok_or_else(|| bad("waves_most: 0 to 48"))?
+                }
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
         }
@@ -468,6 +484,10 @@ mod tests {
         let c = Config::parse("night_noise = false\nnoise_warn_seconds = 5").unwrap();
         assert_eq!((c.night_noise, c.noise_warn_seconds), (false, 5));
         assert!(Config::parse("night_noise = non").is_err());
+        assert_eq!((c.waves, c.waves_most), (true, 16));
+        let c = Config::parse("waves = false\nwaves_most = 4").unwrap();
+        assert_eq!((c.waves, c.waves_most), (false, 4));
+        assert!(Config::parse("waves_most = 100").is_err());
         assert!(Config::parse("noise_silence_seconds = 0").is_err());
     }
 
