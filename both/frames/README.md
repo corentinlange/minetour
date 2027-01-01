@@ -118,7 +118,8 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
   and 9 small ones of 320 × 180. The displays that look largest on screen (their longest side
   over their distance) get the large ones, the others the small ones; past 11 displays in view
   the farthest show a dark screen until one goes. A display keeps its slot while it can, so
-  nothing is sent again as the player walks about.
+  nothing is sent again as the player walks about; out of sight, it keeps it until another
+  display needs it, so its picture is there at once for a selfie.
 - **Resolution.** A still picture: 512 pixels on its longest side (320 × 180 at most in a small
   slot). A video: its own shape, as many pixels as 384 × 216 (192 × 108 in a small slot),
   10 frames a second, in 16-bit colour. Each player is sent the size their slot shows, only for

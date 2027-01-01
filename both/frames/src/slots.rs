@@ -78,7 +78,9 @@ pub struct Candidate<K> {
 
 /// Which slot each display gets: the largest on screen first, the
 /// largest of those the large slots; a display keeps the slot it held
-/// while it still gets one of that class. `usable` says which slots the
+/// while it still gets one of that class. One out of sight (held, and no
+/// candidate) keeps its slot until another needs it: its picture is there
+/// at once when the player turns back to it. `usable` says which slots the
 /// game gave room to.
 pub fn assign<K: Copy + Eq + Hash + Ord>(
     candidates: &[Candidate<K>],
@@ -127,9 +129,20 @@ pub fn assign<K: Copy + Eq + Hash + Ord>(
         if given.contains_key(&key) {
             continue;
         }
-        let free = (0..SLOTS.len())
-            .find(|&i| !taken[i] && class_of(i) == class && usable.get(i) == Some(&true));
-        if let Some(i) = free {
+        let free = |i: &usize| !taken[*i] && class_of(*i) == class && usable.get(*i) == Some(&true);
+        let unheld = |i: &usize| free(i) && !held.values().any(|h| h == i);
+        let slots = 0..SLOTS.len();
+        if let Some(i) = slots
+            .clone()
+            .find(unheld)
+            .or_else(|| slots.clone().find(free))
+        {
+            given.insert(key, i);
+            taken[i] = true;
+        }
+    }
+    for (&key, &i) in held {
+        if !taken[i] && !given.contains_key(&key) && usable.get(i) == Some(&true) {
             given.insert(key, i);
             taken[i] = true;
         }
@@ -286,6 +299,19 @@ mod tests {
         // Much larger: it does.
         let then = assign(&[c(1, 1.0), c(2, 0.9), c(4, 3.0)], &first, &all());
         assert_eq!(SLOTS[then[&4]], Class::Large);
+    }
+
+    #[test]
+    fn a_display_out_of_sight_keeps_its_slot_until_another_needs_it() {
+        let first = assign(&[c(1, 1.0), c(2, 0.1)], &HashMap::new(), &all());
+        // Another one in sight takes an empty slot, not theirs.
+        let then = assign(&[c(3, 1.0), c(4, 0.1)], &first, &all());
+        assert_eq!((then[&1], then[&2]), (first[&1], first[&2]));
+        assert_eq!(then.len(), 4);
+        // Both large slots are needed: the one out of sight gives its up.
+        let then = assign(&[c(3, 1.0), c(5, 1.0)], &then, &all());
+        assert_eq!(SLOTS[then[&5]], Class::Large);
+        assert!(!then.contains_key(&1) && then.contains_key(&2));
     }
 
     #[test]
