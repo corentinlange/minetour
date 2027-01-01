@@ -267,8 +267,11 @@ the server removes the others at the next tick.
 The phone's camera for calls and video messages is a second view of the world, drawn by the game
 from where the phone is (two mixins on Horizon's world views, `src/mixins/`; a third draws the
 fisheye over the frame) and copied off the GPU
-(`src/capture.rs`). Such a view has no sun, moon, clouds or particles, and the player's own body
-shows only when the game's camera is not in their eyes, for the whole frame (Horizon cannot draw
+(`src/capture.rs`). Horizon leaves the mods' own textures (the picture of a television or a
+projector) out of such a view: a fourth mixin (`extras.rs`) gathers them from the frame, only
+when a picture is wanted, and they are drawn before the copy. It replaces the game's
+`render_frame`: its `fingerprint` changes with the Horizon pin. Such a view has no sun, moon,
+clouds, particles or projector's beam, and the player's own body shows only when the game's camera is not in their eyes, for the whole frame (Horizon cannot draw
 it in one view alone). So filming the face turns the game's view to the selfie camera (the
 game's front view, moved to the phone in the hand: `camera_distance`, `camera_pose`; the phone
 hidden for this player: `render_worn_equipment`; the arm aimed at the camera:

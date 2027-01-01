@@ -982,7 +982,6 @@ impl Client {
         }
         if self.call == Call::Idle {
             self.lens = Lens::Off;
-            self.videos.retain(|key, _| *key == ui::PLAYER);
         }
         if self.opened.is_none() {
             return;
@@ -1644,13 +1643,14 @@ impl Client {
             }
         }
         let filming = self.recording.is_some() || self.lens != Lens::Off;
+        let called = self.call != Call::Idle;
         let gone: Vec<u128> = self
             .videos
             .iter()
             .filter(|(key, (_, at))| match **key {
                 ui::PLAYER => !playing,
                 ui::SELF => !filming,
-                _ => at.elapsed() > VIDEO_GONE,
+                _ => !called || at.elapsed() > VIDEO_GONE,
             })
             .map(|(key, _)| *key)
             .collect();

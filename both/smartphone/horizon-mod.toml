@@ -1,6 +1,6 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.8.9"
+version = "0.8.10"
 description = "A phone for every player: photos with zoom, selfie and wide angle, in 4:3, 3:4 or 1:1, with captions, a gallery, photos printed and hung on walls, contacts, messages with photos, video and voice messages, video calls, a compass to friends on the phone in the hand, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -38,6 +38,16 @@ target = "horizon_mod_render::render::world_view_drawn"
 kind = "HEAD"
 helper = "src/mixins/drawn.rs"
 bindings = [{ name = "view", ty = "&mut WorldViewDrawn<'_>", value = "&mut *view" }]
+
+# The game draws no texture of a mod's own (televisions, projectors) in a
+# world view: gathered from the frame, drawn before the view is copied.
+[[native.mixin]]
+id = "phone_view_extras"
+target = "horizon_client::game::game_render_frame::Game<'_>::render_frame"
+kind = "OVERWRITE"
+fingerprint = "b96ca4ba881493fae737711ffac1667af5b1e9d2d2e98277cae0819da13e0b28"
+helper = "src/mixins/extras.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 # The selfie camera's fisheye, drawn over the game's picture while the
 # camera is out (src/lens.rs).

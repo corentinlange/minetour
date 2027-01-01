@@ -5,8 +5,11 @@
 //! The game draws the world again from that camera (a world view) when
 //! two mixins ask for it (`src/mixins/`, see `horizon-mod.toml`): one says
 //! which view to draw, the other copies its picture into a buffer and
-//! hands the pixels back here once the GPU is done. This module only keeps
-//! plain values; the wgpu objects stay in the mixins, behind [`gpu`].
+//! hands the pixels back here once the GPU is done. The game leaves the
+//! mods' own textures (televisions, projectors) out of a world view: a
+//! third mixin gathers them from the frame, and the second draws them into
+//! the view before it copies it. This module only keeps plain values; the
+//! wgpu objects stay in the mixins, behind [`gpu`] and [`set_extras`].
 use crate::png::Image;
 use std::any::Any;
 use std::sync::{Mutex, MutexGuard};
@@ -53,6 +56,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     still: None,
 });
 static GPU: Mutex<Option<Box<dyn Any + Send>>> = Mutex::new(None);
+static EXTRAS: Mutex<Option<Box<dyn Any + Send>>> = Mutex::new(None);
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -86,6 +90,13 @@ pub fn view() -> Option<Aim> {
     state().aim
 }
 
+/// Whether the view will be copied this frame: what it lacks is worth
+/// gathering.
+pub fn wanted() -> bool {
+    let state = state();
+    state.wanted && state.aim.is_some()
+}
+
 /// Whether the view drawn now should be copied: true once per request.
 pub fn copy_now(id: u64) -> bool {
     let mut state = state();
@@ -104,6 +115,15 @@ pub fn give(size: [u32; 2], format: u8, bytes: Vec<u8>) {
 /// Where the mixin keeps its buffer between frames.
 pub fn gpu() -> MutexGuard<'static, Option<Box<dyn Any + Send>>> {
     GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the game leaves out of the view this frame, ready to draw.
+pub fn set_extras(extras: Option<Box<dyn Any + Send>>) {
+    *EXTRAS.lock().unwrap_or_else(|e| e.into_inner()) = extras;
+}
+
+pub fn take_extras() -> Option<Box<dyn Any + Send>> {
+    EXTRAS.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 // ---- Pixels ----

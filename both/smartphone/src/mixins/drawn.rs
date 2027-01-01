@@ -92,6 +92,51 @@ fn phone_view_drawn(view: &mut WorldViewDrawn<'_>) {
     let Some(copy) = slot.as_mut().and_then(|b| b.downcast_mut::<Pending>()) else {
         return;
     };
+    // What the game left out of the view, as it draws it for the screen: the
+    // view's own camera is still in the game's buffer.
+    type Run = (wgpu::BindGroup, ::core::ops::Range<u32>);
+    type Extras = (
+        wgpu::TextureFormat,
+        wgpu::RenderPipeline,
+        wgpu::Buffer,
+        wgpu::Buffer,
+        Vec<Run>,
+    );
+    let extras = ::smartphone::capture::take_extras();
+    if let Some(extras) = extras.and_then(|b| b.downcast::<Extras>().ok())
+        && extras.0 == view.color_format
+    {
+        let mut pass = view.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("smartphone view extras"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: view.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: view.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&extras.1);
+        pass.set_vertex_buffer(0, extras.2.slice(..));
+        pass.set_index_buffer(extras.3.slice(..), wgpu::IndexFormat::Uint32);
+        for (texture, quads) in &extras.4 {
+            pass.set_bind_group(0, texture, &[]);
+            pass.draw_indexed(0..quads.len() as u32 * 6, quads.start as i32 * 4, 0..1);
+        }
+    }
     view.encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: view.color,
