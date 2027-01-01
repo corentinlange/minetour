@@ -75,8 +75,15 @@ its display, it opens a small panel: play/pause, start, ±10 s, volume.
 A video plays while a player is within 64 blocks of it, and holds where it was otherwise; its
 position is kept in the block every 5 seconds, so a restart picks it up there. Its sound plays
 from the picture (a projector's from the projector), through the voice chat, as far as the display's range (needs `voice_server`
-0.4.2 or later on the server and `voice-chat` on the players' games; without them videos are
+0.4.7 or later on the server and `voice-chat` on the players' games; without them videos are
 silent).
+
+A video cut before its end (YouTube closed it, a program stopped) goes on by itself from where it
+was, picture and sound together: after 2, 5, 15, then every 60 seconds while somebody is near, or
+as soon as its file is in the cache. The display says « Reprise… » meanwhile, then why when it
+lasts. A link that doesn't load is tried again the same way. A video gone for good (deleted,
+private, blocked in the country) says so and is left alone until somebody presses play/pause or
+*Recharger*, or the server restarts. Each failure is logged with what `ffmpeg` or `yt-dlp` said.
 
 ## On the server
 
@@ -125,8 +132,9 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
   10 frames a second, in 16-bit colour. Each player is sent the size their slot shows, only for
   the videos they see: about 0.5 to 1 MB/s for a video in a large slot.
 - Videos are decoded on the server, once, whoever watches: about one core's tenth each.
-- A YouTube video is found again (a few seconds) each time it starts, unless the voice server's
-  cache has it (it keeps every video it plays). A YouTube video is taken as 16:9: a vertical
+- Every YouTube video shown is downloaded whole into the voice server's cache, up to
+  `video_minutes`; it plays from YouTube until then, and goes on from the file once it is there.
+  A live, or any video without `voice_server`, only streams. A YouTube video is taken as 16:9: a vertical
   short shows within a 16:9 picture.
 - Searching on YouTube needs `voice_server` (its `music::search`, as the phone's): without it the
   menu says the server can't. Four searches at most run at once, one per player.
@@ -141,6 +149,7 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
   on YouTube, then decoded), a video started. `Content` and `Video` are what a display can show:
   the place to add a new source (see below).
 - `src/decode.rs`: `ffmpeg` and `yt-dlp`: a picture, what a file holds, a video's frames.
+- `src/resume.rs`: a video's end told from a cut, and when what failed is tried again.
 - `src/picture.rs`: pictures and frames as they travel (zlib, 16-bit colour for frames).
 - `src/server.rs`: at the end of each level's tick, what its displays need: a link to load, a
   video to start or stop, its frames to the players who show it, a menu's settings.
@@ -161,7 +170,7 @@ What a link may reach, checked by the server before anything is fetched (`src/ad
   elements of their item models, read from the game's resources (`resource`).
 - `src/card.rs`: the test cards of `/cadres test`.
 - `src/voice.rs`: the sound, through `voice_server` (`music::play_file`, `play_for`,
-  `set_source`, `set_volume`, `set_distance`), each display on a channel of its own; the
+  `set_source`, `set_volume`, `set_distance`) and its cache, each display on a channel of its own; the
   search (`music::search`).
 
 Messages (`proto.rs`): `frames:open`, `frames:state`, `frames:piece` (a still picture in pieces of

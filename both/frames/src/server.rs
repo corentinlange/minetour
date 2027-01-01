@@ -10,12 +10,13 @@
 use crate::cache::Cache;
 use crate::card;
 use crate::config::Config;
-use crate::decode::Player;
+use crate::decode::{Frame, NoStart, Player};
 use crate::display::{Display, Kind, Media, MediaKind, Settings, clock};
 use crate::facing::{Dir, Facing};
 use crate::geometry::{self, Mount};
 use crate::media::{self, Content, Loader, Request, Start, Video, media_id};
 use crate::proto::{self, Action};
+use crate::resume::{self, Retries};
 use crate::{slots, voice};
 use mod_api::{
     BlockClick, BlockEntityTickEvent, BlockEntityTickReply, BlockUpdateFlags, ClipBlock, ClipFluid,
@@ -45,6 +46,8 @@ const TEST_REACH: f64 = 32.0;
 const PICTURES_BYTES: usize = 64 << 20;
 /// What the server sends of still pictures each tick, at most.
 const PIECES_PER_TICK: usize = 1 << 20;
+/// The last frames of stopped videos kept, at most.
+const STILLS: usize = 32;
 const LOADING: &str = "Chargement…";
 
 /// Server ticks since it started.
@@ -58,7 +61,7 @@ fn ticks() -> u64 {
 type Key = (String, [i32; 3]);
 
 /// A video started, or why not.
-type Started = (Start, Result<Player, String>);
+type Started = (Start, Result<Player, NoStart>);
 
 enum Job {
     Save(Settings),
@@ -72,6 +75,22 @@ struct Session {
     sound: Option<voice::Sound>,
     /// When its position was last written in the block.
     written: Instant,
+    /// The last frame sent.
+    last: Option<Frame>,
+}
+
+/// The last frame of a video that stopped, for who comes before it.
+struct Still {
+    id: u64,
+    frame: Frame,
+    at: Instant,
+}
+
+impl Session {
+    /// Whether its sound stopped before its end.
+    fn cut(&self) -> bool {
+        self.sound.as_ref().is_some_and(|s| voice::cut(s.channel))
+    }
 }
 
 /// A player's menu or remote, open on a display: what they may change.
@@ -107,7 +126,10 @@ pub struct Server {
     loaded: Vec<(Request, media::Loaded)>,
     contents: HashMap<u64, (Content, Instant)>,
     sessions: HashMap<Key, Session>,
+    stills: HashMap<Key, Still>,
     starting: HashSet<Key>,
+    /// The displays whose link or video failed.
+    retries: Retries,
     started: (Sender<Started>, Receiver<Started>),
     /// Videos started for displays of other levels, kept for their tick.
     begun: Vec<Started>,
@@ -115,8 +137,9 @@ pub struct Server {
     watching: HashMap<u128, Watching>,
     /// When each player last changed a link.
     changed: HashMap<u128, Instant>,
-    /// Pieces of pictures on their way: to whom, and the message.
-    outbox: VecDeque<(u128, Vec<u8>)>,
+    /// Pieces of pictures, and stills, on their way: to whom, the channel
+    /// and the message.
+    outbox: VecDeque<(u128, &'static str, Vec<u8>)>,
     /// What each player was sent, and when: not again too soon.
     sent: HashMap<(u128, u64), Instant>,
     /// The players whose search runs, and what they get back.
@@ -136,7 +159,9 @@ impl Default for Server {
             loaded: Vec::new(),
             contents: HashMap::new(),
             sessions: HashMap::new(),
+            stills: HashMap::new(),
             starting: HashSet::new(),
+            retries: Retries::default(),
             started: mpsc::channel(),
             begun: Vec::new(),
             opened: HashMap::new(),
@@ -249,6 +274,11 @@ fn loaded(display: &Display) -> bool {
     display.media.id == media_id(&display.settings.url, display.reload)
 }
 
+/// A YouTube live: it has no length, and plays from now.
+fn live(video: &Video, display: &Display) -> bool {
+    matches!(video, Video::YouTube(_)) && display.media.duration == 0
+}
+
 impl Server {
     pub fn start(&mut self, dir: &Path) {
         let config = Config::load(&dir.join("config.toml"));
@@ -336,6 +366,20 @@ impl Server {
         let pos = key.1;
         let url = display.settings.url.clone();
         let id = media_id(&url, display.reload);
+        if resume::stuck(&display) {
+            display.paused = false;
+            resume::playing(&mut display);
+            write(host, level, pos, &display);
+        }
+        let (facing, mount) = facing_at(&*host, level, pos);
+        let at = picture_at(&display, pos, facing, mount);
+        let someone = near.iter().any(|p| distance(*p, at) <= NEAR);
+        if turn(pos, 20) && self.retries.wants_file(&key, id) && voice::cached(&url).is_some() {
+            self.retries.forget(&key);
+        }
+        // What failed is tried again for somebody only.
+        let resuming = self.retries.resuming(&key, id);
+        let due = self.retries.due(&key, id) && (someone || !resuming);
         if url.is_empty() {
             if display.media != Media::default() {
                 display.media = Media::default();
@@ -350,16 +394,18 @@ impl Server {
                 };
                 write(host, level, pos, &display);
             }
-        } else if display.media.kind != MediaKind::None
-            && !self.contents.contains_key(&id)
+        } else if due
+            && (!self.contents.contains_key(&id) || self.retries.reloads(&key, id))
             && !self.loading.contains(&(key.clone(), id))
         {
             // Loaded before a restart, or forgotten: loaded again, quietly
-            // (from the cache on disk).
+            // (from the cache on disk). Or it failed: once more.
             self.load(key.clone(), id, &url);
         }
         if display.kind == Kind::Projector {
-            let showing = loaded(&display) && display.media.kind != MediaKind::None;
+            let showing = loaded(&display)
+                && (display.media.kind != MediaKind::None
+                    || resuming && self.contents.contains_key(&id));
             light(host, level, pos, showing);
             if turn(pos, 40) {
                 let (facing, _) = facing_at(&*host, level, pos);
@@ -377,16 +423,14 @@ impl Server {
             }
             _ => None,
         };
-        let (facing, mount) = facing_at(&*host, level, pos);
-        let at = picture_at(&display, pos, facing, mount);
-        let someone = near.iter().any(|p| distance(*p, at) <= NEAR);
         let wanted = video.filter(|_| !display.paused && someone);
         let playing = self.sessions.get(&key).map(|s| s.id);
         match (wanted, playing) {
             (Some(_), Some(id)) if id == display.media.id => {}
             (Some(video), _) => {
                 self.end(host, level, &key, false);
-                if !self.starting.contains(&key) {
+                let ready = due && !self.retries.reloads(&key, id);
+                if ready && !self.starting.contains(&key) {
                     let from = sound_at(&display, pos, facing, mount);
                     self.begin(&*host, key, &display, video, from);
                 }
@@ -424,9 +468,14 @@ impl Server {
             .collect();
         for (request, loaded) in mine {
             self.loading.remove(&(request.key.clone(), request.id));
-            if let Some(content) = loaded.content {
-                self.keep(request.id, content);
-            }
+            let failure = match loaded.content {
+                Ok(content) => {
+                    self.keep(request.id, content);
+                    self.retries.loaded(&request.key);
+                    None
+                }
+                Err(why) => Some(why),
+            };
             let pos = request.key.1;
             let Some(mut display) = read(&*host, level, pos) else {
                 continue;
@@ -434,8 +483,19 @@ impl Server {
             if media_id(&display.settings.url, display.reload) != request.id {
                 continue;
             }
-            if display.media != loaded.media {
-                display.media = loaded.media;
+            let mut media = loaded.media;
+            if let Some(why) = failure {
+                // Where its video was, and its shape, stay.
+                display.media.id = request.id;
+                self.retries
+                    .failed(&request.key, &mut display, &why, true, false);
+                media = Media {
+                    status: why.message(),
+                    ..display.media.clone()
+                };
+            }
+            if display.media != media {
+                display.media = media;
                 display.dimension = dimension.to_owned();
                 write(host, level, pos, &display);
             }
@@ -492,8 +552,12 @@ impl Server {
         let start = Start {
             key,
             id: display.media.id,
+            position_ms: if live(&video, display) {
+                0
+            } else {
+                display.position
+            },
             video,
-            position_ms: display.position,
             size,
             levels: slots::video_sizes(size),
             sound,
@@ -523,12 +587,17 @@ impl Server {
             let still = read(&*host, level, pos)
                 .filter(|d| d.media.id == start.id && !d.paused && loaded(d));
             match (result, still) {
-                (Ok(player), Some(_)) => {
+                (Ok(player), Some(mut display)) => {
+                    if display.media.kind != MediaKind::Video || !display.media.status.is_empty() {
+                        resume::playing(&mut display);
+                        write(host, level, pos, &display);
+                    }
                     let session = Session {
                         id: start.id,
                         player,
                         sound: start.sound,
                         written: Instant::now(),
+                        last: None,
                     };
                     self.sessions.insert(start.key, session);
                 }
@@ -538,13 +607,40 @@ impl Server {
                     }
                 }
                 (Err(why), Some(mut display)) => {
-                    log::info!("frames: video at {pos:?}: {why}");
-                    display.paused = true;
-                    display.media.status = why;
+                    let (position, duration) = (start.position_ms, display.media.duration);
+                    match why {
+                        NoStart::Failed(why) if !self.at_end(position, duration) => {
+                            log::info!(
+                                "frames: video at {pos:?} not started at {}: {}",
+                                clock(position),
+                                why.message()
+                            );
+                            let (reload, file) = match &start.video {
+                                Video::File { .. } => (true, true),
+                                Video::YouTube(url) => (false, voice::cached(url).is_some()),
+                            };
+                            self.retries
+                                .failed(&start.key, &mut display, &why, reload, file);
+                        }
+                        _ => self.retries.over(&start.key, &mut display),
+                    }
                     write(host, level, pos, &display);
                 }
                 (Err(_), None) => {}
             }
+        }
+    }
+
+    fn at_end(&self, position: u64, duration: u64) -> bool {
+        let minutes = self.running.as_ref().map_or(0, |r| r.config.video_minutes);
+        resume::at_end(position, duration, u64::from(minutes) * 60_000)
+    }
+
+    /// The link of the YouTube video `id`, if it is one.
+    fn youtube(&self, id: u64) -> Option<&str> {
+        match self.contents.get(&id) {
+            Some((Content::Video(Video::YouTube(url)), _)) => Some(url),
+            _ => None,
         }
     }
 
@@ -559,6 +655,20 @@ impl Server {
         if keep && let Some(mut display) = read(&*host, level, key.1) {
             display.position = session.player.position();
             write(host, level, key.1, &display);
+        }
+        if let Some(frame) = session.last {
+            let still = Still {
+                id: session.id,
+                frame,
+                at: Instant::now(),
+            };
+            self.stills.insert(key.clone(), still);
+        }
+        if self.stills.len() > STILLS {
+            let oldest = self.stills.iter().min_by_key(|(_, s)| s.at);
+            if let Some(key) = oldest.map(|(key, _)| key.clone()) {
+                self.stills.remove(&key);
+            }
         }
     }
 
@@ -581,20 +691,44 @@ impl Server {
                 continue;
             }
             let session = &self.sessions[&key];
-            if session.player.ended() {
-                let position = session.player.position();
-                self.end(host, level, &key, false);
-                if let Some(mut display) = read(&*host, level, key.1) {
-                    // Over and over, or back to its start, waiting.
-                    display.position = 0;
-                    display.paused = !display.settings.looped;
-                    if position < 1000 {
-                        // It played nothing: it would only fail again.
-                        display.paused = true;
-                        display.media.status = "La vidéo ne se lit pas".into();
+            let position = session.player.position();
+            let ended = session.player.ended();
+            let mut display = None;
+            // A video whose sound never comes goes on without it.
+            if ended.is_some() || session.cut() && !self.retries.insists(&key, session.id) {
+                display = read(&*host, level, key.1);
+            }
+            if let Some(mut display) = display {
+                let youtube = self.youtube(session.id).is_some();
+                let over = self.at_end(position, display.media.duration)
+                    || ended == Some(None) && session.player.reads_file();
+                // Its sound may end a little before it.
+                if !over || ended.is_some() {
+                    if over {
+                        self.retries.over(&key, &mut display);
+                    } else {
+                        let why = match ended {
+                            Some(why) => why.unwrap_or("its stream closed"),
+                            None => "its sound stopped",
+                        };
+                        log::warn!(
+                            "frames: video at {:?} cut at {} of {}: {why}",
+                            key.1,
+                            clock(position),
+                            clock(display.media.duration)
+                        );
+                        let live = youtube && display.media.duration == 0;
+                        let played = session.player.played();
+                        let file = session.player.reads_file();
+                        self.retries
+                            .cut(&key, &mut display, position, played, live, file);
                     }
+                    self.end(host, level, &key, false);
                     write(host, level, key.1, &display);
+                    continue;
                 }
+            } else if ended.is_some() {
+                self.end(host, level, &key, false);
                 continue;
             }
             if let Some(frame) = session.player.latest() {
@@ -623,11 +757,27 @@ impl Server {
                     };
                     send(host, player, proto::FRAME, message.write());
                 }
+                if let Some(session) = self.sessions.get_mut(&key) {
+                    session.last = Some(frame);
+                }
             }
-            let session = self.sessions.get_mut(&key).expect("checked above");
+            let session = &self.sessions[&key];
             if session.written.elapsed() >= Duration::from_secs(5) {
+                // In the cache since: it goes on from there, whole.
+                if !session.player.reads_file()
+                    && let Some(url) = self.youtube(session.id)
+                    && voice::cached(url).is_some()
+                {
+                    log::info!(
+                        "frames: {url} goes on from the cache at {}",
+                        clock(position)
+                    );
+                    self.retries.forget(&key);
+                    self.end(host, level, &key, true);
+                    continue;
+                }
+                let session = self.sessions.get_mut(&key).expect("checked above");
                 session.written = Instant::now();
-                let position = session.player.position();
                 if let Some(mut display) = read(&*host, level, key.1) {
                     display.position = position;
                     write(host, level, key.1, &display);
@@ -654,7 +804,7 @@ impl Server {
             let Some(display) = read(&*host, level, pos) else {
                 continue;
             };
-            if display.media.kind != MediaKind::Video {
+            if display.settings.url.is_empty() || display.media.kind == MediaKind::Picture {
                 continue;
             }
             let state = self.state(&display, &(dimension.to_owned(), pos));
@@ -691,6 +841,7 @@ impl Server {
                     display.media = Media::default();
                     display.position = 0;
                     display.paused = false;
+                    self.retries.forget(&key);
                     self.end(host, level, &key, false);
                 } else {
                     self.place_sound(&*host, level, &key, &display);
@@ -698,14 +849,22 @@ impl Server {
             }
             Job::Control(action) => {
                 let position = live.unwrap_or(display.position);
+                let failed = !display.media.status.is_empty();
+                if !matches!(action, Action::Volume(_)) {
+                    // What failed is tried again at once.
+                    let given_up = self.retries.forget(&key);
+                    let id = display.media.id;
+                    if let Some((Content::Video(_), _)) = self.contents.get(&id) {
+                        resume::playing(&mut display);
+                    }
+                    if given_up && action == Action::Toggle {
+                        display.paused = true;
+                    }
+                }
                 match action {
                     Action::Toggle => {
                         display.paused = !display.paused;
                         display.position = position;
-                        // A video that couldn't play tries again.
-                        if !display.paused && display.media.kind == MediaKind::Video {
-                            display.media.status.clear();
-                        }
                     }
                     Action::Restart => display.position = 0,
                     Action::Seek(seconds) => {
@@ -721,6 +880,10 @@ impl Server {
                         display.position = 0;
                         if let Some(running) = &self.running {
                             running.cache.forget(&display.settings.url);
+                        }
+                        // Its file may be what fails.
+                        if failed {
+                            voice::forget(&display.settings.url);
                         }
                     }
                 }
@@ -913,7 +1076,8 @@ impl Server {
                 count,
                 bytes: piece.to_vec(),
             };
-            self.outbox.push_back((player.uuid(), message.write()));
+            self.outbox
+                .push_back((player.uuid(), proto::PIECE, message.write()));
         }
     }
 
@@ -921,12 +1085,39 @@ impl Server {
         let Some(level) = player.level(host) else {
             return;
         };
+        let uuid = player.uuid();
         let watching = Watching {
             dimension: level.dimension_id().to_owned(),
             displays: watch.displays,
             at: Instant::now(),
         };
-        self.watching.insert(player.uuid(), watching);
+        let before = self.watching.insert(uuid, watching);
+        let watching = &self.watching[&uuid];
+        // A video that doesn't play shows where it stopped.
+        for shown in &watching.displays {
+            let known = before
+                .as_ref()
+                .is_some_and(|w| w.dimension == watching.dimension && w.displays.contains(shown));
+            let &(pos, size) = shown;
+            let key = (watching.dimension.clone(), pos);
+            if known || self.sessions.contains_key(&key) {
+                continue;
+            }
+            let still = self
+                .stills
+                .get(&key)
+                .filter(|still| read(host, level, pos).is_some_and(|d| d.media.id == still.id));
+            if let Some(bytes) = still.and_then(|s| s.frame.get(usize::from(size)))
+                && !bytes.is_empty()
+            {
+                let message = proto::Frame {
+                    pos,
+                    level: size,
+                    bytes: bytes.clone(),
+                };
+                self.outbox.push_back((uuid, proto::FRAME, message.write()));
+            }
+        }
     }
 
     /// `/cadres test <card>`: the display `player` looks at shows the test
@@ -1007,7 +1198,7 @@ impl Server {
         self.watching.remove(&player);
         self.changed.remove(&player);
         self.sent.retain(|(p, _), _| *p != player);
-        self.outbox.retain(|(p, _)| *p != player);
+        self.outbox.retain(|(p, _, _)| *p != player);
     }
 
     /// The end of each server tick: pieces of pictures on their way, and
@@ -1020,10 +1211,10 @@ impl Server {
             }
         }
         let mut budget = PIECES_PER_TICK;
-        while let Some((uuid, bytes)) = self.outbox.pop_front() {
+        while let Some((uuid, channel, bytes)) = self.outbox.pop_front() {
             budget = budget.saturating_sub(bytes.len());
             if let Some(player) = host.player(uuid) {
-                send(host, player, proto::PIECE, bytes);
+                send(host, player, channel, bytes);
             }
             if budget == 0 {
                 break;
@@ -1032,6 +1223,8 @@ impl Server {
         if ticks().is_multiple_of(100) {
             let now = ticks();
             self.seen.retain(|_, t| now - *t < 200);
+            let seen = &self.seen;
+            self.retries.prune(|key| seen.contains_key(key));
             self.watching
                 .retain(|_, w| w.at.elapsed() < Duration::from_secs(8));
             self.sent

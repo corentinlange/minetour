@@ -3,14 +3,32 @@
 //! of the same link doesn't download them again. The cache stays under a
 //! size: past it, the files used longest ago go first.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
 use std::time::SystemTime;
 
 pub struct Cache {
     dir: PathBuf,
     max_bytes: u64,
+    /// The links loading now.
+    loading: Mutex<HashSet<u64>>,
+    loaded: Condvar,
+}
+
+/// A link held by one thread ([`Cache::alone`]), until this is dropped.
+pub struct Alone<'a> {
+    cache: &'a Cache,
+    link: u64,
+}
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        self.cache.loading.lock().unwrap().remove(&self.link);
+        self.cache.loaded.notify_all();
+    }
 }
 
 /// A 64-bit FNV-1a hash: a stable name for a link.
@@ -25,7 +43,23 @@ pub fn hash(text: &str) -> u64 {
 
 impl Cache {
     pub fn new(dir: PathBuf, max_bytes: u64) -> Cache {
-        Cache { dir, max_bytes }
+        Cache {
+            dir,
+            max_bytes,
+            loading: Mutex::default(),
+            loaded: Condvar::new(),
+        }
+    }
+
+    /// Waits until no other thread loads `url`: two displays given the same
+    /// link download it once, the second finds the first's file.
+    pub fn alone(&self, url: &str) -> Alone<'_> {
+        let link = hash(url);
+        let mut loading = self.loading.lock().unwrap();
+        while !loading.insert(link) {
+            loading = self.loaded.wait(loading).unwrap();
+        }
+        Alone { cache: self, link }
     }
 
     fn name(url: &str) -> String {
@@ -100,6 +134,30 @@ mod tests {
         assert_eq!(hash(""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(hash("a"), 0xaf63_dc4c_8601_ec8c);
         assert_ne!(hash("https://a.example/1"), hash("https://a.example/2"));
+    }
+
+    #[test]
+    fn two_displays_of_a_link_download_it_once() {
+        let dir = std::env::temp_dir().join(format!("frames-once-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone(), 1000);
+        let load = &|url: &str| {
+            let _alone = cache.alone(url);
+            if cache.get(url).is_some() {
+                return 0;
+            }
+            let part = cache.partial(url).unwrap();
+            fs::write(&part, url).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            cache.keep(&part, url).unwrap();
+            1
+        };
+        let downloads: i32 = std::thread::scope(|s| {
+            let all = ["a", "a", "b", "a"].map(|url| s.spawn(move || load(url)));
+            all.into_iter().map(|t| t.join().unwrap()).sum()
+        });
+        assert_eq!(downloads, 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

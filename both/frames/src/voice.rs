@@ -67,10 +67,31 @@ pub fn stop(channel: u128) {
     with::stop(channel);
 }
 
-/// The picture of the YouTube video at `url`, if the voice server's cache
-/// has it.
-pub fn cached_video(url: &str) -> Option<PathBuf> {
-    with::cached_video(url)
+/// Waits for a paused sound's first moment, to start the picture with it.
+pub fn wait(channel: u128) {
+    with::wait(channel);
+}
+
+/// Whether the sound stopped before its end.
+pub fn cut(channel: u128) -> bool {
+    with::cut(channel)
+}
+
+/// A YouTube video in the voice server's cache: its picture, and its
+/// length in milliseconds.
+pub fn cached(url: &str) -> Option<(PathBuf, u64)> {
+    with::cached(url)
+}
+
+/// Has the voice server download the YouTube video at `url` into its
+/// cache, unless it lasts more than `longest` seconds.
+pub fn keep(url: &str, title: &str, seconds: u32, longest: u32) {
+    with::keep(url, title, seconds, longest);
+}
+
+/// Forgets the YouTube video at `url` in the voice server's cache.
+pub fn forget(url: &str) {
+    with::forget(url);
 }
 
 /// Up to 8 YouTube videos for `words`, as the phone finds them. Takes up to
@@ -85,7 +106,8 @@ pub fn search(words: &str) -> Result<Vec<crate::proto::Track>, String> {
 mod with {
     use super::Sound;
     use std::path::{Path, PathBuf};
-    use voice_server::{Source, music};
+    use std::time::Duration;
+    use voice_server::{Source, cache, music};
 
     pub fn place(sound: &Sound) {
         let source = Source::At {
@@ -117,9 +139,29 @@ mod with {
         music::stop(channel);
     }
 
-    pub fn cached_video(url: &str) -> Option<PathBuf> {
-        let id = voice_server::cache::video_id(url)?;
-        voice_server::cache::cached(&id)?.video
+    pub fn wait(channel: u128) {
+        music::wait(channel, Duration::from_secs(30));
+    }
+
+    pub fn cut(channel: u128) -> bool {
+        music::cut(channel)
+    }
+
+    pub fn cached(url: &str) -> Option<(PathBuf, u64)> {
+        let found = cache::cached(&cache::video_id(url)?)?;
+        Some((found.video?, u64::from(found.seconds) * 1000))
+    }
+
+    pub fn keep(url: &str, title: &str, seconds: u32, longest: u32) {
+        if let Some(id) = cache::video_id(url) {
+            cache::fetch_up_to(&id, title, seconds, longest);
+        }
+    }
+
+    pub fn forget(url: &str) {
+        if let Some(id) = cache::video_id(url) {
+            cache::forget(&id);
+        }
     }
 
     pub fn search(words: &str) -> Result<Vec<crate::proto::Track>, String> {
@@ -156,9 +198,19 @@ mod with {
 
     pub fn stop(_: u128) {}
 
-    pub fn cached_video(_: &str) -> Option<PathBuf> {
+    pub fn wait(_: u128) {}
+
+    pub fn cut(_: u128) -> bool {
+        false
+    }
+
+    pub fn cached(_: &str) -> Option<(PathBuf, u64)> {
         None
     }
+
+    pub fn keep(_: &str, _: &str, _: u32, _: u32) {}
+
+    pub fn forget(_: &str) {}
 
     pub fn search(_: &str) -> Result<Vec<crate::proto::Track>, String> {
         Err(ABSENT.into())

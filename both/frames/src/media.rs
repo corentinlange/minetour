@@ -2,13 +2,13 @@
 //! loading what a link points at (downloaded into the cache, or found on
 //! YouTube), and starting a video.
 
-use crate::address::Url;
+use crate::address::{Refusal, Url};
 use crate::cache::{self, Cache};
 use crate::card;
 use crate::config::Config;
-use crate::decode::{self, Decoded, Input, Play, Player};
+use crate::decode::{self, Decoded, Input, NoStart, Play, Player};
 use crate::display::{Media, MediaKind};
-use crate::fetch::{self, Body, Curl, FileKind, System};
+use crate::fetch::{self, Body, Curl, Failure, FileKind, System};
 use crate::picture::{self, PICTURE_SIDE};
 use crate::voice;
 use std::io::Read;
@@ -46,7 +46,8 @@ pub enum Video {
 /// What a load gives: what to tell clients, and what the server keeps.
 pub struct Loaded {
     pub media: Media,
-    pub content: Option<Content>,
+    /// What was found, or why nothing was.
+    pub content: Result<Content, Failure>,
 }
 
 /// A link to load, for a display.
@@ -101,14 +102,18 @@ impl Loader {
     }
 }
 
-fn failed(id: u64, why: String) -> Loaded {
+fn failed(id: u64, why: Failure) -> Loaded {
     Loaded {
         media: Media {
             id,
-            status: why,
+            status: why.message(),
             ..Media::default()
         },
-        content: None,
+        // Without a network, no site is known.
+        content: Err(match why {
+            Failure::Refused(r @ Refusal::Unknown) => Failure::Passing(r.message().into()),
+            why => why,
+        }),
     }
 }
 
@@ -116,7 +121,7 @@ fn failed(id: u64, why: String) -> Loaded {
 fn load(config: &Config, cache: &Cache, request: &Request) -> Loaded {
     if let Some(name) = request.url.strip_prefix(card::SCHEME) {
         let Some(image) = card::card(name) else {
-            return failed(request.id, "Pas de mire de ce nom".into());
+            return failed(request.id, Failure::Final("Pas de mire de ce nom".into()));
         };
         let media = Media {
             id: request.id,
@@ -127,12 +132,12 @@ fn load(config: &Config, cache: &Cache, request: &Request) -> Loaded {
         let content = Content::Picture(Arc::new(picture::pack(&image)));
         return Loaded {
             media,
-            content: Some(content),
+            content: Ok(content),
         };
     }
     let url = match Url::parse(&request.url) {
         Ok(url) => url,
-        Err(refusal) => return failed(request.id, refusal.message().into()),
+        Err(refusal) => return failed(request.id, Failure::Refused(refusal)),
     };
     let result = if url.is_youtube() {
         youtube(config, &url.text())
@@ -144,18 +149,28 @@ fn load(config: &Config, cache: &Cache, request: &Request) -> Loaded {
             media.id = request.id;
             Loaded {
                 media,
-                content: Some(content),
+                content: Ok(content),
             }
         }
         Err(why) => {
-            log::info!("frames: {} : {why}", url.text());
+            log::info!("frames: {} : {}", url.text(), why.message());
             failed(request.id, why)
         }
     }
 }
 
-fn youtube(config: &Config, url: &str) -> Result<(Media, Content), String> {
-    let (duration, _) = decode::find(&config.tools(), url)?;
+/// A YouTube video, from the voice server's cache or found on YouTube, and
+/// then on its way to the cache.
+fn youtube(config: &Config, url: &str) -> Result<(Media, Content), Failure> {
+    let duration = match voice::cached(url) {
+        Some((_, duration)) => duration,
+        None => {
+            let found = decode::find(&config.tools(), url)?;
+            let seconds = (found.duration_ms / 1000) as u32;
+            voice::keep(url, &found.title, seconds, config.video_minutes * 60);
+            found.duration_ms
+        }
+    };
     let media = Media {
         kind: MediaKind::Video,
         size: [16, 9],
@@ -167,13 +182,16 @@ fn youtube(config: &Config, url: &str) -> Result<(Media, Content), String> {
 }
 
 /// The link's file, from the cache or downloaded into it.
-fn fetched(config: &Config, cache: &Cache, url: &Url) -> Result<(Media, Content), String> {
+fn fetched(config: &Config, cache: &Cache, url: &Url) -> Result<(Media, Content), Failure> {
     let text = url.text();
+    let disk = |e: std::io::Error| Failure::Passing(e.to_string());
+    let last = |why: &str| Failure::Final(why.into());
+    let _alone = cache.alone(&text);
     let path = match cache.get(&text) {
         Some(path) => path,
         None => {
-            let partial = cache.partial(&text).map_err(|e| e.to_string())?;
-            let mut body = Body::create(&partial, config.limits()).map_err(|e| e.to_string())?;
+            let partial = cache.partial(&text).map_err(disk)?;
+            let mut body = Body::create(&partial, config.limits()).map_err(disk)?;
             let mut curl = Curl {
                 program: config.curl.clone(),
                 time: config.limits().time,
@@ -189,15 +207,15 @@ fn fetched(config: &Config, cache: &Cache, url: &Url) -> Result<(Media, Content)
             drop(body);
             if let Err(failure) = got {
                 let _ = std::fs::remove_file(&partial);
-                return Err(failure.message());
+                return Err(failure);
             }
-            cache.keep(&partial, &text).map_err(|e| e.to_string())?
+            cache.keep(&partial, &text).map_err(disk)?
         }
     };
-    let kind = kind_of(&path).ok_or("Ce lien n'est ni une image ni une vidéo")?;
+    let kind = kind_of(&path).ok_or_else(|| last("Ce lien n'est ni une image ni une vidéo"))?;
     let tools = config.tools();
     let found = if kind.is_picture() {
-        match decode::picture(&tools, &path, PICTURE_SIDE)? {
+        match decode::picture(&tools, &path, PICTURE_SIDE).map_err(Failure::Final)? {
             Decoded::Still(image) => {
                 let media = Media {
                     kind: MediaKind::Picture,
@@ -220,7 +238,7 @@ fn fetched(config: &Config, cache: &Cache, url: &Url) -> Result<(Media, Content)
         let probe = decode::probe(&tools, &path);
         if !probe.picture {
             cache.forget(&text);
-            return Err("Pas d'image dans cette vidéo".into());
+            return Err(last("Pas d'image dans cette vidéo"));
         }
         let media = Media {
             kind: MediaKind::Video,
@@ -259,7 +277,7 @@ pub struct Start {
 
 /// Starts a video on a thread of its own: it takes seconds for a YouTube
 /// one. `done` gets the player, or why there is none.
-pub fn start(config: &Config, start: Start, done: Sender<(Start, Result<Player, String>)>) {
+pub fn start(config: &Config, start: Start, done: Sender<(Start, Result<Player, NoStart>)>) {
     let config = config.clone();
     let spawned = std::thread::Builder::new()
         .name("frames video start".into())
@@ -272,14 +290,17 @@ pub fn start(config: &Config, start: Start, done: Sender<(Start, Result<Player, 
     }
 }
 
-fn play(config: &Config, start: &Start) -> Result<Player, String> {
+fn play(config: &Config, start: &Start) -> Result<Player, NoStart> {
     let seconds = start.position_ms as f64 / 1000.0;
     let max_seconds = config.video_minutes * 60;
     let (input, repeat) = match &start.video {
         Video::File { path, repeat } => (Input::File(path.clone()), *repeat),
-        Video::YouTube(url) => match voice::cached_video(url) {
-            Some(path) => (Input::File(path), false),
-            None => (Input::Stream(decode::find(&config.tools(), url)?.1), false),
+        Video::YouTube(url) => match voice::cached(url) {
+            Some((path, _)) => (Input::File(path), false),
+            None => {
+                let found = decode::find(&config.tools(), url).map_err(NoStart::Failed)?;
+                (Input::Stream(found.stream), false)
+            }
         },
     };
     // The sound waits, paused, for the first frame.
@@ -291,6 +312,7 @@ fn play(config: &Config, start: &Start) -> Result<Player, String> {
         match voice::play(sound, &from, seconds, max_seconds) {
             Ok(()) => {
                 voice::pause(sound.channel, true);
+                voice::wait(sound.channel);
                 Some(sound.channel)
             }
             Err(e) => {
@@ -358,7 +380,7 @@ mod tests {
             };
             let loaded = load(&config, &cache, &request);
             assert_eq!(loaded.media.kind, MediaKind::None, "{url}");
-            assert!(loaded.content.is_none());
+            assert!(matches!(loaded.content, Err(Failure::Refused(_))));
             assert_eq!(loaded.media.id, 7);
             assert_eq!(loaded.media.status, why);
         }

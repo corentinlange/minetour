@@ -1,6 +1,6 @@
 id = "frames"
 name = "Frames"
-version = "0.1.7"
+version = "0.1.8"
 description = "Picture frames, televisions and projectors that show a picture or a video from a link (PNG, JPEG, GIF, WebP, YouTube, MP4, WebM), sized, turned and lit as you like, with a remote, the same for every player. Inspired by WaterFrames; none of its code or assets."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [dependencies]
 # Videos' sound, from the screen, through the voice chat, when it is installed.
-voice_server = { version = "^0.4.2", optional = true }
+voice_server = { version = "^0.4.7", optional = true }
 # Shadows in the pose the animations mod drew each person in, when it is installed.
 animations = { version = "^0.2.4", optional = true }
 

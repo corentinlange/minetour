@@ -24,10 +24,12 @@ mod facing;
 mod fetch;
 mod geometry;
 mod light;
+mod logs;
 mod media;
 mod picture;
 mod projection;
 mod proto;
+mod resume;
 mod server;
 mod slots;
 mod voice;
@@ -103,6 +105,7 @@ impl Hooks for Frames {
     // ---- Server ----
 
     fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        logs::listen();
         let dir = std::env::current_dir().unwrap_or_default().join("frames");
         server().start(&dir);
     }
