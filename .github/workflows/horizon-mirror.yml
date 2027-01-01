@@ -1,0 +1,45 @@
+# A copy of what Horizon publishes for the commit the mods pin (scripts/horizon-mirror.py), in the
+# release horizon-<commit>: Horizon keeps compiled SDKs for its latest Nightlies only, and the
+# Minetour launcher falls back to this copy. A prerelease, never "latest". Made once per commit,
+# when the pin changes on main, or by hand for a commit given.
+name: Horizon mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Horizon commit (whole); empty for the one the mods pin
+        required: false
+  push:
+    branches: [main]
+    paths: ['**/horizon-mod.toml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: horizon-mirror
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          commit=${COMMIT:-$(python3 scripts/horizon-macos.py pin)}
+          tag=horizon-${commit:0:7}
+          if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx releases.json; then
+            echo "$tag is already there"
+            exit 0
+          fi
+          python3 scripts/horizon-mirror.py "$commit" dist
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Horizon ${commit:0:7} (copy)" \
+            --notes "Horizon's Nightly and compiled SDK of $commit for Windows x64, Linux x64 and Apple Macs, with the list Horizon signed them in. The Minetour launcher uses them once Horizon no longer lists them."
+          # The list last: the launcher uses the copy only once it is there.
+          gh release upload "$tag" $(ls dist/* | grep -v releases.json) --clobber
+          gh release upload "$tag" dist/releases.json --clobber
