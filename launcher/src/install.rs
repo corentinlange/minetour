@@ -259,7 +259,12 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
 
 /// releases.json, signed by a key of the releases role of the roles its epoch names.
 pub fn releases() -> Result<Releases, String> {
-    let envelope = parse(&fetch(&format!("{DIST}/releases.json"))?)?;
+    releases_at(&format!("{DIST}/releases.json"))
+}
+
+/// A releases.json as Horizon signed it, from `url`: Horizon's, or a copy of an older one.
+pub fn releases_at(url: &str) -> Result<Releases, String> {
+    let envelope = parse(&fetch(url)?)?;
     let payload = decode(&envelope.payload)?;
     let releases: Releases = serde_json::from_slice(&payload)
         .map_err(|e| format!("Liste des versions d'Horizon illisible : {e}"))?;

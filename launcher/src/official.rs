@@ -93,18 +93,38 @@ pub fn assets(releases: &Releases, commit: &str, platform: &Platform) -> Option<
     Some((nightly, slices))
 }
 
-/// What Horizon publishes of `commit` for this computer; None when it publishes not all of it.
+/// Minetour's copy of what Horizon published of a commit (.github/workflows/horizon-mirror.yml):
+/// the files, and the list Horizon signed them in.
+const MIRROR: &str = "https://github.com/corentinlange/minetour/releases/download/horizon-";
+
+/// What Horizon publishes of `commit` for this computer, or published and Minetour kept a copy
+/// of (Horizon keeps compiled SDKs for its latest Nightlies only); None when neither has it all.
 pub fn find(commit: &str) -> Result<Option<Found>, String> {
     let platform = this_platform()?;
     let releases = install::releases()?;
-    Ok(
-        assets(&releases, commit, &platform).map(|(nightly, slices)| Found {
-            releases,
-            nightly,
-            slices,
-            target: platform.target,
-        }),
-    )
+    if let Some(found) = found(releases, commit, &platform) {
+        return Ok(Some(found));
+    }
+    Ok(mirrored(commit).and_then(|releases| found(releases, commit, &platform)))
+}
+
+fn found(releases: Releases, commit: &str, platform: &Platform) -> Option<Found> {
+    let (nightly, slices) = assets(&releases, commit, platform)?;
+    Some(Found {
+        releases,
+        nightly,
+        slices,
+        target: platform.target,
+    })
+}
+
+/// The list of Minetour's copy of `commit`, its files downloaded from the copy: still checked
+/// against Horizon's signature and sums. None when there is no copy.
+fn mirrored(commit: &str) -> Option<Releases> {
+    let base = format!("{MIRROR}{}", &commit[..7]);
+    let mut releases = install::releases_at(&format!("{base}/releases.json")).ok()?;
+    releases.bases = vec![format!("{base}/{{file}}")];
+    Some(releases)
 }
 
 /// One commit's official Horizon, set up: its developer base's tag and its SDK folder.

@@ -12,7 +12,7 @@ issues = "https://github.com/JKearnsl/voice-chat/issues"
 
 [native]
 game = "26.4.1"
-horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+horizon = "0632bb989214233e82dcd837950a521c15d97d02"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 [[native.module]]
