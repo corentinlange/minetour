@@ -33,6 +33,8 @@ pub enum Page {
     Contact(u128),
     /// Typing a number to add to the contacts.
     AddContact,
+    /// Those who called or wrote lately and aren't in the contacts.
+    Strangers,
     /// The conversations.
     Messages,
     /// The conversation with a player, and the message being typed.
@@ -120,6 +122,9 @@ pub enum Click {
     /// Pick a photo to send to this player.
     PhotoFor(u128),
     AddContact,
+    Strangers,
+    /// Add this player, not in the contacts, to them.
+    AddPerson(u128),
     /// A key of the keypad.
     Digit(u8),
     Erase,
@@ -541,6 +546,7 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Photo { id, confirm, .. } => photo(&mut b, content, view, *id, *confirm),
         Page::Contacts { pick } => contacts(&mut b, content, view, *pick),
         Page::Contact(who) => contact(&mut b, content, view, *who),
+        Page::Strangers => strangers(&mut b, content, view),
         Page::AddContact => keypad_page(&mut b, content, view, "Ajouter un contact", false),
         Page::Messages => messages(&mut b, content, view),
         Page::Chat(with) => chat_page(&mut b, content, view, *with),
@@ -862,6 +868,14 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
             Click::AddContact,
         );
         top += 19.0;
+        let strangers = view.directory.strangers().len();
+        if strangers > 0 {
+            let add = [x + 3.0, top, w - 6.0, 16.0];
+            b.fill(add, BLUE);
+            b.text(add, &format!("À ajouter ({strangers})"), WHITE, true);
+            b.click(add, Click::Strangers);
+            top += 19.0;
+        }
     }
     if people.is_empty() {
         b.text(
@@ -919,6 +933,48 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
     }
 }
 
+/// Those who called or wrote and aren't in the contacts, each with a
+/// button that adds them.
+fn strangers(b: &mut Builder, content: Rect, view: &View) {
+    header(b, content, "À ajouter");
+    let [x, y, w, h] = content;
+    let people = view.directory.strangers();
+    if people.is_empty() {
+        b.text([x, y + 50.0, w, 9.0], "Personne à ajouter.", WHITE, true);
+        return;
+    }
+    for (i, person) in people.iter().enumerate() {
+        let row = [x + 3.0, y + HEADER + 3.0 + i as f32 * 23.0, w - 6.0, 21.0];
+        if row[1] + row[3] > y + h {
+            break;
+        }
+        b.fill(row, 0x3000_0000);
+        b.click(row, Click::Contact(person.uuid));
+        let room = ((row[2] - 24.0) / CHAR) as usize;
+        let text = [row[0] + 3.0, row[1] + 2.0, row[2] - 24.0, 9.0];
+        b.text(text, &cut(&person.name, room), WHITE, false);
+        let what = if person.called { "Appel" } else { "Message" };
+        // Short: the button takes the rest of the row.
+        let ago = (view.unix - person.reached).max(60);
+        let line = match ago {
+            0..3600 => format!("{what}, {} min", ago / 60),
+            3600..86_400 => format!("{what}, {} h", ago / 3600),
+            _ => format!("{what}, {} j", ago / 86_400),
+        };
+        let text = [text[0], row[1] + 11.0, text[2], 9.0];
+        b.text(text, &line, GREY, false);
+        add_button(b, [row[0] + row[2] - 18.0, row[1] + 3.0], person.uuid);
+    }
+}
+
+/// A small `+` that adds `who` to the contacts.
+fn add_button(b: &mut Builder, at: [f32; 2], who: u128) {
+    let button = [at[0], at[1], 15.0, 15.0];
+    b.fill(button, BLUE);
+    b.text(button, "+", WHITE, true);
+    b.click(button, Click::AddPerson(who));
+}
+
 fn contact(b: &mut Builder, content: Rect, view: &View, who: u128) {
     let Some(person) = view.directory.person(who) else {
         header(b, content, "Contact");
@@ -948,6 +1004,13 @@ fn contact(b: &mut Builder, content: Rect, view: &View, who: u128) {
         b.text([left + 6.0, line, width, 9.0], &state, colour, false);
     }
     line += 16.0;
+    if !person.contact {
+        let add = [x + 3.0, line, w - 6.0, 16.0];
+        b.fill(add, BLUE);
+        b.text(add, "Ajouter aux contacts", WHITE, true);
+        b.click(add, Click::AddPerson(who));
+        line += 19.0;
+    }
     for (label, click) in [
         ("Message", Click::Chat(who)),
         ("Appeler", Click::CallPerson(who)),
@@ -1139,12 +1202,21 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
 }
 
 fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
-    let name = view
-        .directory
-        .person(with)
-        .map_or("Conversation", |p| p.name.as_str());
-    header(b, content, name);
+    let person = view.directory.person(with);
+    header(
+        b,
+        content,
+        person.map_or("Conversation", |p| p.name.as_str()),
+    );
     let [x, y, w, h] = content;
+    let mut top = y + HEADER + 2.0;
+    if person.is_some_and(|p| !p.contact) {
+        let add = [x + 3.0, top + 1.0, w - 6.0, 14.0];
+        b.fill(add, BLUE);
+        b.text(add, "Ajouter aux contacts", WHITE, true);
+        b.click(add, Click::AddPerson(with));
+        top += 18.0;
+    }
     // The message being typed, at the bottom.
     let field_h = field_height(view.message, w - 6.0, 3);
     let field = [x + 3.0, y + h - field_h - 3.0, w - 6.0, field_h];
@@ -1196,7 +1268,6 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     };
     let width = w - 24.0;
     let mut bottom = hint[1] - 2.0;
-    let top = y + HEADER + 2.0;
     for line in thread.lines.iter().rev() {
         if line.memo != 0 {
             let (bw, bh) = (width.min(120.0), 18.0);
@@ -1315,7 +1386,11 @@ fn call(b: &mut Builder, content: Rect, view: &View) {
             b.text([x, y + 52.0, w, 9.0], name, WHITE, true);
             b.text([x, y + 64.0, w, 9.0], "t'appelle", GREY, true);
             let room = ((w - 6.0) / CHAR) as usize;
-            for (i, line) in wrap(&others.join(", "), room).iter().take(3).enumerate() {
+            let others = match &others[..] {
+                [] => Vec::new(),
+                others => wrap(&others.join(", "), room),
+            };
+            for (i, line) in others.iter().take(3).enumerate() {
                 let label = if i == 0 {
                     format!("avec {line}")
                 } else {
@@ -1401,6 +1476,10 @@ fn call(b: &mut Builder, content: Rect, view: &View) {
                     colour,
                     false,
                 );
+                let person = view.directory.person(peer.uuid);
+                if person.is_some_and(|p| !p.contact) {
+                    add_button(b, [row[0] + row[2] - 17.0, row[1] + 1.5], peer.uuid);
+                }
                 line += 20.0;
             }
             if people.len() + 1 < crate::calls::MAX_MEMBERS {
@@ -1660,7 +1739,7 @@ pub fn app_name(page: &Page) -> &'static str {
         Page::Home => "Accueil",
         Page::Gallery { .. } | Page::Photo { .. } | Page::Print { .. } => "Galerie",
         Page::Caption => "Appareil photo",
-        Page::Contacts { .. } | Page::Contact(_) | Page::AddContact => "Contacts",
+        Page::Contacts { .. } | Page::Contact(_) | Page::AddContact | Page::Strangers => "Contacts",
         Page::Messages | Page::Chat(_) | Page::Picture { .. } => "Messages",
         Page::Dialer | Page::Dialing(_) | Page::Call => "Téléphone",
         Page::Locate => "Localiser",
@@ -3021,7 +3100,7 @@ mod tests {
                 unread: 1,
                 last: "salut".into(),
                 last_sent: 10,
-                last_seen: 0,
+                ..Default::default()
             }],
         }
     }
@@ -3376,6 +3455,50 @@ mod tests {
     }
 
     #[test]
+    fn who_called_or_wrote_is_added_in_a_click() {
+        let album = album(0);
+        let mut dir = directory();
+        let open = Page::Contacts { pick: Pick::Open };
+        let add = Some(Click::AddPerson(8));
+        let none = with(&album, &dir, open.clone(), "", &Call::Idle);
+        assert!(none.iter().all(|w| w.click != Some(Click::Strangers)));
+        dir.people.push(Person {
+            uuid: 8,
+            name: "Alice".into(),
+            number: 55,
+            reached: 7200 - 300,
+            called: true,
+            ..Person::default()
+        });
+        let page = with(&album, &dir, open, "", &Call::Idle);
+        assert!(texts(&page).contains(&"À ajouter (1)"));
+        let call = Call::On {
+            people: vec![Peer {
+                uuid: 8,
+                name: "Alice".into(),
+                ringing: false,
+            }],
+            secs: Some(0),
+        };
+        for (page, call) in [
+            (Page::Strangers, &Call::Idle),
+            (Page::Contact(8), &Call::Idle),
+            (Page::Chat(8), &Call::Idle),
+            (Page::Call, &call),
+        ] {
+            let page = with(&album, &dir, page, "", call);
+            assert_eq!(click_at(&page, centre(&page, Click::AddPerson(8))), add);
+        }
+        let page = with(&album, &dir, Page::Strangers, "", &Call::Idle);
+        assert!(texts(&page).contains(&"Appel, 5 min"));
+        // Nothing to add on a contact's pages.
+        for page in [Page::Contact(7), Page::Chat(7)] {
+            let page = with(&album, &dir, page, "", &Call::Idle);
+            assert!(page.iter().all(|w| w.click != Some(Click::AddPerson(7))));
+        }
+    }
+
+    #[test]
     fn calls_ring_and_hang_up() {
         let album = album(0);
         let dir = directory();
@@ -3389,6 +3512,13 @@ mod tests {
             assert_eq!(click_at(&page, centre(&page, click)), Some(click));
         }
         assert!(texts(&page).contains(&"avec Alice"));
+        let alone = Call::Ringing {
+            from: 7,
+            name: "Bob".into(),
+            others: vec![],
+        };
+        let page = with(&album, &dir, Page::Call, "", &alone);
+        assert!(texts(&page).iter().all(|t| !t.starts_with("avec")));
         let active = Call::On {
             people: vec![
                 Peer {

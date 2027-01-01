@@ -43,6 +43,10 @@ pub struct Message {
 
 /// The longest text message, in characters.
 pub const MAX_TEXT: usize = 200;
+/// How long someone who called or wrote is offered as a contact, in seconds.
+const STRANGER: i64 = 7 * 86_400;
+/// The most calls with strangers kept for a player.
+const MAX_CALLS: usize = 20;
 
 #[derive(Default)]
 pub struct Store {
@@ -63,6 +67,9 @@ pub struct Store {
     seen: BTreeMap<u128, i64>,
     /// Every player's contacts, in the order they were added.
     contacts: BTreeMap<u128, Vec<u128>>,
+    /// The latest calls with people not in a player's contacts: who, and
+    /// when (Unix time). One per person, the latest last.
+    calls: BTreeMap<u128, Vec<(u128, i64)>>,
     messages: Vec<Message>,
     next_message: u32,
     next_clip: u32,
@@ -155,6 +162,18 @@ impl Store {
             if !contacts.is_empty() {
                 self.contacts.insert(who, contacts);
             }
+            let calls: Vec<(u128, i64)> = player
+                .get("calls")
+                .map_or(&[][..], Json::array)
+                .iter()
+                .filter_map(|c| {
+                    let when = c.get("when").and_then(Json::number)?;
+                    Some((c.get("uuid").and_then(uuid)?, when as i64))
+                })
+                .collect();
+            if !calls.is_empty() {
+                self.calls.insert(who, calls);
+            }
         }
         for message in index.get("messages").map_or(&[][..], Json::array) {
             let (Some(message_id), Some(from), Some(to), Some(text)) = (
@@ -223,6 +242,7 @@ impl Store {
             .chain(self.numbers.keys())
             .chain(self.seen.keys())
             .chain(self.contacts.keys())
+            .chain(self.calls.keys())
             .chain(self.unread.iter().map(|(who, _)| who))
             .chain(self.unseen.iter().map(|(who, _)| who))
             .chain(self.removed.iter().map(|(who, _)| who))
@@ -237,6 +257,13 @@ impl Store {
                 .number(who)
                 .map_or(Json::Null, |n| Json::Number(f64::from(n)));
             let contacts = self.contacts(who).iter();
+            let calls = self.calls.get(&who).into_iter().flatten();
+            let calls = calls.map(|&(other, when)| {
+                Json::Object(vec![
+                    ("uuid".into(), string(&format_uuid(other))),
+                    ("when".into(), Json::Number(when as f64)),
+                ])
+            });
             let seen = self
                 .last_seen(who)
                 .map_or(Json::Null, |t| Json::Number(t as f64));
@@ -250,6 +277,7 @@ impl Store {
                     "contacts".into(),
                     Json::Array(contacts.map(|&c| string(&format_uuid(c))).collect()),
                 ),
+                ("calls".into(), Json::Array(calls.collect())),
                 ("removed".into(), ids(&self.removed)),
                 ("unseen".into(), ids(&self.unseen)),
                 ("unread".into(), ids(&self.unread)),
@@ -461,6 +489,9 @@ impl Store {
             return false;
         }
         contacts.push(other);
+        if let Some(calls) = self.calls.get_mut(&who) {
+            calls.retain(|&(c, _)| c != other);
+        }
         true
     }
 
@@ -468,6 +499,44 @@ impl Store {
         if let Some(contacts) = self.contacts.get_mut(&who) {
             contacts.retain(|&c| c != other);
         }
+    }
+
+    /// Keeps that `other`, not in `who`'s contacts, was on a call with them
+    /// at `now`. False when there is nothing new to keep.
+    pub fn called(&mut self, who: u128, other: u128, now: i64) -> bool {
+        if other == who || self.contacts(who).contains(&other) {
+            return false;
+        }
+        let calls = self.calls.entry(who).or_default();
+        if calls.iter().any(|&(c, when)| c == other && now - when < 60) {
+            return false;
+        }
+        calls.retain(|&(c, when)| c != other && now - when < STRANGER);
+        calls.push((other, now));
+        if calls.len() > MAX_CALLS {
+            calls.remove(0);
+        }
+        true
+    }
+
+    /// The people not in `who`'s contacts who wrote to them or were on a
+    /// call with them lately: when last, and whether it was a call.
+    pub fn strangers(&self, who: u128, now: i64) -> BTreeMap<u128, (i64, bool)> {
+        let calls = self.calls.get(&who).into_iter().flatten();
+        let calls = calls.map(|&(other, when)| (other, when, true));
+        let wrote = self.messages.iter().filter(|m| m.to == who);
+        let wrote = wrote.map(|m| (m.from, m.sent, false));
+        let mut strangers = BTreeMap::new();
+        for (other, when, call) in calls.chain(wrote) {
+            if now - when >= STRANGER || self.contacts(who).contains(&other) {
+                continue;
+            }
+            let last = strangers.entry(other).or_insert((when, call));
+            if when > last.0 {
+                *last = (when, call);
+            }
+        }
+        strangers
     }
 
     // ---- Text messages ----
@@ -904,6 +973,29 @@ mod tests {
         assert_eq!(store.unread_from(ALICE, BOB), 1);
         store.remove_contact(ALICE, BOB);
         assert!(store.contacts(ALICE).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn strangers_called_or_wrote_lately() {
+        let dir = scratch("strangers");
+        let mut store = Store::open(&dir).unwrap();
+        store.text(BOB, ALICE, 1000, "salut");
+        assert!(store.called(ALICE, BOB, 1100));
+        assert!(!store.called(ALICE, BOB, 1130), "the same call");
+        assert!(!store.called(ALICE, ALICE, 1130));
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        assert_eq!(store.strangers(ALICE, 1200)[&BOB], (1100, true));
+        store.text(BOB, ALICE, 1300, "tu fais quoi ?");
+        assert_eq!(store.strangers(ALICE, 1400)[&BOB], (1300, false));
+        // Who wrote is no stranger's business, nor what is old.
+        assert!(store.strangers(BOB, 1400).is_empty());
+        assert!(store.strangers(ALICE, 1300 + STRANGER).is_empty());
+        assert!(store.add_contact(ALICE, BOB));
+        assert!(store.strangers(ALICE, 1400).is_empty());
+        assert!(!store.called(ALICE, BOB, 5000), "a contact already");
         let _ = fs::remove_dir_all(dir);
     }
 

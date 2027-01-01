@@ -61,6 +61,9 @@ A phone for every player, GTA style. Installed on the server and on each player'
   left, kept by the server), in the contacts (those online first), on their page, in the
   messages and on the keypad. Calling one who isn't on says « Hors ligne » instead of ringing.
   The server tells it only to players who have them as a contact, when they come and go.
+  Someone who isn't a contact is added in a click: « Ajouter aux contacts » in their conversation
+  and on their page, « + » beside their name on a call. « À ajouter (2) », in the contacts, lists
+  those who wrote or were on a call with the player in the last 7 days, missed calls included.
 - **Messages**: the conversations, latest first, with unread counts; a conversation shows the
   bubbles and a field to type in (Enter sends, 200 characters at most). Photos sent show in it as
   thumbnails, texts and photos in one thread; a click shows the photo full screen. Sending a photo

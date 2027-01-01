@@ -1397,6 +1397,7 @@ impl Server {
         for event in events {
             match event {
                 calls::Event::Changed(who) => {
+                    self.met(host, who);
                     let call = self.call_state(who);
                     self.queue(who, proto::CALL, call.write());
                 }
@@ -1439,6 +1440,24 @@ impl Server {
                 calls::Event::Joined { member, new } => voice::joined(host, member, new),
                 calls::Event::Left(who) => voice::left(host, who),
             }
+        }
+    }
+
+    /// Keeps who `who` is on a call with, or called by, so that they can
+    /// add them to their contacts.
+    fn met(&mut self, host: &dyn ServerHost, who: u128) {
+        let (Some(store), Some(call)) = (&mut self.store, self.calls.call_of(who)) else {
+            return;
+        };
+        let mut new = false;
+        for other in &call.members {
+            if other.state == calls::State::Joined {
+                new |= store.called(who, other.who, clock::now_secs());
+            }
+        }
+        if new {
+            save(store);
+            self.directory(host, who);
         }
     }
 
@@ -1517,10 +1536,17 @@ impl Server {
             return;
         };
         let online = |who: u128| Some(who) != leaving && host.player(who).is_some();
-        // Contacts first, those online first; then the others written to.
+        // Contacts first, those online first; then the others written to,
+        // and those who called.
         let mut people: Vec<u128> = store.contacts(uuid).to_vec();
         people.sort_by_key(|&who| !online(who));
         for other in store.conversations(uuid) {
+            if !people.contains(&other) {
+                people.push(other);
+            }
+        }
+        let strangers = store.strangers(uuid, clock::now_secs());
+        for &other in strangers.keys() {
             if !people.contains(&other) {
                 people.push(other);
             }
@@ -1556,6 +1582,8 @@ impl Server {
                         }
                     }),
                     last_sent: last.map_or(0, |m| m.sent),
+                    reached: strangers.get(&who).map_or(0, |s| s.0),
+                    called: strangers.get(&who).is_some_and(|s| s.1),
                 }
             })
             .collect();

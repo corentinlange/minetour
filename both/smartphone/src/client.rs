@@ -2434,7 +2434,7 @@ impl Client {
                 full: false,
                 confirm: false,
             }),
-            Some(Page::Contact(_) | Page::AddContact) => Some(contacts),
+            Some(Page::Contact(_) | Page::AddContact | Page::Strangers) => Some(contacts),
             Some(Page::Chat(_)) => Some(Page::Messages),
             Some(Page::Ad(_)) => Some(Page::Shop),
             Some(Page::Print { id, .. }) => Some(Page::Photo {
@@ -2685,6 +2685,13 @@ impl Client {
                 Page::Chat(with)
             }
             (Click::CallPerson(who), _) => self.call(who),
+            (Click::Strangers, _) => Page::Strangers,
+            (Click::AddPerson(who), _) => {
+                if let Some(person) = self.directory.person(who) {
+                    self.asks.push_back(Ask::AddContact(person.number));
+                }
+                page
+            }
             (Click::RemoveContact(who), _) => {
                 self.asks.push_back(Ask::RemoveContact(who));
                 Page::Contacts { pick: Pick::Open }

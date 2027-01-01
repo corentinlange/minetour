@@ -683,10 +683,14 @@ pub struct Person {
     /// When they were last on the server, Unix time; 0 when not known,
     /// and always for someone not in the player's contacts.
     pub last_seen: i64,
+    /// Not in the contacts, they wrote or were on a call with the player
+    /// lately: when last (0 for neither), and whether it was a call.
+    pub reached: i64,
+    pub called: bool,
 }
 
 /// The player's number and the people their phone knows: contacts first,
-/// then the others they exchanged messages with; conversations are
+/// then the others they exchanged messages or calls with; conversations are
 /// ordered by `last_sent`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
@@ -703,11 +707,12 @@ impl Directory {
             w.u128(p.uuid);
             w.string(&p.name);
             w.u16(p.number);
-            w.u8(u8::from(p.online) | u8::from(p.contact) << 1);
+            w.u8(u8::from(p.online) | u8::from(p.contact) << 1 | u8::from(p.called) << 2);
             w.u16(p.unread);
             w.string(&p.last);
             w.i64(p.last_sent);
             w.i64(p.last_seen);
+            w.i64(p.reached);
         }
         w.0
     }
@@ -731,6 +736,8 @@ impl Directory {
                 last: r.string()?,
                 last_sent: r.i64()?,
                 last_seen: r.i64()?,
+                reached: r.i64()?,
+                called: flags & 4 != 0,
             });
         }
         r.0.is_empty().then_some(Directory { number, people })
@@ -738,6 +745,14 @@ impl Directory {
 
     pub fn unread(&self) -> usize {
         self.people.iter().map(|p| usize::from(p.unread)).sum()
+    }
+
+    /// Those to add to the contacts, the latest to call or write first.
+    pub fn strangers(&self) -> Vec<&Person> {
+        let strangers = self.people.iter().filter(|p| !p.contact && p.reached != 0);
+        let mut strangers: Vec<_> = strangers.collect();
+        strangers.sort_by_key(|p| std::cmp::Reverse(p.reached));
+        strangers
     }
 
     pub fn person(&self, uuid: u128) -> Option<&Person> {
@@ -1521,10 +1536,13 @@ mod tests {
                     last: "à toute".into(),
                     last_sent: 99,
                     last_seen: 1_797_000_000,
+                    ..Person::default()
                 },
                 Person {
                     uuid: 2,
                     name: "Bob".into(),
+                    reached: 1_797_000_100,
+                    called: true,
                     ..Person::default()
                 },
             ],
