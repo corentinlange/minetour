@@ -12,6 +12,9 @@
 //! them, and the happening, a band in red that plays one of the instruments
 //! mod's tunes on its instruments.
 //!
+//! Players who play the instruments mod's instruments at night by the world
+//! spawn get a patrol too, after a neighbor's warning (`noise`).
+//!
 //! The Fanfareball, a brass ball to throw, catches a happening band called
 //! by its thrower and lets it out again where it is thrown (`balls`).
 //!
@@ -28,6 +31,7 @@ mod balls;
 mod client;
 mod config;
 mod happening;
+mod noise;
 mod patrol;
 mod server;
 mod spot;

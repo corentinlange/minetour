@@ -6,6 +6,7 @@ use crate::arrest::Blows;
 use crate::balls::Balls;
 use crate::config::Config;
 use crate::happening;
+use crate::noise::{self, Action};
 use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
 use crate::spot::{self, Cell, Terrain};
 use crate::visit::Errand;
@@ -23,6 +24,8 @@ pub const KINDS: [&str; 4] = [
     "police:officer_3",
     "police:officer_4",
 ];
+/// The world spawn is in this dimension.
+const OVERWORLD: &str = "minecraft:overworld";
 /// Patrols and visitors act every this many ticks.
 pub const EVERY: u64 = 10;
 /// How far around the caller the officers stand.
@@ -96,6 +99,8 @@ struct Patrol {
     timeline: Timeline,
     /// Where they appeared, and go back to.
     origin: [f64; 3],
+    /// Come for the night's noise: nobody called them.
+    noise: bool,
 }
 
 #[derive(Default)]
@@ -116,6 +121,10 @@ pub struct Police {
     pub visits: Vec<Visit>,
     /// The Fanfareballs out of their owners' inventories.
     pub balls: Balls,
+    /// The music at night by the world spawn.
+    watch: noise::Watch,
+    /// Who last played there.
+    offenders: Vec<u128>,
 }
 
 impl Police {
@@ -273,7 +282,11 @@ impl Police {
                 }
             }
         }
+        if self.config.night_noise && host.level(OVERWORLD) == Some(level) {
+            self.listen(host, level);
+        }
         let stay = u64::from(self.config.stay_seconds) * TICKS_PER_SECOND;
+        let noise_stay = u64::from(self.config.noise_stay_seconds) * TICKS_PER_SECOND;
         let damage = self.config.damage;
         let mut beaten = Vec::new();
         let cooldown = u64::from(self.config.cooldown_seconds) * TICKS_PER_SECOND;
@@ -285,13 +298,16 @@ impl Police {
                 i += 1;
                 continue;
             }
+            let stay = if patrol.noise { noise_stay } else { stay };
             if act(host, patrol, now, stay, damage, &mut beaten) == Phase::Done {
                 let patrol = self.patrols.swap_remove(i);
                 for officer in &patrol.officers {
                     officer.entity.discard(host);
                 }
                 log::info!("police: the patrol of {:032x} left", patrol.caller);
-                self.desk.finished(patrol.caller, now, cooldown);
+                if !patrol.noise {
+                    self.desk.finished(patrol.caller, now, cooldown);
+                }
             } else {
                 i += 1;
             }
@@ -463,7 +479,71 @@ impl Police {
             visit.remove(host);
         }
         self.balls_stop(host);
+        self.watch = Default::default();
+        self.offenders.clear();
         self.running = false;
+    }
+
+    /// The neighbors' half second: who plays by the world spawn, and what
+    /// they and the patrol they called do about it.
+    fn listen(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let players = players_heard(&*host, level);
+        let playing = !players.is_empty();
+        if playing {
+            self.offenders = players;
+        }
+        let night = level.day_time(&*host).is_some_and(noise::night);
+        let patrol = self.patrols.iter().position(|p| p.noise);
+        let phase = patrol.map(|n| self.patrols[n].timeline.phase);
+        let c = &self.config;
+        let times = noise::Times::from_seconds([
+            c.noise_warn_seconds,
+            c.noise_patrol_seconds,
+            c.noise_silence_seconds,
+            c.noise_cooldown_seconds,
+        ]);
+        // Whoever they came for left: on to another.
+        if let Some(n) = patrol
+            && host.player(self.patrols[n].caller).is_none()
+            && let Some(&other) = self.offenders.iter().find(|&&p| host.player(p).is_some())
+        {
+            self.patrols[n].caller = other;
+        }
+        let line = match self.watch.step(self.now, night, playing, phase, times) {
+            Action::Nothing => return,
+            Action::Warn => {
+                let seed = (self.now / EVERY) as usize + self.offenders[0] as usize;
+                let shout = noise::WARNINGS[seed % noise::WARNINGS.len()];
+                format!("Un voisin, à sa fenêtre : « {shout} »")
+            }
+            Action::Call => {
+                let target = self.offenders.iter().find_map(|&p| host.player(p));
+                match target.and_then(|p| self.send(host, level, p)) {
+                    Some(mut patrol) => {
+                        log::info!("police: night noise, a patrol to {:032x}", patrol.caller);
+                        patrol.noise = true;
+                        self.patrols.push(patrol);
+                    }
+                    None => log::info!("police: night noise, but no patrol can get there"),
+                }
+                return;
+            }
+            Action::Scold => noise::SCOLDING.into(),
+            Action::Thank => {
+                if let Some(n) = patrol {
+                    self.patrols[n].timeline = Timeline {
+                        phase: Phase::Leaving,
+                        since: self.now,
+                    };
+                }
+                noise::THANKS.into()
+            }
+        };
+        for &offender in &self.offenders {
+            if let Some(player) = host.player(offender) {
+                tell(host, player, &line);
+            }
+        }
     }
 
     /// Officers appear about `distance` blocks from `player`, and set off.
@@ -509,8 +589,26 @@ impl Police {
             officers,
             timeline: Timeline::new(self.now),
             origin: [origin[0] + 0.5, origin[1], origin[2] + 0.5],
+            noise: false,
         })
     }
+}
+
+/// The players playing music within earshot of the world spawn, in `level`,
+/// the Overworld; none without the instruments mod.
+#[cfg_attr(not(feature = "instruments"), allow(unused_variables, unused_mut))]
+fn players_heard(host: &dyn ServerHost, level: LevelRef) -> Vec<u128> {
+    let mut players = Vec::new();
+    mod_api::if_installed!(host, instruments, {
+        if let Some(spawn) = level.respawn_data(host) {
+            players = instruments::playing(host)
+                .into_iter()
+                .filter(|p| p.dimension == OVERWORLD && noise::heard(spawn.pos, p.at))
+                .map(|p| p.player)
+                .collect();
+        }
+    });
+    players
 }
 
 /// The calls of `desk` from players in `level`, now marked as sent.
@@ -783,7 +881,7 @@ fn lock_up(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
     };
     let entity = player.entity();
     entity.stop_riding(host);
-    if !entity.teleport_to_level(host, "minecraft:overworld", at, Some([yaw, 0.0])) {
+    if !entity.teleport_to_level(host, OVERWORLD, at, Some([yaw, 0.0])) {
         return false;
     }
     tell(

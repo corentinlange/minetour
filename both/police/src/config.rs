@@ -51,6 +51,18 @@ happening_tune = \"saints\"
 happening_seconds = 600
 # How long a player waits, once it has left, before calling it again.
 happening_cooldown_seconds = 300
+# Music played by players at night within 48 blocks of the world spawn: after
+# noise_warn_seconds a neighbor complains, and noise_patrol_seconds later, if
+# it goes on, a patrol comes (needs the instruments mod).
+night_noise = true
+noise_warn_seconds = 60
+noise_patrol_seconds = 30
+# A silence shorter than this doesn't start the count over.
+noise_silence_seconds = 10
+# How long that patrol stays, if the music goes on.
+noise_stay_seconds = 120
+# At most one such patrol every this many seconds.
+noise_cooldown_seconds = 600
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +91,12 @@ pub struct Config {
     pub happening_tune: String,
     pub happening_seconds: u32,
     pub happening_cooldown_seconds: u32,
+    pub night_noise: bool,
+    pub noise_warn_seconds: u32,
+    pub noise_patrol_seconds: u32,
+    pub noise_silence_seconds: u32,
+    pub noise_stay_seconds: u32,
+    pub noise_cooldown_seconds: u32,
 }
 
 impl Default for Config {
@@ -108,6 +126,12 @@ impl Default for Config {
             happening_tune: "saints".into(),
             happening_seconds: 600,
             happening_cooldown_seconds: 300,
+            night_noise: true,
+            noise_warn_seconds: 60,
+            noise_patrol_seconds: 30,
+            noise_silence_seconds: 10,
+            noise_stay_seconds: 120,
+            noise_cooldown_seconds: 600,
         }
     }
 }
@@ -274,6 +298,46 @@ impl Config {
                             .filter(|v| *v <= 86400)
                             .ok_or_else(|| bad("happening_cooldown_seconds: 0 to 86400"))?
                 }
+                "night_noise" => {
+                    config.night_noise = value
+                        .parse()
+                        .map_err(|_| bad("night_noise: true or false"))?
+                }
+                "noise_warn_seconds" => {
+                    config.noise_warn_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (1..=3600).contains(v))
+                        .ok_or_else(|| bad("noise_warn_seconds: 1 to 3600"))?
+                }
+                "noise_patrol_seconds" => {
+                    config.noise_patrol_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (1..=3600).contains(v))
+                        .ok_or_else(|| bad("noise_patrol_seconds: 1 to 3600"))?
+                }
+                "noise_silence_seconds" => {
+                    config.noise_silence_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (3..=600).contains(v))
+                        .ok_or_else(|| bad("noise_silence_seconds: 3 to 600"))?
+                }
+                "noise_stay_seconds" => {
+                    config.noise_stay_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (10..=3600).contains(v))
+                        .ok_or_else(|| bad("noise_stay_seconds: 10 to 3600"))?
+                }
+                "noise_cooldown_seconds" => {
+                    config.noise_cooldown_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (0..=86400).contains(v))
+                        .ok_or_else(|| bad("noise_cooldown_seconds: 0 to 86400"))?
+                }
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
         }
@@ -394,6 +458,17 @@ mod tests {
         );
         assert_eq!(Config::default().band_number, "6139");
         assert!(Config::parse("band_seconds = 1").is_err());
+    }
+
+    #[test]
+    fn night_noise_keys_and_their_defaults() {
+        let c = Config::parse("happening_number = \"0000\"").unwrap();
+        assert!(c.night_noise);
+        assert_eq!((c.noise_warn_seconds, c.noise_cooldown_seconds), (60, 600));
+        let c = Config::parse("night_noise = false\nnoise_warn_seconds = 5").unwrap();
+        assert_eq!((c.night_noise, c.noise_warn_seconds), (false, 5));
+        assert!(Config::parse("night_noise = non").is_err());
+        assert!(Config::parse("noise_silence_seconds = 0").is_err());
     }
 
     #[test]
