@@ -4,10 +4,10 @@ use std::path::Path;
 pub const FILE: &str = "config/spawn_guard.toml";
 
 pub const DEFAULT: &str = "\
-# Spawn Guard: nobody breaks, places or blows up blocks at the world spawn. Restart to apply.
+# Spawn Guard: explosions break nothing at the world spawn. Restart to apply.
 
 # How far from the spawn block, in blocks to the north, south, east and west. 48 is the hub's
-# square to the block; the next block out is free to build on. 0 turns the guard off.
+# square to the block. 0 turns the guard off.
 radius = 48
 # How far below the spawn block (the hub's metro is 14 down). Everything above is guarded.
 depth = 14

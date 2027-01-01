@@ -1,7 +1,7 @@
 id = "spawn_guard"
 name = "Spawn Guard"
-version = "0.2.0"
-description = "Nobody breaks, places or blows up blocks at the world spawn."
+version = "0.3.0"
+description = "Explosions break nothing at the world spawn."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
