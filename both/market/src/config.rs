@@ -5,7 +5,7 @@ use std::path::Path;
 pub const FILE: &str = "config/market.toml";
 
 pub const DEFAULT: &str = "\
-# Market: what players sell each other at the town hall, for bottle caps.
+# Market: what players sell each other at the bandstand, for bottle caps.
 # Restart to apply.
 
 # How many listings a player may have at once, 1 to 200.

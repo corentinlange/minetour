@@ -448,7 +448,7 @@ impl Hub {
     }
 }
 
-/// `player` is at the town hall's counter: the market mod's screen opens.
+/// `player` is at the clerk's counter: the market mod's screen opens.
 /// Called without the hub's lock, which the market's calls may need.
 pub fn open_market(host: &mut dyn ServerHost, player: PlayerRef) {
     // Only set where the mod can be there: the plain build never changes it.
@@ -459,7 +459,7 @@ pub fn open_market(host: &mut dyn ServerHost, player: PlayerRef) {
         market::open(host, player);
     });
     if !installed {
-        let line = "Ah, le guichet est fermé aujourd'hui. Repasse un autre jour.";
+        let line = "Ah, le marché est fermé aujourd'hui. Repasse un autre jour.";
         let _ = player.tell(host, speech(shops::CLERK, line));
     }
 }

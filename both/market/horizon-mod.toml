@@ -1,7 +1,7 @@
 id = "market"
 name = "Market"
-version = "0.1.0"
-description = "A market between players at the town hall: put a stack up for sale for bottle caps, browse and buy what others sell, and collect what you earned, even when it sold while you were away."
+version = "0.1.1"
+description = "A market between players at the bandstand: put a stack up for sale for bottle caps, browse and buy what others sell, and collect what you earned, even when it sold while you were away."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"

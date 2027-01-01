@@ -1,13 +1,13 @@
 # Market
 
-A market between players, at the town hall: put a stack up for sale, browse and buy what others
+A market between players, at the bandstand: put a stack up for sale, browse and buy what others
 sell, and collect what you earned, even when it sold while you were away. The money is the
 instruments mod's bottle caps, so that mod is required. Installed on the server and on each player's
 game (`side = "both"`).
 
 ## In the game
 
-The town hall's clerk (the hub mod) opens it. Operators can open it anywhere with `/marche`.
+The clerk at the bandstand (the hub mod) opens it. Operators can open it anywhere with `/marche`.
 
 - **Acheter**: everything for sale, the newest, cheapest or dearest first, with the items' own
   tooltips. A listing is bought whole, after a question. What you can't pay is marked.

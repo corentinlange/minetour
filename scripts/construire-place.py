@@ -348,6 +348,9 @@ def bandstand():
     for i, k in ((2, -2), (3, 0), (2, 2)):
         put(cx + i, G + 2, cz + k, "dark_oak_stairs", facing="east", half="bottom")
     put(cx + 1, G + 2, cz + 1, "note_block")
+    put(cx - 5, G + 1, cz + 2, "spruce_wall_sign", sign_text(["Le marché", "de Mireille", "achats, ventes", "entre voisins"]), facing="west")
+    # Beside the way in: the middle is for the musicians.
+    keepers.append(("mairie", cx - 2, G + 2, cz + 3, 135))
 
 
 BUNTING = ["red", "yellow", "light_blue", "white", "orange", "magenta"]
@@ -444,7 +447,7 @@ def notice_board():
             put(x, G + n, z, "spruce_planks")
         put(x, G + 4, z, "spruce_slab", type="bottom")
     texts = [
-        (3, 80, ["Tout au fond", "Hôtel de Ville", "achats, ventes", "entre voisins"]),
+        (3, 80, ["Au kiosque", "chez Mireille :", "achats, ventes", "entre voisins"]),
         (3, 81, ["À gauche", "Tourisme, Combiné", "Chez Marcel", "Cornet à Dés"]),
         (3, 82, ["À droite", "Radio, Pavillon", "Bal, Garage", "Scierie"]),
         (2, 80, ["À l'entrée", "le Commissariat", "le Ciné Lumen", ""]),
@@ -1166,7 +1169,7 @@ def town_hall():
         lot.put(u, 6, 8, "iron_chain", axis="y")
         lot.put(u, 5, 8, "lantern", hanging=True)
     lot.put(11, 6, 3, "lantern", hanging=True)
-    for u, facing, inside in ((1, "right", ["À vendre", "voyez Mireille", "au guichet", ""]), (21, "left", ["Avis", "on ne crie pas", "dans le hall", "merci"])):
+    for u, facing, inside in ((1, "right", ["À vendre ?", "Mireille est", "au kiosque", ""]), (21, "left", ["Avis", "on ne crie pas", "dans le hall", "merci"])):
         for d in (6, 7, 8):
             lot.put(u, 2, d, "spruce_planks")
             lot.put(u, 3, d, "spruce_planks")
@@ -1179,8 +1182,7 @@ def town_hall():
     for u in (4, 11, 18):
         for n in (4, 11):
             lot.put(u, n, 16, "light", level=13)
-    lot.text(11, 6, 13, "dark_oak", ["Hôtel", "de Ville", "achats, ventes", "entre voisins"], "yellow")
-    lot.keeper("mairie", 11, 3)
+    lot.text(11, 6, 13, "dark_oak", ["Hôtel", "de Ville", "", ""], "yellow")
 
 
 def gardens():

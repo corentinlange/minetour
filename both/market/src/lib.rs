@@ -1,5 +1,5 @@
 //! Market: players sell each other stacks for the instruments mod's bottle
-//! caps, at the town hall. The seller is paid even when away, and collects at
+//! caps, at the bandstand. The seller is paid even when away, and collects at
 //! the counter.
 //!
 //! - `market`: listings, accounts and trades, apart from the game;

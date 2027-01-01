@@ -33,7 +33,7 @@ overworld; its place is in `<world>/hub.txt`.
 | Radio Kiosque | Fanny | voice-chat |
 | La Scierie | Colette, lumberjack | fast-leaf-decay |
 | Le Changeur, on the market | Isidore | emeralds, gold and diamonds into caps |
-| Hôtel de Ville | Mireille | market: players sell to each other |
+| Kiosque à musique | Mireille | market: players sell to each other |
 
 - Right-click a shopkeeper: a word in the chat, then the game's own trading screen.
 - Things of a mod that isn't installed are left out, so the hub works with any of them.

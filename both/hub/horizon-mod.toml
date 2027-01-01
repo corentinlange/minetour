@@ -1,6 +1,6 @@
 id = "hub"
 name = "Cours Jean-Jau"
-version = "0.2.1"
+version = "0.2.2"
 description = "The server's square, after Marseille's cours Julien: tall houses, a market, painted stairs and a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -12,7 +12,7 @@ capabilities = ["registries"]
 # The shopkeepers breathe and turn the animations mod's way when it is installed.
 animations = { version = "^0.2.5", optional = true }
 
-# The town hall's counter opens its screen when it is installed.
+# The clerk at the bandstand opens its screen when it is installed.
 market = { version = "^0.1", optional = true }
 
 [native]

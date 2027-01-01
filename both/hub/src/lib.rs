@@ -1,6 +1,6 @@
 //! Cours Jean-Jau: a Marseille square with a shop for each mod, kept by
 //! people who sell its things for the instruments mod's bottle caps, and a
-//! town hall where players trade through the market mod.
+//! bandstand where players trade through the market mod.
 //!
 //! - `shops`: who they are, what they say and sell;
 //! - `server`: the square set down, the shopkeepers in the world;
@@ -105,7 +105,7 @@ impl Hooks for HubMod {
         }
     }
 
-    /// A word, then the game's own trading screen; at the town hall, the
+    /// A word, then the game's own trading screen; at the bandstand, the
     /// market mod's.
     fn entity_interact(
         &self,

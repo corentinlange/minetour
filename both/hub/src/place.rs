@@ -14,6 +14,6 @@ bucheron 77 14 70 90
 gendarme 38 14 91 180
 cellule 30 14 91 180
 cinema 64 14 91 180
-mairie 48 14 8 0
+mairie 58 15 51 135
 changeur 41 14 77 -90
 ";

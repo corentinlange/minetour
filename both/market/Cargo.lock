@@ -162,7 +162,7 @@ checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
 
 [[package]]
 name = "market"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "horizon-mod-api",
  "log",

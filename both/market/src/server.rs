@@ -458,7 +458,7 @@ impl Server {
                         price,
                     };
                     let line = sold(&*host, "Vendu", &sale)
-                        .append(Text::literal(" À retirer à l'hôtel de ville."));
+                        .append(Text::literal(" À retirer au kiosque, chez Mireille."));
                     tell(host, seller, line);
                     chime(host, seller);
                 }
@@ -697,7 +697,10 @@ impl Server {
             }
         }
         if owed > 0 {
-            let line = format!("Tu as §e{}§r à retirer à l'hôtel de ville.", caps(owed));
+            let line = format!(
+                "Tu as §e{}§r à retirer au kiosque, chez Mireille.",
+                caps(owed)
+            );
             tell(host, player, Text::literal(line));
         }
         if !sales.is_empty() {

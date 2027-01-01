@@ -119,18 +119,18 @@ pub struct Keeper {
     pub lines: [&'static str; 3],
 }
 
-/// The town hall's clerk, who sells nothing: they open the market mod's counter.
+/// The clerk at the bandstand, who sells nothing: they open the market mod's counter.
 pub const CLERK: &str = "mairie";
 
 pub const KEEPERS: [Keeper; 13] = [
     Keeper {
         who: CLERK,
-        name: "Mireille, à la mairie",
-        call: "Hôtel de Ville, bonjour ! Pour vendre ou acheter, c'est ici.",
+        name: "Mireille, au kiosque",
+        call: "Approche, approche ! Pour vendre ou acheter, c'est au kiosque.",
         lines: [
             "Dépose ce que tu veux vendre, fixe ton prix en capsules, et va te promener.",
-            "Ton objet part pendant ton absence ? Les capsules t'attendent au guichet.",
-            "Un tampon, une signature, et c'est à toi. Enfin, une fois payé.",
+            "Ton objet part pendant ton absence ? Je te garde les capsules ici.",
+            "Tu peux jouer à côté, ça attire les clients. Juste ou faux, on s'en fiche.",
         ],
     },
     Keeper {

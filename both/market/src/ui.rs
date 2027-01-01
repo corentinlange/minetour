@@ -158,7 +158,7 @@ pub fn build(s: &Screen, size: [f32; 2]) -> Vec<Widget> {
     b.fill([x, y + 34.0, w, 1.0], LINE);
     b.text(
         [x + 6.0, y + 5.0, w - 100.0, 9.0],
-        "Hôtel de ville : le marché",
+        "Kiosque : le marché",
         TITLE,
         Align::Left,
     );
