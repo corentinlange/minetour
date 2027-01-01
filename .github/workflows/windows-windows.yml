@@ -20,8 +20,8 @@ jobs:
       - shell: pwsh
         run: |
           rustup toolchain install stable --profile minimal; rustup default stable
-          curl.exe -fsSLo old.exe https://dl.playhorizon.dev/launcher@0.2.182/horizon-launcher-setup.exe
-          $p = Start-Process ./old.exe -ArgumentList 'setup','--quiet' -PassThru -Wait; "setup $($p.ExitCode)"
+          curl.exe -fsSLo horizon-launcher-setup.exe https://dl.playhorizon.dev/launcher@0.2.182/horizon-launcher-setup.exe
+          $p = Start-Process ./horizon-launcher-setup.exe -ArgumentList 'setup','--quiet' -PassThru -Wait; "setup $($p.ExitCode)"
           $h = "$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe"
           "before: $(& $h --version | Out-String)"
           Push-Location launcher; cargo build --release --locked 2>&1 | Select-Object -Last 2; Pop-Location
