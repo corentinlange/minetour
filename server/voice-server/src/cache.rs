@@ -7,10 +7,12 @@
 //! A video is known by its id (`dQw4w9WgXcQ`, [`video_id`]). Its files are
 //! `<id>.video` (240 lines at most, no sound), `<id>.audio` and `<id>.txt`
 //! (its length and title). They are written under other names and renamed
-//! once whole: a file of those names is always complete. The cache keeps
-//! at most `media_cache_mb` and forgets what wasn't played for
-//! `media_cache_days`, the least lately played first; a video longer than
-//! `media_cache_longest` seconds (or live) only streams.
+//! once whole: a file of those names is always complete. Two download at
+//! once, the others wait; one that fails is tried again later. The cache
+//! keeps at most `media_cache_mb` and forgets what wasn't played for
+//! `media_cache_days`, the least lately played first, never what plays; a
+//! video longer than `media_cache_longest` seconds (or live) only streams,
+//! unless a mod asks for it ([`fetch_up_to`]).
 //!
 //! ```ignore
 //! if let Some(id) = voice_server::cache::video_id(url) {
@@ -20,7 +22,8 @@
 //!     }
 //! }
 //! ```
-use std::collections::{HashMap, HashSet};
+use crate::said::Said;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -30,10 +33,16 @@ use std::time::{Duration, Instant, SystemTime};
 /// The video stream kept: the smallest decent one, as the phone plays it.
 pub const VIDEO_FORMAT: &str = "bv*[height<=240]/wv*/b[height<=360]/b";
 pub const AUDIO_FORMAT: &str = "bestaudio/best";
-/// The longest a download may take.
+/// The longest a download may take, past the video's own length.
 const FETCH_TIME: Duration = Duration::from_secs(15 * 60);
 /// Downloads at once, at most.
 const FETCHING_AT_ONCE: usize = 2;
+/// How long a failed download waits before each new try, in seconds.
+const RETRY_WAITS: [u64; 3] = [30, 120, 600];
+/// How long a video that failed every try is left alone.
+const GIVEN_UP: Duration = Duration::from_secs(30 * 60);
+/// A video played this lately (seconds) may still play: it stays.
+const IN_USE: u64 = 15 * 60;
 /// Searches remembered, at most.
 const SEARCHES: usize = 1000;
 
@@ -49,7 +58,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            bytes: 2048 << 20,
+            bytes: 8192 << 20,
             days: 30,
             longest: 20 * 60,
         }
@@ -112,43 +121,112 @@ pub fn cached(id: &str) -> Option<Cached> {
 
 /// Downloads the video `id` into the cache, on a thread of its own, unless
 /// it is there, on its way, too long (`seconds` past the limit, or 0 for a
-/// live), or two others are on their way.
+/// live), or failed every try lately.
 pub fn fetch(id: &str, title: &str, seconds: u32) {
-    let (dir, limits, yt_dlp) = {
-        let mut cache = CACHE.lock().unwrap();
-        let Some(dir) = cache.dir.clone() else {
-            return;
-        };
-        if seconds == 0
-            || seconds > cache.limits.longest
-            || video_id(&watch_url(id)).as_deref() != Some(id)
-            || cache.fetching.contains(id)
-            || cache.fetching.len() >= FETCHING_AT_ONCE
-            || read(&dir, id).is_some()
-        {
-            return;
-        }
-        cache.fetching.insert(id.to_owned());
-        (dir, cache.limits.clone(), cache.yt_dlp.clone())
+    fetch_up_to(id, title, seconds, 0);
+}
+
+/// As [`fetch`], for a video up to `longest` seconds when that is more than
+/// the cache's own limit: a film on a screen.
+pub fn fetch_up_to(id: &str, title: &str, seconds: u32, longest: u32) {
+    let mut cache = CACHE.lock().unwrap();
+    let Some(dir) = cache.dir.clone() else {
+        return;
     };
-    let key = id.to_owned();
-    let (id, title) = (id.to_owned(), title.to_owned());
-    let spawned = std::thread::Builder::new()
-        .name("voice_server-cache".into())
-        .spawn(move || {
-            let since = Instant::now();
-            match download(&dir, &yt_dlp, &id, &title, seconds) {
-                Ok(()) => log::info!(
-                    "media cache: {id} kept in {:.0} s",
-                    since.elapsed().as_secs_f32()
-                ),
-                Err(e) => log::warn!("media cache: {id} not kept: {e}"),
+    cache.gave_up.retain(|_, at| at.elapsed() < GIVEN_UP);
+    if seconds == 0
+        || seconds > cache.limits.longest.max(longest)
+        || video_id(&watch_url(id)).as_deref() != Some(id)
+        || cache.fetching.contains(id)
+        || cache.gave_up.contains_key(id)
+        || read(&dir, id).is_some()
+    {
+        return;
+    }
+    cache.fetching.insert(id.to_owned());
+    cache.waiting.push_back(Wanted {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        seconds,
+        tries: 0,
+        after: Instant::now(),
+    });
+    if cache.workers < FETCHING_AT_ONCE {
+        let spawned = std::thread::Builder::new()
+            .name("voice_server-cache".into())
+            .spawn(work);
+        match spawned {
+            Ok(_) => cache.workers += 1,
+            Err(e) => log::warn!("media cache: no thread: {e}"),
+        }
+    }
+}
+
+/// Downloads what waits, one video after the other, until nothing does.
+fn work() {
+    loop {
+        let mut cache = CACHE.lock().unwrap();
+        let now = Instant::now();
+        let next = cache.waiting.iter().position(|w| w.after <= now);
+        let (Some(mut wanted), Some(dir)) = (
+            next.and_then(|i| cache.waiting.remove(i)),
+            cache.dir.clone(),
+        ) else {
+            if cache.waiting.is_empty() {
+                cache.workers -= 1;
+                return;
             }
-            CACHE.lock().unwrap().fetching.remove(&id);
-            clean(&dir, &limits, false);
-        });
-    if spawned.is_err() {
-        CACHE.lock().unwrap().fetching.remove(&key);
+            drop(cache);
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        let (limits, yt_dlp) = (cache.limits.clone(), cache.yt_dlp.clone());
+        drop(cache);
+        let id = wanted.id.clone();
+        let got = download(&dir, &yt_dlp, &id, &wanted.title, wanted.seconds);
+        let mut cache = CACHE.lock().unwrap();
+        match got {
+            Ok(()) => {
+                log::info!(
+                    "media cache: {id} kept in {:.0} s",
+                    now.elapsed().as_secs_f32()
+                );
+                cache.fetching.remove(&id);
+            }
+            Err(e) => match RETRY_WAITS.get(wanted.tries) {
+                Some(&wait) => {
+                    log::warn!("media cache: {id} not kept: {e}; again in {wait} s");
+                    wanted.tries += 1;
+                    wanted.after = Instant::now() + Duration::from_secs(wait);
+                    cache.waiting.push_back(wanted);
+                }
+                None => {
+                    log::warn!("media cache: {id} given up: {e}");
+                    cache.fetching.remove(&id);
+                    cache.gave_up.insert(id, Instant::now());
+                }
+            },
+        }
+        drop(cache);
+        clean(&dir, &limits, false);
+    }
+}
+
+/// Forgets the video `id`, and that it failed: it may be downloaded again.
+pub fn forget(id: &str) {
+    let mut cache = CACHE.lock().unwrap();
+    cache.gave_up.remove(id);
+    if let Some(dir) = cache.dir.clone()
+        && video_id(&watch_url(id)).as_deref() == Some(id)
+    {
+        remove(&dir, id);
+    }
+}
+
+/// Removes `id`'s files, first the text that says they are there.
+fn remove(dir: &Path, id: &str) {
+    for kind in ["txt", "video", "audio"] {
+        let _ = fs::remove_file(dir.join(format!("{id}.{kind}")));
     }
 }
 
@@ -205,9 +283,25 @@ struct Cache {
     dir: Option<PathBuf>,
     limits: Limits,
     yt_dlp: String,
+    /// The videos on their way, or waiting for it.
     fetching: HashSet<String>,
+    waiting: VecDeque<Wanted>,
+    /// Threads downloading.
+    workers: usize,
+    /// The videos that failed every try, and when.
+    gave_up: HashMap<String, Instant>,
     /// Words searched for, and the video they found.
     searches: HashMap<String, String>,
+}
+
+/// A video to download.
+struct Wanted {
+    id: String,
+    title: String,
+    seconds: u32,
+    tries: usize,
+    /// Not before.
+    after: Instant,
 }
 
 /// The video `id` in `dir`, when its sound and its length are there.
@@ -236,30 +330,32 @@ fn touch(path: &Path) {
 
 /// Downloads `id`'s video and sound, each to a name of its own that
 /// becomes its own once whole; the text last, as it says they are there.
+/// One that came whole in an earlier try isn't downloaded again.
 fn download(dir: &Path, yt_dlp: &str, id: &str, title: &str, seconds: u32) -> Result<(), String> {
     let url = watch_url(id);
-    let part = |kind: &str| dir.join(format!("{id}.{kind}.part"));
-    let done = |kind: &str| dir.join(format!("{id}.{kind}"));
-    let result = (|| {
-        run(yt_dlp, VIDEO_FORMAT, &part("video"), &url)?;
-        run(yt_dlp, AUDIO_FORMAT, &part("audio"), &url)?;
-        let clean_title: String = title.chars().filter(|c| !c.is_control()).collect();
-        fs::write(part("txt"), format!("{seconds}\t{clean_title}\n")).map_err(|e| e.to_string())?;
-        for kind in ["video", "audio", "txt"] {
-            fs::rename(part(kind), done(kind)).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        for kind in ["video", "audio", "txt"] {
-            let _ = fs::remove_file(part(kind));
+    let limit = FETCH_TIME + Duration::from_secs(seconds.into());
+    let keep = |kind: &str, write: &dyn Fn(&Path) -> Result<(), String>| {
+        let (part, done) = (format!("{id}.{kind}.part"), format!("{id}.{kind}"));
+        let part = dir.join(part);
+        write(&part)
+            .and_then(|()| fs::rename(&part, dir.join(done)).map_err(|e| e.to_string()))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&part);
+            })
+    };
+    for (kind, format) in [("video", VIDEO_FORMAT), ("audio", AUDIO_FORMAT)] {
+        if !dir.join(format!("{id}.{kind}")).is_file() {
+            keep(kind, &|part| run(yt_dlp, format, part, &url, limit))?;
         }
     }
-    result
+    let title: String = title.chars().filter(|c| !c.is_control()).collect();
+    keep("txt", &|part| {
+        fs::write(part, format!("{seconds}\t{title}\n")).map_err(|e| e.to_string())
+    })
 }
 
 /// `yt-dlp` sending the stream `format` of `url` into the file `to`.
-fn run(yt_dlp: &str, format: &str, to: &Path, url: &str) -> Result<(), String> {
+fn run(yt_dlp: &str, format: &str, to: &Path, url: &str, limit: Duration) -> Result<(), String> {
     let file = fs::File::create(to).map_err(|e| e.to_string())?;
     let mut child = Command::new(yt_dlp)
         .args([
@@ -276,16 +372,17 @@ fn run(yt_dlp: &str, format: &str, to: &Path, url: &str) -> Result<(), String> {
         ])
         .stdin(Stdio::null())
         .stdout(file)
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{yt_dlp}: {e}"))?;
-    let deadline = Instant::now() + FETCH_TIME;
+    let said = Said::listen(child.stderr.take(), |_| {});
+    let deadline = Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() && fs::metadata(to).is_ok_and(|m| m.len() > 0) => {
                 return Ok(());
             }
-            Ok(Some(_)) => return Err(format!("yt-dlp failed ({format})")),
+            Ok(Some(status)) => return Err(format!("yt-dlp: {}", said.why(status))),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
             _ => {
                 let _ = child.kill();
@@ -348,14 +445,13 @@ fn clean(dir: &Path, limits: &Limits, starting: bool) {
     let entries: Vec<Entry> = entries.into_values().collect();
     for id in to_forget(&entries, limits, now) {
         log::info!("media cache: {id} forgotten");
-        for kind in ["video", "audio", "txt"] {
-            let _ = fs::remove_file(dir.join(format!("{id}.{kind}")));
-        }
+        remove(dir, &id);
     }
 }
 
 /// The videos to forget: those not played for `limits.days`, then the
-/// least lately played until the rest fits in `limits.bytes`.
+/// least lately played until the rest fits in `limits.bytes`, but for those
+/// that may be playing ([`IN_USE`]).
 fn to_forget(entries: &[Entry], limits: &Limits, now: u64) -> Vec<String> {
     let oldest = now.saturating_sub(u64::from(limits.days) * 24 * 3600);
     let mut kept: Vec<&Entry> = entries.iter().filter(|e| e.played >= oldest).collect();
@@ -368,7 +464,7 @@ fn to_forget(entries: &[Entry], limits: &Limits, now: u64) -> Vec<String> {
     let mut total = 0;
     for entry in kept {
         total += entry.bytes;
-        if total > limits.bytes {
+        if total > limits.bytes && entry.played + IN_USE < now {
             forget.push(entry.id.clone());
         }
     }
@@ -443,7 +539,9 @@ mod tests {
         assert_eq!(forget, ["forgotten", "oldest"]);
         let fits = [entry("a", 50, 1), entry("b", 50, 2)];
         assert!(to_forget(&fits, &limits, now).is_empty());
-        assert_eq!(to_forget(&[entry("huge", 101, 0)], &limits, now), ["huge"]);
+        assert_eq!(to_forget(&[entry("huge", 101, 1)], &limits, now), ["huge"]);
+        // What plays now stays, whatever it weighs.
+        assert!(to_forget(&[entry("huge", 101, 0)], &limits, now).is_empty());
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -470,6 +568,78 @@ mod tests {
         clean(&dir, &Limits::default(), true);
         assert!(!dir.join(format!("{id}.audio.part")).exists());
         assert!(dir.join(format!("{id}.audio")).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in for `yt-dlp` that fails its first `failures` runs, as
+    /// YouTube refusing for a while. Written by a child `sh`: a file this
+    /// process had open could leak into another test's fork, and running it
+    /// would then fail with "Text file busy".
+    fn unsteady(dir: &Path, failures: usize) -> String {
+        let (path, runs) = (dir.join("yt-dlp"), dir.join("runs"));
+        let script = format!(
+            "#!/bin/sh\necho x >> '{0}'\n[ $(wc -l < '{0}') -gt {failures} ] && exec printf data\n\
+             printf half\necho 'ERROR: HTTP Error 403: https://a.example/v?key=1' >&2\nexit 1\n",
+            runs.display()
+        );
+        let written = Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                "sh",
+            ])
+            .arg(script)
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(written.success());
+        path.display().to_string()
+    }
+
+    #[test]
+    fn a_failed_download_says_why_and_the_next_try_goes_on() {
+        let (dir, tools) = (scratch("retry"), scratch("retry-tools"));
+        let id = "dQw4w9WgXcQ";
+        let yt_dlp = unsteady(&tools, 1);
+        let why = download(&dir, &yt_dlp, id, "x", 10).unwrap_err();
+        assert!(why.contains("HTTP Error 403"), "{why}");
+        assert!(!why.contains("key=1"), "no whole address: {why}");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "nothing half done");
+        // The video came whole the time before: only the sound is fetched.
+        fs::write(dir.join(format!("{id}.video")), b"whole").unwrap();
+        assert_eq!(read(&dir, id), None, "not without its text");
+        download(&dir, &yt_dlp, id, "x", 10).unwrap();
+        assert_eq!(fs::read(dir.join(format!("{id}.video"))).unwrap(), b"whole");
+        assert_eq!(fs::read(dir.join(format!("{id}.audio"))).unwrap(), b"data");
+        assert!(read(&dir, id).is_some());
+        remove(&dir, id);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&tools);
+    }
+
+    #[test]
+    fn every_video_asked_for_is_fetched_even_long_ones() {
+        let dir = scratch("queue");
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/yt-dlp");
+        attach(dir.clone(), Limits::default(), fake.into());
+        let ids: Vec<String> = (0..5).map(|i| format!("aaaaaaaaaa{i}")).collect();
+        for id in &ids {
+            fetch_up_to(id, "a film", 3 * 3600, 3 * 3600);
+        }
+        // Longer than the cache keeps by itself, and a live.
+        fetch("bbbbbbbbbb0", "a film", 3 * 3600);
+        fetch_up_to("bbbbbbbbbb1", "a live", 0, 3 * 3600);
+        let since = Instant::now();
+        while ids.iter().any(|id| cached(id).is_none()) {
+            assert!(since.elapsed() < Duration::from_secs(20), "not all came");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(cached(&ids[4]).unwrap().seconds, 3 * 3600);
+        assert!(cached("bbbbbbbbbb0").is_none() && cached("bbbbbbbbbb1").is_none());
+        forget(&ids[4]);
+        assert!(cached(&ids[4]).is_none());
+        CACHE.lock().unwrap().dir = None;
         let _ = fs::remove_dir_all(&dir);
     }
 

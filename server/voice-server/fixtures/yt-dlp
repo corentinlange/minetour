@@ -3,6 +3,7 @@
 # prints the track on stderr, then sends its audio: here five frames of
 # 48 kHz mono PCM, every byte 1, as the fake ffmpeg passes them on as is.
 # "nothing" in the arguments: nothing found. "slow": the audio comes 2 s late.
+# "broken": YouTube closes the audio after them.
 case "$*" in
 *nothing*)
     echo "ERROR: [youtube:search] nothing: no results" >&2
@@ -14,3 +15,9 @@ case "$*" in
 *slow*) sleep 2 ;;
 esac
 head -c 9600 /dev/zero | tr '\0' '\001'
+case "$*" in
+*broken*)
+    echo "ERROR: unable to download video data: HTTP Error 403: Forbidden" >&2
+    exit 1
+    ;;
+esac

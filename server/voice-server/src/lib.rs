@@ -14,10 +14,12 @@ mod compat;
 mod config;
 mod crypt;
 mod hub;
+mod logs;
 pub mod music;
 mod page;
 mod proto;
 pub mod record;
+mod said;
 mod sound;
 mod tokens;
 mod udp;
@@ -77,6 +79,7 @@ impl Hooks for VoiceServer {
     }
 
     fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        logs::listen();
         let dir = std::env::current_dir().unwrap_or_default();
         let config = match Config::load(&dir) {
             Ok(config) => config,

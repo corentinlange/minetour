@@ -35,8 +35,8 @@ music_volume = 0.5
 # YouTube videos played are kept in media-cache/ (their small video and
 # their sound), to play again at once: at most this many MB, forgotten after
 # this many days unplayed; a video longer than media_cache_longest seconds
-# only streams.
-media_cache_mb = 2048
+# only streams (a screen's is kept as long as the frames mod plays it).
+media_cache_mb = 8192
 media_cache_days = 30
 media_cache_longest = 1200
 ";

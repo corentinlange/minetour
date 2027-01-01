@@ -86,6 +86,8 @@ music::set_volume(player, 0.3);              // 0.0 to 1.0 (default) of music_vo
 music::set_distance(player, 24.0);          // heard 24 blocks away (1 to 64; 0: phone_distance)
 music::set_source(player, Source::At { dimension, pos }); // the phone was dropped
 music::set_source(player, Source::Player(player));        // picked up again
+music::wait(player, limit);                  // paused first: its first sound is ready
+music::cut(player);                          // its last track stopped before its end
 music::stop(player);
 ```
 
@@ -120,9 +122,12 @@ there: it starts at once and seeks. Words searched for again find the same video
 searching (until the server restarts).
 
 Files are written as `<name>.part` and renamed once whole: a file of those names is always
-complete, and the `.part` left by a stopped server go at the next start. The cache keeps at most
+complete, and the `.part` left by a stopped server go at the next start. Two videos download at
+once, the others wait. A download that fails is logged with what `yt-dlp` said, tried again after
+30 seconds, 2 and 10 minutes, then left alone for half an hour. The cache keeps at most
 `media_cache_mb`, forgets what wasn't played for `media_cache_days`, the least lately played
-first, and skips videos longer than `media_cache_longest` seconds, and live ones.
+first, never what was played in the last 15 minutes. It skips live videos, and those longer than
+`media_cache_longest` seconds unless `play_for` may play them whole or a mod asks (`fetch_up_to`).
 
 Other mods use it for the picture:
 
@@ -134,6 +139,8 @@ match cache::cached(&id) {               // Some only when whole; counts as play
                                          // files.title, files.seconds
     None => cache::fetch(&id, &title, seconds), // on a thread of its own; nothing if too long
 }
+cache::fetch_up_to(&id, &title, seconds, 10800); // a film: up to 3 hours
+cache::forget(&id);                      // its file is bad: it may be downloaded again
 cache::watch_url(&id);                   // https://www.youtube.com/watch?v=<id>
 ```
 
@@ -174,12 +181,16 @@ voice_host = ""           # empty: the address players joined the game with
 yt_dlp = "yt-dlp"         # the programs music needs, by name on the PATH or full path
 ffmpeg = "ffmpeg"
 music_volume = 0.5        # 0.0 to 1.0
-media_cache_mb = 2048     # the YouTube cache's size at most
+media_cache_mb = 8192     # the YouTube cache's size at most
 media_cache_days = 30     # forgotten after that long unplayed
-media_cache_longest = 1200 # seconds: longer videos only stream
+media_cache_longest = 1200 # seconds: longer videos only stream, but for a screen's
 ```
 
-Restart the server after a change.
+Restart the server after a change. A file written by 0.4.6 or before says `media_cache_mb = 2048`:
+raise it by hand.
+
+The mod's log, and the other mods', goes to the server's own output (`logs/supervisor.log` with
+`horizon-server`) when the game doesn't take it, as it doesn't on the prebuilt game.
 
 ## Network
 

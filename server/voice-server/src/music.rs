@@ -12,12 +12,13 @@
 //! [`search`] and [`play`] wait for `yt-dlp` (a second or more): call them
 //! off the server's tick. The other functions return at once.
 use crate::cache;
+use crate::said::Said;
 use crate::sound::{self, Pace};
 use opus_rs::{Application, OpusEncoder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -101,12 +102,12 @@ pub fn play_for(
         return start(player, track, stream, tools);
     }
     let (track, stream) = Stream::open(&tools, &target, start_seconds, max_seconds)?;
-    // Kept for the next time, while it plays.
+    // Kept for the next time, while it plays: as long as it may play.
     if let Some(id) = cache::video_id(&track.url) {
         if let Some(words) = words {
             cache::found(&words, &id);
         }
-        cache::fetch(&id, &track.title, track.seconds);
+        cache::fetch_up_to(&id, &track.title, track.seconds, max_seconds);
     }
     start(player, track, stream, tools)
 }
@@ -148,15 +149,28 @@ fn start(player: u128, track: Track, mut stream: Stream, tools: Tools) -> Result
     if let Some(old) = music.playing.insert(player, playing) {
         old.run.stop.store(true, Ordering::Relaxed);
     }
+    music.cut.remove(&player);
     let settings = music.settings(player);
+    let name = cache::video_id(&track.url).unwrap_or_else(|| track.title.clone());
     std::thread::Builder::new()
         .name("voice_server-music".into())
         .spawn(move || {
+            let _ = stream.pcm.fill_buf();
+            run.ready.store(true, Ordering::Relaxed);
+            let mut frames = 0;
             play_frames(&mut stream.pcm, &run, &settings, tools.volume, |pcm| {
+                frames += u32::from(pcm.is_some());
                 send(player, &settings, pcm);
             });
+            let seconds = frames / 50;
+            let cut = (!run.stop.load(Ordering::Relaxed))
+                .then(|| stream.cut(seconds))
+                .flatten();
+            if let Some(why) = &cut {
+                log::warn!("music: {name} cut after {seconds} s: {why}");
+            }
             drop(stream);
-            MUSIC.lock().unwrap().finished(player, &run);
+            MUSIC.lock().unwrap().finished(player, &run, cut.is_some());
         })
         .map_err(|e| format!("music thread: {e}"))?;
     Ok(track)
@@ -164,9 +178,36 @@ fn start(player: u128, track: Track, mut stream: Stream, tools: Tools) -> Result
 
 /// Stops `player`'s music.
 pub fn stop(player: u128) {
-    if let Some(playing) = MUSIC.lock().unwrap().playing.remove(&player) {
+    let mut music = MUSIC.lock().unwrap();
+    music.cut.remove(&player);
+    if let Some(playing) = music.playing.remove(&player) {
         playing.run.stop.store(true, Ordering::Relaxed);
     }
+}
+
+/// Waits for the first sound of `player`'s music, `limit` at most, to start
+/// a picture with it: [`pause`] it first. Call it off the server's tick.
+pub fn wait(player: u128, limit: Duration) {
+    let run = MUSIC
+        .lock()
+        .unwrap()
+        .playing
+        .get(&player)
+        .map(|p| p.run.clone());
+    let deadline = Instant::now() + limit;
+    while let Some(run) = &run
+        && !run.ready.load(Ordering::Relaxed)
+        && !run.stop.load(Ordering::Relaxed)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Whether `player`'s last track was cut before its end: YouTube closed it,
+/// or a program stopped. False once another plays.
+pub fn cut(player: u128) -> bool {
+    MUSIC.lock().unwrap().cut.contains(&player)
 }
 
 /// Pauses `player`'s music where it is. The download waits meanwhile: after
@@ -275,6 +316,8 @@ struct Music {
     /// None while the voice port is closed.
     tools: Option<Tools>,
     playing: HashMap<u128, Playing>,
+    /// Those whose last track was cut before its end.
+    cut: HashSet<u128>,
     settings: HashMap<u128, Arc<Settings>>,
 }
 
@@ -287,10 +330,13 @@ impl Music {
     }
 
     /// A track ended by itself: forget it, unless another replaced it.
-    fn finished(&mut self, player: u128, run: &Arc<Run>) {
+    fn finished(&mut self, player: u128, run: &Arc<Run>, cut: bool) {
         let current = self.playing.get(&player);
         if current.is_some_and(|p| Arc::ptr_eq(&p.run, run)) {
             self.playing.remove(&player);
+            if cut {
+                self.cut.insert(player);
+            }
         }
     }
 }
@@ -311,6 +357,8 @@ struct Playing {
 struct Run {
     stop: AtomicBool,
     paused: AtomicBool,
+    /// Its first sound came, or it has none.
+    ready: AtomicBool,
 }
 
 /// A player's choices, kept from one track to the next.
@@ -495,9 +543,11 @@ fn pcm_output(max_seconds: u32) -> Vec<String> {
 /// `yt-dlp` streaming into `ffmpeg`, or `ffmpeg` reading a file; they end
 /// when this is dropped.
 struct Stream {
-    download: Option<Child>,
+    download: Option<(Child, Said)>,
     decode: Child,
+    decoder_said: Said,
     pcm: BufReader<ChildStdout>,
+    max_seconds: u32,
 }
 
 impl Stream {
@@ -510,14 +560,16 @@ impl Stream {
             .args(file_args(path, start, max_seconds))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| missing(&tools.ffmpeg, e))?;
         let pcm = BufReader::new(decode.stdout.take().expect("piped"));
         Ok(Stream {
             download: None,
+            decoder_said: Said::listen(decode.stderr.take(), |_| {}),
             decode,
             pcm,
+            max_seconds,
         })
     }
 
@@ -536,12 +588,11 @@ impl Stream {
             .spawn()
             .map_err(|e| missing(&tools.yt_dlp, e))?;
         let audio = download.stdout.take().expect("piped");
-        let said = download.stderr.take().expect("piped");
         let decode = Command::new(&tools.ffmpeg)
             .args(decode_args(start, max_seconds))
             .stdin(audio)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn();
         let mut decode = match decode {
             Ok(child) => child,
@@ -551,20 +602,67 @@ impl Stream {
             }
         };
         let pcm = BufReader::new(decode.stdout.take().expect("piped"));
-        let stream = Stream {
-            download: Some(download),
+        let (found, track) = mpsc::channel();
+        let said = Said::listen(download.stderr.take(), move |line| {
+            if let Some(track) = parse_tracks(line).pop() {
+                let _ = found.send(track);
+            }
+        });
+        let mut stream = Stream {
+            download: Some((download, said)),
+            decoder_said: Said::listen(decode.stderr.take(), |_| {}),
             decode,
             pcm,
+            max_seconds,
         };
-        let track = first_track(said)?;
-        Ok((track, stream))
+        match track.recv_timeout(FIND_TIME) {
+            Ok(track) => Ok((track, stream)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err("YouTube ne répond pas".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Some(why) = stream.cut(0) {
+                    log::warn!("music: nothing found: {why}");
+                }
+                Err("YouTube n'a rien renvoyé".into())
+            }
+        }
+    }
+
+    /// Why it ended, once its sound did after `seconds`, if that was before
+    /// the track's end: a program that failed or was stopped.
+    fn cut(&mut self, seconds: u32) -> Option<String> {
+        if seconds + 1 >= self.max_seconds {
+            return None;
+        }
+        // Both: ffmpeg takes a download cut short for a short one, and
+        // yt-dlp fails too once ffmpeg is gone.
+        let mut failed = Vec::new();
+        if let Some(status) = ended(&mut self.decode).filter(|s| !s.success()) {
+            failed.push(format!("ffmpeg: {}", self.decoder_said.why(status)));
+        }
+        if let Some((download, said)) = &mut self.download
+            && let Some(status) = ended(download).filter(|s| !s.success())
+        {
+            failed.push(format!("yt-dlp: {}", said.why(status)));
+        }
+        (!failed.is_empty()).then(|| failed.join("; "))
+    }
+}
+
+/// How `child` ended: its output did, so it does too, a moment later.
+fn ended(child: &mut Child) -> Option<ExitStatus> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match child.try_wait() {
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            status => return status.ok().flatten(),
+        }
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
         end(&mut self.decode);
-        if let Some(download) = &mut self.download {
+        if let Some((download, _)) = &mut self.download {
             end(download);
         }
     }
@@ -573,31 +671,6 @@ impl Drop for Stream {
 fn end(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
-}
-
-/// The first track line `yt-dlp` prints on `said`, read on a thread of its
-/// own that goes on reading until the end (a full pipe would stop `yt-dlp`).
-fn first_track(said: impl Read + Send + 'static) -> Result<Track, String> {
-    let (found, track) = mpsc::sync_channel(1);
-    std::thread::Builder::new()
-        .name("voice_server-yt-dlp".into())
-        .spawn(move || {
-            let mut found = Some(found);
-            for line in BufReader::new(said).lines() {
-                let Ok(line) = line else { break };
-                if let Some(track) = parse_tracks(&line).pop()
-                    && let Some(found) = found.take()
-                {
-                    let _ = found.send(track);
-                }
-            }
-        })
-        .map_err(|e| format!("yt-dlp thread: {e}"))?;
-    match track.recv_timeout(FIND_TIME) {
-        Ok(track) => Ok(track),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err("YouTube ne répond pas".into()),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err("YouTube n'a rien renvoyé".into()),
-    }
 }
 
 /// Plays `pcm` until it ends or `run` stops it, 20 ms at a time in real time,
@@ -700,6 +773,9 @@ fn send(player: u128, settings: &Settings, pcm: Option<&[i16; FRAME]>) {
 mod tests {
     use super::*;
 
+    /// The tests that attach programs, one at a time.
+    static TOOLS: Mutex<()> = Mutex::new(());
+
     /// Stand-ins for the programs, in `fixtures/`: the fake `yt-dlp` prints a
     /// track and five frames of PCM, every byte 1; the fake `ffmpeg` passes
     /// them on.
@@ -801,6 +877,37 @@ not a track line
         assert_eq!(frames, expected);
     }
 
+    /// Plays `target` to its end, paused until its first sound came; whether
+    /// it was cut.
+    fn cut_at_its_end(player: u128, tools: &Tools, target: &str) -> bool {
+        let (track, stream) = Stream::open(tools, target, 0.0, MAX_SECONDS).unwrap();
+        MUSIC.lock().unwrap().tools = Some(tools.clone());
+        start(player, track, stream, tools.clone()).unwrap();
+        pause(player);
+        wait(player, Duration::from_secs(5));
+        assert!(now_playing(player).is_some(), "it waits, paused");
+        resume(player);
+        let since = Instant::now();
+        while now_playing(player).is_some() {
+            assert!(since.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cut(player)
+    }
+
+    #[test]
+    fn a_track_cut_is_told_from_one_that_ended() {
+        let _one = TOOLS.lock().unwrap();
+        const SCREEN: u128 = 0x3002;
+        assert!(!cut_at_its_end(SCREEN, &fixtures(), "ytsearch1:whole"));
+        assert!(cut_at_its_end(SCREEN, &fixtures(), "ytsearch1:broken"));
+        assert!(!cut_at_its_end(SCREEN, &fixtures(), "ytsearch1:whole"));
+        assert!(cut_at_its_end(SCREEN, &fixtures(), "ytsearch1:broken"));
+        stop(SCREEN);
+        assert!(!cut(SCREEN));
+        detach();
+    }
+
     #[test]
     fn nothing_found_is_an_error() {
         let error = Stream::open(&fixtures(), "ytsearch1:nothing", 0.0, MAX_SECONDS).err();
@@ -841,6 +948,7 @@ not a track line
 
     #[test]
     fn players_change_their_music_through_the_functions() {
+        let _one = TOOLS.lock().unwrap();
         const ALEX: u128 = 0x3001;
         let stopped = "le serveur de voix est arrêté";
         assert_eq!(play(ALEX, "daft punk").unwrap_err(), stopped);
