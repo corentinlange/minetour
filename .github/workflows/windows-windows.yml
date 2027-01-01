@@ -1,0 +1,31 @@
+# Temporary: an old Horizon launcher is updated by Minetour's.
+name: Old Horizon launcher on Windows
+on:
+  push:
+    branches: [essai-fenetres-windows]
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            launcher/target
+          key: launcher-windows-latest-${{ hashFiles('launcher/Cargo.lock') }}
+      - shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal; rustup default stable
+          curl.exe -fsSLo old.exe https://dl.playhorizon.dev/launcher@0.2.182/horizon-launcher-setup.exe
+          $p = Start-Process ./old.exe -ArgumentList 'setup','--quiet' -PassThru -Wait; "setup $($p.ExitCode)"
+          $h = "$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe"
+          "before: $(& $h --version | Out-String)"
+          Push-Location launcher; cargo build --release --locked 2>&1 | Select-Object -Last 2; Pop-Location
+          $p = Start-Process launcher/target/release/minetour-launcher.exe -ArgumentList '--headless','--no-play','--trust-native-code' -PassThru -Wait -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          Get-Content out.txt | Select-String 'auncher Horizon|horizon-launcher 0|Installation' | Select-Object -First 15
+          Get-Content err.txt -Tail 3
+          "after: $(& $h --version | Out-String)"
