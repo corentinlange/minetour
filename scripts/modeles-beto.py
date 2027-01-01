@@ -192,14 +192,17 @@ def main():
             "type": "minecraft:block",
             "pools": [
                 {
-                    "conditions": [
-                        {
-                            "condition": "minecraft:block_state_property",
-                            "block": "beto:concrete_mixer",
-                            "properties": {"part": "x0y0z0"},
-                        },
-                        {"condition": "minecraft:survives_explosion"},
-                    ],
+                    "condition": {
+                        "type": "minecraft:all_of",
+                        "terms": [
+                            {
+                                "type": "minecraft:match_block",
+                                "blocks": "beto:concrete_mixer",
+                                "state": {"part": "x0y0z0"},
+                            },
+                            {"type": "minecraft:survives_explosion"},
+                        ],
+                    },
                     "entries": [{"type": "minecraft:item", "name": "beto:concrete_mixer"}],
                     "rolls": 1,
                 }

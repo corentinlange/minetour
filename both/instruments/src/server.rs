@@ -1301,10 +1301,10 @@ pub fn extra_loot(id: &str) -> Option<Value> {
                     "type": "minecraft:item",
                     "name": "instruments:beer",
                     "weight": 1,
-                    "functions": [{
-                        "function": "minecraft:set_count",
+                    "modifier": {
+                        "type": "minecraft:set_count",
                         "count": { "type": "minecraft:uniform", "min": 1, "max": 2 }
-                    }]
+                    }
                 },
                 { "type": "minecraft:empty", "weight": 2 }
             ]
@@ -1654,10 +1654,14 @@ mod tests {
             .find(|e| e["type"] == "minecraft:item")
             .unwrap();
         assert_eq!(item["name"], OLD_SCORE);
-        assert!(item.get("functions").is_none());
+        assert!(item.get("modifier").is_none());
         // The game's village houses: a beer, sometimes.
         let beer = extra_loot("minecraft:chests/village/village_plains_house").unwrap();
         assert_eq!(beer["entries"][0]["name"], "instruments:beer");
+        assert_eq!(
+            beer["entries"][0]["modifier"]["type"],
+            "minecraft:set_count"
+        );
         assert!(extra_loot("minecraft:chests/village/village_weaponsmith").is_none());
         assert!(extra_loot("minecraft:chests/simple_dungeon").is_none());
     }
