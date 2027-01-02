@@ -4,7 +4,9 @@ pub const PRICES: &str = "\
 # Les boutiques du Cours Jean-Jau : ce que chacun vend, et contre quoi.
 # Une offre par ligne : prix [+ second prix] -> objet [x fois par jour]
 # Une quantité devant l'objet (1 sinon) ; « capsule » est instruments:bottle_cap.
-# Les objets d'un mod absent sont ignorés. Relu au démarrage du serveur.
+# « partition <morceau> » : sa partition pour l'instrument que le client a en main, s'il ne
+# le connaît pas ; « partition tout » : les morceaux qui n'ont pas leur ligne.
+# Les objets d'un mod absent sont ignorés. Relu au démarrage du serveur et par /hub recharger.
 
 [luthier]
 12 capsule -> instruments:snare_drum
@@ -27,6 +29,7 @@ pub const PRICES: &str = "\
 6 capsule -> instruments:hi_hat
 2 capsule -> instruments:blank_score
 10 capsule -> instruments:old_score x12
+20 capsule -> partition tout
 3 capsule -> instruments:hat
 3 capsule -> 4 minecraft:copper_ingot
 

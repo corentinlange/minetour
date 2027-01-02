@@ -9,6 +9,11 @@ const CAP: &str = "instruments:bottle_cap";
 /// How many times a day an offer can be taken, when its line doesn't say.
 const TIMES: i32 = 64;
 
+/// What an offer of a tune's score sells, before the tune's id.
+const SCORE: &str = "partition:";
+/// The tunes with no offer of their own.
+pub const ANY_TUNE: &str = "tout";
+
 /// The holding cell's name among the places.
 const CELL: &str = "cellule";
 
@@ -58,6 +63,13 @@ pub struct Offer {
     pub times: i32,
 }
 
+impl Offer {
+    /// The tune whose score it sells, or [`ANY_TUNE`].
+    pub fn score(&self) -> Option<&str> {
+        self.sells.item.strip_prefix(SCORE)
+    }
+}
+
 fn stack(text: &str) -> Option<Stack> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let (count, item) = match words[..] {
@@ -82,11 +94,18 @@ fn offer(who: &str, line: &str) -> Option<Offer> {
         Some((price, also)) => (price, Some(stack(also)?)),
         None => (prices, None),
     };
+    let sells = match sells.trim().strip_prefix("partition ") {
+        Some(tune) => Stack {
+            item: format!("{SCORE}{}", tune.trim()),
+            count: 1,
+        },
+        None => stack(sells)?,
+    };
     Some(Offer {
         who: who.to_owned(),
         price: stack(price)?,
         also,
-        sells: stack(sells)?,
+        sells,
         times,
     })
 }
@@ -285,6 +304,16 @@ mod tests {
         assert_eq!((o.price.item.as_str(), o.price.count), (CAP, 4));
         assert_eq!(o.also.as_ref().unwrap().item, "x:b");
         assert_eq!((o.sells.count, o.times), (2, 3));
+    }
+
+    #[test]
+    fn a_score_reads_as_its_tune() {
+        let (offers, wrong) = read("[a]\n9 capsule -> partition le_lion x2\n5 capsule -> a:b");
+        assert!(wrong.is_empty());
+        assert_eq!((offers[0].score(), offers[0].times), (Some("le_lion"), 2));
+        assert_eq!(offers[1].score(), None);
+        let (offers, _) = read(PRICES);
+        assert!(offers.iter().any(|o| o.score() == Some(ANY_TUNE)));
     }
 
     /// Changing back and forth never makes caps out of nothing.

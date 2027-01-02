@@ -1,6 +1,6 @@
 id = "hub"
 name = "Cours Jean-Jau"
-version = "0.2.4"
+version = "0.2.5"
 description = "The server's square, after Marseille's cours Julien: tall houses, a market, painted stairs and a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -14,6 +14,9 @@ animations = { version = "^0.2.5", optional = true }
 
 # The clerk at the bandstand opens its screen when it is installed.
 market = { version = "^0.1", optional = true }
+
+# The luthier sells its tunes' scores when it is installed.
+instruments = { version = "^0.1.33", optional = true }
 
 [native]
 game = "26.4.1"

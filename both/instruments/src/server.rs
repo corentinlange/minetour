@@ -973,6 +973,27 @@ impl Server {
         true
     }
 
+    /// For a shop: a score of each tune `player` doesn't know on the
+    /// instrument in their hand, with the tune's id.
+    pub fn scores_for(
+        &self,
+        host: &dyn ServerHost,
+        player: PlayerRef,
+    ) -> Option<Vec<(String, ItemStack)>> {
+        let living = LivingRef::new(player.entity());
+        let (instrument, _) = [Hand::Main, Hand::Off]
+            .into_iter()
+            .find_map(|hand| identify(&living.hand_item(host, hand)?))?;
+        let tunes = self.tunes.iter().filter(|t| {
+            t.has_part(instrument) && !self.repertoire.knows(player.uuid(), &t.id, instrument)
+        });
+        Some(
+            tunes
+                .filter_map(|t| Some((t.id.clone(), score_stack(host, t, instrument)?)))
+                .collect(),
+        )
+    }
+
     /// An old score used from `hand`: deciphered into the score of one of
     /// the tunes not everyone knows, for the instrument in the other hand or
     /// any, one the player doesn't know if there is one. It stays when the

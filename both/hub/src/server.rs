@@ -39,6 +39,8 @@ const KEPT_GOALS: [&str; 1] = ["look_at_player"];
 struct Body {
     entity: EntityRef,
     merchant: MerchantRef,
+    /// How many of its offers, the last ones, are scores for one customer.
+    scores: usize,
     /// The day its offers are of.
     day: i64,
 }
@@ -98,6 +100,12 @@ impl Hub {
                     .collect();
                 n.try_into().ok()
             });
+        self.read_prices();
+    }
+
+    /// Reads `config/hub.txt`, written the first time; the lines that don't
+    /// read.
+    fn read_prices(&mut self) -> Vec<String> {
         let prices = PathBuf::from("config/hub.txt");
         let text = std::fs::read_to_string(&prices).unwrap_or_else(|_| {
             let written =
@@ -108,10 +116,25 @@ impl Hub {
             PRICES.into()
         });
         let (offers, wrong) = shops::read(&text);
-        for line in wrong {
+        for line in &wrong {
             log::warn!("hub: config/hub.txt, {line}");
         }
         self.offers = offers;
+        wrong
+    }
+
+    /// The prices read again, the server running: each shopkeeper has them
+    /// from their next customer on.
+    pub fn reload(&mut self) -> String {
+        let wrong = self.read_prices();
+        for body in self.bodies.values_mut() {
+            body.day = i64::MIN;
+        }
+        let mut said = format!("Boutiques relues : {} offres.", self.offers.len());
+        if !wrong.is_empty() {
+            said += &format!(" Illisibles : {}.", wrong.join(" ; "));
+        }
+        said
     }
 
     pub fn stop(&mut self, host: &mut dyn ServerHost) {
@@ -341,6 +364,7 @@ impl Hub {
         self.bodies.insert(
             keeper.who,
             Body {
+                scores: 0,
                 entity,
                 merchant,
                 day,
@@ -355,23 +379,40 @@ impl Hub {
             merchant.remove_offer(host, index);
         }
         for o in self.offers.iter().filter(|o| o.who == who) {
-            let (Some(price), Some(sells)) = (stack(&*host, &o.price), stack(&*host, &o.sells))
-            else {
-                continue;
-            };
-            let also = match &o.also {
-                Some(also) => match stack(&*host, also) {
-                    Some(also) => Some(ItemCost::new(also)),
-                    None => continue,
-                },
-                None => None,
-            };
-            let mut offer = MerchantOffer::new(ItemCost::new(price), also, sells, o.times, 0, 0.0);
-            offer.reward_exp = false;
-            if let Err(e) = merchant.add_offer(host, offer) {
-                log::warn!("hub: {who} can't sell {}: {e:?}", o.sells.item);
+            if let Some(sells) = stack(&*host, &o.sells) {
+                add_offer(host, merchant, o, sells);
             }
         }
+    }
+
+    /// The scores `who` sells to `player`, after their other offers: of the
+    /// tunes they don't know on the instrument in their hand. `before` were
+    /// for the last customer. How many, or none without an instrument.
+    fn stock_scores(
+        &self,
+        host: &mut dyn ServerHost,
+        who: &str,
+        merchant: MerchantRef,
+        player: PlayerRef,
+        before: usize,
+    ) -> Option<usize> {
+        let all = merchant.offers(&*host).map_or(0, |o| o.len());
+        for index in (all.saturating_sub(before)..all).rev() {
+            merchant.remove_offer(host, index as u32);
+        }
+        let mut count = 0;
+        for (tune, score) in scores_for(host, player)? {
+            let sold = |name: &str| {
+                let mut offers = self.offers.iter();
+                offers.find(|o| o.who == who && o.score() == Some(name))
+            };
+            if let Some(o) = sold(&tune).or_else(|| sold(shops::ANY_TUNE))
+                && add_offer(host, merchant, o, score)
+            {
+                count += 1;
+            }
+        }
+        Some(count)
     }
 
     fn hail(&mut self, host: &mut dyn ServerHost, player: PlayerRef, who: &'static str) {
@@ -422,7 +463,21 @@ impl Hub {
         let day = day_time.div_euclid(24000);
         if body.day != day {
             body.day = day;
+            body.scores = 0;
             self.stock(host, who, merchant);
+        }
+        let sells_scores = self
+            .offers
+            .iter()
+            .any(|o| o.who == who && o.score().is_some());
+        let mut no_instrument = false;
+        if sells_scores {
+            let before = self.bodies.get(who).map_or(0, |b| b.scores);
+            let scores = self.stock_scores(host, who, merchant, player, before);
+            no_instrument = scores.is_none();
+            if let Some(body) = self.bodies.get_mut(who) {
+                body.scores = scores.unwrap_or(0);
+            }
         }
         let Some(keeper) = shops::keeper(who) else {
             return true;
@@ -444,8 +499,55 @@ impl Hub {
         };
         *talks += 1;
         let _ = player.tell(host, speech(who, &line));
+        if no_instrument {
+            let line = "Pour les partitions, reviens me voir ton instrument en main.";
+            let _ = player.tell(host, speech(who, line));
+        }
         true
     }
+}
+
+/// One more offer for `merchant`, at `o`'s price; false when something in
+/// it doesn't exist here.
+fn add_offer(
+    host: &mut dyn ServerHost,
+    merchant: MerchantRef,
+    o: &Offer,
+    sells: ItemStack,
+) -> bool {
+    let Some(price) = stack(&*host, &o.price) else {
+        return false;
+    };
+    let also = match &o.also {
+        Some(also) => match stack(&*host, also) {
+            Some(also) => Some(ItemCost::new(also)),
+            None => return false,
+        },
+        None => None,
+    };
+    let mut offer = MerchantOffer::new(ItemCost::new(price), also, sells, o.times, 0, 0.0);
+    offer.reward_exp = false;
+    match merchant.add_offer(host, offer) {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("hub: {} can't sell {}: {e:?}", o.who, o.sells.item);
+            false
+        }
+    }
+}
+
+/// The scores the instruments mod has for the instrument in `player`'s
+/// hand, each with its tune's id; none without one, or without the mod.
+fn scores_for(host: &dyn ServerHost, player: PlayerRef) -> Option<Vec<(String, ItemStack)>> {
+    // Only set where the mod can be there: the plain build never changes it.
+    #[allow(unused_mut)]
+    let mut scores = None;
+    mod_api::if_installed!(host, instruments, {
+        scores = instruments::scores_for(host, player);
+    });
+    #[cfg(not(feature = "instruments"))]
+    let _ = (host, player);
+    scores
 }
 
 /// `player` is at the clerk's counter: the market mod's screen opens.

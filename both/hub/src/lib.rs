@@ -137,7 +137,11 @@ impl Hooks for HubMod {
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
-        for line in ["hub poser <pos:block_pos> [sol:word]", "hub fermer"] {
+        for line in [
+            "hub poser <pos:block_pos> [sol:word]",
+            "hub fermer",
+            "hub recharger",
+        ] {
             event.commands.push(Command::op(line, 2));
         }
     }
@@ -160,7 +164,8 @@ impl Hooks for HubMod {
                 hub().place(host, *pos, on_ground)
             }
             (Some(&"fermer"), _) => hub().close(host),
-            _ => "/hub poser <x y z> [sol] | fermer".into(),
+            (Some(&"recharger"), _) => hub().reload(),
+            _ => "/hub poser <x y z> [sol] | fermer | recharger".into(),
         };
         match event.source {
             CommandSource::Player { player, .. } => {

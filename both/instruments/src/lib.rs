@@ -145,6 +145,12 @@ pub fn player_stats(_: &dyn ServerHost) -> Vec<PlayerStats> {
     server().stats.all()
 }
 
+/// A score of each tune `player` doesn't know on the instrument in their
+/// hand, with the tune's id; `None` without an instrument. Since 0.1.33.
+pub fn scores_for(host: &dyn ServerHost, player: PlayerRef) -> Option<Vec<(String, ItemStack)>> {
+    server().scores_for(host, player)
+}
+
 /// Counts one more arrest of `player` in the stats. Since 0.1.30.
 pub fn arrested(host: &dyn ServerHost, player: PlayerRef) {
     server().arrested(host, player);
