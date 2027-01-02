@@ -16,7 +16,9 @@
 //! Each second, each player who played in the last `tip_active_seconds`
 //! and still holds an instrument earns a share of a cap; a whole one is
 //! tossed to them by a dancer (more often) or a watcher, as a real item
-//! only they can pick up. None without anyone staying to listen.
+//! only they can pick up. None without anyone staying to listen. With a tip
+//! box (`tip_box`) close to the group they earn a little more, which goes in
+//! the box.
 //!
 //! They are entity types of this mod (`instruments:listener_1` to `_6`,
 //! copies of the wandering trader's class), never saved, never hurt, never
@@ -30,6 +32,7 @@ use crate::crowd::{self, Place, Purse, Role, Show};
 use crate::hat::{self, Answer, Heard, Wait};
 use crate::play::seed;
 use crate::spot::{self, Cell, Terrain};
+use crate::tip_box;
 use mod_api::{
     BlockFace, Compound, EntityRef, LeashHolder, LevelRef, MobRef, PayloadBytes, PayloadId,
     PlayerRef, ServerHost, SoundSource, SupportType, Tag,
@@ -201,6 +204,9 @@ pub struct Audience {
     /// Each player's last note, kept for the hat.
     heard: HashMap<u128, Heard<LevelRef>>,
     owed: HashMap<u128, f64>,
+    /// The same for what goes in a tip box.
+    box_purses: HashMap<u128, Purse>,
+    box_owed: HashMap<u128, f64>,
     /// Who holds the hat out.
     waits: HashMap<u128, Wait>,
     places: HashMap<(String, i32, i32), Place>,
@@ -421,6 +427,9 @@ impl Audience {
         self.places.retain(|_, p| now - p.last < 24 * crowd::HOUR);
         self.purses.retain(|_, p| !p.is_empty());
         self.owed.retain(|u, _| self.musicians.contains_key(u));
+        self.box_purses.retain(|_, p| !p.is_empty());
+        // So little that it lasts from one tune to the next.
+        self.box_owed.retain(|&u, _| host.player(u).is_some());
         self.waits.retain(|&u, _| host.player(u).is_some());
     }
 
@@ -742,8 +751,13 @@ impl Audience {
             crowd::tips_per_hour(&group.show, c) * crowd::farm_factor(place, c) / 3600.0;
         let active = i64::from(c.tip_active_seconds) * 20;
         let max = c.tips_max_per_hour;
-        let id = group.id;
-        let mut tosses = Vec::new();
+        let box_max = (c.box_bonus * f64::from(max)).round() as u32;
+        let (id, level) = (group.id, group.level);
+        let tip_box = (box_max > 0)
+            .then(|| tip_box::near(&*host, level, group.middle, c.group_distance))
+            .flatten();
+        let box_share = per_second * c.box_bonus;
+        let (mut tosses, mut box_tosses) = (Vec::new(), Vec::new());
         for uuid in group.players.clone() {
             let Some(m) = self.musicians.get(&uuid) else {
                 continue;
@@ -758,28 +772,18 @@ impl Audience {
             if *owed >= 1.0 {
                 tosses.push((uuid, m.player, m.at));
             }
+            if tip_box.is_some() {
+                let owed = self.box_owed.entry(uuid).or_default();
+                *owed = (*owed + box_share).min(MOST_OWED);
+                if *owed >= 1.0 {
+                    box_tosses.push(uuid);
+                }
+            }
         }
         for (uuid, player, at) in tosses {
-            // Dancers toss three times as often as watchers.
-            let staying: Vec<(usize, f64)> = self
-                .listeners
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.group == id && matches!(l.state, State::Staying { .. }))
-                .map(|(n, l)| (n, if l.role == Role::Dancer { 3.0 } else { 1.0 }))
-                .collect();
-            let total: f64 = staying.iter().map(|(_, w)| w).sum();
-            if total == 0.0 {
-                continue;
-            }
-            let mut pick = self.roll() * total;
-            let n = staying
-                .iter()
-                .find(|(_, w)| {
-                    pick -= w;
-                    pick < 0.0
-                })
-                .map_or(staying[0].0, |(n, _)| *n);
+            let Some(n) = self.generous(id) else {
+                break;
+            };
             if !self.purses.entry(uuid).or_default().take(now, max) {
                 continue;
             }
@@ -789,6 +793,43 @@ impl Audience {
             let l = &self.listeners[n];
             toss(host, l.entity, l.level, player, at);
         }
+        for uuid in box_tosses {
+            let (Some(pos), Some(n)) = (tip_box, self.generous(id)) else {
+                break;
+            };
+            let purse = self.box_purses.entry(uuid).or_default();
+            if !purse.take(now, box_max) || !tip_box::tip(host, level, pos) {
+                continue;
+            }
+            if let Some(owed) = self.box_owed.get_mut(&uuid) {
+                *owed -= 1.0;
+            }
+            let l = &self.listeners[n];
+            l.mob.look_at(host, pos.map(|v| f64::from(v) + 0.5));
+            if let Some(at) = l.entity.position(&*host) {
+                show_toss(host, l.entity, level, at);
+            }
+        }
+    }
+
+    /// Someone staying with group `id` who tosses a cap: a dancer three times
+    /// as often as a watcher.
+    fn generous(&mut self, id: u32) -> Option<usize> {
+        let staying: Vec<(usize, f64)> = self
+            .listeners
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.group == id && matches!(l.state, State::Staying { .. }))
+            .map(|(n, l)| (n, if l.role == Role::Dancer { 3.0 } else { 1.0 }))
+            .collect();
+        let total: f64 = staying.iter().map(|(_, w)| w).sum();
+        let first = staying.first()?.0;
+        let mut pick = self.roll() * total;
+        let found = staying.iter().find(|(_, w)| {
+            pick -= w;
+            pick < 0.0
+        });
+        Some(found.map_or(first, |(n, _)| *n))
     }
 
     /// Group `i`'s dancers and their beat, to the players around.
@@ -951,10 +992,15 @@ fn toss(
             0.5,
             1.6,
         );
-        let near = near(host, level, start);
-        let bytes = PayloadBytes(from.id().to_le_bytes().to_vec());
-        let _ = host.send_payload_to_players(&near, &PayloadId(TOSS.into()), bytes);
+        show_toss(host, from, level, start);
     }
+}
+
+/// `from`, at `at`, makes the move of tossing a cap, for the players around.
+fn show_toss(host: &mut dyn ServerHost, from: EntityRef, level: LevelRef, at: [f64; 3]) {
+    let near = near(host, level, at);
+    let bytes = PayloadBytes(from.id().to_le_bytes().to_vec());
+    let _ = host.send_payload_to_players(&near, &PayloadId(TOSS.into()), bytes);
 }
 
 /// One of the audience, unsaved, with only the goals it needs, facing `to`.
