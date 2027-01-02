@@ -7,6 +7,10 @@ pub const TICKS_PER_SECOND: u64 = 20;
 /// The longest the officers walk towards the caller before they stay where
 /// they got to.
 pub const ARRIVE_TICKS: u64 = 90 * TICKS_PER_SECOND;
+/// After walking this long, those still far off (behind a shop, a wall)
+/// appear closer, and again each time this much more goes by.
+const LATE_TICKS: u64 = 12 * TICKS_PER_SECOND;
+const LATE_AGAIN: u64 = 4 * TICKS_PER_SECOND;
 /// The longest they walk away before they vanish.
 pub const LEAVE_TICKS: u64 = 30 * TICKS_PER_SECOND;
 
@@ -94,7 +98,7 @@ pub enum Phase {
 pub struct Seen {
     /// The caller is online, in the patrol's dimension.
     pub caller_here: bool,
-    /// Every officer is near the caller.
+    /// Half the officers are near the caller: the others join them.
     pub arrived: bool,
     /// Every officer is far enough to vanish unseen.
     pub gone: bool,
@@ -117,6 +121,13 @@ impl Timeline {
             phase: Phase::Arriving,
             since: now,
         }
+    }
+
+    /// Whether those still far from the caller appear closer, at a step taken
+    /// every `every` ticks.
+    pub fn late(&self, now: u64, every: u64) -> bool {
+        let over = now.saturating_sub(self.since).checked_sub(LATE_TICKS);
+        self.phase == Phase::Arriving && over.is_some_and(|t| t % LATE_AGAIN < every)
     }
 
     /// The phase at `now`, after what the patrol saw; `stay` is how many
@@ -203,6 +214,20 @@ mod tests {
 
     const ALEX: u128 = 1;
     const SAM: u128 = 2;
+
+    #[test]
+    fn who_is_still_far_off_appears_closer() {
+        let mut t = Timeline::new(100);
+        let late = |t: &Timeline| -> Vec<u64> {
+            (0..500)
+                .step_by(10)
+                .filter(|n| t.late(100 + n, 10))
+                .collect()
+        };
+        assert_eq!(late(&t), [240, 320, 400, 480]);
+        t.phase = Phase::Staying;
+        assert!(late(&t).is_empty());
+    }
 
     #[test]
     fn one_patrol_per_caller_then_a_cooldown() {

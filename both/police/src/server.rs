@@ -50,6 +50,8 @@ const IN_PLACE: f64 = 0.7;
 const STAGGER: u64 = 15;
 /// Closer than this to the caller, an officer has arrived.
 const ARRIVED: f64 = 5.0;
+/// Officers who found no way appear this close, in blocks.
+const CLOSER: f64 = 10.0;
 /// Further than this from the caller, an officer leaving may vanish.
 pub const OUT_OF_SIGHT: f64 = 24.0;
 /// Walking speeds, as multiples of the officers' own (a wandering trader's,
@@ -1192,11 +1194,12 @@ fn act(
         .and_then(|p| p.entity().position(&*host));
     let mut seen = Seen {
         caller_here: caller.is_some(),
-        arrived: true,
+        arrived: false,
         gone: true,
         angry: fighting.contains(&true),
         fallen: patrol.officers.is_empty(),
     };
+    let mut near = 0;
     for officer in &patrol.officers {
         let Some(at) = officer.entity.position(&*host) else {
             continue;
@@ -1204,13 +1207,17 @@ fn act(
         let near_origin = flat_distance(at, patrol.origin) < 2.0;
         match caller {
             Some(c) => {
-                seen.arrived &= flat_distance(at, c) < ARRIVED;
+                near += usize::from(flat_distance(at, c) < ARRIVED);
                 seen.gone &= near_origin || flat_distance(at, c) > OUT_OF_SIGHT;
             }
             None => seen.gone &= near_origin,
         }
     }
+    seen.arrived = near > 0 && near * 2 >= patrol.officers.len();
     let phase = patrol.timeline.step(now, seen, stay);
+    if let Some(c) = caller.filter(|_| patrol.timeline.late(now, EVERY)) {
+        come_closer(host, patrol, c, now);
+    }
     let count = patrol.officers.len();
     for (n, officer) in patrol.officers.iter().enumerate() {
         keep_free(host, officer.entity);
@@ -1257,6 +1264,24 @@ fn act(
         }
     }
     phase
+}
+
+/// The officers of `patrol` who found no way to `caller` appear nearer.
+fn come_closer(host: &mut dyn ServerHost, patrol: &Patrol, caller: [f64; 3], now: u64) {
+    let far: Vec<EntityRef> = (patrol.officers.iter())
+        .filter(|o| o.grudge.is_none())
+        .map(|o| o.entity)
+        .filter(|e| (e.position(&*host)).is_some_and(|at| flat_distance(at, caller) > CLOSER))
+        .collect();
+    let seed = now / EVERY;
+    let Some(spots) = find_spots(&*host, patrol.level, caller, CLOSER, seed, far.len()) else {
+        return;
+    };
+    for (entity, [x, y, z]) in far.into_iter().zip(spots) {
+        let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+        let yaw = patrol::yaw_towards(at, caller);
+        entity.teleport_to(host, at, Some([yaw, 0.0]));
+    }
 }
 
 /// Takes `player` to the hub's cell; false without one.
