@@ -4,7 +4,7 @@
   "rarity": "uncommon",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.maracas",
+      "translate": "item.instruments.maracas_uncommon",
       "color": "green"
     },
     "minecraft:max_damage": 400,

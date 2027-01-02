@@ -299,7 +299,7 @@ the marimba's stroke keeps the side it started on while it rings.
 | Épique | light purple | 1 % | up to 2 cents |
 | Légendaire | gold | none | clean, with a touch of reverb, in tune |
 
-The quality only shows in the name's colour, which an anvil rename keeps. Each quality has its own
+The quality shows in the name (« Trompette épique ») and its colour; an anvil rename keeps the colour. Each quality has its own
 set of samples, so a better one sounds better. A wrong note is the next semitone or a "canard"
 (a cracked note); a drum misses into a weaker hit. Whether a note goes wrong is decided from the
 player, the note and (in a tune) its place in the tune, the same on every client, so everyone

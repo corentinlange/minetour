@@ -4,7 +4,7 @@
   "rarity": "epic",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.triangle",
+      "translate": "item.instruments.triangle_legendary",
       "color": "gold"
     },
     "minecraft:max_damage": 1700,

@@ -793,7 +793,7 @@ impl Rarity {
         }
     }
 
-    /// Its name, in French (the item's name doesn't say it: its colour does).
+    /// Its name, in French.
     pub fn name(self) -> &'static str {
         match self {
             Rarity::Normal => "Normal",

@@ -4,7 +4,7 @@
   "rarity": "epic",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.baritone_sax",
+      "translate": "item.instruments.baritone_sax_epic",
       "color": "light_purple"
     },
     "minecraft:max_damage": 1100,

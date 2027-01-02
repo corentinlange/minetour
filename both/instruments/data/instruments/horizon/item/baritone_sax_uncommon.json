@@ -4,7 +4,7 @@
   "rarity": "uncommon",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.baritone_sax",
+      "translate": "item.instruments.baritone_sax_uncommon",
       "color": "green"
     },
     "minecraft:max_damage": 400,

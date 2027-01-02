@@ -4,7 +4,7 @@
   "rarity": "epic",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.trumpet",
+      "translate": "item.instruments.trumpet_epic",
       "color": "light_purple"
     },
     "minecraft:max_damage": 1100,

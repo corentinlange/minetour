@@ -4,7 +4,7 @@
   "rarity": "uncommon",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.trombone",
+      "translate": "item.instruments.trombone_uncommon",
       "color": "green"
     },
     "minecraft:max_damage": 400,

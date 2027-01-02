@@ -4,7 +4,7 @@
   "rarity": "epic",
   "components": {
     "minecraft:item_name": {
-      "translate": "item.instruments.marimba",
+      "translate": "item.instruments.marimba_legendary",
       "color": "gold"
     },
     "minecraft:max_damage": 1700,

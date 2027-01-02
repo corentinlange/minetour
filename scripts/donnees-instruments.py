@@ -58,7 +58,8 @@ SPEED_STEP = 0.05
 # The beer: what drinking one does (ticks), and what three cost.
 BEER_EFFECTS = [("minecraft:nausea", 160, 0), ("minecraft:regeneration", 100, 0)]
 BEER_FOOD = dict(nutrition=2, saturation=0.4)
-BEER_RECIPE = ["minecraft:wheat"] * 3 + ["minecraft:sugar", "minecraft:water_bucket"] + ["minecraft:glass_bottle"] * 3
+BEER_RECIPE = (["instruments:bottle_cap"] * 3 + ["minecraft:glass_bottle"] * 3
+               + ["minecraft:wheat"] + ["minecraft:sugar"] + ["minecraft:water_bucket"])
 
 # A score's seal when its tune gives no colour: wax red.
 SEAL = 0xB0302A
@@ -160,6 +161,9 @@ NAMES = {
     "claves": ("Claves", "Claves"),
     "guiro": ("Guiro", "Guiro"),
 }
+# For the French qualities: « Trompette peu commune », « Maracas rares ».
+FEMININE = ["trumpet", "snare_drum", "bass_drum", "flute", "clarinet"]
+PLURAL = ["maracas", "claves"]
 LANG = {
     "item.instruments.bottle_cap": ("Capsule de bière", "Bottle Cap"),
     "item.instruments.beer": ("Kro", "Kro"),
@@ -248,7 +252,7 @@ def item(instrument, level):
         "max_stack_size": 1,
         "rarity": rarity,
         "components": {
-            "minecraft:item_name": {"translate": f"item.instruments.{instrument}", "color": color},
+            "minecraft:item_name": {"translate": f"item.instruments.{instrument}{suffix}", "color": color},
             "minecraft:max_damage": durability,
             "minecraft:attribute_modifiers": modifiers,
             "minecraft:weapon": weapon,
@@ -289,6 +293,20 @@ def item_model(instrument):
         "cases": [{"when": ["gui", "ground", "fixed", "on_shelf"], "model": worn(instrument)}],
         "fallback": worn(f"{instrument}_3d"),
     }
+
+
+def quality_names(instrument, names, suffix):
+    """An instrument's names with its quality in them; a normal one's has none."""
+    french = {"_uncommon": "peu commun", "_rare": "rare", "_epic": "épique", "_legendary": "légendaire"}
+    english = {"_uncommon": "Uncommon", "_rare": "Rare", "_epic": "Epic", "_legendary": "Legendary"}
+    if not suffix:
+        return names
+    word = french[suffix]
+    if instrument in FEMININE + PLURAL and suffix == "_uncommon":
+        word += "e"
+    if instrument in PLURAL:
+        word += "s"
+    return f"{names[0]} {word}", f"{english[suffix]} {names[1]}"
 
 
 def main():
@@ -502,7 +520,7 @@ def main():
         lang[f"entity.instruments.listener_{n}"] = ("Spectateur", "Listener")
     for instrument, names in NAMES.items():
         for suffix, *_ in RARITIES:
-            lang[f"item.instruments.{instrument}{suffix}"] = names
+            lang[f"item.instruments.{instrument}{suffix}"] = quality_names(instrument, names, suffix)
     for item_id, _, names, _ in ACCESSORIES:
         lang[f"item.instruments.{item_id}"] = names
     for sound, subtitle in SUBTITLES.items():
