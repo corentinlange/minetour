@@ -202,7 +202,7 @@ source first if you don't know us.
 | `both/hub` | Hub: a floating square after Marseille's cours Julien, set down by one command, with a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps | both |
 | `both/market` | Market: players sell each other stacks for bottle caps at the bandstand: put up, browse, buy, and collect what sold, even while away; needs the instruments mod | both |
 | `both/villages` | Villages: villages bigger than the game's, some of them French with a church, a PMU and a supérette, whose people work, chat, go home and sleep by the clock, dance to the instruments' music, and call the police on it at night | both |
-| `both/bar` | Bar: pints of beer and kombucha, packs of 6 to 144 Kro to put down and empty one by one, and schmegs to smoke, sold in the French villages for the instruments mod's bottle caps | both |
+| `both/bar` | Bar: pints of beer and kombucha, packs of 6 to 144 Kro to put down and empty one by one, schmegs to smoke, and toasts that end in dabs and fireworks; sold in the French villages for the instruments mod's bottle caps | both |
 
 `both` mods are checked when you join: a player without the server's version is refused, with the
 mod's name. `resourcepacks/mamapack` is the resource pack the server offers on join.

@@ -1,7 +1,7 @@
 id = "bar"
 name = "Bar"
-version = "0.1.0"
-description = "What a bar and a corner shop sell: pints, kombucha, packs of 6 to 144 Kro to put down and empty one by one, and schmegs to smoke."
+version = "0.1.1"
+description = "What a bar and a corner shop sell: pints, kombucha, packs of 6 to 144 Kro to put down and empty one by one, schmegs to smoke, and glasses to clink."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -11,6 +11,8 @@ capabilities = ["registries"]
 [dependencies]
 # The Kro in the packs and the bottle caps they are paid with.
 instruments = "^0.1.24"
+# The dab of a good toast.
+emotes = { version = "^0.1.1", optional = true }
 
 [native]
 game = "26.4.1"

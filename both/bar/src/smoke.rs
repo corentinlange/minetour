@@ -161,7 +161,7 @@ pub fn dragged(host: &mut dyn ServerHost, smokers: &mut Smokers, player: PlayerR
 }
 
 /// 0 to 1, from who and when.
-fn roll(player: u128, now: i64) -> f64 {
+pub fn roll(player: u128, now: i64) -> f64 {
     let mut x = (player as u64) ^ (player >> 64) as u64 ^ (now as u64).wrapping_mul(0x9E37_79B9);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);

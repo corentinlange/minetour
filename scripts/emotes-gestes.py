@@ -149,6 +149,8 @@ GESTURES = [
     ("dab", dab, 1.8, False, False),
     ("assis", assis, 4.0, True, False),
     ("pensif", pensif, 4.0, True, True),
+    # For other mods (emotes::dab), not in the menu.
+    ("dab_vif", dab, 1.4, False, True),
 ]
 LEGS = ("body", "right_leg", "left_leg")
 

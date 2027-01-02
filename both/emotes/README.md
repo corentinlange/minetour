@@ -25,6 +25,9 @@ the [instruments](../instruments) mod, the dances keep the beat of the band.
 
 `/emotes tout` learns every dance, `/emotes rien` forgets them (operators, to try things out).
 
+Other mods can make a player dab in passing, legs free and the view left alone: `emotes::dab` (the
+[bar](../bar)'s toasts do).
+
 ## What is kept
 
 `emotes.txt` in the world's folder: a line per player, their UUID and the dances they learned.

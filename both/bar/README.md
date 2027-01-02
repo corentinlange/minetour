@@ -1,8 +1,8 @@
 # Bar
 
 What a bar and a corner shop sell, for the instruments mod's bottle caps: pints of beer and of
-kombucha, packs of Kro to put down and empty one bottle at a time, and schmegs. Installed on the
-server and on each player's game (`side = "both"`), with the instruments mod, whose beer is the
+kombucha, packs of Kro to put down and empty one bottle at a time, schmegs, and toasts. Installed on
+the server and on each player's game (`side = "both"`), with the instruments mod, whose beer is the
 Kro in the packs. The villages mod's barmen and cashiers sell it all.
 
 ## Drinks
@@ -13,6 +13,31 @@ Kro in the packs. The villages mod's barmen and cashiers sell it all.
 | **Pinte de kombucha** (`bar:kombucha`) | no alcohol: light feet, higher jumps for 15 seconds and a soft landing for 5 | 3 glasses, sugar, a brown mushroom, sweet berries, a water bucket make 3 |
 
 Both leave their **Verre à pinte** (`bar:glass`; 3 glass blocks make 3).
+
+## Toasts
+
+With a drink in hand (a Kro, a pint or a kombucha, in either hand), right click a player who holds
+one too: the glasses clink, and nothing is drunk. Sneaking, you drink as usual. An instrument in
+the main hand comes first.
+
+Toasting different people in a row, each within 20 seconds of the last, makes more and more noise:
+
+| People | What happens | Heard within |
+| --- | --- | --- |
+| 1 | a clink | 16 blocks |
+| 2 | foam | 24 |
+| 3 | cheers, and both dab | 32 |
+| 4 | and a rocket | 40 |
+| 5 and more | two or three rockets, and everyone toasted in the chain within 12 blocks dabs | 48 |
+
+- Each player has their own chain; the longer of the two decides. The same person again clinks, but
+  neither counts nor keeps the chain going.
+- One toast a second for each player. The server checks the glasses, the distance (4.5 blocks) and
+  that they see each other.
+- The rockets hurt nobody, and need 18 blocks free above the heads: otherwise, only sparks. At most
+  12 fly at once. They count for the teuf of a band below, as any firework.
+- The dab is the [emotes](../emotes) mod's (optional), and moves with the
+  [animations](../animations) mod. Whoever dances, sits, rides or holds an instrument doesn't dab.
 
 ## Packs
 
@@ -47,4 +72,4 @@ open it.
 
 `scripts/dessiner-bar.py` draws and writes all of it: textures, models, states, items, loot,
 recipes, names. The code is in `src/packs.rs`, `src/smoke.rs` (server) and `src/client.rs` (the
-arm and the smoke).
+arm and the smoke), `src/toast.rs` (server) and `src/arms.rs` (the arm of a toast).

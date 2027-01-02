@@ -43,12 +43,16 @@ pub fn add_clips(host: &dyn Host) {
     });
 }
 
-pub fn play(host: &mut dyn ServerHost, player: PlayerRef, clip: &str) {
+/// Whether it plays. `mirror` swaps left and right.
+pub fn play(host: &mut dyn ServerHost, player: PlayerRef, clip: &str, mirror: bool) -> bool {
+    let mut plays = false;
     mod_api::if_installed!(host, animations, {
-        if let Err(e) = animations::play(host, player, clip, false) {
-            log::warn!("emotes: {e}");
+        match animations::play(host, player, clip, mirror) {
+            Ok(()) => plays = true,
+            Err(e) => log::warn!("emotes: {e}"),
         }
     });
+    plays
 }
 
 pub fn stop(host: &mut dyn ServerHost, player: PlayerRef) {

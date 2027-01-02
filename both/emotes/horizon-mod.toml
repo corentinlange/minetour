@@ -1,6 +1,6 @@
 id = "emotes"
 name = "Emotes"
-version = "0.1.0"
+version = "0.1.1"
 description = "Gestures for everyone (waving, clapping, sitting down...) and the dances of the animations mod, learned by watching the people around dance them. Dances are choreographies: whoever knows one joins in, in step, on the band's beat."
 authors = ["Corentin Lange"]
 license = "MIT"

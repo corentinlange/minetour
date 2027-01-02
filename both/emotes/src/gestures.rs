@@ -41,6 +41,10 @@ pub const GESTURES: [Gesture; 10] = [
     kept("emotes:pensif", "Réfléchir"),
 ];
 
+/// The dab a player does in passing (`crate::dab`): shorter, its legs left
+/// alone. Not in the menu.
+pub const QUICK_DAB: &str = "emotes:dab_vif";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,7 +54,7 @@ mod tests {
     fn each_gesture_has_its_clip() {
         let file: Value = serde_json::from_str(CLIPS).unwrap();
         let clips = file["animations"].as_object().unwrap();
-        assert_eq!(clips.len(), GESTURES.len());
+        assert_eq!(clips.len(), GESTURES.len() + 1);
         for g in &GESTURES {
             let clip = &clips[g.clip.strip_prefix("emotes:").unwrap()];
             assert_eq!(clip["loop"].as_bool(), Some(g.seconds.is_none()));
@@ -58,6 +62,18 @@ mod tests {
                 let length = clip["animation_length"].as_f64().unwrap();
                 assert!((length - f64::from(seconds)).abs() < 1e-3, "{}", g.clip);
             }
+        }
+    }
+
+    #[test]
+    fn one_walks_through_a_quick_dab() {
+        let file: Value = serde_json::from_str(CLIPS).unwrap();
+        let clip = &file["animations"][QUICK_DAB.strip_prefix("emotes:").unwrap()];
+        assert_eq!(clip["loop"].as_bool(), Some(false));
+        let bones = clip["bones"].as_object().unwrap();
+        assert!(bones.contains_key("left_arm") && bones.contains_key("right_arm"));
+        for bone in ["body", "left_leg", "right_leg"] {
+            assert!(!bones.contains_key(bone), "{bone}");
         }
     }
 }
