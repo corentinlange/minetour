@@ -68,6 +68,12 @@ pub fn minds_music(dimension: &str, at: [f64; 3]) -> bool {
     villages().minding(dimension, at).is_some()
 }
 
+/// The square's middle of the French village or town `at` is in, while it is
+/// loaded. For other mods, since 0.1.8.
+pub fn town_at(dimension: &str, at: [f64; 3]) -> Option<[f64; 3]> {
+    villages().town_at(dimension, at)
+}
+
 #[derive(Default)]
 struct VillagesMod;
 

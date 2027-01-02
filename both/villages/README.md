@@ -158,6 +158,11 @@ For operators:
 - `/village musique <secondes> [teuf]`: plays a test music where the operator stands (0 stops).
 - `/village police on|off`.
 
+## For other mods
+
+`villages::town_at(dimension, at)` gives the middle of the French village or town the place `at` is
+in, while it is loaded: the `police` mod's bands pass through them.
+
 ## Performance
 
 - Nothing is computed for a village with no player within its radius plus 48 blocks. Only the

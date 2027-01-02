@@ -50,6 +50,9 @@ The Commissariat has a cell for two or three, its iron door opened by a button o
 `hub::cell(host)` gives other mods the place to stand in it and the way to look, or `None` when no
 square is set down.
 
+`hub::square_at(at)` gives the middle of the square when the place `at` is on it: the `police` mod's
+bands pass through it.
+
 ## Changing it
 
 - The square: `scripts/construire-place.py` writes `data/hub/structure/place.nbt` and
