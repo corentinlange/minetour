@@ -1,6 +1,7 @@
 //! The server's half: the square set down with `/hub poser`, and its
 //! shopkeepers, in the world while someone is near. They are never saved:
 //! `<world>/hub.txt` says where the square is.
+use crate::cell::{self, Inmates};
 use crate::ground::{self, Square, Top};
 use crate::prices::PRICES;
 use crate::shops::{self, Offer, Place, Stack};
@@ -67,6 +68,7 @@ pub struct Hub {
     /// A square to set down once its ground is loaded, since when, and
     /// whether on the ground (`sol`) rather than in the air.
     building: Option<([i32; 3], i64, bool)>,
+    inmates: Inmates,
     now: i64,
 }
 
@@ -225,6 +227,25 @@ impl Hub {
         Some((standing(self.corner?, &cell), cell.yaw))
     }
 
+    /// The block someone put in the cell stands in.
+    fn cell_spot(&self) -> Option<[i32; 3]> {
+        Some(self.cell()?.0.map(|c| c.floor() as i32))
+    }
+
+    /// Whether the overworld's block at `pos` is the cell's.
+    pub fn in_cell(&self, pos: [i32; 3]) -> bool {
+        self.cell_spot()
+            .is_some_and(|spot| cell::guarded(spot, pos))
+    }
+
+    /// Whether `pos` is the cell's inner button, and `player` still has time
+    /// to do.
+    pub fn must_wait(&self, player: u128, pos: [i32; 3]) -> bool {
+        self.cell_spot()
+            .is_some_and(|spot| cell::is_button_inside(spot, pos))
+            && !self.inmates.done(player, self.now)
+    }
+
     /// The square's middle, when `at` is on it.
     pub fn square_at(&self, at: [f64; 3]) -> Option<[f64; 3]> {
         let corner = self.corner?;
@@ -265,6 +286,9 @@ impl Hub {
             .filter(|p| p.level(&*host) == Some(level))
             .filter_map(|p| Some((p, p.entity().position(&*host)?)))
             .collect();
+        if let Some(spot) = self.cell_spot() {
+            self.inmates.tick(host, level, spot, &players, self.now);
+        }
         self.turn(day);
         for place in shops::places() {
             self.count(&*host, place.who);

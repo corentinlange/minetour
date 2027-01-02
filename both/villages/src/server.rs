@@ -2131,8 +2131,7 @@ fn lock_up(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
     if !entity.teleport_to_level(host, "minecraft:overworld", at, Some([yaw, 0.0])) {
         return false;
     }
-    let line =
-        "Tu es en état d'arrestation : direction le commissariat. Le bouton ouvre la cellule.";
+    let line = "Tu es en état d'arrestation : direction le commissariat. La cellule s'ouvre dans 20 secondes.";
     let _ = player.tell(host, Text::literal(line));
     true
 }

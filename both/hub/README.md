@@ -50,7 +50,10 @@ overworld; its place is in `<world>/hub.txt`.
 
 ## The police station's cell
 
-The Commissariat has a cell for two or three, its iron door opened by a button on either side.
+The Commissariat has a cell for two or three (`src/cell.rs`). Its iron door opens by itself once
+someone has been in for 20 seconds, which are counted down to them, and closes behind them. The
+button inside only works then; the one outside lets them out at once. Nobody breaks the cell's
+blocks or puts anything on them, except in creative mode.
 `hub::cell(host)` gives other mods the place to stand in it and the way to look, or `None` when no
 square is set down.
 

@@ -1439,7 +1439,7 @@ fn lock_up(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
     tell(
         host,
         player,
-        "Tu es en état d'arrestation : direction le commissariat. Le bouton ouvre la cellule.",
+        "Tu es en état d'arrestation : direction le commissariat. La cellule s'ouvre dans 20 secondes.",
     );
     mod_api::if_installed!(&*host, instruments, {
         instruments::arrested(&*host, player);

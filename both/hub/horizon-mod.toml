@@ -1,6 +1,6 @@
 id = "hub"
 name = "Cours Jean-Jau"
-version = "0.2.6"
+version = "0.2.7"
 description = "The server's square, after Marseille's cours Julien: tall houses, a market, painted stairs and a shop for each mod, kept by people who greet you, tell you how their mod works and sell its things for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
