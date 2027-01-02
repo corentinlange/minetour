@@ -146,6 +146,8 @@ pub struct Client {
     pub(crate) record: Option<proto::TuneRecord>,
     /// The teuf the bar shows, following the band's.
     pub(crate) teuf: f64,
+    /// It and the tick when they last played.
+    hot: (f64, i64),
     /// Others' notes are heard in the soft spatialisation (`spatial`).
     soft: bool,
 }
@@ -203,8 +205,14 @@ impl Client {
             .sessions
             .iter()
             .find(|k| me.is_some_and(|me| k.session.has(me)))
-            .map_or(0.0, |k| k.session.teuf);
-        self.teuf += (teuf - self.teuf) * 0.1;
+            .map(|k| k.session.teuf);
+        match teuf {
+            Some(teuf) => {
+                self.teuf += (teuf - self.teuf) * 0.1;
+                self.hot = (self.teuf, now);
+            }
+            None => self.teuf = crate::teuf::kept(self.hot.0, now - self.hot.1),
+        }
         self.play_sessions(&*host);
         self.play_rolls(&*host);
         self.end_notes(&*host);

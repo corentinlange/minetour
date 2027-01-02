@@ -45,6 +45,17 @@ pub const TONE: f64 = 0.85;
 pub const PER_TIER: f64 = 0.05;
 /// Each second, the share of the way to the target it moves.
 pub const EASE: f64 = 0.15;
+/// A band that stops keeps its teuf this long, to start the next tune with;
+/// then it falls by `COOLING` each second.
+pub const HOLD: i64 = 10 * 20;
+pub const COOLING: f64 = 0.8;
+/// Each other tune a musician played lately, out of the last `VARIETY`.
+pub const PER_TUNE: f64 = 0.1;
+pub const VARIETY: usize = 4;
+/// A tune counts once played this long, and until nothing was played for this
+/// long.
+pub const PLAYED: i64 = 30 * 20;
+pub const FORGOTTEN: i64 = 20 * 60 * 20;
 /// How many bars a musician's accuracy looks back.
 pub const ACCURACY_BARS: i64 = 8;
 /// The factor of each drunkenness level, from sober: a beer or two help, from
@@ -70,6 +81,8 @@ pub struct Musician {
     pub drunk: u32,
     /// Their instrument's tone tier, 0 to 4.
     pub tier: u8,
+    /// How many other tunes they played lately.
+    pub others: usize,
 }
 
 /// The teuf a band heads for.
@@ -85,8 +98,10 @@ pub fn target(musicians: &[Musician], dancers: usize, fireworks: usize) -> f64 {
     let tier = musicians.iter().map(|m| f64::from(m.tier)).sum::<f64>() / n;
     let band = 1.0 + PER_MUSICIAN * n;
     let crowd = 1.0 + PER_DANCER * dancers as f64;
+    let others: usize = musicians.iter().map(|m| m.others.min(VARIETY)).sum();
+    let change = 1.0 + PER_TUNE * others as f64 / n;
     let sky = 1.0 + PER_FIREWORK * fireworks.min(FIREWORKS) as f64;
-    BASE * played * band * crowd * sky * (TONE + PER_TIER * tier)
+    BASE * played * band * crowd * sky * change * (TONE + PER_TIER * tier)
 }
 
 /// Whether a firework that burst at `at` is one a musician at `place` sees:
@@ -187,6 +202,67 @@ pub fn progress(teuf: u32) -> f32 {
         .map_or(1.0, |(next, _)| (teuf - from) as f32 / (next - from) as f32)
 }
 
+/// What is left of a band's `teuf`, `ticks` after it stopped.
+pub fn kept(teuf: f64, ticks: i64) -> f64 {
+    teuf * COOLING.powf((ticks - HOLD).max(0) as f64 / 20.0)
+}
+
+/// What a player played lately, and how hot the last band was.
+#[derive(Default)]
+struct Recent {
+    /// Session, tune and ticks played, the latest last.
+    runs: Vec<(u32, usize, i64)>,
+    teuf: f64,
+    at: i64,
+}
+
+/// What each player played lately, by UUID. Kept in memory only.
+#[derive(Default)]
+pub struct Lately(HashMap<u128, Recent>);
+
+impl Lately {
+    /// Once a second of playing: in session `session`, whose players earn
+    /// this `teuf`.
+    pub fn plays(&mut self, uuid: u128, session: u32, tune: usize, teuf: f64, now: i64) {
+        let recent = self.0.entry(uuid).or_default();
+        if now - recent.at > FORGOTTEN {
+            recent.runs.clear();
+        }
+        (recent.teuf, recent.at) = (teuf, now);
+        if let Some(run) = recent.runs.last_mut().filter(|r| r.0 == session) {
+            run.2 += 20;
+            return;
+        }
+        recent.runs.retain(|r| r.2 >= PLAYED);
+        let old = recent.runs.len().saturating_sub(VARIETY);
+        recent.runs.drain(..old);
+        recent.runs.push((session, tune, 20));
+    }
+
+    /// How many other tunes than `tune`, which they play in `session`, they
+    /// played lately.
+    pub fn others(&self, uuid: u128, session: u32, tune: usize, now: i64) -> usize {
+        let Some(recent) = self.0.get(&uuid).filter(|r| now - r.at <= FORGOTTEN) else {
+            return 0;
+        };
+        let before = recent.runs.iter().rev();
+        let mut tunes: Vec<usize> = before
+            .filter(|r| r.0 != session && r.2 >= PLAYED)
+            .take(VARIETY)
+            .map(|r| r.1)
+            .filter(|t| *t != tune)
+            .collect();
+        tunes.sort_unstable();
+        tunes.dedup();
+        tunes.len()
+    }
+
+    /// The teuf they bring to a band they start or join.
+    pub fn brings(&self, uuid: u128, now: i64) -> f64 {
+        self.0.get(&uuid).map_or(0.0, |r| kept(r.teuf, now - r.at))
+    }
+}
+
 /// How drunk each player is, by UUID: up a level with each beer, down one
 /// level after the other. Kept in memory only.
 #[derive(Default)]
@@ -219,6 +295,7 @@ mod tests {
             accuracy,
             drunk,
             tier,
+            others: 0,
         };
         vec![one; n]
     }
@@ -237,6 +314,53 @@ mod tests {
         assert_eq!((lit(1), lit(5), lit(50)), (62, 84, 84));
         assert!(lights([30.0, 110.0, 0.0], [0.0, 64.0, 0.0]));
         assert!(!lights([33.0, 64.0, 0.0], [0.0, 64.0, 0.0]));
+    }
+
+    #[test]
+    fn a_band_keeps_its_teuf_a_moment() {
+        assert_eq!(kept(100.0, 5), 100.0);
+        assert_eq!(kept(100.0, HOLD), 100.0);
+        assert!((kept(100.0, HOLD + 20) - 80.0).abs() < 1e-9);
+        assert!(kept(100.0, HOLD + 10 * 20) < 11.0);
+    }
+
+    #[test]
+    fn a_change_of_tune_pays() {
+        let mut lately = Lately::default();
+        let mut now = 0;
+        let mut play = |lately: &mut Lately, session, tune, seconds| {
+            let others = lately.others(1, session, tune, now);
+            for _ in 0..seconds {
+                now += 20;
+                lately.plays(1, session, tune, 50.0, now);
+            }
+            (others, lately.others(1, session, tune, now))
+        };
+        assert_eq!(play(&mut lately, 1, 7, 60), (0, 0));
+        // The same one again, then others.
+        assert_eq!(play(&mut lately, 2, 7, 60), (0, 0));
+        assert_eq!(play(&mut lately, 3, 8, 60), (1, 1));
+        assert_eq!(play(&mut lately, 4, 9, 10), (2, 2));
+        // The last one was too short to count.
+        assert_eq!(play(&mut lately, 5, 7, 60), (1, 1));
+        for (session, tune) in [(6, 1), (7, 2), (8, 3), (9, 4)] {
+            play(&mut lately, session, tune, 60);
+        }
+        assert_eq!(play(&mut lately, 10, 5, 60), (4, 4));
+        // One tune over and over: nothing left.
+        for session in 11..15 {
+            play(&mut lately, session, 5, 60);
+        }
+        assert_eq!(play(&mut lately, 15, 5, 60), (0, 0));
+        assert_eq!(lately.others(1, 99, 7, now), 1);
+        assert_eq!(lately.others(1, 99, 7, now + FORGOTTEN + 1), 0);
+        assert_eq!(lately.brings(1, now), 50.0);
+        assert_eq!(lately.brings(2, now), 0.0);
+        let mut varied = band(4, 1.0, 0, 3);
+        varied[0].others = 4;
+        varied[1].others = 4;
+        let plain = target(&band(4, 1.0, 0, 3), 0, 0);
+        assert!((target(&varied, 0, 0) / plain - 1.2).abs() < 1e-9);
     }
 
     #[test]

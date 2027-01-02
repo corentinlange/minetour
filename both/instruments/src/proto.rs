@@ -153,6 +153,8 @@ pub fn read_session(bytes: &[u8], tunes: &Tunes) -> Option<Session> {
         start,
         members,
         teuf,
+        earned: teuf,
+        held: 0,
     })
 }
 
@@ -425,6 +427,8 @@ mod tests {
                 reading: Some(45),
             }],
             teuf: 342.0,
+            earned: 342.0,
+            held: 0,
         };
         assert_eq!(
             read_session(&write_session(&session), &tunes),

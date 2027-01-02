@@ -60,6 +60,11 @@ pub struct Session {
     pub members: Vec<Member>,
     /// How hot the band is, from 0 and with no top (`teuf`).
     pub teuf: f64,
+    /// As much of it as its players deserve, without what they brought from
+    /// the tune before.
+    pub earned: f64,
+    /// The tick until which it doesn't fall.
+    pub held: i64,
 }
 
 impl Session {
@@ -345,6 +350,8 @@ impl Band {
             start,
             members,
             teuf: 0.0,
+            earned: 0.0,
+            held: 0,
         });
         for player in players {
             self.set_place(player);
@@ -369,6 +376,20 @@ impl Band {
         }
     }
 
+    /// Someone starts or joins session `id` with the `teuf` of the tune they
+    /// just played.
+    pub fn brought(&mut self, id: u32, teuf: f64, now: i64) {
+        let Some(session) = self.session_mut(id) else {
+            return;
+        };
+        if teuf > session.teuf {
+            session.teuf = teuf;
+            if now <= session.start {
+                session.held = now + teuf::HOLD;
+            }
+        }
+    }
+
     /// Once a second: each session's teuf, a little closer to what its
     /// players make of it (`musician`), its dancers and the fireworks.
     pub fn warm_up(
@@ -386,7 +407,11 @@ impl Band {
                 .map(|m| musician(session, m))
                 .collect();
             let target = teuf::target(&playing, dancers(session), fireworks(session));
-            session.teuf = teuf::eased(session.teuf, target);
+            let teuf = teuf::eased(session.teuf, target);
+            if teuf > session.teuf || now >= session.held {
+                session.teuf = teuf;
+            }
+            session.earned = session.teuf.min(target);
         }
     }
 
@@ -852,6 +877,7 @@ mod tests {
             accuracy: 1.0,
             drunk: 0,
             tier: m.quality.tier,
+            others: 0,
         };
         for second in 1..60 {
             band.warm_up(second * 20, perfect, |_| 0, |_| 0);
@@ -859,6 +885,32 @@ mod tests {
         // Four perfect musicians with the best trumpets: 10 × 4 × 1.4 × 1.05.
         let teuf = band.session_of(0).unwrap().teuf;
         assert!((58.3..=58.8).contains(&teuf), "{teuf}");
+    }
+
+    #[test]
+    fn the_teuf_brought_lasts_a_moment_and_makes_no_record() {
+        let mut band = Band::default();
+        let p = player(0, Trumpet, 0.0);
+        ask(&mut band, &p, MARCH, 0);
+        let id = band.session_of(0).unwrap().id;
+        band.brought(id, 200.0, 0);
+        band.brought(id, 100.0, 0);
+        let alone = |_: &Session, m: &Member| teuf::Musician {
+            accuracy: 1.0,
+            drunk: 0,
+            tier: m.quality.tier,
+            others: 0,
+        };
+        let mut teufs = Vec::new();
+        for second in 1..40 {
+            band.warm_up(second * 20, alone, |_| 0, |_| 0);
+            let session = band.session_of(0).unwrap();
+            assert!(session.earned < 12.0);
+            teufs.push(session.teuf);
+        }
+        assert_eq!(teufs[8], 200.0);
+        assert!(teufs[9] < 200.0);
+        assert!(teufs[38] < 15.0);
     }
 
     #[test]
@@ -882,6 +934,8 @@ mod tests {
             start: 100,
             members: vec![member.clone()],
             teuf: 0.0,
+            earned: 0.0,
+            held: 0,
         };
         let chord = due(&session, &member, 99, 100);
         let ticks: Vec<_> = chord.iter().map(|d| (d.tick, d.index)).collect();

@@ -210,7 +210,7 @@ the level's name, from "calme" through "bonne ambiance" (30), "TEUF !" (100) and
 "TEUF DE OUF !" (200) to "TEUF DU SIÈCLE !" (1000). It heads for
 
 ```text
-10 × Σ musicians [ accuracy^1.5 × drunk ] × (1 + 0.1 × musicians) × (1 + 0.05 × dancers) × (0.85 + 0.05 × t) × (1 + 0.1 × fireworks)
+10 × Σ musicians [ accuracy^1.5 × drunk ] × (1 + 0.1 × musicians) × (1 + 0.05 × dancers) × (0.85 + 0.05 × t) × (1 + 0.1 × fireworks) × (1 + 0.1 × others)
 ```
 
 - `accuracy`, 0 to 1: the share of a musician's notes that came out right over the last 8 bars
@@ -228,6 +228,15 @@ the level's name, from "calme" through "bonne ambiance" (30), "TEUF !" (100) and
 - `t`: the instruments' mean tone tier, 0 Normal to 4 Legendary.
 - `fireworks`: those that burst within 32 blocks of the band, however high, in the last 20 s; five
   at most count. A rocket with no star doesn't.
+
+- `others`: how many other tunes each musician played lately, 0 to 4, the band's mean: the tunes
+  among the last four they played for 30 s at least, this one aside. The same tune again and again
+  brings it back to nothing; 20 minutes without playing too.
+
+When a band stops, its players keep their teuf for 10 seconds, shown on their screen: start the next
+tune by then and it goes on from there, and doesn't fall for its first 10 seconds, time for the
+others to join. After that it loses 20 % a second. What was brought makes no record: only what the
+band on stage deserves does.
 
 It moves 15 % of the way there each second. One perfect sober musician with a Rare instrument makes
 11, four make 56, eight a little tipsy with ten dancers about 300. Every number is at the top of

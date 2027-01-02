@@ -11,7 +11,7 @@ use crate::records::Records;
 use crate::repertoire::{Progress, Repertoire};
 use crate::session::{self, Band, Outcome, Place, Player, Session};
 use crate::stats::Stats;
-use crate::teuf::{self, Drinks};
+use crate::teuf::{self, Drinks, Lately};
 use crate::tunes::{Tune, Tunes, part_label};
 use mod_api::serde_json::{Value, json};
 use mod_api::{
@@ -129,6 +129,8 @@ pub struct Server {
     bursts: Bursts,
     /// How drunk each player is.
     drinks: Drinks,
+    /// What each player played lately.
+    lately: Lately,
     /// The fireworks that burst lately: when and where. Not in which level:
     /// the rocket is gone by then.
     fireworks: Vec<(i64, [f64; 3])>,
@@ -320,19 +322,27 @@ impl Server {
             reading,
         ) {
             Outcome::Started(id) => {
+                self.brought(id, uuid);
                 self.send_session(host, id);
+                let others = self.lately.others(uuid, id, tune, self.now);
+                let change = match (others as f64 * teuf::PER_TUNE * 100.0).round() {
+                    0.0 => String::new(),
+                    percent => format!(" Ça change : teuf +{percent} %."),
+                };
                 format!(
-                    "Tu joues « {} »{}.",
+                    "Tu joues « {} »{}.{change}",
                     music.name,
                     self.part_said(id, asking.entity)
                 )
             }
             Outcome::Joined(id) => {
+                self.brought(id, uuid);
                 self.send_session(host, id);
                 let part = self.part_said(id, asking.entity);
                 format!("Tu rejoins la fanfare : « {near} »{part}.")
             }
             Outcome::Reading(id) => {
+                self.brought(id, uuid);
                 self.send_session(host, id);
                 let part = self.part_said(id, asking.entity);
                 format!("Tu déchiffres « {near} »{part} : gare aux fausses notes !")
@@ -349,6 +359,12 @@ impl Server {
             Outcome::CantRead => format!("Tu ne connais pas « {near} » {on}."),
         };
         action_bar(host, player, &line);
+    }
+
+    /// `uuid` comes to session `id` with what is left of their last teuf.
+    fn brought(&mut self, id: u32, uuid: u128) {
+        let teuf = self.lately.brings(uuid, self.now);
+        self.band.brought(id, teuf, self.now);
     }
 
     /// " (Trompette 2)": the part `entity` plays in session `id`, when its
@@ -686,7 +702,7 @@ impl Server {
             {
                 continue;
             }
-            let teuf = teuf::whole(session.teuf);
+            let teuf = teuf::whole(session.earned);
             let mut names = Vec::new();
             let mut beaten = Vec::new();
             let mut players = Vec::new();
@@ -766,7 +782,8 @@ impl Server {
             .collect();
         self.was = here;
         let (notes, drinks, audience) = (&self.notes, &self.drinks, &self.audience);
-        let musician = |_: &Session, member: &session::Member| {
+        let lately = &self.lately;
+        let musician = |s: &Session, member: &session::Member| {
             let right = notes.get(&member.entity).map_or((0, 0), |n| {
                 let right = n.iter().filter(|(_, r)| *r).count();
                 (right, n.len())
@@ -775,13 +792,14 @@ impl Server {
                 (_, 0) => 1.0 - member.quality.wrong,
                 (r, n) => r as f64 / n as f64,
             };
-            let drunk = by_entity
-                .get(&member.entity)
-                .map_or(0, |p| drinks.level(p.uuid(), now));
+            let uuid = by_entity.get(&member.entity).map(|p| p.uuid());
+            let drunk = uuid.map_or(0, |u| drinks.level(u, now));
+            let others = uuid.map_or(0, |u| lately.others(u, s.id, s.tune, now));
             teuf::Musician {
                 accuracy,
                 drunk,
                 tier: member.quality.tier,
+                others,
             }
         };
         let positions: Vec<(u32, [f64; 3])> = self
@@ -824,6 +842,14 @@ impl Server {
             .collect();
         let fireworks = |s: &Session| above.get(&s.id).copied().unwrap_or(0);
         self.band.warm_up(now, musician, dancers, fireworks);
+        for session in &self.band.sessions {
+            for member in session.members.iter().filter(|m| m.joined <= now) {
+                if let Some(player) = by_entity.get(&member.entity) {
+                    let (id, tune, teuf) = (session.id, session.tune, session.earned);
+                    self.lately.plays(player.uuid(), id, tune, teuf, now);
+                }
+            }
+        }
     }
 
     /// The records beaten by the bands that just finished, or whose teuf

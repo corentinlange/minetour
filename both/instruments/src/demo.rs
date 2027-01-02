@@ -56,6 +56,8 @@ fn band(session_id: u32, tune: usize, rarity: Rarity, at: i64, bars: u32, out: &
         start: at,
         members,
         teuf: 0.0,
+        earned: 0.0,
+        held: 0,
     };
     for member in &session.members {
         for due in session::due(&session, member, at - 1, upto) {

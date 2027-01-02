@@ -563,6 +563,38 @@ pub fn panel_click(host: &mut dyn ClientHost, size: [f32; 2], mouse: [f32; 2]) {
 
 // ---- The HUD ----
 
+/// The player's teuf, in a box this high; where the box is.
+fn teuf_box(
+    c: &Client,
+    draw: &mut dyn DrawContext,
+    corners: &mut Corners,
+    height: f32,
+) -> (f32, f32) {
+    let teuf = teuf::whole(c.teuf);
+    let label = teuf::label(teuf);
+    let value = format!("Teuf {teuf}");
+    let width = 3.0 + draw.text_width(&value) + 50.0 + draw.text_width(label) + 4.0;
+    // A long name doesn't fit beside the hotbar: above it, and the food.
+    let lift = if width > draw.size()[0] / 2.0 - 95.0 {
+        40.0
+    } else {
+        0.0
+    };
+    let (x, y) = corners.place(Corner::BottomRight, width, height + lift);
+    draw.fill([x, y, width, height], 0x7800_0000);
+    draw.text(&value, [x + 3.0, y + 3.0], TITLE, true);
+    // No top: the bar fills up to the next level, then starts again.
+    let bar = [x + 7.0 + draw.text_width(&value), y + 5.0, 40.0, 4.0];
+    let color = COLOURS[(teuf::level(teuf) / 3).min(COLOURS.len() - 1)];
+    draw.fill(bar, 0xff30_3030);
+    draw.fill(
+        [bar[0], bar[1], bar[2] * teuf::progress(teuf), bar[3]],
+        color,
+    );
+    draw.text(label, [bar[0] + bar[2] + 4.0, y + 3.0], TEXT, true);
+    (x, y)
+}
+
 /// With an instrument in hand: the band's teuf while playing in one, or
 /// the band close by and whether one can join it.
 pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corners: &mut Corners) {
@@ -573,35 +605,18 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
     if let Some(session) = c.my_session(host) {
         let mine = session.members.iter().find(|m| Some(m.entity) == me);
         let reading = mine.filter(|m| m.reading.is_some());
-        let teuf = teuf::whole(c.teuf);
-        let label = teuf::label(teuf);
-        let value = format!("Teuf {teuf}");
-        let width = 3.0 + draw.text_width(&value) + 50.0 + draw.text_width(label) + 4.0;
         let height = if reading.is_some() { 24.0 } else { 14.0 };
-        // A long name doesn't fit beside the hotbar: above it, and the food.
-        let lift = if width > draw.size()[0] / 2.0 - 95.0 {
-            40.0
-        } else {
-            0.0
-        };
-        let (x, y) = corners.place(Corner::BottomRight, width, height + lift);
-        draw.fill([x, y, width, height], 0x7800_0000);
-        draw.text(&value, [x + 3.0, y + 3.0], TITLE, true);
-        // No top: the bar fills up to the next level, then starts again.
-        let bar = [x + 7.0 + draw.text_width(&value), y + 5.0, 40.0, 4.0];
-        let color = COLOURS[(teuf::level(teuf) / 3).min(COLOURS.len() - 1)];
-        draw.fill(bar, 0xff30_3030);
-        draw.fill(
-            [bar[0], bar[1], bar[2] * teuf::progress(teuf), bar[3]],
-            color,
-        );
-        draw.text(label, [bar[0] + bar[2] + 4.0, y + 3.0], TEXT, true);
+        let (x, y) = teuf_box(c, draw, corners, height);
         if let Some(mine) = reading {
             let learned = c.learned(session.tune, mine.instrument);
             let said = format!("déchiffré à {learned} %");
             draw.text(&said, [x + 3.0, y + 13.0], GREY, true);
         }
         return;
+    }
+    // What is left of it to start the next tune with.
+    if teuf::whole(c.teuf) > 0 {
+        teuf_box(c, draw, corners, 14.0);
     }
     let Some(session) = c.near_session(host) else {
         return;
@@ -668,6 +683,8 @@ mod tests {
             start: 100,
             members: Vec::new(),
             teuf: 0.0,
+            earned: 0.0,
+            held: 0,
         };
         assert_eq!(bar_of(&session, 100), (1, 8));
         assert_eq!(bar_of(&session, 100 + 3 * bar + 1), (4, 8));
