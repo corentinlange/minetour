@@ -1,9 +1,5 @@
 {
   "template": "minecraft:wandering_trader",
-  "width": 1.95,
-  "height": 2.5,
-  "is_pushable": false,
-  "do_push": false,
   "sounds": {
     "ambient": "none",
     "hurt": "none",
