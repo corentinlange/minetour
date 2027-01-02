@@ -12,11 +12,11 @@ use crate::memo::Recorder;
 use crate::movie::{self, Movie};
 use crate::pose::{self, Hold};
 use crate::proto::{
-    self, Album, Ask, Call, Directory, Glance, Line, Locate, Lookup, MemoLevel, Music, Notice,
-    NoticeKind, Peer, Person, Saved, Spot, Thread, Upload,
+    self, Album, Ask, Call, Directory, GENERAL, Glance, Line, Locate, Lookup, MemoLevel, Music,
+    Notice, NoticeKind, Peer, Person, Saved, Spot, Thread, Upload,
 };
 use crate::shop::{self, Dice, Market, Offer, Till};
-use crate::store::Store;
+use crate::store::{Message, Store};
 use crate::tube::Tube;
 use crate::voice::{self, Done, Job, Jukebox};
 use crate::{clock, png, video};
@@ -37,10 +37,13 @@ pub const CRACKED: &str = "smartphone:phone_cracked";
 /// The least time between two photos of a player.
 const PAUSE: Duration = Duration::from_millis(1500);
 /// Messages of a conversation a phone gets.
-const THREAD: usize = 50;
+const THREAD: usize = 100;
+/// The least time between two messages of a player to everyone.
+const GENERAL_PAUSE: Duration = Duration::from_secs(1);
 /// Shared positions go out every this many ticks: twice a second.
 const POSITIONS_EVERY: u32 = 10;
-/// Who is on a call without a phone, what music ended: checked every second.
+/// Who is on a call without a phone, what music ended, what was said to
+/// everyone: checked every second.
 const CHECK_EVERY: u32 = 20;
 /// Where sounds play from follows a phone on the ground this often.
 const SOURCES_EVERY: u32 = 5;
@@ -213,6 +216,10 @@ pub struct Server {
     /// The photo each player is sending, as far as it came.
     uploads: HashMap<u128, Upload>,
     last_photo: HashMap<u128, Instant>,
+    /// When each player last wrote to everyone.
+    last_general: HashMap<u128, Instant>,
+    /// Something was said to everyone: the phones don't know yet.
+    general_news: bool,
     /// What waits to be sent to each player, in order.
     outbox: HashMap<u128, VecDeque<(&'static str, Vec<u8>)>>,
     calls: Calls,
@@ -295,6 +302,7 @@ impl Server {
             log::info!("smartphone: {name}'s number {old:04} is a service's, now {number:04}");
         }
         let first = store.give_phone(uuid);
+        store.meet_general(uuid);
         save(store);
         if first && let Some(player) = host.player(uuid) {
             give_phone(host, player);
@@ -680,7 +688,11 @@ impl Server {
             }
             Ask::Thread(with) => {
                 if store.mark_read(uuid, with) {
-                    save(store);
+                    // Everyone reads what is said to everyone: that is
+                    // saved with the next message, or when they leave.
+                    if with != GENERAL {
+                        save(store);
+                    }
                     self.directory(host, uuid);
                 }
                 self.thread(uuid, with);
@@ -776,7 +788,7 @@ impl Server {
                 return;
             }
             Ask::RecordStart(to) => {
-                if store.number(to).is_some() && to != uuid && !self.memos.contains_key(&uuid) {
+                if store.may_write(uuid, to) && !self.memos.contains_key(&uuid) {
                     voice::record_scene(host, uuid);
                     let recording = Recording {
                         to,
@@ -793,7 +805,7 @@ impl Server {
             }
             Ask::MemoStart(to) => {
                 let free = !self.recordings.contains_key(&uuid) && !self.memos.contains_key(&uuid);
-                if store.number(to).is_none() || to == uuid || !free {
+                if !store.may_write(uuid, to) || !free {
                     self.queue(uuid, proto::MEMO_LEVEL, MemoLevel::STOPPED.write());
                 } else if !voice::installed(host) {
                     self.queue(uuid, proto::MEMO_LEVEL, MemoLevel::STOPPED.write());
@@ -949,7 +961,7 @@ impl Server {
         let Some(recording) = self.recordings.remove(&uuid) else {
             return;
         };
-        if !send || recording.frames.is_empty() {
+        if !send || recording.frames.is_empty() || !self.in_time(uuid, recording.to) {
             return;
         }
         let length = recording.since.elapsed();
@@ -1004,20 +1016,52 @@ impl Server {
             return;
         }
         save(store);
-        let from_name = store.name(uuid).to_owned();
-        self.thread(uuid, to);
-        self.directory(host, uuid);
+        self.sent(host, uuid, to, NoticeKind::Video, "t'a envoyé une vidéo", 0);
+    }
+
+    /// Whether `from` may write to `to` now: to everyone, not twice within
+    /// [`GENERAL_PAUSE`].
+    fn in_time(&mut self, from: u128, to: u128) -> bool {
+        if to != GENERAL {
+            return true;
+        }
+        let now = Instant::now();
+        let last = self.last_general.get(&from);
+        if last.is_some_and(|t| now - *t < GENERAL_PAUSE) {
+            self.notice(from, Notice::info("Doucement ! Un message à la fois."));
+            return false;
+        }
+        self.last_general.insert(from, now);
+        true
+    }
+
+    /// A message of `from` to `to` is kept: both phones show it, and `to`
+    /// is told. Everyone's learn of it within a second, without a word:
+    /// only their unread count goes up.
+    fn sent(
+        &mut self,
+        host: &dyn ServerHost,
+        from: u128,
+        to: u128,
+        kind: NoticeKind,
+        text: &str,
+        photo: u32,
+    ) {
+        self.thread(from, to);
+        self.directory(host, from);
+        if to == GENERAL {
+            self.general_news = true;
+            return;
+        }
         self.directory(host, to);
-        self.notice(
-            to,
-            Notice {
-                kind: NoticeKind::Video,
-                from: uuid,
-                title: from_name,
-                text: "t'a envoyé une vidéo".into(),
-                photo: 0,
-            },
-        );
+        let notice = Notice {
+            kind,
+            from,
+            title: self.name(from),
+            text: text.to_owned(),
+            photo,
+        };
+        self.notice(to, notice);
     }
 
     /// Takes the voice that came for each voice message being recorded,
@@ -1064,10 +1108,13 @@ impl Server {
             self.notice(uuid, Notice::info(line));
             return;
         };
+        let to = recording.to;
+        if !self.in_time(uuid, to) {
+            return;
+        }
         let Some(store) = &mut self.store else {
             return;
         };
-        let to = recording.to;
         let seconds = memo.seconds();
         if let Err(e) = store.memo(uuid, to, clock::now_secs(), seconds, wave, &memo.write()) {
             log::error!("smartphone: saving a voice message: {e}");
@@ -1078,23 +1125,9 @@ impl Server {
             return;
         }
         save(store);
-        let from_name = store.name(uuid).to_owned();
-        self.thread(uuid, to);
-        self.directory(host, uuid);
-        self.directory(host, to);
-        self.notice(
-            to,
-            Notice {
-                kind: NoticeKind::Text,
-                from: uuid,
-                title: from_name,
-                text: format!(
-                    "t'a envoyé un message vocal ({})",
-                    crate::ui::duration(u32::from(seconds))
-                ),
-                photo: 0,
-            },
-        );
+        let length = crate::ui::duration(u32::from(seconds));
+        let text = format!("t'a envoyé un message vocal ({length})");
+        self.sent(host, uuid, to, NoticeKind::Text, &text, 0);
     }
 
     /// `uuid` plays a video message, its voice from their phone.
@@ -1361,63 +1394,46 @@ impl Server {
         self.call_events(host, events);
     }
 
-    /// Puts a photo in `to`'s gallery, even while they are away.
+    /// Puts a photo in `to`'s gallery, even while they are away, or shows
+    /// it to everyone.
     fn send(&mut self, host: &mut dyn ServerHost, from: u128, photo: u32, to: u128) {
+        if !self.may_write(from, to) || !self.in_time(from, to) {
+            return;
+        }
         let Some(store) = &mut self.store else {
             return;
         };
-        if to == from {
-            return;
-        }
-        // Only to someone who has a phone number: a player of this server.
-        if store.number(to).is_none() {
-            return;
-        }
         // A message in their conversation, the photo in their gallery.
         store.share(from, to, clock::now_secs(), photo);
         save(store);
-        let from_name = store.name(from).to_owned();
-        self.thread(from, to);
-        self.directory(host, from);
-        self.directory(host, to);
-        self.notice(
+        self.sent(
+            host,
+            from,
             to,
-            Notice {
-                kind: NoticeKind::Photo,
-                from,
-                title: from_name,
-                text: "t'a envoyé une photo".into(),
-                photo,
-            },
+            NoticeKind::Photo,
+            "t'a envoyé une photo",
+            photo,
         );
-        self.album(to);
+        if to != GENERAL {
+            self.album(to);
+        }
     }
 
     fn text(&mut self, host: &mut dyn ServerHost, from: u128, to: u128, text: &str) {
+        let text = crate::store::clean_text(text);
+        if text.is_empty() || !self.may_write(from, to) || !self.in_time(from, to) {
+            return;
+        }
         let Some(store) = &mut self.store else {
             return;
         };
-        let text = crate::store::clean_text(text);
-        // Only to someone who has a phone number: a player of this server.
-        if text.is_empty() || to == from || store.number(to).is_none() {
-            return;
-        }
         store.text(from, to, clock::now_secs(), &text);
         save(store);
-        let from_name = store.name(from).to_owned();
-        self.thread(from, to);
-        self.directory(host, from);
-        self.directory(host, to);
-        self.notice(
-            to,
-            Notice {
-                kind: NoticeKind::Text,
-                from,
-                title: from_name,
-                text,
-                photo: 0,
-            },
-        );
+        self.sent(host, from, to, NoticeKind::Text, &text, 0);
+    }
+
+    fn may_write(&self, from: u128, to: u128) -> bool {
+        self.store.as_ref().is_some_and(|s| s.may_write(from, to))
     }
 
     fn thread(&mut self, uuid: u128, with: u128) {
@@ -1429,6 +1445,11 @@ impl Server {
             .into_iter()
             .map(|m| Line {
                 mine: m.from == uuid,
+                author: if with == GENERAL {
+                    store.name(m.from).to_owned()
+                } else {
+                    String::new()
+                },
                 sent: m.sent,
                 text: m.text.clone(),
                 photo: m.photo,
@@ -1600,10 +1621,21 @@ impl Server {
                 people.push(other);
             }
         }
+        let last = store.thread(uuid, GENERAL, 1).pop();
+        let general = Person {
+            uuid: GENERAL,
+            name: "Tout le monde".into(),
+            unread: store.unread_from(uuid, GENERAL) as u16,
+            last: last.map_or_else(String::new, |m| {
+                format!("{} : {}", store.name(m.from), preview(m))
+            }),
+            last_sent: last.map_or(0, |m| m.sent),
+            ..Person::default()
+        };
         let people = people
             .into_iter()
             .map(|who| {
-                let last = store.thread(uuid, who, 1).first().map(|m| (*m).clone());
+                let last = store.thread(uuid, who, 1).pop();
                 // Whether someone is on, and since when not, only for
                 // the player's contacts.
                 let contact = store.contacts(uuid).contains(&who);
@@ -1619,22 +1651,13 @@ impl Server {
                         0
                     },
                     unread: store.unread_from(uuid, who).min(999) as u16,
-                    last: last.as_ref().map_or_else(String::new, |m| {
-                        if m.clip != 0 {
-                            "Vidéo".to_owned()
-                        } else if m.memo != 0 {
-                            "Message vocal".to_owned()
-                        } else if m.photo != 0 {
-                            "Photo".to_owned()
-                        } else {
-                            m.text.clone()
-                        }
-                    }),
+                    last: last.map_or("", preview).to_owned(),
                     last_sent: last.map_or(0, |m| m.sent),
                     reached: strangers.get(&who).map_or(0, |s| s.0),
                     called: strangers.get(&who).is_some_and(|s| s.1),
                 }
             })
+            .chain([general])
             .collect();
         let directory = Directory {
             number: store.number(uuid).unwrap_or(0),
@@ -1952,6 +1975,12 @@ impl Server {
         self.send_filmed(host);
         self.listen(host);
         if self.ticks.is_multiple_of(CHECK_EVERY) {
+            if std::mem::take(&mut self.general_news) {
+                let here: Vec<u128> = self.here.iter().copied().collect();
+                for uuid in here {
+                    self.directory(host, uuid);
+                }
+            }
             self.check_phones(host);
             let playing: Vec<u128> = self
                 .music
@@ -2180,6 +2209,19 @@ fn give_phone(host: &mut dyn ServerHost, player: PlayerRef) {
     }
 }
 
+/// A message on the line of its conversation, in the list.
+fn preview(m: &Message) -> &str {
+    if m.clip != 0 {
+        "Vidéo"
+    } else if m.memo != 0 {
+        "Message vocal"
+    } else if m.photo != 0 {
+        "Photo"
+    } else {
+        &m.text
+    }
+}
+
 /// A phone number, drawn at random.
 fn random_number() -> u16 {
     (RandomState::new().hash_one(Instant::now()) % 10_000) as u16
@@ -2207,6 +2249,19 @@ fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writing_to_everyone_takes_a_pause() {
+        let mut server = Server::default();
+        assert!(server.in_time(7, GENERAL));
+        assert!(!server.in_time(7, GENERAL));
+        assert!(server.in_time(8, GENERAL), "each their own");
+        assert!(server.in_time(7, 8) && server.in_time(7, 8));
+        if let Some(last) = server.last_general.get_mut(&7) {
+            *last -= GENERAL_PAUSE;
+        }
+        assert!(server.in_time(7, GENERAL));
+    }
 
     #[test]
     fn a_phone_is_seen_by_who_looks_at_it_close_enough() {

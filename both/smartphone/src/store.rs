@@ -2,10 +2,10 @@
 //! `photos/<id>.png` for each photo, `clips/<id>.clip` for each video
 //! message, `voice/<id>.voice` for each voice message, and `index.json` for
 //! who took each photo and who has it, the photos printed, every player's
-//! number and contacts, and the messages.
+//! number and contacts, the messages, and those to everyone.
 use crate::clock;
 use crate::json::Json;
-use crate::proto::Entry;
+use crate::proto::{Entry, GENERAL};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -21,7 +21,8 @@ pub struct Photo {
     pub to: Vec<u128>,
 }
 
-/// A message: a text, a photo or a video sent.
+/// A message: a text, a photo or a video sent, to a player or to
+/// everyone ([`GENERAL`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     pub id: u32,
@@ -41,8 +42,23 @@ pub struct Message {
     pub wave: Vec<u8>,
 }
 
+impl Message {
+    fn is_media(&self) -> bool {
+        self.photo != 0 || self.clip != 0 || self.memo != 0
+    }
+
+    /// Whether `who` sent or received it.
+    fn is_for(&self, who: u128) -> bool {
+        self.from == who || self.to == who || self.to == GENERAL
+    }
+}
+
 /// The longest text message, in characters.
 pub const MAX_TEXT: usize = 200;
+/// Messages to everyone kept, and those with a photo, a video or a voice
+/// among them: the oldest go first.
+pub const GENERAL_KEPT: usize = 100;
+pub const GENERAL_MEDIA: usize = 30;
 /// How long someone who called or wrote is offered as a contact, in seconds.
 const STRANGER: i64 = 7 * 86_400;
 /// The most calls with strangers kept for a player.
@@ -71,6 +87,11 @@ pub struct Store {
     /// when (Unix time). One per person, the latest last.
     calls: BTreeMap<u128, Vec<(u128, i64)>>,
     messages: Vec<Message>,
+    /// The messages to everyone, kept once for all.
+    general: Vec<Message>,
+    /// The last message to everyone each player read, or that was there
+    /// when they first came.
+    general_read: BTreeMap<u128, u32>,
     next_message: u32,
     next_clip: u32,
     next_memo: u32,
@@ -134,6 +155,9 @@ impl Store {
             if player.get("phone") == Some(&Json::Bool(true)) {
                 self.phones.insert(who);
             }
+            if let Some(read) = player.get("general_read").and_then(id) {
+                self.general_read.insert(who, read);
+            }
             if let Some(seen) = player.get("seen").and_then(Json::number) {
                 self.seen.insert(who, seen as i64);
             }
@@ -175,37 +199,21 @@ impl Store {
                 self.calls.insert(who, calls);
             }
         }
-        for message in index.get("messages").map_or(&[][..], Json::array) {
-            let (Some(message_id), Some(from), Some(to), Some(text)) = (
-                message.get("id").and_then(id),
-                message.get("from").and_then(uuid),
-                message.get("to").and_then(uuid),
-                message.get("text").and_then(Json::str),
-            ) else {
-                continue;
-            };
-            self.messages.push(Message {
-                id: message_id,
-                from,
-                to,
-                sent: message.get("sent").and_then(Json::number).unwrap_or(0.0) as i64,
-                text: text.to_owned(),
-                photo: message.get("photo").and_then(id).unwrap_or(0),
-                clip: message.get("clip").and_then(id).unwrap_or(0),
-                seconds: message.get("seconds").and_then(id).unwrap_or(0) as u16,
-                memo: message.get("voice").and_then(id).unwrap_or(0),
-                wave: message
-                    .get("wave")
-                    .and_then(Json::str)
-                    .map(from_hex)
-                    .unwrap_or_default(),
-            });
-            self.next_message = self.next_message.max(message_id + 1);
-        }
-        let last_clip = self.messages.iter().map(|m| m.clip).max().unwrap_or(0);
-        self.next_clip = last_clip + 1;
-        let last_memo = self.messages.iter().map(|m| m.memo).max().unwrap_or(0);
-        self.next_memo = last_memo + 1;
+        let messages = |key| index.get(key).map_or(&[][..], Json::array).iter();
+        self.messages
+            .extend(messages("messages").filter_map(read_message));
+        self.general
+            .extend(messages("general").filter_map(read_message));
+        // Messages to everyone go with time: their ids are kept apart, not
+        // to be given again.
+        let next = |key| index.get(key).and_then(id).unwrap_or(1);
+        let after = |id: fn(&Message) -> u32| self.all().map(id).max().unwrap_or(0) + 1;
+        let next_message = after(|m| m.id).max(next("next_message"));
+        let next_clip = after(|m| m.clip).max(next("next_clip"));
+        let next_memo = after(|m| m.memo).max(next("next_voice"));
+        self.next_message = next_message;
+        self.next_clip = next_clip;
+        self.next_memo = next_memo;
         let printed = index.get("printed").map_or(&[][..], Json::array);
         self.printed.extend(printed.iter().filter_map(id));
         if let Some(next) = index.get("next").and_then(id) {
@@ -243,6 +251,7 @@ impl Store {
             .chain(self.seen.keys())
             .chain(self.contacts.keys())
             .chain(self.calls.keys())
+            .chain(self.general_read.keys())
             .chain(self.unread.iter().map(|(who, _)| who))
             .chain(self.unseen.iter().map(|(who, _)| who))
             .chain(self.removed.iter().map(|(who, _)| who))
@@ -264,6 +273,10 @@ impl Store {
                     ("when".into(), Json::Number(when as f64)),
                 ])
             });
+            let read = self
+                .general_read
+                .get(&who)
+                .map_or(Json::Null, |&id| Json::Number(f64::from(id)));
             let seen = self
                 .last_seen(who)
                 .map_or(Json::Null, |t| Json::Number(t as f64));
@@ -281,35 +294,20 @@ impl Store {
                 ("removed".into(), ids(&self.removed)),
                 ("unseen".into(), ids(&self.unseen)),
                 ("unread".into(), ids(&self.unread)),
+                ("general_read".into(), read),
             ])
         });
-        let messages = self.messages.iter().map(|m| {
-            let mut fields = vec![
-                ("id".into(), Json::Number(f64::from(m.id))),
-                ("from".into(), string(&format_uuid(m.from))),
-                ("to".into(), string(&format_uuid(m.to))),
-                ("sent".into(), Json::Number(m.sent as f64)),
-                ("text".into(), string(&m.text)),
-            ];
-            if m.photo != 0 {
-                fields.push(("photo".into(), Json::Number(f64::from(m.photo))));
-            }
-            if m.clip != 0 {
-                fields.push(("clip".into(), Json::Number(f64::from(m.clip))));
-                fields.push(("seconds".into(), Json::Number(f64::from(m.seconds))));
-            }
-            if m.memo != 0 {
-                fields.push(("voice".into(), Json::Number(f64::from(m.memo))));
-                fields.push(("seconds".into(), Json::Number(f64::from(m.seconds))));
-                fields.push(("wave".into(), string(&to_hex(&m.wave))));
-            }
-            Json::Object(fields)
-        });
+        let number = |n: u32| Json::Number(f64::from(n));
+        let messages = |list: &[Message]| Json::Array(list.iter().map(write_message).collect());
         Json::Object(vec![
-            ("next".into(), Json::Number(f64::from(self.next))),
+            ("next".into(), number(self.next)),
+            ("next_message".into(), number(self.next_message)),
+            ("next_clip".into(), number(self.next_clip)),
+            ("next_voice".into(), number(self.next_memo)),
             ("photos".into(), Json::Array(photos.collect())),
             ("players".into(), Json::Array(players.collect())),
-            ("messages".into(), Json::Array(messages.collect())),
+            ("messages".into(), messages(&self.messages)),
+            ("general".into(), messages(&self.general)),
             (
                 "printed".into(),
                 Json::Array(
@@ -541,24 +539,95 @@ impl Store {
 
     // ---- Text messages ----
 
-    /// Keeps a message, unread by `to`. Its id.
-    pub fn text(&mut self, from: u128, to: u128, sent: i64, text: &str) -> u32 {
+    /// Whether `from` may write to `to`: everyone, or someone else who has
+    /// a phone number, a player of this server.
+    pub fn may_write(&self, from: u128, to: u128) -> bool {
+        to == GENERAL || (to != from && self.number(to).is_some())
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Message> {
+        self.messages.iter().chain(&self.general)
+    }
+
+    /// Keeps a message, unread by whom it is to, under a new id.
+    fn post(&mut self, message: Message) -> u32 {
         let id = self.next_message;
         self.next_message += 1;
-        self.messages.push(Message {
-            id,
+        let message = Message { id, ..message };
+        if message.to == GENERAL {
+            self.general.push(message);
+            self.trim_general();
+        } else {
+            self.unread.insert((message.to, id));
+            self.messages.push(message);
+        }
+        id
+    }
+
+    /// Lets the oldest messages to everyone go, over [`GENERAL_KEPT`] or
+    /// [`GENERAL_MEDIA`], with their files.
+    fn trim_general(&mut self) {
+        loop {
+            let media = self.general.iter().filter(|m| m.is_media()).count();
+            let old = if media > GENERAL_MEDIA {
+                self.general.iter().position(Message::is_media)
+            } else {
+                (self.general.len() > GENERAL_KEPT).then_some(0)
+            };
+            let Some(old) = old else {
+                return;
+            };
+            let gone = self.general.remove(old);
+            if gone.clip != 0 {
+                self.delete(&format!("clips/{}.clip", gone.clip));
+            }
+            if gone.memo != 0 {
+                self.delete(&format!("voice/{}.voice", gone.memo));
+            }
+            if gone.photo != 0 {
+                self.forget_photo(gone.photo);
+            }
+        }
+    }
+
+    /// Deletes photo `id` if it shows nowhere any more: no gallery, no
+    /// conversation, no wall.
+    fn forget_photo(&mut self, id: u32) {
+        let Some(photo) = self.photo(id) else {
+            return;
+        };
+        let in_gallery = |who: &u128| !self.removed.contains(&(*who, id));
+        if in_gallery(&photo.author)
+            || photo.to.iter().any(in_gallery)
+            || self.printed.contains(&id)
+            || self.all().any(|m| m.photo == id)
+        {
+            return;
+        }
+        self.photos.retain(|p| p.id != id);
+        self.removed.retain(|(_, photo)| *photo != id);
+        self.delete(&format!("photos/{id}.png"));
+    }
+
+    fn delete(&self, file: &str) {
+        if let Err(e) = fs::remove_file(self.dir.join(file)) {
+            log::warn!("smartphone: deleting {file}: {e}");
+        }
+    }
+
+    /// Keeps a text message. Its id.
+    pub fn text(&mut self, from: u128, to: u128, sent: i64, text: &str) -> u32 {
+        self.post(Message {
             from,
             to,
             sent,
             text: clean_text(text),
             ..Message::default()
-        });
-        self.unread.insert((to, id));
-        id
+        })
     }
 
-    /// Keeps a video message from `from` to `to`, unread by `to`: `file`
-    /// is already checked. Its clip's id.
+    /// Keeps a video message from `from` to `to`: `file` is already
+    /// checked. Its clip's id.
     pub fn clip(
         &mut self,
         from: u128,
@@ -572,10 +641,7 @@ impl Store {
         fs::create_dir_all(&clips)?;
         fs::write(clips.join(format!("{clip}.clip")), file)?;
         self.next_clip += 1;
-        let id = self.next_message;
-        self.next_message += 1;
-        self.messages.push(Message {
-            id,
+        self.post(Message {
             from,
             to,
             sent,
@@ -583,24 +649,22 @@ impl Store {
             seconds,
             ..Message::default()
         });
-        self.unread.insert((to, id));
         Ok(clip)
     }
 
     /// A video message's file, for `who` if they sent or received it.
     pub fn clip_file(&self, who: u128, clip: u32) -> Option<Vec<u8>> {
         let theirs = self
-            .messages
-            .iter()
-            .any(|m| m.clip == clip && clip != 0 && (m.from == who || m.to == who));
+            .all()
+            .any(|m| m.clip == clip && clip != 0 && m.is_for(who));
         if !theirs {
             return None;
         }
         fs::read(self.dir.join("clips").join(format!("{clip}.clip"))).ok()
     }
 
-    /// Keeps a voice message from `from` to `to`, unread by `to`: `file`
-    /// is already checked. Its id.
+    /// Keeps a voice message from `from` to `to`: `file` is already
+    /// checked. Its id.
     pub fn memo(
         &mut self,
         from: u128,
@@ -615,10 +679,7 @@ impl Store {
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(format!("{memo}.voice")), file)?;
         self.next_memo += 1;
-        let id = self.next_message;
-        self.next_message += 1;
-        self.messages.push(Message {
-            id,
+        self.post(Message {
             from,
             to,
             sent,
@@ -627,16 +688,14 @@ impl Store {
             wave,
             ..Message::default()
         });
-        self.unread.insert((to, id));
         Ok(memo)
     }
 
     /// A voice message's file, for `who` if they sent or received it.
     pub fn memo_file(&self, who: u128, memo: u32) -> Option<Vec<u8>> {
         let theirs = self
-            .messages
-            .iter()
-            .any(|m| m.memo == memo && memo != 0 && (m.from == who || m.to == who));
+            .all()
+            .any(|m| m.memo == memo && memo != 0 && m.is_for(who));
         if !theirs {
             return None;
         }
@@ -650,42 +709,36 @@ impl Store {
 
     /// Who sent a video message.
     pub fn clip_author(&self, clip: u32) -> Option<u128> {
-        self.messages
-            .iter()
+        self.all()
             .find(|m| m.clip == clip && clip != 0)
             .map(|m| m.from)
     }
 
-    /// Keeps photo `photo` sent by `from` to `to` in their conversation. It
-    /// is new to `to` as long as the photo is ([`Store::is_unseen`]), not
-    /// an unread message: the gallery counts it.
     /// `from` sends their photo to `to`: a message in their conversation,
     /// unread by `to`, and the photo in `to`'s gallery. It counts once, as
-    /// a message: not also as a new photo in the gallery.
+    /// a message: not also as a new photo in the gallery. Sent to everyone,
+    /// it goes in nobody's gallery.
     pub fn share(&mut self, from: u128, to: u128, sent: i64, photo: u32) -> u32 {
-        self.send(photo, to);
-        self.unseen.remove(&(to, photo));
-        let id = self.photo_message(from, to, sent, photo);
-        self.unread.insert((to, id));
-        id
-    }
-
-    fn photo_message(&mut self, from: u128, to: u128, sent: i64, photo: u32) -> u32 {
-        let id = self.next_message;
-        self.next_message += 1;
-        self.messages.push(Message {
-            id,
+        if to != GENERAL {
+            self.send(photo, to);
+            self.unseen.remove(&(to, photo));
+        }
+        self.post(Message {
             from,
             to,
             sent,
             photo,
             ..Message::default()
-        });
-        id
+        })
     }
 
-    /// The last `count` messages between `a` and `b`, oldest first.
+    /// The last `count` messages between `a` and `b`, or to everyone when
+    /// `b` is [`GENERAL`], oldest first.
     pub fn thread(&self, a: u128, b: u128, count: usize) -> Vec<&Message> {
+        if b == GENERAL {
+            let skipped = self.general.len().saturating_sub(count);
+            return self.general[skipped..].iter().collect();
+        }
         let mut thread: Vec<&Message> = self
             .messages
             .iter()
@@ -714,15 +767,32 @@ impl Store {
 
     /// Messages from `from` that `who` hasn't read.
     pub fn unread_from(&self, who: u128, from: u128) -> usize {
+        if from == GENERAL {
+            let read = self.general_read.get(&who).copied().unwrap_or(0);
+            let new = |m: &&Message| m.id > read && m.from != who;
+            return self.general.iter().filter(new).count();
+        }
         self.unread
             .range((who, 0)..=(who, u32::MAX))
             .filter(|(_, id)| self.messages.iter().any(|m| m.id == *id && m.from == from))
             .count()
     }
 
+    /// `who` is on the server: the first time, what everyone said before
+    /// isn't unread.
+    pub fn meet_general(&mut self, who: u128) {
+        let last = self.next_message - 1;
+        self.general_read.entry(who).or_insert(last);
+    }
+
     /// `who` read their conversation with `with`, and saw the photos in
     /// it. False when nothing changed.
     pub fn mark_read(&mut self, who: u128, with: u128) -> bool {
+        if with == GENERAL {
+            let unread = self.unread_from(who, GENERAL) > 0;
+            self.general_read.insert(who, self.next_message - 1);
+            return unread;
+        }
         let ids: Vec<(u32, u32)> = self
             .messages
             .iter()
@@ -739,11 +809,12 @@ impl Store {
 
     /// Whether `who` may see photo `id`: they took it, or it was sent to
     /// them, even if they took it out of their gallery since; or it was
-    /// printed, and hangs on a wall for all to see.
+    /// printed, and hangs on a wall for all to see, or sent to everyone.
     pub fn may_see(&self, who: u128, id: u32) -> bool {
         self.photo(id)
             .is_some_and(|p| p.author == who || p.to.contains(&who))
             || (self.printed.contains(&id) && self.photo(id).is_some())
+            || (id != 0 && self.general.iter().any(|m| m.photo == id))
     }
 
     /// `who`'s album as their phone shows it.
@@ -765,6 +836,53 @@ impl Store {
             .collect()
     }
 }
+
+fn read_message(message: &Json) -> Option<Message> {
+    let number = |key| message.get(key).and_then(Json::number).unwrap_or(0.0);
+    let uuid = |key| message.get(key).and_then(Json::str).and_then(parse_uuid);
+    Some(Message {
+        id: message.get("id")?.number()? as u32,
+        from: uuid("from")?,
+        to: uuid("to")?,
+        sent: number("sent") as i64,
+        text: message.get("text")?.str()?.to_owned(),
+        photo: number("photo") as u32,
+        clip: number("clip") as u32,
+        seconds: number("seconds") as u16,
+        memo: number("voice") as u32,
+        wave: message
+            .get("wave")
+            .and_then(Json::str)
+            .map(from_hex)
+            .unwrap_or_default(),
+    })
+}
+
+fn write_message(m: &Message) -> Json {
+    let string = |s: &str| Json::String(s.to_owned());
+    let number = |n: u32| Json::Number(f64::from(n));
+    let mut fields = vec![
+        ("id".into(), number(m.id)),
+        ("from".into(), string(&format_uuid(m.from))),
+        ("to".into(), string(&format_uuid(m.to))),
+        ("sent".into(), Json::Number(m.sent as f64)),
+        ("text".into(), string(&m.text)),
+    ];
+    if m.photo != 0 {
+        fields.push(("photo".into(), number(m.photo)));
+    }
+    if m.clip != 0 {
+        fields.push(("clip".into(), number(m.clip)));
+        fields.push(("seconds".into(), number(m.seconds.into())));
+    }
+    if m.memo != 0 {
+        fields.push(("voice".into(), number(m.memo)));
+        fields.push(("seconds".into(), number(m.seconds.into())));
+        fields.push(("wave".into(), string(&to_hex(&m.wave))));
+    }
+    Json::Object(fields)
+}
+
 /// Bytes as hexadecimal digits, as a waveform is kept in `index.json`.
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -1086,6 +1204,150 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         assert!(store.may_see(BOB, id));
         assert!(!store.may_see(BOB, id + 1));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn messages_to_everyone_are_kept_once_and_read_by_all() {
+        let dir = scratch("general");
+        let mut store = Store::open(&dir).unwrap();
+        store.meet_general(ALICE);
+        store.text(ALICE, GENERAL, 10, "salut");
+        store.text(BOB, GENERAL, 20, "yo");
+        // Bob comes for the first time now: nothing is new to him.
+        store.meet_general(BOB);
+        assert_eq!(store.unread_from(ALICE, GENERAL), 1, "not her own");
+        assert_eq!(store.unread_from(BOB, GENERAL), 0);
+        store.text(ALICE, GENERAL, 30, "ça va ?");
+        store.meet_general(BOB);
+        assert_eq!(store.unread_from(BOB, GENERAL), 1);
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        let said: Vec<(u128, &str)> = store
+            .thread(BOB, GENERAL, 2)
+            .iter()
+            .map(|m| (m.from, m.text.as_str()))
+            .collect();
+        assert_eq!(said, [(BOB, "yo"), (ALICE, "ça va ?")]);
+        assert_eq!(store.unread_from(BOB, GENERAL), 1);
+        assert!(store.mark_read(BOB, GENERAL));
+        assert!(!store.mark_read(BOB, GENERAL));
+        assert_eq!(store.unread_from(ALICE, GENERAL), 1);
+        // It makes no conversation between them, nor anyone to add.
+        assert!(store.conversations(ALICE).is_empty());
+        assert!(store.thread(ALICE, BOB, 10).is_empty());
+        assert!(store.strangers(ALICE, 40).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn who_may_write_to_whom() {
+        let mut store = Store::default();
+        assert!(store.may_write(ALICE, GENERAL));
+        assert!(!store.may_write(ALICE, BOB), "no such player");
+        store.number_for(BOB, || 42, |_| false);
+        assert!(store.may_write(ALICE, BOB));
+        assert!(!store.may_write(BOB, BOB));
+    }
+
+    #[test]
+    fn what_is_sent_to_everyone_is_for_all_to_see_and_in_no_gallery() {
+        let dir = scratch("general-media");
+        let mut store = Store::open(&dir).unwrap();
+        let photo = store.add(ALICE, 0, b"png").unwrap();
+        assert!(!store.may_see(BOB, photo));
+        store.share(ALICE, GENERAL, 5, photo);
+        let clip = store.clip(ALICE, GENERAL, 6, 3, b"clip").unwrap();
+        let memo = store.memo(ALICE, GENERAL, 7, 3, vec![1], b"voice").unwrap();
+        assert!(store.may_see(BOB, photo));
+        assert!(!store.may_see(BOB, 0));
+        assert!(store.album(BOB).is_empty());
+        assert_eq!(store.clip_file(BOB, clip).as_deref(), Some(&b"clip"[..]));
+        assert_eq!(store.clip_author(clip), Some(ALICE));
+        assert_eq!(store.memo_file(BOB, memo).as_deref(), Some(&b"voice"[..]));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_oldest_messages_to_everyone_go_with_their_files() {
+        let dir = scratch("general-limits");
+        let mut store = Store::open(&dir).unwrap();
+        let kept = store.add(ALICE, 0, b"png").unwrap();
+        let deleted = store.add(ALICE, 0, b"png").unwrap();
+        let private = store.add(ALICE, 0, b"png").unwrap();
+        store.share(ALICE, BOB, 1, private);
+        for photo in [kept, deleted, private] {
+            store.share(ALICE, GENERAL, 1, photo);
+        }
+        for (who, photo) in [(ALICE, deleted), (ALICE, private), (BOB, private)] {
+            store.remove(who, photo);
+        }
+        assert!(store.may_see(BOB, deleted), "still in the conversation");
+        let memo = store.memo(ALICE, GENERAL, 2, 1, vec![], b"v").unwrap();
+        store.text(ALICE, GENERAL, 2, "un texte");
+        let clips: Vec<u32> = (0..GENERAL_MEDIA)
+            .map(|_| store.clip(BOB, GENERAL, 3, 1, b"clip").unwrap())
+            .collect();
+        // The photos and the voice made room for the videos, not the text.
+        let general = store.thread(BOB, GENERAL, usize::MAX);
+        assert_eq!(general.len(), GENERAL_MEDIA + 1);
+        assert_eq!(general[0].text, "un texte");
+        assert!(store.png(kept).is_some(), "in Alice's gallery");
+        assert!(store.png(private).is_some(), "in their conversation");
+        assert!(store.png(deleted).is_none());
+        assert!(store.photo(deleted).is_none());
+        assert!(!store.may_see(BOB, kept));
+        assert!(!dir.join(format!("voice/{memo}.voice")).exists());
+
+        for i in 0..GENERAL_KEPT {
+            store.text(BOB, GENERAL, 4, &i.to_string());
+        }
+        let general = store.thread(BOB, GENERAL, usize::MAX);
+        assert_eq!(general.len(), GENERAL_KEPT);
+        assert_eq!(general[0].text, "0");
+        assert_eq!(fs::read_dir(dir.join("clips")).unwrap().count(), 0);
+        store.save().unwrap();
+
+        // The ids of what is gone aren't given again: phones keep posters
+        // and voices by their ids.
+        let mut store = Store::open(&dir).unwrap();
+        let last = clips[GENERAL_MEDIA - 1];
+        assert_eq!(store.clip(BOB, ALICE, 5, 1, b"x").unwrap(), last + 1);
+        assert_eq!(
+            store.memo(BOB, ALICE, 5, 1, vec![], b"x").unwrap(),
+            memo + 1
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_index_from_before_the_general_chat_still_reads() {
+        let dir = scratch("old-index");
+        fs::create_dir_all(&dir).unwrap();
+        let (alice, bob) = (format_uuid(ALICE), format_uuid(BOB));
+        let old = format!(
+            r#"{{"next": 3, "photos": [], "players": [
+                {{"uuid": "{bob}", "name": "Bob", "phone": true, "number": 42,
+                  "seen": 5, "contacts": [], "calls": [], "removed": [],
+                  "unseen": [], "unread": [7]}}],
+               "messages": [
+                {{"id": 7, "from": "{alice}", "to": "{bob}", "sent": 10,
+                  "text": "", "clip": 4, "seconds": 9}},
+                {{"id": 6, "from": "{alice}", "to": "{bob}", "sent": 9,
+                  "text": "", "voice": 2, "seconds": 3, "wave": "00ff"}}],
+               "printed": []}}"#
+        );
+        fs::write(dir.join("index.json"), old).unwrap();
+        let mut store = Store::open(&dir).unwrap();
+        assert_eq!(store.unread_from(BOB, ALICE), 1);
+        assert_eq!(store.thread(ALICE, BOB, 2)[1].wave, [0, 255]);
+        assert!(store.thread(BOB, GENERAL, 10).is_empty());
+        store.meet_general(BOB);
+        assert_eq!(store.text(ALICE, GENERAL, 11, "salut"), 8);
+        assert_eq!(store.unread_from(BOB, GENERAL), 1);
+        assert_eq!(store.clip(ALICE, BOB, 12, 1, b"x").unwrap(), 5);
+        assert_eq!(store.memo(ALICE, BOB, 12, 1, vec![], b"x").unwrap(), 3);
         let _ = fs::remove_dir_all(dir);
     }
 

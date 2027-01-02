@@ -50,6 +50,9 @@ pub const MEMO: &str = "smartphone:memo";
 /// ([`MemoLevel`]).
 pub const MEMO_LEVEL: &str = "smartphone:memo_level";
 
+/// Who a message to every player of the server is to: no player's UUID.
+pub const GENERAL: u128 = 1;
+
 /// Vanilla's limit for what a client sends on a channel is 32,767 bytes.
 pub const CHUNK: usize = 30_000;
 /// The largest photo a client may send.
@@ -691,7 +694,8 @@ pub struct Person {
 
 /// The player's number and the people their phone knows: contacts first,
 /// then the others they exchanged messages or calls with; conversations are
-/// ordered by `last_sent`.
+/// ordered by `last_sent`. The chat with everyone is one of them, under
+/// [`GENERAL`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
     pub number: u16,
@@ -765,6 +769,8 @@ impl Directory {
 pub struct Line {
     /// Sent by the player, not to them.
     pub mine: bool,
+    /// Who sent it, among the messages to everyone; empty elsewhere.
+    pub author: String,
     pub sent: i64,
     pub text: String,
     /// The photo sent, 0 for none.
@@ -778,7 +784,8 @@ pub struct Line {
     pub wave: Vec<u8>,
 }
 
-/// The last messages with `with`, oldest first.
+/// The last messages with `with`, or to everyone ([`GENERAL`]), oldest
+/// first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Thread {
     pub with: u128,
@@ -792,6 +799,7 @@ impl Thread {
         w.u16(self.lines.len() as u16);
         for line in &self.lines {
             w.u8(u8::from(line.mine));
+            w.string(&line.author);
             w.i64(line.sent);
             w.string(&line.text);
             w.u32(line.photo);
@@ -811,6 +819,7 @@ impl Thread {
             .map(|_| {
                 Some(Line {
                     mine: r.u8()? != 0,
+                    author: r.string()?,
                     sent: r.i64()?,
                     text: r.string()?,
                     photo: r.u32()?,
@@ -1567,6 +1576,7 @@ mod tests {
                 },
                 Line {
                     mine: false,
+                    author: "Léa".into(),
                     sent: 6,
                     photo: 12,
                     ..Line::default()
