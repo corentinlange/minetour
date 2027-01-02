@@ -556,7 +556,7 @@ version = "0.1.0"
 
 [[package]]
 name = "voice_server"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "aes-gcm",
  "horizon-mod-api",

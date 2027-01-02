@@ -21,7 +21,7 @@ overworld; its place is in `<world>/hub.txt`.
 
 | Shop | Kept by | Its mod |
 | --- | --- | --- |
-| Au Bon Pavillon | Léonce, luthier | instruments |
+| Au Bon Pavillon | Léonce, luthier | instruments, blank and old scores |
 | Le Combiné | Nadia | smartphone |
 | Garage Piston | Gégé | vehicles |
 | Ciné Lumen | Ariane, projectionist | frames, screens |

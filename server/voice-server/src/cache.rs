@@ -208,7 +208,7 @@ fn work() {
             },
         }
         drop(cache);
-        clean(&dir, &limits, false);
+        clean(&dir, &limits);
     }
 }
 
@@ -258,13 +258,14 @@ pub fn watch_url(id: &str) -> String {
 }
 
 /// The cache is in `dir` (made if needed), its downloads by `yt_dlp`.
-/// What a stopped server left half written goes, then what is too old or
-/// too much, on a thread.
+/// What a stopped server left half written goes first, before any download
+/// may start, then what is too old or too much, on a thread.
 pub fn attach(dir: PathBuf, limits: Limits, yt_dlp: String) {
     if let Err(e) = fs::create_dir_all(&dir) {
         log::warn!("media cache off: {}: {e}", dir.display());
         return;
     }
+    remove_unfinished(&dir);
     {
         let mut cache = CACHE.lock().unwrap();
         cache.dir = Some(dir.clone());
@@ -273,7 +274,7 @@ pub fn attach(dir: PathBuf, limits: Limits, yt_dlp: String) {
     }
     let _ = std::thread::Builder::new()
         .name("voice_server-cache".into())
-        .spawn(move || clean(&dir, &limits, true));
+        .spawn(move || clean(&dir, &limits));
 }
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
@@ -402,9 +403,18 @@ struct Entry {
     played: u64,
 }
 
-/// Removes, from `dir`, half-written files (at start only: later, they may
-/// be on their way), files of no video, and the videos [`to_forget`] says.
-fn clean(dir: &Path, limits: &Limits, starting: bool) {
+/// Removes, from `dir`, the half-written files.
+fn remove_unfinished(dir: &Path) {
+    for file in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().ends_with(".part") {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+/// Removes, from `dir`, the videos [`to_forget`] says. Half-written files
+/// stay: they may be on their way.
+fn clean(dir: &Path, limits: &Limits) {
     let Ok(read) = fs::read_dir(dir) else {
         return;
     };
@@ -417,12 +427,6 @@ fn clean(dir: &Path, limits: &Limits, starting: bool) {
         let Ok(meta) = file.metadata() else {
             continue;
         };
-        if kind.ends_with(".part") {
-            if starting {
-                let _ = fs::remove_file(file.path());
-            }
-            continue;
-        }
         if !["video", "audio", "txt"].contains(&kind) {
             continue;
         }
@@ -565,7 +569,9 @@ mod tests {
         let found = read(&dir, id).unwrap();
         assert_eq!((found.title.as_str(), found.seconds), ("Rick Astley", 212));
         assert_eq!(found.video, None);
-        clean(&dir, &Limits::default(), true);
+        clean(&dir, &Limits::default());
+        assert!(dir.join(format!("{id}.audio.part")).exists(), "on its way");
+        remove_unfinished(&dir);
         assert!(!dir.join(format!("{id}.audio.part")).exists());
         assert!(dir.join(format!("{id}.audio")).exists());
         let _ = fs::remove_dir_all(&dir);
