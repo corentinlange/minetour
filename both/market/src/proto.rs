@@ -1,5 +1,5 @@
 //! What the screen asks the server, and what the server shows it.
-use crate::market::Sort;
+use crate::market::{Kind, Sort};
 
 pub const ASK: &str = "market:ask";
 pub const VIEW: &str = "market:view";
@@ -9,7 +9,7 @@ pub const MAX_ROWS: u8 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
-    Buy(Sort),
+    Buy(Kind, Sort),
     Sell,
     Mine,
 }
@@ -90,23 +90,19 @@ pub struct Slot {
 
 fn tab_code(tab: Tab) -> u8 {
     match tab {
-        Tab::Buy(Sort::Newest) => 0,
-        Tab::Buy(Sort::Cheapest) => 1,
-        Tab::Buy(Sort::Dearest) => 2,
-        Tab::Sell => 3,
-        Tab::Mine => 4,
+        Tab::Sell => 0,
+        Tab::Mine => 1,
+        Tab::Buy(kind, sort) => 2 + kind as u8 * 3 + sort as u8,
     }
 }
 
 fn tab_of(code: u8) -> Option<Tab> {
-    Some(match code {
-        0 => Tab::Buy(Sort::Newest),
-        1 => Tab::Buy(Sort::Cheapest),
-        2 => Tab::Buy(Sort::Dearest),
-        3 => Tab::Sell,
-        4 => Tab::Mine,
-        _ => return None,
-    })
+    let Some(buy) = code.checked_sub(2) else {
+        return Some(if code == 0 { Tab::Sell } else { Tab::Mine });
+    };
+    let kind = *Kind::ALL.get(usize::from(buy / 3))?;
+    let sort = [Sort::Newest, Sort::Cheapest, Sort::Dearest][usize::from(buy % 3)];
+    Some(Tab::Buy(kind, sort))
 }
 
 pub fn write_ask(ask: Ask) -> Vec<u8> {
@@ -340,7 +336,9 @@ mod tests {
         };
         for ask in [
             Ask::Close,
-            show(Tab::Buy(Sort::Cheapest), 8),
+            show(Tab::Buy(Kind::All, Sort::Newest), 8),
+            show(Tab::Buy(Kind::Scores, Sort::Cheapest), 8),
+            show(Tab::Buy(Kind::Others, Sort::Dearest), 8),
             show(Tab::Sell, 1),
             show(Tab::Mine, 10),
             Ask::Buy { id: 7, price: 12 },
@@ -356,12 +354,13 @@ mod tests {
         assert_eq!(read_ask(&write_ask(show(Tab::Mine, 0))), None);
         assert_eq!(read_ask(&write_ask(show(Tab::Mine, 11))), None);
         assert_eq!(read_ask(&[9]), None);
+        assert_eq!(tab_of(2 + 5 * 3), None);
     }
 
     #[test]
     fn views_go_through() {
         let rows = Body::Rows {
-            tab: Tab::Buy(Sort::Dearest),
+            tab: Tab::Buy(Kind::Resources, Sort::Dearest),
             page: 1,
             pages: 4,
             rows: vec![Row {

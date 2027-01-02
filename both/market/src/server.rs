@@ -7,7 +7,7 @@
 //! is on the disk before the inventory is, never the other way round, and
 //! `recover` does again what a crash kept out of the inventory.
 use crate::config::Config;
-use crate::market::{self, CAP, Market, Op, Sale};
+use crate::market::{self, CAP, Kind, Market, Op, Sale};
 use crate::proto::{self, Ask, Body, Row, Slot, Tab, View};
 use crate::slots::{Change, Lack, Slots};
 use crate::store;
@@ -244,7 +244,7 @@ impl Server {
         let visit = Visit {
             level,
             at,
-            tab: Tab::Buy(Default::default()),
+            tab: Tab::Buy(Default::default(), Default::default()),
             page: 0,
             rows: 6,
             held: Vec::new(),
@@ -339,10 +339,10 @@ impl Server {
             tab => {
                 let listings: Vec<_> = match tab {
                     // Those of a mod that is gone wait, unseen, for its return.
-                    Tab::Buy(sort) => market
+                    Tab::Buy(kind, sort) => market
                         .sorted(sort)
                         .into_iter()
-                        .filter(|l| ItemStack::from_saved_nbt(&*host, &l.item).is_some())
+                        .filter(|l| kind_of(host, &l.item).is_some_and(|k| kind.has(k)))
                         .collect(),
                     _ => market.of(who).collect(),
                 };
@@ -712,6 +712,12 @@ impl Server {
 /// In the world to trade: neither dead nor watching.
 fn present(host: &dyn ServerHost, player: PlayerRef) -> bool {
     player.is_spectator(host) == Some(false) && player.entity().is_alive(host) == Some(true)
+}
+
+/// None when the item isn't in the game any more.
+fn kind_of(host: &mut dyn ServerHost, item: &Compound) -> Option<Kind> {
+    let stack = ItemStack::from_saved_nbt(&*host, item)?;
+    Some(Kind::of(&market::id_of(item), most(host, &stack) == 1))
 }
 
 /// How many of `stack` a slot takes.

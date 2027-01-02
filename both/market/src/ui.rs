@@ -1,7 +1,7 @@
 //! The market's screen: what is where, and what each place does when
 //! clicked. A plain list made from the screen's state, so that drawing and
 //! clicking always agree.
-use crate::market::Sort;
+use crate::market::{Kind, Sort};
 use crate::proto::{Body, MAX_ROWS, Row, Tab, View};
 use crate::server::caps;
 
@@ -19,7 +19,7 @@ const LINE: u32 = 0x60ff_d36b;
 const SLOT: u32 = 0xc010_0c08;
 const CHOSEN: u32 = 0xff8a_6a2a;
 
-const ROW: f32 = 20.0;
+const ROW: f32 = 22.0;
 /// Above the rows (title, tabs, a line of buttons), and below them.
 const HEAD: f32 = 54.0;
 const FOOT: f32 = 20.0;
@@ -63,6 +63,14 @@ pub enum Paint {
     Fill(u32),
     /// Cut to its place.
     Text(String, u32, Align),
+    /// The name of the view's `n`th stack on two lines if it needs them, and
+    /// what comes after it.
+    Name {
+        n: usize,
+        name: String,
+        colour: u32,
+        after: String,
+    },
     /// Lit under the mouse when it can be clicked.
     Button {
         label: String,
@@ -137,6 +145,17 @@ impl Builder {
         self.push(rect, Paint::Text(text.into(), colour, align), None);
     }
 
+    fn name(&mut self, rect: Rect, n: usize, name: String, colour: u32, after: &str) {
+        let after = after.to_owned();
+        let paint = Paint::Name {
+            n,
+            name,
+            colour,
+            after,
+        };
+        self.push(rect, paint, None);
+    }
+
     fn button(&mut self, rect: Rect, label: &str, chosen: bool, click: Option<Click>) {
         let label = label.to_owned();
         self.push(rect, Paint::Button { label, chosen }, click);
@@ -173,7 +192,7 @@ pub fn build(s: &Screen, size: [f32; 2]) -> Vec<Widget> {
             rows,
         } => {
             match tab {
-                Tab::Buy(sort) => sorts(&mut b, body, *sort),
+                Tab::Buy(kind, sort) => kinds(&mut b, body, *kind, *sort),
                 _ => earnings(&mut b, body, s.view),
             }
             list(&mut b, s, [body[0], y + HEAD, body[2]], rows);
@@ -204,9 +223,10 @@ fn tabs(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3]) {
         0 => "Mes ventes",
         _ => "Mes ventes !",
     };
-    let wide = (w / 3.0).min(100.0);
+    const SORT: f32 = 80.0;
+    let wide = ((w - SORT - 4.0) / 3.0).min(84.0).floor();
     let all = [
-        (Tab::Buy(Sort::Newest), "Acheter"),
+        (Tab::Buy(Kind::All, Sort::Newest), "Acheter"),
         (Tab::Sell, "Vendre"),
         (Tab::Mine, mine),
     ];
@@ -215,23 +235,35 @@ fn tabs(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3]) {
         let rect = [x + n as f32 * wide, y, wide - 3.0, 13.0];
         b.button(rect, label, same, Some(Click::Show(tab, 0)));
     }
-}
-
-fn sorts(b: &mut Builder, [x, y, w, _]: Rect, now: Sort) {
-    let wide = (w / 3.0).min(84.0);
-    let all = [
-        (Sort::Newest, "Récentes"),
-        (Sort::Cheapest, "Moins chères"),
-        (Sort::Dearest, "Plus chères"),
-    ];
-    for (n, (sort, label)) in all.into_iter().enumerate() {
-        let rect = [x + n as f32 * wide, y, wide - 3.0, 12.0];
+    // One button for the order: each click gives the next.
+    if let Tab::Buy(kind, sort) = now {
+        let (label, next) = match sort {
+            Sort::Newest => ("Récentes", Sort::Cheapest),
+            Sort::Cheapest => ("Moins chères", Sort::Dearest),
+            Sort::Dearest => ("Plus chères", Sort::Newest),
+        };
+        let rect = [x + w - SORT, y, SORT, 13.0];
         b.button(
             rect,
             label,
-            sort == now,
-            Some(Click::Show(Tab::Buy(sort), 0)),
+            false,
+            Some(Click::Show(Tab::Buy(kind, next), 0)),
         );
+    }
+}
+
+fn kinds(b: &mut Builder, [mut x, y, _, _]: Rect, now: Kind, sort: Sort) {
+    for kind in Kind::ALL {
+        let (label, wide) = match kind {
+            Kind::All => ("Tout", 32.0),
+            Kind::Instruments => ("Instruments", 66.0),
+            Kind::Scores => ("Partitions", 58.0),
+            Kind::Resources => ("Ressources", 62.0),
+            Kind::Others => ("Autres", 42.0),
+        };
+        let show = Click::Show(Tab::Buy(kind, sort), 0);
+        b.button([x, y, wide, 12.0], label, kind == now, Some(show));
+        x += wide + 3.0;
     }
 }
 
@@ -255,33 +287,25 @@ fn earnings(b: &mut Builder, [x, y, w, _]: Rect, view: &View) {
 fn list(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3], rows: &[Row]) {
     let mine = tab_of(s.view) == Tab::Mine;
     if rows.is_empty() {
-        let said = if mine {
-            "Tu ne vends rien : l'onglet « Vendre » est là pour ça."
-        } else {
-            "Rien en vente pour le moment."
+        let said = match tab_of(s.view) {
+            Tab::Buy(Kind::All, _) => "Rien en vente pour le moment.",
+            Tab::Buy(..) => "Rien de ce genre en vente pour le moment.",
+            _ => "Tu ne vends rien : l'onglet « Vendre » est là pour ça.",
         };
         b.text([x, y + 20.0, w, 9.0], said, GREY, Align::Centre);
     }
     for (n, (row, (name, count))) in rows.iter().zip(&s.stacks).enumerate() {
         let y = y + n as f32 * ROW;
-        let line = y + 5.0;
+        let line = y + 6.0;
         b.fill([x, y, w, ROW - 2.0], SLOT);
-        b.push([x + 1.0, y + 1.0, 16.0, 16.0], Paint::Item(n, true), None);
-        let seller = if mine {
-            0.0
-        } else {
-            ((w - 142.0) * 0.36).round()
-        };
-        let room = w - 142.0 - seller;
-        let said = match count {
+        b.push([x + 1.0, y + 2.0, 16.0, 16.0], Paint::Item(n, true), None);
+        let name = match count {
             1 => (*name).to_owned(),
             n => format!("{n} × {name}"),
         };
-        b.text([x + 22.0, line, room - 4.0, 9.0], said, TEXT, Align::Left);
-        if !mine {
-            let rect = [x + 22.0 + room, line, seller, 9.0];
-            b.text(rect, &row.seller, GREY, Align::Left);
-        }
+        let after = if mine { "" } else { &row.seller };
+        // The price takes 30 pixels at most: four digits and the cap.
+        b.name([x + 22.0, y + 1.0, w - 130.0, 18.0], n, name, TEXT, after);
         let short = !row.own && row.price > s.view.caps;
         let colour = if short { BAD } else { TITLE };
         b.price(x + w - 66.0, line, row.price, colour);
@@ -294,7 +318,7 @@ fn list(b: &mut Builder, s: &Screen, [x, y, w]: [f32; 3], rows: &[Row]) {
         } else {
             ("Acheter", Some(Click::Want(row.id)))
         };
-        b.button([x + w - 62.0, y + 2.0, 60.0, 14.0], label, false, click);
+        b.button([x + w - 62.0, y + 3.0, 60.0, 14.0], label, false, click);
     }
 }
 
@@ -355,7 +379,7 @@ fn selling(b: &mut Builder, s: &Screen, [x, y, w, _]: Rect, held: &[(u8, bool)])
         return;
     };
     b.push([x, y, 16.0, 16.0], Paint::Item(n, false), None);
-    b.text([x + 20.0, y + 4.0, w - 20.0, 9.0], name, TITLE, Align::Left);
+    b.name([x + 20.0, y, w - 20.0, 18.0], n, name.to_owned(), TITLE, "");
     b.text([x, y + 20.0, w, 9.0], "Quantité", GREY, Align::Left);
     number(b, s, [x, y + 30.0], Focus::Count);
     if most > 1 {
@@ -420,18 +444,18 @@ fn question(b: &mut Builder, s: &Screen, [w, h]: [f32; 2], n: usize, row: &Row) 
         Some(Click::Nothing),
     );
     let wide = 220f32.min(w - 16.0);
-    let [x, y] = [((w - wide) / 2.0).round(), ((h - 70.0) / 2.0).round()];
-    b.fill([x - 1.0, y - 1.0, wide + 2.0, 72.0], TITLE);
-    b.fill([x, y, wide, 70.0], 0xff20_1810);
+    let [x, y] = [((w - wide) / 2.0).round(), ((h - 80.0) / 2.0).round()];
+    b.fill([x - 1.0, y - 1.0, wide + 2.0, 82.0], TITLE);
+    b.fill([x, y, wide, 80.0], 0xff20_1810);
     b.push([x + 8.0, y + 10.0, 16.0, 16.0], Paint::Item(n, false), None);
-    let line = [x + 30.0, y + 9.0, wide - 36.0, 9.0];
-    b.text(line, format!("{count} × {name}"), TEXT, Align::Left);
+    let line = [x + 30.0, y + 8.0, wide - 36.0, 18.0];
+    b.name(line, n, format!("{count} × {name}"), TEXT, "");
     let said = format!("à {}, pour {}", row.seller, caps(row.price));
-    b.text([line[0], y + 21.0, line[2], 9.0], said, TITLE, Align::Left);
+    b.text([line[0], y + 32.0, line[2], 9.0], said, TITLE, Align::Left);
     let half = (wide - 24.0) / 2.0;
     let buy = Some(Click::Buy(row.id));
-    b.button([x + 8.0, y + 44.0, half, 16.0], "Acheter", true, buy);
-    let no = [x + 16.0 + half, y + 44.0, half, 16.0];
+    b.button([x + 8.0, y + 54.0, half, 16.0], "Acheter", true, buy);
+    let no = [x + 16.0 + half, y + 54.0, half, 16.0];
     b.button(no, "Annuler", false, Some(Click::Leave));
 }
 
@@ -502,7 +526,7 @@ mod tests {
         for size in SIZES {
             let n = rows(size);
             let list = listed(
-                Tab::Buy(Sort::Newest),
+                Tab::Buy(Kind::Others, Sort::Cheapest),
                 (0..n.into()).map(|i| row(i, 5, false)).collect(),
             );
             let slots = (0..36).map(|slot| Slot {
@@ -527,13 +551,13 @@ mod tests {
                 }
             }
         }
-        assert_eq!((rows(SIZES[0]), rows(SIZES[1])), (8, 4));
+        assert_eq!((rows(SIZES[0]), rows(SIZES[1])), (7, 4));
     }
 
     #[test]
     fn one_buys_what_one_can_pay_and_after_a_question() {
         let rows = vec![row(1, 10, false), row(2, 11, false), row(3, 1, true)];
-        let list = listed(Tab::Buy(Sort::Newest), rows);
+        let list = listed(Tab::Buy(Kind::Scores, Sort::Dearest), rows);
         let mut s = screen(&list, 3);
         let widgets = build(&s, SIZES[0]);
         let wants = |c: &Click| matches!(c, Click::Want(_));
@@ -554,6 +578,19 @@ mod tests {
         // Sold meanwhile: no question.
         s.wanted = Some(9);
         assert!(!clicks(&build(&s, SIZES[0])).contains(&Click::Buy(9)));
+    }
+
+    #[test]
+    fn a_kind_keeps_the_order_and_the_order_the_kind() {
+        let list = listed(Tab::Buy(Kind::Scores, Sort::Dearest), Vec::new());
+        let all = clicks(&build(&screen(&list, 0), SIZES[1]));
+        for tab in [
+            Tab::Buy(Kind::Instruments, Sort::Dearest),
+            Tab::Buy(Kind::All, Sort::Dearest),
+            Tab::Buy(Kind::Scores, Sort::Newest),
+        ] {
+            assert!(all.contains(&Click::Show(tab, 0)), "{tab:?}");
+        }
     }
 
     #[test]

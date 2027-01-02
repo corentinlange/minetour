@@ -9,8 +9,9 @@ game (`side = "both"`).
 
 The clerk at the bandstand (the hub mod) opens it. Operators can open it anywhere with `/marche`.
 
-- **Acheter**: everything for sale, the newest, cheapest or dearest first, with the items' own
-  tooltips. A listing is bought whole, after a question. What you can't pay is marked.
+- **Acheter**: everything for sale, or only the instruments (with their accessories), the scores,
+  the resources (the game's items that stack) or the rest; the newest, cheapest or dearest first.
+  A long name goes on two lines, and the mouse over a row shows the item's own tooltip. A listing is bought whole, after a question. What you can't pay is marked.
 - **Vendre**: pick a stack of your inventory, how many of it and the price of the lot. The keyboard,
   the wheel and the arrows change the number, Tab goes from one to the other.
 - **Mes ventes**: take a listing back, and collect your caps.

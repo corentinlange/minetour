@@ -98,6 +98,44 @@ pub enum Sort {
     Dearest,
 }
 
+/// What a listing sells, to look through them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    All,
+    /// With what goes on them or carries them.
+    Instruments,
+    Scores,
+    Resources,
+    Others,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [
+        Kind::All,
+        Kind::Instruments,
+        Kind::Scores,
+        Kind::Resources,
+        Kind::Others,
+    ];
+
+    /// The item's, `single` when a slot takes one only.
+    pub fn of(id: &str, single: bool) -> Kind {
+        match id.split_once(':') {
+            Some(("instruments", "score" | "blank_score" | "old_score")) => Kind::Scores,
+            Some(("instruments", "beer" | "hat" | "earmuffs")) => Kind::Others,
+            Some(("instruments", _)) => Kind::Instruments,
+            // Not tools, armour, potions…
+            Some(("minecraft", _)) if !single => Kind::Resources,
+            _ => Kind::Others,
+        }
+    }
+
+    pub fn has(self, other: Kind) -> bool {
+        self == Kind::All || self == other
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Market {
     pub last: u64,
@@ -112,7 +150,6 @@ pub fn count_of(item: &Compound) -> u32 {
     }
 }
 
-#[cfg(test)]
 pub fn id_of(item: &Compound) -> String {
     match item.get(&"id".into()) {
         Some(Tag::String(id)) => id.to_string_lossy(),
@@ -568,6 +605,14 @@ pub mod tests {
             m.put((ANNA, "Anna"), stack("iron", 1), price, &Config::default())
                 .unwrap();
         }
+        let kind = |id, single| Kind::of(id, single);
+        assert_eq!(kind("instruments:trumpet_epic", true), Kind::Instruments);
+        assert_eq!(kind("instruments:old_score", true), Kind::Scores);
+        assert_eq!(kind("instruments:beer", false), Kind::Others);
+        assert_eq!(kind("minecraft:iron_ingot", false), Kind::Resources);
+        assert_eq!(kind("minecraft:diamond_sword", true), Kind::Others);
+        assert_eq!(kind("vehicles:van", false), Kind::Others);
+        assert!(Kind::All.has(Kind::Scores) && !Kind::Scores.has(Kind::Others));
         let ids = |sort| m.sorted(sort).iter().map(|l| l.id).collect::<Vec<_>>();
         assert_eq!(ids(Sort::Newest), [4, 3, 2, 1]);
         assert_eq!(ids(Sort::Cheapest), [4, 2, 1, 3]);

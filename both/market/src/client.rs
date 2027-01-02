@@ -13,6 +13,7 @@ pub const ID: &str = "market";
 
 const TEXT: u32 = 0xffff_ffff;
 const OFF: u32 = 0xff80_7868;
+const GREY: u32 = 0xffb8_b0a0;
 const BUTTON: u32 = 0xc02a_2218;
 const HOVER: u32 = 0xe05a_4428;
 const CHOSEN: u32 = 0xff8a_6a2a;
@@ -79,6 +80,26 @@ fn fit(draw: &dyn DrawContext, text: &str, room: f32) -> String {
         }
     }
     String::new()
+}
+
+/// `text` on lines no wider than `room`, `most` of them: the last is cut.
+fn wrap(width: impl Fn(&str) -> f32, text: &str, room: f32, most: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let full = lines.len() == most;
+        let Some(line) = lines.last_mut() else {
+            break;
+        };
+        let longer = format!("{line} {word}");
+        if line.is_empty() {
+            word.clone_into(line);
+        } else if full || width(&longer) <= room {
+            *line = longer;
+        } else {
+            lines.push(word.to_owned());
+        }
+    }
+    lines
 }
 
 fn tooltip(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
@@ -394,7 +415,7 @@ impl Client {
             let over = ui::inside(widget.rect, mouse);
             let lit = over && widget.click.is_some() && widget.click == under;
             self.paint(draw, host, widget, lit);
-            if let Paint::Item(item, _) = widget.paint
+            if let Paint::Item(item, _) | Paint::Name { n: item, .. } = widget.paint
                 && over
                 && question.is_none_or(|q| n > q)
             {
@@ -419,6 +440,24 @@ impl Client {
                     Align::Right => x + spare,
                 };
                 draw.text(&text, [x.round(), y.round()], *colour, false);
+            }
+            Paint::Name {
+                name,
+                colour,
+                after,
+                ..
+            } => {
+                let lines = wrap(|t| draw.text_width(t), name, width, 2);
+                let mut end = 0.0;
+                for (n, line) in lines.iter().enumerate() {
+                    let line = fit(draw, line, width);
+                    draw.text(&line, [x, y + 1.0 + 9.0 * n as f32], *colour, false);
+                    end = draw.text_width(&line) + 6.0;
+                }
+                // Under a name on one line, else at the end of the second.
+                let from = if lines.len() > 1 { end } else { 0.0 };
+                let after = fit(draw, after, width - from);
+                draw.text(&after, [x + from, y + 10.0], GREY, false);
             }
             Paint::Button { label, chosen } => {
                 let back = match (chosen, lit) {
@@ -498,6 +537,20 @@ mod tests {
         for digit in digits.chars() {
             c.typed(digit);
         }
+    }
+
+    #[test]
+    fn a_long_name_goes_on_two_lines() {
+        let width = |t: &str| t.chars().count() as f32;
+        let lines = |text, room| wrap(width, text, room, 2);
+        assert_eq!(lines("Lingot de fer", 13.0), ["Lingot de fer"]);
+        assert_eq!(
+            lines("Partition : You and Me (trompette)", 22.0),
+            ["Partition : You and Me", "(trompette)"]
+        );
+        assert_eq!(lines("a bb cc dd", 4.0), ["a bb", "cc dd"]);
+        assert_eq!(lines("a bb cc dd ee", 4.0), ["a bb", "cc dd ee"]);
+        assert_eq!(lines("Anticonstitutionnel", 4.0).len(), 1);
     }
 
     #[test]
