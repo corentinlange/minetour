@@ -280,6 +280,12 @@ def load_score(path):
     score = root.find("Score")
     if score is None:
         raise SystemExit(f"{path}: no <Score> in it")
+    if score.find("Staff/Measure") is not None and score.find("Staff/Measure/voice") is None:
+        raise SystemExit(f"{path}: MuseScore 2 or older: open it in a newer one and save it first")
+    # The latest MuseScore 4 doesn't number the parts' staves: they are in the
+    # score's order.
+    for n, staff in enumerate(score.findall("Part/Staff"), 1):
+        staff.set("id", staff.get("id") or str(n))
     return score
 
 
