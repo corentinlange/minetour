@@ -741,18 +741,23 @@ pub const BITRATE: i32 = 96_000;
 pub fn encode(samples: &[i16; FRAME]) -> Option<Vec<u8>> {
     ENCODER.with_borrow_mut(|encoder| {
         if encoder.is_none() {
-            *encoder = OpusEncoder::new(48_000, 1, Application::Audio)
-                .ok()
-                .map(|mut e| {
-                    e.bitrate_bps = BITRATE;
-                    e
-                });
+            *encoder = self::encoder();
         }
-        let encoder = encoder.as_mut()?;
-        let mut out = [0u8; 1000];
-        let n = encoder.encode_i16(samples, FRAME, &mut out).ok()?;
-        Some(out[..n].to_vec())
+        encode_with(encoder.as_mut()?, samples)
     })
+}
+
+/// A new encoder, set as music is sent.
+pub(crate) fn encoder() -> Option<OpusEncoder> {
+    let mut encoder = OpusEncoder::new(48_000, 1, Application::Audio).ok()?;
+    encoder.bitrate_bps = BITRATE;
+    Some(encoder)
+}
+
+pub(crate) fn encode_with(encoder: &mut OpusEncoder, samples: &[i16; FRAME]) -> Option<Vec<u8>> {
+    let mut out = [0u8; 1000];
+    let n = encoder.encode_i16(samples, FRAME, &mut out).ok()?;
+    Some(out[..n].to_vec())
 }
 
 /// A frame of `player`'s music from where it plays now, or its end.

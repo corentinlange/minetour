@@ -28,6 +28,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub const ITEM: &str = "smartphone:smartphone";
@@ -187,7 +188,15 @@ impl Clock {
 struct Recording {
     to: u128,
     since: Instant,
-    frames: Vec<Vec<u8>>,
+    /// Each with when it came, from `since`.
+    frames: Vec<(Duration, Vec<u8>)>,
+}
+
+/// A video message whose sound is ready: from whom, to whom.
+struct Filmed {
+    from: u128,
+    to: u128,
+    movie: Movie,
 }
 
 /// A voice message being recorded: for whom, and its voice so far.
@@ -228,6 +237,8 @@ pub struct Server {
     /// When each player's camera sent its last frame.
     last_frame: HashMap<u128, Instant>,
     recordings: HashMap<u128, Recording>,
+    /// The video messages whose sound is being made, each on a thread.
+    filmed: Vec<Receiver<Filmed>>,
     memos: HashMap<u128, MemoRecording>,
     /// The frames waiting for each player, the latest of each sender:
     /// `(to, from)`, `from` 0 for the player's own video.
@@ -766,7 +777,7 @@ impl Server {
             }
             Ask::RecordStart(to) => {
                 if store.number(to).is_some() && to != uuid && !self.memos.contains_key(&uuid) {
-                    voice::record(host, uuid);
+                    voice::record_scene(host, uuid);
                     let recording = Recording {
                         to,
                         since: Instant::now(),
@@ -905,7 +916,8 @@ impl Server {
             if let Some(recording) = self.recordings.get_mut(&uuid)
                 && recording.frames.len() < most
             {
-                recording.frames.push(frame.to_vec());
+                let at = now - recording.since;
+                recording.frames.push((at, frame.to_vec()));
             }
             return;
         }
@@ -930,24 +942,61 @@ impl Server {
         }
     }
 
-    /// The video message `uuid` recorded goes to whom it's for, or away.
+    /// The video message `uuid` recorded goes to whom it's for, once its
+    /// sound is made, or away.
     fn end_recording(&mut self, host: &mut dyn ServerHost, uuid: u128, send: bool) {
-        let voice = voice::recorded(host, uuid);
+        let sound = voice::recorded_scene(host, uuid);
         let Some(recording) = self.recordings.remove(&uuid) else {
             return;
         };
         if !send || recording.frames.is_empty() {
             return;
         }
-        let movie = Movie {
-            fps: video::CAMERA_FPS as u8,
-            frames: recording.frames,
-            voice,
+        let length = recording.since.elapsed();
+        let (done, filmed) = mpsc::channel();
+        let make = move || {
+            let movie = Movie {
+                fps: video::CAMERA_FPS as u8,
+                frames: movie::even(&recording.frames, video::CAMERA_FPS, length),
+                voice: sound.map(|mix| mix()).unwrap_or_default(),
+            };
+            let _ = done.send(Filmed {
+                from: uuid,
+                to: recording.to,
+                movie,
+            });
         };
+        let thread = std::thread::Builder::new().name("smartphone video".into());
+        match thread.spawn(make) {
+            Ok(_) => self.filmed.push(filmed),
+            Err(e) => log::error!("smartphone: no thread for a video message: {e}"),
+        }
+    }
+
+    /// Sends the video messages whose sound is ready.
+    fn send_filmed(&mut self, host: &mut dyn ServerHost) {
+        let mut ready = Vec::new();
+        self.filmed.retain(|filmed| match filmed.try_recv() {
+            Ok(filmed) => {
+                ready.push(filmed);
+                false
+            }
+            Err(e) => e == TryRecvError::Empty,
+        });
+        for filmed in ready {
+            self.send_movie(host, filmed);
+        }
+    }
+
+    fn send_movie(&mut self, host: &mut dyn ServerHost, filmed: Filmed) {
+        let Filmed {
+            from: uuid,
+            to,
+            movie,
+        } = filmed;
         let Some(store) = &mut self.store else {
             return;
         };
-        let to = recording.to;
         let seconds = movie.seconds();
         if let Err(e) = store.clip(uuid, to, clock::now_secs(), seconds, &movie.write()) {
             log::error!("smartphone: saving a video message: {e}");
@@ -1900,6 +1949,7 @@ impl Server {
         for uuid in finished {
             self.end_recording(host, uuid, true);
         }
+        self.send_filmed(host);
         self.listen(host);
         if self.ticks.is_multiple_of(CHECK_EVERY) {
             self.check_phones(host);

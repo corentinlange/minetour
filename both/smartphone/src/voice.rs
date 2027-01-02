@@ -1,6 +1,6 @@
 //! What the optional `voice_server` mod does for the phone: the voice of
 //! calls, music and the sound of videos, played from the phone (where the
-//! player is, or where their phone lies), and the voice of video messages.
+//! player is, or where their phone lies), and the sound of video messages.
 //! Without it, calls ring and connect silently, and the music app says it
 //! can't play.
 //!
@@ -92,7 +92,24 @@ pub fn now_playing(host: &dyn ServerHost, player: u128) -> Option<Track> {
     installed(host).then(|| with::now_playing(player)).flatten()
 }
 
-/// Starts keeping `player`'s voice for a video message.
+/// The sound of a video message, to make on a thread: 20 ms Opus frames.
+pub type Mix = Box<dyn FnOnce() -> Vec<Vec<u8>> + Send>;
+
+/// Starts keeping what `player` says and hears for a video message.
+pub fn record_scene(host: &dyn ServerHost, player: u128) {
+    if installed(host) {
+        with::record_scene(player);
+    }
+}
+
+/// What was kept since [`record_scene`].
+pub fn recorded_scene(host: &dyn ServerHost, player: u128) -> Option<Mix> {
+    installed(host)
+        .then(|| with::recorded_scene(player))
+        .flatten()
+}
+
+/// Starts keeping `player`'s voice for a voice message.
 pub fn record(host: &dyn ServerHost, player: u128) {
     if installed(host) {
         with::record(player);
@@ -255,7 +272,7 @@ fn play_video(player: u128, query: &str) -> Result<Done, String> {
 /// `voice_server`'s functions, called only once [`installed`] said yes.
 #[cfg(feature = "voice_server")]
 mod with {
-    use super::From;
+    use super::{From, Mix};
     use crate::proto::Track;
     use voice_server::{Source, calls, clip, music, record};
 
@@ -313,6 +330,15 @@ mod with {
         music::now_playing(player).map(track)
     }
 
+    pub fn record_scene(player: u128) {
+        record::start_scene(player);
+    }
+
+    pub fn recorded_scene(player: u128) -> Option<Mix> {
+        let scene = record::stop_scene(player)?;
+        Some(Box::new(|| scene.mix()))
+    }
+
     pub fn record(player: u128) {
         record::start(player);
     }
@@ -349,7 +375,7 @@ mod with {
 /// installed.
 #[cfg(not(feature = "voice_server"))]
 mod with {
-    use super::From;
+    use super::{From, Mix};
     use crate::proto::Track;
 
     const ABSENT: &str = "le serveur n'a pas le mod voice_server";
@@ -389,6 +415,12 @@ mod with {
     pub fn source(_: u128, _: From) {}
 
     pub fn now_playing(_: u128) -> Option<Track> {
+        None
+    }
+
+    pub fn record_scene(_: u128) {}
+
+    pub fn recorded_scene(_: u128) -> Option<Mix> {
         None
     }
 

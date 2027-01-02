@@ -1,6 +1,6 @@
 id = "smartphone"
 name = "Smartphone"
-version = "0.8.11"
+version = "0.8.12"
 description = "A phone for every player: photos with zoom, selfie and wide angle, in 4:3, 3:4 or 1:1, with captions, a gallery, photos printed and hung on walls, contacts, messages with photos, video and voice messages, video calls, a compass to friends on the phone in the hand, the world's time, music and YouTube videos played from the phone, and leboncoin, second-hand instruments for bottle caps."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -10,7 +10,7 @@ capabilities = ["registries"]
 
 [dependencies]
 # Calls carry voice through the voice server when it is installed.
-voice_server = { version = "^0.4", optional = true }
+voice_server = { version = "^0.4.8", optional = true }
 # Numbers only those who know them call (the police...), when it is installed.
 police = { version = "^0.2", optional = true }
 # leboncoin sells its instruments, for its bottle caps, when it is installed.

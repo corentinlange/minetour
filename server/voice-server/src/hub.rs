@@ -341,6 +341,12 @@ impl Hub {
             return Vec::new();
         };
         let range = range.unwrap_or(self.config.phone_distance);
+        for player in crate::record::scenes() {
+            let there = self.players.get(&player).and_then(|p| p.place);
+            if let Some(gain) = there.and_then(|there| loudness(&there, &at, range)) {
+                crate::record::hear(player, channel, gain, data);
+            }
+        }
         let sound = Out::LocationSound {
             source: channel,
             at: at.pos,
@@ -414,6 +420,22 @@ impl Hub {
     }
 }
 
+/// The part of its range a sound is heard at full volume.
+const SPEAKER_FULL: f64 = 1.0 / 3.0;
+
+/// How loud a sound played `at` is from `there`, as the client fades it
+/// (`speaker` in its `mix.rs`): full up close, then less and less to
+/// nothing at `range`. None out of range.
+fn loudness(there: &Place, at: &Place, range: f64) -> Option<f32> {
+    if !there.within(at, range) {
+        return None;
+    }
+    let d: f64 = (0..3).map(|i| (there.pos[i] - at.pos[i]).powi(2)).sum();
+    let near = range * SPEAKER_FULL;
+    let gain = 1.0 - (d.sqrt() - near) / (range - near).max(0.001);
+    Some(gain.clamp(0.0, 1.0) as f32)
+}
+
 fn is_authentication(packet: &In) -> bool {
     matches!(packet, In::Authenticate { .. } | In::Authenticate27)
 }
@@ -466,6 +488,35 @@ mod tests {
         assert_eq!(hub.location(&tv, 99, &[0; 10], 0).len(), 2);
         let voice = hub.relay(1, vec![0; 10], 0, false);
         assert!(voice.is_empty(), "{voice:?}");
+    }
+
+    #[test]
+    fn a_scene_hears_what_plays_around_it() {
+        let player = 0x5ce_0002;
+        let mut hub = hub_with(&[]);
+        hub.open(player, "Alex", COMPAT_27);
+        let place = |x: f64| Place {
+            dimension: DimensionKey::OVERWORLD,
+            pos: [x, 64.0, 0.0],
+        };
+        hub.set_place(player, Some(place(6.0)));
+        let screen = |x: f64| Source::At {
+            dimension: "minecraft:overworld".into(),
+            pos: [x, 64.0, 0.0],
+        };
+        let samples = std::array::from_fn(|i| ((i as f32 * 0.06).sin() * 9_000.0) as i16);
+        let frame = crate::music::encode(&samples).unwrap();
+        crate::record::start_scene(player);
+        hub.location_within(&screen(40.0), 98, &frame, 0, Some(20.0));
+        let none = crate::record::stop_scene(player).unwrap();
+        assert!(none.mix().is_empty(), "too far");
+        crate::record::start_scene(player);
+        hub.location_within(&screen(0.0), 99, &frame, 0, Some(20.0));
+        assert_eq!(crate::record::stop_scene(player).unwrap().mix().len(), 1);
+
+        assert_eq!(loudness(&place(6.0), &place(0.0), 18.0), Some(1.0));
+        assert_eq!(loudness(&place(12.0), &place(0.0), 18.0), Some(0.5));
+        assert_eq!(loudness(&place(19.0), &place(0.0), 18.0), None);
     }
 
     #[test]

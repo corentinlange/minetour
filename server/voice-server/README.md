@@ -164,6 +164,16 @@ clip::playing(owner);                    // true until the last frame
 clip::stop(owner);
 ```
 
+A scene is what a camera in the player's hand would hear: their voice and the sounds other mods
+play around them (televisions, phones), as loud as they hear them, silences included, 60 seconds at
+most. The other players' voices are not in it.
+
+```rust
+record::start_scene(player);
+let scene = record::stop_scene(player);  // None if it wasn't recorded
+let frames = scene.unwrap().mix();       // for clip::play; takes a while: on a thread, not in a tick
+```
+
 A clip plays on a channel of its owner's, apart from their voice and their music, and a new
 `clip::play` replaces the owner's clip. Frames may be stored and played later: they are plain
 Opus, 48 kHz mono; an empty frame plays as 20 ms of silence.

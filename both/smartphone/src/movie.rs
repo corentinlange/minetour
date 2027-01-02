@@ -1,11 +1,16 @@
 //! A video message as the server keeps it: its frames ([`crate::video`])
-//! and the voice recorded with them (20 ms Opus frames), in one file.
+//! and the sound recorded with them (20 ms Opus frames), in one file.
 //!
 //! `SMCLIP1\n`, the frames a second (u8), the frames (a u32 count, each a
 //! u32 length and its bytes), then the voice (a u32 count, each a u16
 //! length and its bytes). Numbers are big-endian.
 
+use std::time::Duration;
+
 const MAGIC: &[u8] = b"SMCLIP1\n";
+/// How long a camera's frame takes to reach the server, about: read off
+/// the GPU, compressed, sent. The sound of that moment came before it.
+const LAG: Duration = Duration::from_millis(150);
 /// The longest video message, in seconds.
 pub const MAX_SECONDS: u32 = 20;
 
@@ -14,6 +19,22 @@ pub struct Movie {
     pub fps: u8,
     pub frames: Vec<Vec<u8>>,
     pub voice: Vec<Vec<u8>>,
+}
+
+/// `frames`, each with when it came since the recording started, as `fps`
+/// even ones from its start to `end`: a movie keeps no times, and a game
+/// that films slower than it should would play too fast for its sound.
+pub fn even(frames: &[(Duration, Vec<u8>)], fps: u32, end: Duration) -> Vec<Vec<u8>> {
+    let count = (end.as_secs_f32() * fps as f32).round() as u32;
+    let count = count.clamp(1, MAX_SECONDS * fps);
+    (0..count)
+        .filter_map(|i| {
+            // Half a frame's margin: one barely late is still its turn's.
+            let due = LAG + Duration::from_secs(1) * (2 * i + 1) / (2 * fps);
+            let next = frames.partition_point(|(at, _)| *at <= due);
+            Some(frames.get(next.saturating_sub(1))?.1.clone())
+        })
+        .collect()
 }
 
 impl Movie {
@@ -70,6 +91,22 @@ impl Movie {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_play_when_they_were_filmed() {
+        let ms = Duration::from_millis;
+        // Filmed at 4 a second, from 400 ms on.
+        let frames: Vec<_> = (0..8u8)
+            .map(|i| (ms(400 + 250 * u64::from(i)), vec![i]))
+            .collect();
+        let even = even(&frames, 8, ms(2500));
+        assert_eq!(even.len(), 20);
+        let shown: Vec<u8> = even.iter().map(|f| f[0]).collect();
+        assert_eq!(shown[..8], [0, 0, 0, 0, 1, 1, 2, 2]);
+        assert_eq!(shown[19], 7);
+        assert!(super::even(&[], 8, ms(1000)).is_empty());
+        assert_eq!(super::even(&frames, 8, ms(60_000)).len(), 160);
+    }
 
     #[test]
     fn movies_round_trip() {

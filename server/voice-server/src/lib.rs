@@ -157,6 +157,7 @@ impl Hooks for VoiceServer {
         calls::leave(event.player);
         music::forget(event.player);
         record::stop(event.player);
+        record::stop_scene(event.player);
         self.hub.lock().unwrap().remove(event.player);
     }
 

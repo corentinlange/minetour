@@ -70,10 +70,11 @@ A phone for every player, GTA style. Installed on the server and on each player'
   opens the conversation. A photo sent is a message: unread in the conversation until read, in
   the gallery too but not counted twice. In a conversation, « Photo » opens the camera and sends
   the photo taken at once; « Vidéo » records a video message (20 s at most) with the player's
-  voice: the selfie camera films their face from close (R: the back camera, what they see), left
+  voice and the sound of the televisions, projectors and phones around them (not the other
+  players' voices): the selfie camera films their face from close (R: the back camera, what they see), left
   click sends, right click throws it away. A video message shows as a bubble with a frame of it,
   a play button and its length; a click plays it on the phone, the frame shown until it starts,
-  its voice from the phone. « Vocal » (where « Envoyer » is while the field is empty) records a
+  its sound from the phone. « Vocal » (where « Envoyer » is while the field is empty) records a
   voice message while the mouse is held on it, a minute at most: a red bar shows how long and how
   loud; let go on the button, it goes, let go elsewhere (or Escape), it doesn't. It shows as a
   bubble with play / pause, its waveform (white as it plays) and its length. It plays on the phone
@@ -221,9 +222,9 @@ the offers are in `le-bon-plan-annonces.json` beside it. Defaults (`src/shop.rs`
 
 The optional dependency `police` 0.2 answers its secret numbers (`src/emergency.rs`).
 
-The optional dependency `voice_server` 0.4 (`horizon-mod.toml`): when that mod is installed on the
+The optional dependency `voice_server` 0.4.8 (`horizon-mod.toml`): when that mod is installed on the
 server, everyone on a call hears the others wherever they are, the music app plays, video
-messages keep the voice, and voice messages record (`src/voice.rs`; its searches wait for `yt-dlp`, on a thread of their own).
+messages keep their sound, and voice messages record (`src/voice.rs`; its searches wait for `yt-dlp`, on a thread of their own).
 Videos also need `ffmpeg` on the server's `PATH`. Without it calls ring
 and connect silently, and the music app says the server can't play.
 
@@ -282,9 +283,10 @@ hidden for this player: `render_worn_equipment`; the arm aimed at the camera:
 while the phone is out or a video message records; phone away during a call, the view is
 the player's own again and the last picture of the face goes again every second. Frames are 192 x 108 (108 x 192 upright), in 16-bit colour, compressed (`src/video.rs`), under 30 KB
 each; the server passes each on to whoever is on the call, the latest only when a connection is
-slow. A video message is its frames and the voice the voice server kept
-(`smartphone/clips/<id>.clip`); the voice server keeps no silence between phrases, so a long pause
-in it plays shorter than the picture. YouTube videos are read by the server (`src/tube.rs`), 256 x
+slow. A video message is its frames and its sound (`smartphone/clips/<id>.clip`). The voice server keeps
+what the player says and hears while they film (`record::start_scene`), silences included, and
+mixes it on a thread once they stop; the frames are spread by when they came (`movie::even`), so
+both stay together. YouTube videos are read by the server (`src/tube.rs`), 256 x
 144, 15 minutes at most, decoded up to 5 s ahead should YouTube slow down; their frames are
 numbered, all sent in order, and the game plays them from a 0.7 s buffer (`src/jitter.rs`).
 
