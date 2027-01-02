@@ -588,6 +588,7 @@ impl Hooks for Instruments {
             "instruments partition <player:player> <tune:word> <instrument:word>",
             2,
         ));
+        event.commands.push(Command::op("instruments recharger", 2));
     }
 
     fn run_mod_command(
@@ -615,6 +616,12 @@ impl Hooks for Instruments {
                 }
                 _ => "Nomme le joueur.".to_owned(),
             }
+        } else if words.get(1) == Some(&"recharger") {
+            let config = config::Config::load(&std::env::current_dir().unwrap_or_default());
+            if let Err(e) = &config {
+                log::error!("instruments: {e}; the tunes everyone knows stay as they were");
+            }
+            server().reload_tunes(host, config.ok().map(|c| c.known_tunes))
         } else if words.get(1) == Some(&"classement") {
             let word = |name| match event.command.argument(name) {
                 Some(CommandArgumentValue::String(s)) => Some(s.as_str()),

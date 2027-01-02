@@ -111,6 +111,11 @@ class Convert(unittest.TestCase):
     def tearDownClass(cls):
         cls.dir.cleanup()
 
+    def test_silent_notes_are_left_out(self):
+        text = "<Chord><Note><pitch>60</pitch></Note><Note><play>0</play><pitch>48</pitch></Note></Chord>"
+        notes = morceau.sounding(morceau.ET.fromstring(text))
+        self.assertEqual([n.findtext("pitch") for n in notes], ["60"])
+
     def test_header(self):
         self.assertEqual(self.tune["id"], "essai")
         self.assertEqual(self.tune["name"], "Essai")

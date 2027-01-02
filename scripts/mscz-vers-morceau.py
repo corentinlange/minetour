@@ -666,6 +666,11 @@ def dynamic_name(subtype):
     return None
 
 
+def sounding(chord):
+    """The chord's notes but the silent ones (MuseScore's "Play" off)."""
+    return [n for n in chord.findall("Note") if n.findtext("play") != "0"]
+
+
 def pitched_notes(source, timeline, lowest, grid, report, every=False):
     """The source's notes, tied notes joined, in steps: one a chord, or with
     `every` all of them."""
@@ -675,13 +680,15 @@ def pitched_notes(source, timeline, lowest, grid, report, every=False):
 
     def top(chord):
         keys = [(int(n.findtext("pitch")) + source.transpose, ties_on(n), spelling(n.findtext("tpc")), n)
-                for n in chord.findall("Note")]
+                for n in sounding(chord)]
         return keys, (min if lowest else max)(keys, key=lambda x: x[0])
 
     for measure, start in timeline:
         if source.measures is not None and measure not in source.measures:
             continue
         for event in sorted(source.chords.get(measure, []), key=lambda c: c.at):
+            if not sounding(event.chord):
+                continue
             keys, chosen = top(event.chord)
             if len(keys) > 1 and not every:
                 report["chords reduced to one note"] += 1
@@ -908,7 +915,7 @@ def drum_hits(source, timeline, hits_for, grid, reports):
                          for a in chord.findall("Articulation"))
             roll = any(t.findtext("subtype", "").startswith(("r", "buzz")) for t in chord.findall("Tremolo"))
             drums = set()
-            for n in chord.findall("Note"):
+            for n in sounding(chord):
                 key = int(n.findtext("pitch"))
                 hit = hits_for(source, key)
                 if hit is None:
@@ -946,7 +953,7 @@ def hand_hits(source, timeline, grid, report):
                 report["grace notes left out"] += len(event.graces)
             s, e = grid.place(source, measure, start, event, report)
             roll = any(t.findtext("subtype", "").startswith(("r", "buzz")) for t in chord.findall("Tremolo"))
-            for n in chord.findall("Note"):
+            for n in sounding(chord):
                 key = int(n.findtext("pitch"))
                 hit = keys.get(key, next(iter(keys.values())))
                 if roll and source.instrument in HAND_ROLL:

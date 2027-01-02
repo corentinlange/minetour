@@ -1,9 +1,13 @@
 # A server's own tunes
 
 Besides the five built in, a server plays the tunes it finds in `instruments/tunes/*.toml` in its
-folder (beside `instruments/stats.json`), read when it starts: to change them, restart it. It
+folder (beside `instruments/stats.json`), read when it starts and at each `/instruments recharger`
+(operators, or the server's console): the new ones and those that changed go to the players at
+once, nobody leaving the game. A band playing one that changed stops. One whose file is gone stays
+until the server restarts. It
 compiles each one and sends it to the players as they join; the clients never read the notation.
-Nobody knows these tunes at first: they are learned from their scores or by reading them with a
+Nobody knows these tunes at first, but those the config's `known_tunes` names (read again too):
+they are learned from their scores or by reading them with a
 band (README, "Knowing a tune").
 
 A file that is wrong is left out, and the log says which and why (with the part and the bar), for

@@ -126,7 +126,7 @@ version = "0.1.0"
 
 [[package]]
 name = "hub"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "horizon-mod-api",
  "log",

@@ -121,7 +121,7 @@ pub const PRICES: &str = "\
 
 [changeur]
 minecraft:emerald -> capsule x24
-2 minecraft:gold_ingot -> capsule x16
-minecraft:diamond -> 8 capsule x4
+4 minecraft:gold_ingot -> capsule x16
+minecraft:diamond -> capsule x4
 3 capsule -> minecraft:emerald x16
 ";

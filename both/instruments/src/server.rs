@@ -157,7 +157,7 @@ impl Server {
         self.repertoire = Repertoire::load(dir);
         self.repertoire.everyone = config.known_tunes.clone();
         self.repertoire.reading_times = config.reading_times;
-        self.tunes = load_tunes(&dir.join("tunes"));
+        self.tunes = load_tunes(&dir.join("tunes")).0;
         self.audience.config = config;
     }
 
@@ -839,6 +839,56 @@ impl Server {
         self.send_known(host, player);
     }
 
+    /// Reads the tunes' folder again and sends everyone what changed, the
+    /// server running: the bands playing a tune that changed stop. A tune
+    /// whose file is gone stays until the server restarts, since the tunes
+    /// go by their number. `known` is the tunes everyone knows, if the
+    /// config can be read.
+    pub fn reload_tunes(
+        &mut self,
+        host: &mut dyn ServerHost,
+        known: Option<Vec<String>>,
+    ) -> String {
+        if let Some(known) = known {
+            self.repertoire.everyone = known;
+        }
+        let (fresh, wrong) = load_tunes(&self.dir.join("tunes"));
+        let update = self.tunes.update(&fresh);
+        let playing: Vec<u32> = self
+            .band
+            .sessions
+            .iter()
+            .filter(|s| update.changed.contains(&s.tune))
+            .map(|s| s.id)
+            .collect();
+        for id in playing {
+            self.band.stop(id);
+            self.send_session(host, id);
+        }
+        let everyone = host.players().server_players();
+        for n in update.changed.iter().chain(&update.added) {
+            if let Some(tune) = self.tunes.get(*n) {
+                send(host, &everyone, proto::TUNE, proto::write_tune(*n, tune));
+            }
+        }
+        for player in everyone {
+            self.send_known(host, player);
+        }
+        let mut said = format!(
+            "Morceaux relus : {} nouveau(x), {} modifié(s).",
+            update.added.len(),
+            update.changed.len()
+        );
+        if !update.gone.is_empty() {
+            let gone = update.gone.join(", ");
+            said += &format!(" Retirés au prochain redémarrage : {gone}.");
+        }
+        if !wrong.is_empty() {
+            said += &format!(" Refusés (voir le journal) : {}.", wrong.join(", "));
+        }
+        said
+    }
+
     fn send_known(&self, host: &mut dyn ServerHost, player: PlayerRef) {
         let r = &self.repertoire;
         let known: Vec<[u8; Instrument::COUNT]> = self
@@ -924,9 +974,9 @@ impl Server {
     }
 
     /// An old score used from `hand`: deciphered into the score of one of
-    /// the server's own tunes, for the instrument in the other hand or any,
-    /// one the player doesn't know if there is one. It stays when the server
-    /// has no tune of its own. False when it isn't an old score.
+    /// the tunes not everyone knows, for the instrument in the other hand or
+    /// any, one the player doesn't know if there is one. It stays when the
+    /// server has no such tune. False when it isn't an old score.
     pub fn use_old_score(&mut self, host: &mut dyn ServerHost, uuid: u128, hand: Hand) -> bool {
         let Some(player) = host
             .players()
@@ -952,7 +1002,7 @@ impl Server {
             .and_then(|s| identify(&s))
             .map(|(i, _)| i);
         let roll = play::seed(&[uuid as u64, (uuid >> 64) as u64, self.now as u64]);
-        let tunes = self.tunes.extra();
+        let tunes = self.tunes.all();
         let Some((n, instrument)) = self.repertoire.decipher(uuid, tunes, held, roll) else {
             let line = "Aucun morceau sur ce serveur : la partition ancienne reste illisible.";
             action_bar(host, player, line);
@@ -1247,9 +1297,10 @@ pub fn accessories(stack: &ItemStack) -> u16 {
 }
 
 /// The server's own tunes from `dir`, after the built-in ones; the files
-/// that are wrong left out, said in the log.
-fn load_tunes(dir: &Path) -> Tunes {
+/// that are wrong left out, said in the log, and their names.
+fn load_tunes(dir: &Path) -> (Tunes, Vec<String>) {
     let mut tunes = Tunes::default();
+    let mut wrong = Vec::new();
     for (file, loaded) in crate::tunefile::load_dir(dir) {
         let added = loaded.and_then(|tune| {
             let size = proto::write_tune(tunes.len(), &tune).len();
@@ -1261,10 +1312,13 @@ fn load_tunes(dir: &Path) -> Tunes {
         });
         match added {
             Ok(summary) => log::info!("instruments: tune {summary} from tunes/{file}"),
-            Err(e) => log::error!("instruments: tunes/{file} left out: {e}"),
+            Err(e) => {
+                log::error!("instruments: tunes/{file} left out: {e}");
+                wrong.push(file);
+            }
         }
     }
-    tunes
+    (tunes, wrong)
 }
 
 /// The offhand's slot in a player's inventory.

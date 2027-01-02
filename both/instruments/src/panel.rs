@@ -3,7 +3,7 @@
 //! the player's stats) and, on the HUD, the band's teuf or the band close
 //! by to join.
 use crate::client::{
-    Client, PANEL_KEY, TUNES_KEY, action_bar, held, held_stack, key_name, note_name, playable, send,
+    Client, PANEL_KEY, TUNES_KEY, held, held_stack, key_name, note_name, playable, send,
 };
 use crate::instrument::{Instrument, Mode, NOTE_NAMES, Scale, Wear};
 use crate::percussion::{Accessory, Slot, accessories, opened_by};
@@ -11,7 +11,7 @@ use crate::proto;
 use crate::server::{enchantment_level, identify, scale_of};
 use crate::session::Session;
 use crate::teuf;
-use crate::tunes::{Tune, part_label};
+use crate::tunes::part_label;
 use mod_api::{ClientHost, Corner, Corners, DrawContext};
 
 const BACK: u32 = 0xc010_0c08;
@@ -57,6 +57,17 @@ fn centred(draw: &mut dyn DrawContext, text: &str, y: f32, color: u32) {
 }
 
 // ---- The tunes' menu ----
+
+/// The tunes the player knows on `instrument`, by number: the menu shows no
+/// other.
+fn known_tunes(c: &Client, instrument: Instrument) -> Vec<usize> {
+    c.tunes
+        .iter()
+        .enumerate()
+        .filter(|(n, t)| t.has_part(instrument) && c.knows(*n, instrument))
+        .map(|(n, _)| n)
+        .collect()
+}
 
 /// Each tune's row, in as many columns as it takes.
 fn tune_rows([w, h]: [f32; 2], count: usize) -> Vec<[f32; 4]> {
@@ -108,48 +119,31 @@ pub fn draw_tunes(
         28.0,
         GREY,
     );
-    let rows = tune_rows([w, h], c.tunes.len());
-    for (n, row) in rows.iter().enumerate() {
-        let Some(tune) = c.tunes.get(n) else {
+    let known = known_tunes(c, instrument);
+    if known.is_empty() {
+        let line = format!("Tu ne connais aucun morceau {}.", instrument.on_it());
+        centred(draw, &line, h / 2.0, TEXT);
+    }
+    let others = if c.reading {
+        "Les autres s'apprennent sur leur partition, ou en les déchiffrant avec une fanfare."
+    } else {
+        "Les autres s'apprennent sur leur partition."
+    };
+    centred(draw, others, 38.0, GREY);
+    for (n, row) in known.iter().zip(tune_rows([w, h], known.len())) {
+        let Some(tune) = c.tunes.get(*n) else {
             continue;
         };
-        let has_part = tune.has_part(instrument);
-        let known = has_part && c.knows(n, instrument);
-        draw.fill(
-            *row,
-            if known && inside(*row, mouse) {
-                HOVER
-            } else {
-                BUTTON
-            },
-        );
-        let color = if known { TEXT } else { GREY };
-        draw.text(&tune.name, [row[0] + 6.0, row[1] + 5.0], color, known);
+        let over = inside(row, mouse);
+        draw.fill(row, if over { HOVER } else { BUTTON });
+        draw.text(&tune.name, [row[0] + 6.0, row[1] + 5.0], TEXT, true);
         // Several parts for the instrument: how many, after the name.
         let voices = tune.voices(instrument);
         if voices > 1 {
             let x = row[0] + 10.0 + draw.text_width(&tune.name);
             draw.text(&format!("{voices} parties"), [x, row[1] + 5.0], GREY, false);
         }
-        if known {
-            button(draw, write_button(*row), "Écrire", mouse, false);
-        } else {
-            let said = if has_part {
-                reading_said(c, n, instrument)
-            } else {
-                "rien à jouer".to_owned()
-            };
-            let x = row[0] + row[2] - draw.text_width(&said) - 6.0;
-            draw.text(&said, [x, row[1] + 5.0], GREY, false);
-        }
-    }
-}
-
-/// "déchiffré 1/3", or "à apprendre".
-fn reading_said(c: &Client, tune: usize, instrument: Instrument) -> String {
-    match c.read_through(tune, instrument) {
-        0 => "à apprendre".to_owned(),
-        n => format!("déchiffré {n}/{}", c.reading_times.max(1)),
+        button(draw, write_button(row), "Écrire", mouse, false);
     }
 }
 
@@ -157,29 +151,13 @@ pub fn tunes_click(c: &mut Client, host: &mut dyn ClientHost, size: [f32; 2], mo
     let Some((instrument, _, _)) = held(&*host) else {
         return;
     };
-    let rows = tune_rows(size, c.tunes.len());
-    let Some(n) = rows.iter().position(|r| inside(*r, mouse)) else {
+    let known = known_tunes(c, instrument);
+    let rows = tune_rows(size, known.len());
+    let Some(row) = rows.iter().position(|r| inside(*r, mouse)) else {
         return;
     };
-    let Some(tune) = c.tunes.get(n) else {
-        return;
-    };
-    let name = tune.name.clone();
-    if !tune.has_part(instrument) {
-        let line = format!("« {name} » : rien à jouer {}.", instrument.on_it());
-        action_bar(host, &line);
-        return;
-    }
-    if !c.knows(n, instrument) {
-        let how = if c.reading {
-            "apprends-le sur sa partition, ou déchiffre-le avec une fanfare"
-        } else {
-            "apprends-le sur sa partition"
-        };
-        action_bar(host, &format!("Tu ne connais pas « {name} » : {how}."));
-        return;
-    }
-    if inside(write_button(rows[n]), mouse) {
+    let n = known[row];
+    if inside(write_button(rows[row]), mouse) {
         send(host, proto::WRITE, (n as u16).to_le_bytes().to_vec());
         return;
     }
@@ -410,26 +388,26 @@ pub fn draw_panel(
         y += LINE;
     };
     line(draw, &format!("Morceaux {} :", instrument.on_it()), TITLE);
-    // Only the tunes with a part for it: the others it sits out.
-    let parts: Vec<(usize, &Tune)> = c
-        .tunes
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.has_part(instrument))
-        .map(|(n, t)| (n, &**t))
-        .collect();
-    for (n, tune) in parts.iter().take(7) {
-        let (said, color) = if c.knows(*n, instrument) {
-            ("connu".to_owned(), TEXT)
-        } else {
-            (reading_said(c, *n, instrument), GREY)
-        };
-        line(draw, &format!("{} — {said}", tune.name), color);
+    // Those known, then those being read: the others aren't said.
+    let known = known_tunes(c, instrument)
+        .into_iter()
+        .map(|n| (n, "connu".to_owned(), TEXT));
+    let times = c.reading_times.max(1);
+    let read = (0..c.tunes.len())
+        .filter(|n| !c.knows(*n, instrument))
+        .map(|n| (n, c.read_through(n, instrument)))
+        .filter(|(_, done)| *done > 0)
+        .map(|(n, done)| (n, format!("déchiffré {done}/{times}"), GREY));
+    let tunes: Vec<(usize, String, u32)> = known.chain(read).collect();
+    for (n, said, color) in tunes.iter().take(7) {
+        if let Some(tune) = c.tunes.get(*n) {
+            line(draw, &format!("{} — {said}", tune.name), *color);
+        }
     }
-    if parts.is_empty() {
+    if tunes.is_empty() {
         line(draw, "aucun pour l'instant", GREY);
-    } else if parts.len() > 7 {
-        line(draw, &format!("… et {} autres", parts.len() - 7), GREY);
+    } else if tunes.len() > 7 {
+        line(draw, &format!("… et {} autres", tunes.len() - 7), GREY);
     }
     y += 4.0;
     let mut line = |draw: &mut dyn DrawContext, text: &str, color: u32| {

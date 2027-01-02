@@ -417,6 +417,37 @@ impl Tunes {
         &self.list[BUILT.len().min(self.list.len())..]
     }
 
+    /// All of them, in their order.
+    pub fn all(&self) -> &[Arc<Tune>] {
+        &self.list
+    }
+
+    /// Takes the server's own tunes from `fresh`, read again: each keeps its
+    /// number, the new ones come at the end.
+    pub fn update(&mut self, fresh: &Tunes) -> Update {
+        let mut update = Update::default();
+        for tune in fresh.extra() {
+            match self.find(&tune.id).map(|(n, old)| (n, old == tune)) {
+                Some((_, true)) => {}
+                Some((n, false)) => {
+                    self.list[n] = tune.clone();
+                    update.changed.push(n);
+                }
+                None => {
+                    self.list.push(tune.clone());
+                    update.added.push(self.list.len() - 1);
+                }
+            }
+        }
+        update.gone = self
+            .extra()
+            .iter()
+            .filter(|t| fresh.find(&t.id).is_none())
+            .map(|t| t.id.clone())
+            .collect();
+        update
+    }
+
     /// Adds a tune at the end; a second one of the same id is refused.
     pub fn add(&mut self, tune: Tune) -> Result<usize, String> {
         if self.find(&tune.id).is_some() {
@@ -437,6 +468,15 @@ impl Tunes {
             self.list[n] = Arc::new(tune);
         }
     }
+}
+
+/// What reading the tunes again changed: their numbers, and the ids of
+/// those whose file is gone.
+#[derive(Debug, Default, PartialEq)]
+pub struct Update {
+    pub changed: Vec<usize>,
+    pub added: Vec<usize>,
+    pub gone: Vec<String>,
 }
 
 /// A note as written: in steps from the start.
@@ -875,6 +915,34 @@ mod tests {
             s.parts[usize::from(i.index())] = vec![(*p).to_owned()];
         }
         s
+    }
+
+    #[test]
+    fn tunes_read_again_keep_their_numbers() {
+        let tune = |id: &str, name: &str| Tune {
+            id: id.into(),
+            name: name.into(),
+            ..(**Tunes::default().get(0).unwrap()).clone()
+        };
+        let of = |list: Vec<Tune>| {
+            let mut tunes = Tunes::default();
+            for t in list {
+                tunes.add(t).unwrap();
+            }
+            tunes
+        };
+        let first = Tunes::default().len();
+        let mut tunes = of(vec![tune("b", "B"), tune("c", "C")]);
+        // "a" comes first in the folder, "b" is written anew, "c" is gone.
+        let update = tunes.update(&of(vec![tune("a", "A"), tune("b", "B2")]));
+        assert_eq!(update.changed, [first]);
+        assert_eq!(update.added, [first + 2]);
+        assert_eq!(update.gone, ["c"]);
+        assert_eq!(tunes.find("b").unwrap().1.name, "B2");
+        assert_eq!(tunes.find("c").unwrap().0, first + 1);
+        assert_eq!(tunes.find("a").unwrap().0, first + 2);
+        let same = tunes.clone();
+        assert_eq!(tunes.update(&same), Update::default());
     }
 
     #[test]

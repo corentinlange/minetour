@@ -132,8 +132,8 @@ impl Repertoire {
         Progress::Reading(bars / tune.bar_count().max(1), self.reading_times.max(1))
     }
 
-    /// What an old score turns into for `uuid`: one of `tunes` and an
-    /// instrument with a part in it, `held` when one of them has a part for
+    /// What an old score turns into for `uuid`: one of `tunes`, but those
+    /// everyone knows, and an instrument with a part in it, `held` when one of them has a part for
     /// it, else any; a tune they don't know on it if there is one. `roll`
     /// picks. None when no tune has anything to play.
     pub fn decipher(
@@ -146,6 +146,7 @@ impl Repertoire {
         let mut pieces: Vec<(usize, Instrument)> = tunes
             .iter()
             .enumerate()
+            .filter(|(_, tune)| !self.everyone.contains(&tune.id))
             .flat_map(|(n, tune)| {
                 Instrument::ALL
                     .into_iter()
@@ -319,13 +320,23 @@ mod tests {
     }
 
     #[test]
-    fn an_old_score_with_one_tune_gives_that_one() {
-        let one = vec![server_tunes()[2].clone()];
-        // Known by everyone: it comes all the same.
-        let mut r = Repertoire {
-            everyone: vec![one[0].id.clone()],
+    fn an_old_score_is_never_what_everyone_knows() {
+        let tunes = server_tunes();
+        let r = Repertoire {
+            everyone: vec![tunes[0].id.clone()],
             ..Repertoire::default()
         };
+        for roll in 0..50 {
+            let (n, _) = r.decipher(ALICE, &tunes, None, roll).unwrap();
+            assert_ne!(n, 0);
+        }
+        assert_eq!(r.decipher(ALICE, &tunes[..1], None, 3), None);
+    }
+
+    #[test]
+    fn an_old_score_with_one_tune_gives_that_one() {
+        let one = vec![server_tunes()[2].clone()];
+        let mut r = Repertoire::default();
         for roll in 0..20 {
             let (n, i) = r
                 .decipher(ALICE, &one, Some(Instrument::Trombone), roll)
@@ -339,7 +350,6 @@ mod tests {
             assert!(one[0].has_part(i));
         }
         // Learned on the trumpet only: on another instrument.
-        r.everyone.clear();
         r.learn(ALICE, &one[0].id, Instrument::Trumpet);
         for roll in 0..20 {
             let (_, i) = r.decipher(ALICE, &one, None, roll).unwrap();

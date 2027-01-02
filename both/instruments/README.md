@@ -108,7 +108,7 @@ Anyone can play them, beside the band; they're not offered as a first instrument
 | Claves (`claves`) | frappe `C` | douce `c` | aiguë `H` | |
 | Guiro (`guiro`) | long `L` | court `s` | rapide `F` | gratté `g` |
 
-The five tunes built in have no part for them: they rest, and the menu says "rien à jouer". A
+The five tunes built in have no part for them: they rest, and the menu leaves those tunes out. A
 server's tune can give them one (`MORCEAUX.md`). A miss is the instrument's softest hit.
 
 ### Octaves
@@ -149,8 +149,7 @@ drums.
 ## Tunes
 
 Five tunes are built in, each with a part for each of the band's first seven instruments
-(`src/tunes.rs`, in a small text notation; the others rest in them, the menu saying "rien à
-jouer"):
+(`src/tunes.rs`, in a small text notation; the others rest in them, the menu leaving them out):
 
 1. **Appel**: a fanfare call, three bars, once.
 2. **Charge**: the traditional bugle charge, two bars, once.
@@ -159,8 +158,8 @@ jouer"):
    looping.
 5. **Le Riff**: an original four-bar riff, looping.
 
-A server adds its own: files in `instruments/tunes/*.toml` in its folder, read when it starts and
-sent to the players as they join, compiled (`MORCEAUX.md` has their format, and
+A server adds its own: files in `instruments/tunes/*.toml` in its folder, read when it starts (and
+again, the game going on, with `/instruments recharger`) and sent to the players as they join, compiled (`MORCEAUX.md` has their format, and
 `scripts/morceaux/au_clair_de_la_lune.toml` one of them). Any tempo, meter and their changes, a
 finer grid for triplets and swing, chords of up to four notes on the marimba, and up to eight
 parts per instrument: players with the same instrument take them in turn (part 1, part 2…), the
@@ -177,15 +176,16 @@ player leaves, one that doesn't loop when it is over. Close to a band, the HUD s
 ### Knowing a tune
 
 A player plays only the tunes they know, instrument by instrument. Everyone knows the built-in five
-(`known_tunes` in the config); the others are learned:
+(`known_tunes` in the config: a server can put its own instead); the others are learned. The menu
+shows only the tunes known on the instrument in hand; the panel, those and the ones being read:
 
 - from a **score** ("Partition : La Marche (trompette)"): right click, the tune is known for good on
   that instrument and the score is gone (one already known stays, and says so). The score's seal
   takes the tune's colour, its corner shows the instrument.
 - from an **old score** ("Partition ancienne"), found in about two in seven of the villages mod's
   houses' chests (never two in one): right click deciphers it into the score of one of the server's
-  own tunes, for the instrument held in the other hand (else any instrument with a part in them),
-  one the player doesn't know on it if there is one. A server with no tune of its own leaves it
+  tunes, but those everyone knows, for the instrument held in the other hand (else any instrument with a part in them),
+  one the player doesn't know on it if there is one. A server with no other tune leaves it
   unread, and says so. The pool is added to `villages:chests/house` here (`server::extra_loot`).
 - by **reading** it with a band: joining a band whose tune one doesn't know reads it ("déchiffrer"),
   with many more wrong notes (30 % of the notes that would have been right go wrong). Each bar read
