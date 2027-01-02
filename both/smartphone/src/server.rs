@@ -79,7 +79,15 @@ impl BonPlan {
         let config_file = dir.join("le-bon-plan.json");
         let config = match std::fs::read_to_string(&config_file) {
             Ok(text) => match Json::parse(&text) {
-                Some(json) => shop::Config::read(&json),
+                Some(json) => {
+                    let mut config = shop::Config::read(&json);
+                    if config.renew()
+                        && let Err(e) = std::fs::write(&config_file, config.write().write())
+                    {
+                        log::warn!("smartphone: writing {}: {e}", config_file.display());
+                    }
+                    config
+                }
                 None => {
                     log::warn!(
                         "smartphone: {} is not JSON: defaults",

@@ -223,15 +223,17 @@ baritone sax and marimba) makes the instruments and the bottle caps
 (`instruments:bottle_cap`); the phone asks it for `instrument_stack`, `count_caps` and `take_caps`
 (`src/instruments.rs`). Without it the app says there is nothing to sell and no cap drops.
 
-Every number is in `smartphone/le-bon-plan.json`, written with the defaults on the first start;
+Every number is in `smartphone/le-bon-plan.json`, written with the defaults on the first start
+(a file still with those from before 0.8.16 takes the new rarities and instruments);
 the offers are in `le-bon-plan-annonces.json` beside it. Defaults (`src/shop.rs`):
 
 - Price: the instrument's (caisse claire 8, trompette 10, trombone 12, flûte 12, clarinette 12,
   saxophone alto 14, mellophone 14, grosse caisse 15, euphonium 16, saxophone ténor 17, marimba 20,
-  soubassophone 22, saxophone baryton 24) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 27,
-  Légendaire 81) x its condition's (neuf 1, poqué 0.6, très poqué 0.35), rounded, at least 1. A
-  legendary sousaphone, new: 1782 caps.
-- Rarity of an offer: Normal 50 %, Peu commun 28 %, Rare 15 %, Épique 6 %, Légendaire 1 %;
+  soubassophone 22, saxophone baryton 24) x its rarity's (Normal 1, Peu commun 3, Rare 9, Épique 40,
+  Légendaire 200) x its condition's (neuf 1, poqué 0.6, très poqué 0.35), rounded, from 1 to
+  2000, what an inventory can hold. A legendary trumpet, new: 2000 caps; very worn: 700.
+- Rarity of an offer: Normal 60 %, Peu commun 30 %, Rare 9.5 %, Épique 0.45 % (two a day),
+  Légendaire 0.05 % (one every four or five days);
   condition: neuf 30 %, poqué 45 %, très poqué 25 %. Three different instruments.
 - Haggling (`haggle`): 10 % off or on each try, rounded, at least a cap and never below 1; the
   tries work 50 %, 35 %, 25 %, 15 %, 10 % of the time, then 5 %. One try a second at most; the

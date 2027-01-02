@@ -19,6 +19,22 @@ pub const RARITY_COLOURS: [u32; 5] = [
 /// Its wear levels, in its order (0 is new).
 pub const CONDITIONS: [&str; 3] = ["neuf", "poqué", "très poqué"];
 
+/// The rarities' prices and weights a first start wrote before 0.8.16.
+const OLD_RARITIES: ([f64; 5], [f64; 5]) =
+    ([1.0, 3.0, 9.0, 27.0, 81.0], [50.0, 28.0, 15.0, 6.0, 1.0]);
+/// The instruments there were at first.
+const OLD_KINDS: [(&str, f64); 7] = [
+    ("snare_drum", 8.0),
+    ("trumpet", 10.0),
+    ("alto_sax", 14.0),
+    ("trombone", 12.0),
+    ("euphonium", 16.0),
+    ("bass_drum", 15.0),
+    ("sousaphone", 22.0),
+];
+/// No offer starts above this: an inventory holds 2304 caps.
+const MOST: u32 = 2000;
+
 /// An instrument that can be for sale: its id for the instruments mod,
 /// its French name, and its price before rarity and wear.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,8 +125,8 @@ impl Default for Config {
                 kind("marimba", "Marimba", 20.0),
                 kind("baritone_sax", "Saxophone baryton", 24.0),
             ],
-            rarity_price: [1.0, 3.0, 9.0, 27.0, 81.0],
-            rarity_weight: [50.0, 28.0, 15.0, 6.0, 1.0],
+            rarity_price: [1.0, 3.0, 9.0, 40.0, 200.0],
+            rarity_weight: [60.0, 30.0, 9.5, 0.45, 0.05],
             wear_price: [1.0, 0.6, 0.35],
             wear_weight: [30.0, 45.0, 25.0],
             caps: Caps {
@@ -246,6 +262,23 @@ impl Config {
         config
     }
 
+    /// Takes the new rarities and instruments where the file still has those
+    /// a first start wrote, unchanged; true when it did.
+    pub fn renew(&mut self) -> bool {
+        let fresh = Config::default();
+        let rarities = (self.rarity_price, self.rarity_weight) == OLD_RARITIES;
+        if rarities {
+            self.rarity_price = fresh.rarity_price;
+            self.rarity_weight = fresh.rarity_weight;
+        }
+        let kinds = self.kinds.iter().map(|k| (k.id.as_str(), k.price));
+        let kinds = kinds.eq(OLD_KINDS);
+        if kinds {
+            self.kinds = fresh.kinds;
+        }
+        rarities || kinds
+    }
+
     /// The chance an attempt to haggle works, after `tries` before it.
     pub fn haggle_chance(&self, tries: u32) -> f64 {
         let listed = self.haggle_chances.get(tries as usize).copied();
@@ -338,11 +371,11 @@ impl Config {
     }
 
     /// In caps: the instrument's price, times its rarity's, times its
-    /// wear's, rounded; never free.
+    /// wear's, rounded; never free, nor more than `MOST`.
     pub fn price(&self, base: f64, rarity: u8, wear: u8) -> u32 {
         let price =
             base * self.rarity_price[usize::from(rarity)] * self.wear_price[usize::from(wear)];
-        (price.round() as u32).max(1)
+        (price.round() as u32).clamp(1, MOST)
     }
 }
 
@@ -720,26 +753,54 @@ mod tests {
         assert_eq!(config.price(10.0, 0, 0), 10);
         assert_eq!(config.price(10.0, 1, 0), 30);
         assert_eq!(config.price(10.0, 2, 0), 90);
-        assert_eq!(config.price(10.0, 3, 0), 270);
-        assert_eq!(config.price(10.0, 4, 0), 810);
+        assert_eq!(config.price(10.0, 3, 0), 400);
+        assert_eq!(config.price(10.0, 4, 0), 2000);
         assert_eq!(config.price(10.0, 0, 1), 6);
         assert_eq!(config.price(10.0, 0, 2), 4);
-        // A legendary sousaphone, battered: 22 x 81 x 0.35.
-        assert_eq!(config.price(22.0, 4, 2), 624);
+        // A legendary sousaphone, battered: 22 x 200 x 0.35.
+        assert_eq!(config.price(22.0, 4, 2), 1540);
+        // New, no more than one can carry.
+        assert_eq!(config.price(22.0, 4, 0), MOST);
         // A battered snare is cheap, never free.
         assert_eq!(config.price(8.0, 0, 2), 3);
         assert_eq!(config.price(1.0, 0, 2), 1);
     }
 
     #[test]
+    fn an_old_file_takes_the_new_prices_unless_it_was_changed() {
+        let mut old = Config::default();
+        (old.rarity_price, old.rarity_weight) = OLD_RARITIES;
+        let first = |(id, price): (&str, f64)| Kind {
+            id: id.into(),
+            name: id.into(),
+            price,
+        };
+        old.kinds = OLD_KINDS.map(first).into();
+        old.offers = 4;
+        let mut read = Config::read(&Json::parse(&old.write().write()).unwrap());
+        assert!(read.renew() && !read.renew());
+        let fresh = Config {
+            offers: 4,
+            ..Config::default()
+        };
+        assert_eq!(read, fresh);
+        // Someone's own weights and instruments stay.
+        old.rarity_weight[4] = 2.0;
+        old.kinds.pop();
+        let mut own = old.clone();
+        assert!(!own.renew());
+        assert_eq!(own, old);
+    }
+
+    #[test]
     fn rarities_come_as_often_as_their_weights() {
         let weights = Config::default().rarity_weight;
         assert_eq!(weighted(&weights, 0.0), 0);
-        assert_eq!(weighted(&weights, 0.499), 0);
-        assert_eq!(weighted(&weights, 0.5), 1);
-        assert_eq!(weighted(&weights, 0.78), 2);
-        assert_eq!(weighted(&weights, 0.93), 3);
-        assert_eq!(weighted(&weights, 0.99), 4);
+        assert_eq!(weighted(&weights, 0.599), 0);
+        assert_eq!(weighted(&weights, 0.601), 1);
+        assert_eq!(weighted(&weights, 0.901), 2);
+        assert_eq!(weighted(&weights, 0.996), 3);
+        assert_eq!(weighted(&weights, 0.999_6), 4);
         assert_eq!(weighted(&weights, 0.999_999), 4);
         let mut dice = Dice::new(42);
         let mut counts = [0u32; 5];
