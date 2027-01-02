@@ -1,16 +1,13 @@
-//! Playing music at night by the world spawn, without the world: a neighbor
-//! shouts from their window, then a patrol comes ([`Watch`]). Time is counted
-//! in server ticks.
+//! Playing music at night, or for too long by day, without the world: a
+//! neighbor shouts from their window, then a patrol comes ([`Watch`]), at
+//! each place where someone plays ([`Place`]). Time is counted in server
+//! ticks.
 use crate::patrol::{Phase, TICKS_PER_SECOND};
 
-/// How far from the world spawn, on a square, the neighbors hear.
-#[cfg_attr(not(feature = "instruments"), allow(dead_code))]
-pub const RADIUS: f64 = 48.0;
-/// ...and how far below it.
-#[cfg_attr(not(feature = "instruments"), allow(dead_code))]
-pub const DEPTH: f64 = 14.0;
+/// Players this close, on a square, play at the same place.
+const RADIUS: f64 = 48.0;
 
-/// Shouted at the players, one at random.
+/// Shouted at the players at night, one at random.
 pub const WARNINGS: [&str; 6] = [
     "Y en a qui bossent demain ! Rangez-moi ce biniou ou j'appelle les flics !",
     "C'est pas bientôt fini, cette fanfare ? Mon chat a fait ses valises !",
@@ -19,9 +16,17 @@ pub const WARNINGS: [&str; 6] = [
     "Ça fait trois fois que je recompte mes moutons ! Un couac de plus et j'appelle !",
     "Ma belle-mère dort chez moi. Si elle se réveille, je vous l'envoie... après la police !",
 ];
+/// ...and by day, after they played for long.
+pub const DAY_WARNINGS: [&str; 4] = [
+    "Ça n'arrête jamais ! Même mon aspirateur fait des pauses ! J'appelle la police !",
+    "C'est bon, on a compris, vous savez jouer ! Une pause, ou j'appelle les flics !",
+    "Je suis en visio, moi ! Mon chef croit que je suis à la feria ! J'appelle !",
+    "C'est un concert ou une prise d'otages ? Une pause, ou j'appelle la police !",
+];
 /// Said by the officers once there.
 pub const SCOLDING: &str =
     "Police : « Bonsoir. Tapage nocturne : on range les instruments, s'il vous plaît. »";
+pub const DAY_SCOLDING: &str = "Police : « Bonjour. Vous jouez sans arrêt depuis un moment : une petite pause, s'il vous plaît. »";
 /// Said by the officers when the music stopped.
 pub const THANKS: &str = "Police : « Voilà qui est mieux, merci ! Bonne nuit, les artistes. »";
 
@@ -29,11 +34,48 @@ pub fn night(day_time: i64) -> bool {
     (13_000..23_000).contains(&day_time.rem_euclid(24_000))
 }
 
-#[cfg_attr(not(feature = "instruments"), allow(dead_code))]
-/// Whether music at `at` disturbs the neighbors of the block `spawn`.
-pub fn heard(spawn: [i32; 3], at: [f64; 3]) -> bool {
-    let [x, y, z] = spawn.map(f64::from);
-    (at[0] - (x + 0.5)).abs() <= RADIUS && (at[2] - (z + 0.5)).abs() <= RADIUS && at[1] >= y - DEPTH
+pub const DAY_THANKS: &str =
+    "Police : « Voilà qui est mieux, merci ! Bonne journée, les artistes. »";
+
+/// Where someone plays: a place of its own, that follows them.
+pub struct Place {
+    pub id: u32,
+    at: [f64; 3],
+    pub watch: Watch,
+    /// Whether someone plays there now.
+    pub playing: bool,
+    /// Who last played there.
+    pub offenders: Vec<u128>,
+}
+
+/// The players `playing` now put at their `places`, new ones where there
+/// was none; `last` is the last number given to one.
+pub fn gather(places: &mut Vec<Place>, playing: &[(u128, [f64; 3])], last: &mut u32) {
+    for place in places.iter_mut() {
+        place.playing = false;
+    }
+    for &(player, at) in playing {
+        let near =
+            |p: &&mut Place| (p.at[0] - at[0]).abs() <= RADIUS && (p.at[2] - at[2]).abs() <= RADIUS;
+        match places.iter_mut().find(near) {
+            Some(place) if place.playing => place.offenders.push(player),
+            Some(place) => {
+                place.playing = true;
+                place.at = at;
+                place.offenders = vec![player];
+            }
+            None => {
+                *last = last.wrapping_add(1);
+                places.push(Place {
+                    id: *last,
+                    at,
+                    watch: Watch::default(),
+                    playing: true,
+                    offenders: vec![player],
+                });
+            }
+        }
+    }
 }
 
 /// The durations, in ticks.
@@ -100,12 +142,24 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// What to do at `now`: `playing` is whether a player plays within
-    /// earshot, `patrol` the phase of the patrol called for it, if it is out.
+    /// No patrol could get there: one is called again after as long.
+    pub fn missed(&mut self, now: u64) {
+        self.state = State::Warned { at: now };
+        self.next = 0;
+    }
+
+    /// Nothing to remember any more.
+    pub fn over(&self, now: u64) -> bool {
+        matches!(self.state, State::Quiet) && now >= self.next
+    }
+
+    /// What to do at `now`: `minded` is whether music disturbs at this hour,
+    /// `playing` whether a player plays there, `patrol` the phase of the
+    /// patrol called for it, if it is out.
     pub fn step(
         &mut self,
         now: u64,
-        night: bool,
+        minded: bool,
         playing: bool,
         patrol: Option<Phase>,
         times: Times,
@@ -126,7 +180,7 @@ impl Watch {
             }
             return Action::Nothing;
         }
-        if !night || stopped || now < self.next {
+        if !minded || stopped || now < self.next {
             self.state = State::Quiet;
             return Action::Nothing;
         }
@@ -174,14 +228,40 @@ mod tests {
     }
 
     #[test]
-    fn the_zone_and_the_night() {
-        let spawn = [100, 70, -20];
-        assert!(heard(spawn, [100.5, 70.0, -19.5]));
-        assert!(heard(spawn, [148.5, 320.0, -67.5]));
-        assert!(heard(spawn, [52.5, 56.0, 28.5]));
-        assert!(!heard(spawn, [149.0, 70.0, -19.5]));
-        assert!(!heard(spawn, [100.5, 70.0, -68.0]));
-        assert!(!heard(spawn, [100.5, 55.9, -19.5]));
+    fn the_players_gather_at_their_places() {
+        let (mut places, mut last) = (Vec::new(), 0);
+        let (here, beside, far) = ([0.5, 70.0, 0.5], [40.5, 64.0, 0.5], [500.5, 70.0, 0.5]);
+        gather(&mut places, &[(1, here), (2, far), (3, beside)], &mut last);
+        let who = |places: &[Place]| -> Vec<(u32, bool, Vec<u128>)> {
+            let all = places.iter();
+            all.map(|p| (p.id, p.playing, p.offenders.clone()))
+                .collect()
+        };
+        assert_eq!(who(&places), [(1, true, vec![1, 3]), (2, true, vec![2])]);
+        // Silence: who played there last is remembered.
+        gather(&mut places, &[(2, far)], &mut last);
+        assert_eq!(who(&places), [(1, false, vec![1, 3]), (2, true, vec![2])]);
+        // A place follows its players, step by step.
+        for step in 1..10 {
+            let at = [500.5 + 20.0 * f64::from(step), 70.0, 0.5];
+            gather(&mut places, &[(2, at)], &mut last);
+        }
+        assert_eq!(places.len(), 2);
+        // Nothing happened at the first one: it may be forgotten.
+        assert!(places[0].watch.over(0));
+    }
+
+    #[test]
+    fn a_patrol_that_cannot_come_is_called_again() {
+        let mut w = Watch::default();
+        run(&mut w, 0, 1810, true, None);
+        w.missed(1810);
+        assert!(!w.over(1810));
+        assert_eq!(run(&mut w, 1820, 2500, true, None), [(2410, Action::Call)]);
+    }
+
+    #[test]
+    fn the_night() {
         assert!(night(13_000) && night(22_999) && night(24_000 * 5 + 18_000));
         assert!(!night(12_999) && !night(23_000) && !night(24_000 + 1_000));
     }

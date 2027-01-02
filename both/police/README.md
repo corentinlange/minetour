@@ -150,16 +150,17 @@ fight longer: `arrest_blows` more blows before the station.
 
 ## Night noise
 
-With the `instruments` mod: players who play music at night (from 13000 to 23000 in the day)
-within 48 blocks of the world spawn (a square, in the Overworld, down to 14 blocks below it)
-disturb the neighbors. Only players count, not the bands this mod sends.
+With the `instruments` mod: players who play music at night (from 13000 to 23000 in the day),
+anywhere in the Overworld, disturb the neighbors. Players within 48 blocks of each other are one
+place, that follows them. Only players count, not the bands this mod sends.
 
-- After 60 s of music (silences under 10 s don't start the count over), a neighbor shouts at
+- After 30 s of music (silences under 30 s don't start the count over), a neighbor shouts at
   those who play there from their window.
-- If they still play 30 s later, a patrol comes as for a call, asks them to put the instruments
+- By day too, for those who play ten minutes without a pause (`day_noise`).
+- If they still play 20 s later, a patrol comes as for a call, asks them to put the instruments
   away, stays two minutes and leaves. It leaves at once, with a kind word, when the music stops.
-- Stop after the warning and nobody comes. One such patrol at a time, and no new warning for ten
-  minutes after a patrol was called. It doesn't count as the player's own call.
+- Stop after the warning and nobody comes. One such patrol at a time at each place, and no new
+  warning there for four minutes after a patrol was called. When nobody can get there, they try again. It doesn't count as the player's own call.
 
 ## Settings
 
@@ -172,7 +173,7 @@ per blow), `anger_seconds`, `arrest_blows` and `arrest_seconds` (see below), `de
 `happening_number` (quoted digits, `""` for no happening, the default), `happening_tune` (a quoted
 tune id, `"saints"` by default), `happening_seconds` (the longest it plays, 600 by default) and
 `happening_cooldown_seconds` (300),
-`night_noise` (`true` or `false`), `noise_warn_seconds`, `noise_patrol_seconds`,
+`night_noise` and `day_noise` (`true` or `false`), `day_noise_seconds`, `noise_warn_seconds`, `noise_patrol_seconds`,
 `noise_silence_seconds`, `noise_stay_seconds`, `noise_cooldown_seconds`, `waves`
 (`true` or `false`) and `waves_most` (0 to 48; see above). Two services can't share a number. A number is matched as
 dialed, leading zeros included: `"0000"` is reached by 0000, not by 0. The phone never gives a

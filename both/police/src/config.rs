@@ -51,18 +51,21 @@ happening_tune = \"saints\"
 happening_seconds = 600
 # How long a player waits, once it has left, before calling it again.
 happening_cooldown_seconds = 300
-# Music played by players at night within 48 blocks of the world spawn: after
+# Music played by players at night, anywhere in the Overworld: after
 # noise_warn_seconds a neighbor complains, and noise_patrol_seconds later, if
 # it goes on, a patrol comes (needs the instruments mod).
 night_noise = true
-noise_warn_seconds = 60
-noise_patrol_seconds = 30
+noise_warn_seconds = 30
+noise_patrol_seconds = 20
+# By day too, for those who play this long without a pause.
+day_noise = true
+day_noise_seconds = 600
 # A silence shorter than this doesn't start the count over.
-noise_silence_seconds = 10
+noise_silence_seconds = 30
 # How long that patrol stays, if the music goes on.
 noise_stay_seconds = 120
 # At most one such patrol every this many seconds.
-noise_cooldown_seconds = 600
+noise_cooldown_seconds = 240
 # Whether a player who keeps hitting officers gets waves of reinforcements
 # (none when `retaliate` is false), and the most officers around one player.
 waves = true
@@ -96,6 +99,8 @@ pub struct Config {
     pub happening_seconds: u32,
     pub happening_cooldown_seconds: u32,
     pub night_noise: bool,
+    pub day_noise: bool,
+    pub day_noise_seconds: u32,
     pub noise_warn_seconds: u32,
     pub noise_patrol_seconds: u32,
     pub noise_silence_seconds: u32,
@@ -133,11 +138,13 @@ impl Default for Config {
             happening_seconds: 600,
             happening_cooldown_seconds: 300,
             night_noise: true,
-            noise_warn_seconds: 60,
-            noise_patrol_seconds: 30,
-            noise_silence_seconds: 10,
+            day_noise: true,
+            day_noise_seconds: 600,
+            noise_warn_seconds: 30,
+            noise_patrol_seconds: 20,
+            noise_silence_seconds: 30,
             noise_stay_seconds: 120,
-            noise_cooldown_seconds: 600,
+            noise_cooldown_seconds: 240,
             waves: true,
             waves_most: 16,
         }
@@ -311,6 +318,16 @@ impl Config {
                         .parse()
                         .map_err(|_| bad("night_noise: true or false"))?
                 }
+                "day_noise" => {
+                    config.day_noise = value.parse().map_err(|_| bad("day_noise: true or false"))?
+                }
+                "day_noise_seconds" => {
+                    config.day_noise_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| (10..=86400).contains(v))
+                        .ok_or_else(|| bad("day_noise_seconds: 10 to 86400"))?
+                }
                 "noise_warn_seconds" => {
                     config.noise_warn_seconds = value
                         .parse()
@@ -480,10 +497,14 @@ mod tests {
     fn night_noise_keys_and_their_defaults() {
         let c = Config::parse("happening_number = \"0000\"").unwrap();
         assert!(c.night_noise);
-        assert_eq!((c.noise_warn_seconds, c.noise_cooldown_seconds), (60, 600));
+        assert_eq!((c.noise_warn_seconds, c.noise_cooldown_seconds), (30, 240));
         let c = Config::parse("night_noise = false\nnoise_warn_seconds = 5").unwrap();
         assert_eq!((c.night_noise, c.noise_warn_seconds), (false, 5));
         assert!(Config::parse("night_noise = non").is_err());
+        assert_eq!((c.day_noise, c.day_noise_seconds), (true, 600));
+        let c = Config::parse("day_noise = false\nday_noise_seconds = 60").unwrap();
+        assert_eq!((c.day_noise, c.day_noise_seconds), (false, 60));
+        assert!(Config::parse("day_noise_seconds = 2").is_err());
         assert_eq!((c.waves, c.waves_most), (true, 16));
         let c = Config::parse("waves = false\nwaves_most = 4").unwrap();
         assert_eq!((c.waves, c.waves_most), (false, 4));

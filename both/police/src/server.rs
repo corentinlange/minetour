@@ -116,8 +116,8 @@ pub fn struck(attacker: i32, blows: u32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Why {
     Called,
-    /// The night's noise.
-    Noise,
+    /// The noise at this place.
+    Noise(u32),
     /// Against whoever keeps hitting officers: they leave once calm.
     Reinforcement,
 }
@@ -150,10 +150,9 @@ pub struct Police {
     pub visits: Vec<Visit>,
     /// The Fanfareballs out of their owners' inventories.
     pub balls: Balls,
-    /// The music at night by the world spawn.
-    watch: noise::Watch,
-    /// Who last played there.
-    offenders: Vec<u128>,
+    /// Where players play music, and the last number given to a place.
+    places: Vec<noise::Place>,
+    last_place: u32,
     /// Who keeps hitting officers.
     fury: Fury,
 }
@@ -320,7 +319,9 @@ impl Police {
                 }
             }
         }
-        if self.config.night_noise && host.level(OVERWORLD) == Some(level) {
+        if (self.config.night_noise || self.config.day_noise)
+            && host.level(OVERWORLD) == Some(level)
+        {
             self.listen(host, level);
         }
         self.reinforce(host, level);
@@ -337,7 +338,7 @@ impl Police {
                 i += 1;
                 continue;
             }
-            let stay = if patrol.why == Why::Noise {
+            let stay = if matches!(patrol.why, Why::Noise(_)) {
                 noise_stay
             } else {
                 stay
@@ -609,26 +610,43 @@ impl Police {
             visit.remove(host);
         }
         self.balls_stop(host);
-        self.watch = Default::default();
-        self.offenders.clear();
+        self.places.clear();
         self.fury.clear();
         self.running = false;
     }
 
-    /// The neighbors' half second: who plays by the world spawn, and what
-    /// they and the patrol they called do about it.
+    /// The neighbors' half second: who plays where, and what the neighbors
+    /// and the patrol they called do about it.
     fn listen(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
-        let players = players_heard(&*host, level);
-        let playing = !players.is_empty();
-        if playing {
-            self.offenders = players;
-        }
+        let mut places = std::mem::take(&mut self.places);
+        noise::gather(&mut places, &players_heard(&*host), &mut self.last_place);
         let night = level.day_time(&*host).is_some_and(noise::night);
-        let patrol = self.patrols.iter().position(|p| p.why == Why::Noise);
+        for place in &mut places {
+            self.disturbed(host, level, place, night);
+        }
+        places.retain(|p| p.playing || !p.watch.over(self.now));
+        self.places = places;
+    }
+
+    fn disturbed(
+        &mut self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        place: &mut noise::Place,
+        night: bool,
+    ) {
+        let why = Why::Noise(place.id);
+        let patrol = self.patrols.iter().position(|p| p.why == why);
         let phase = patrol.map(|n| self.patrols[n].timeline.phase);
         let c = &self.config;
+        let (minded, warn) = if night {
+            (c.night_noise, c.noise_warn_seconds)
+        } else {
+            let warn = c.day_noise_seconds.saturating_sub(c.noise_patrol_seconds);
+            (c.day_noise, warn)
+        };
         let times = noise::Times::from_seconds([
-            c.noise_warn_seconds,
+            warn,
             c.noise_patrol_seconds,
             c.noise_silence_seconds,
             c.noise_cooldown_seconds,
@@ -636,32 +654,44 @@ impl Police {
         // Whoever they came for left: on to another.
         if let Some(n) = patrol
             && host.player(self.patrols[n].caller).is_none()
-            && let Some(&other) = self.offenders.iter().find(|&&p| host.player(p).is_some())
+            && let Some(&other) = place.offenders.iter().find(|&&p| host.player(p).is_some())
         {
             self.patrols[n].caller = other;
         }
-        let line = match self.watch.step(self.now, night, playing, phase, times) {
+        let action = place
+            .watch
+            .step(self.now, minded, place.playing, phase, times);
+        let line = match action {
             Action::Nothing => return,
             Action::Warn => {
-                let seed = (self.now / EVERY) as usize + self.offenders[0] as usize;
-                let shout = noise::WARNINGS[seed % noise::WARNINGS.len()];
+                let seed = (self.now / EVERY) as usize + place.offenders[0] as usize;
+                let shouts: &[&str] = if night {
+                    &noise::WARNINGS
+                } else {
+                    &noise::DAY_WARNINGS
+                };
+                let shout = shouts[seed % shouts.len()];
                 format!("Un voisin, à sa fenêtre : « {shout} »")
             }
             Action::Call => {
-                let target = self.offenders.iter().find_map(|&p| host.player(p));
+                let target = place.offenders.iter().find_map(|&p| host.player(p));
                 match target.and_then(|p| {
                     self.send(host, level, p, self.config.officers, self.config.distance)
                 }) {
                     Some(mut patrol) => {
-                        log::info!("police: night noise, a patrol to {:032x}", patrol.caller);
-                        patrol.why = Why::Noise;
+                        log::info!("police: noise, a patrol to {:032x}", patrol.caller);
+                        patrol.why = why;
                         self.patrols.push(patrol);
                     }
-                    None => log::info!("police: night noise, but no patrol can get there"),
+                    None => {
+                        log::info!("police: noise, but no patrol can get there");
+                        place.watch.missed(self.now);
+                    }
                 }
                 return;
             }
-            Action::Scold => noise::SCOLDING.into(),
+            Action::Scold if night => noise::SCOLDING.into(),
+            Action::Scold => noise::DAY_SCOLDING.into(),
             Action::Thank => {
                 if let Some(n) = patrol {
                     self.patrols[n].timeline = Timeline {
@@ -669,10 +699,14 @@ impl Police {
                         since: self.now,
                     };
                 }
-                noise::THANKS.into()
+                if night {
+                    noise::THANKS.into()
+                } else {
+                    noise::DAY_THANKS.into()
+                }
             }
         };
-        for &offender in &self.offenders {
+        for &offender in &place.offenders {
             if let Some(player) = host.player(offender) {
                 tell(host, player, &line);
             }
@@ -722,19 +756,17 @@ impl Police {
     }
 }
 
-/// The players playing music within earshot of the world spawn, in `level`,
-/// the Overworld; none without the instruments mod.
+/// The players playing music in the Overworld, and where; none without the
+/// instruments mod.
 #[cfg_attr(not(feature = "instruments"), allow(unused_variables, unused_mut))]
-fn players_heard(host: &dyn ServerHost, level: LevelRef) -> Vec<u128> {
+fn players_heard(host: &dyn ServerHost) -> Vec<(u128, [f64; 3])> {
     let mut players = Vec::new();
     mod_api::if_installed!(host, instruments, {
-        if let Some(spawn) = level.respawn_data(host) {
-            players = instruments::playing(host)
-                .into_iter()
-                .filter(|p| p.dimension == OVERWORLD && noise::heard(spawn.pos, p.at))
-                .map(|p| p.player)
-                .collect();
-        }
+        players = instruments::playing(host)
+            .into_iter()
+            .filter(|p| p.dimension == OVERWORLD)
+            .map(|p| (p.player, p.at))
+            .collect();
     });
     players
 }
