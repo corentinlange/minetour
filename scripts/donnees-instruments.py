@@ -1,14 +1,14 @@
 """Writes the instruments mod's data and item models (both/instruments):
 its 90 instrument items (the band's 13 instruments and 5 hand percussions,
-5 qualities each), the drums' 8 accessories, the bottle cap, the hat, the beer
-and the scores (blank, old, and written: one item whose custom model data says
+5 qualities each), the drums' 8 accessories, the bottle cap, the hat, the ear
+defenders, the beer and the scores (blank, old, and written: one item whose custom model data says
 the instrument and the tune), their recipes, tags, enchantments and creative
 tab, the audience's entity types and the names.
 
 The instruments are melee weapons: each one's damage, speed and quirks are
 in STATS below, the qualities' in RARITIES. None beats a netherite sword or
 axe, which the script checks.
-The instruments' and the hat's 3D models are written by
+The instruments', the hat's and the ear defenders' 3D models are written by
 scripts/modeles-instruments.py.
 Usage: python3 scripts/donnees-instruments.py"""
 import json
@@ -164,6 +164,7 @@ LANG = {
     "item.instruments.bottle_cap": ("Capsule de bière", "Bottle Cap"),
     "item.instruments.beer": ("Kro", "Kro"),
     "item.instruments.hat": ("Chapeau", "Hat"),
+    "item.instruments.earmuffs": ("Casque antibruit", "Ear Defenders"),
     "enchantment.instruments.lustre": ("Lustré", "Lustre"),
     "enchantment.instruments.justesse": ("Justesse", "Accuracy"),
     "enchantment.instruments.octave": ("Octave", "Octave"),
@@ -346,6 +347,22 @@ def main():
         "result": {"id": "instruments:hat"},
     })
 
+    # The ear defenders, worn on the head: the instruments are heard quieter
+    # (src/earmuffs.rs).
+    write(DATA / "instruments/horizon/item/earmuffs.json", {
+        "template": "minecraft:paper",
+        "max_stack_size": 1,
+        "components": {"minecraft:equippable": {"slot": "head"}},
+    })
+    write(ASSETS / "items/earmuffs.json", {"model": model_ref("earmuffs")})
+    write(DATA / "instruments/recipe/earmuffs.json", {
+        "type": "minecraft:crafting_shaped",
+        "category": "equipment",
+        "pattern": ["III", "L L", "W W"],
+        "key": {"I": "minecraft:iron_ingot", "L": "minecraft:leather", "W": "#minecraft:wool"},
+        "result": {"id": "instruments:earmuffs"},
+    })
+
     # A beer: drunk like honey, it leaves its cap (into the inventory, or
     # dropped when full).
     write(DATA / "instruments/horizon/item/beer.json", {
@@ -462,6 +479,7 @@ def main():
         "items": ids + accessories + [
             "instruments:bottle_cap",
             "instruments:hat",
+            "instruments:earmuffs",
             "instruments:beer",
             "instruments:blank_score",
             "instruments:old_score",

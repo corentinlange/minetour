@@ -1133,6 +1133,12 @@ pub fn tooltip(host: &dyn ClientHost, stack: &ItemStack, lines: &mut Vec<(Text, 
         lines.insert(1.min(lines.len()), (line, u32::MAX));
         return;
     }
+    if crate::earmuffs::is_earmuffs(host, stack) {
+        let mut line = Text::literal("Sur la tête : les instruments 75 % moins forts.");
+        line.style.color = Some("gray".to_owned());
+        lines.insert(1.min(lines.len()), (line, u32::MAX));
+        return;
+    }
     if is_old_score(host, stack) {
         let said = [
             ("Clic droit : la déchiffrer.", "yellow"),

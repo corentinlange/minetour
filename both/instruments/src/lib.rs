@@ -11,7 +11,8 @@
 //! out ("poqué") until it is mended at an anvil.
 //!
 //! Players who play for a while draw an audience (`audience`), who may toss
-//! them bottle caps; a hat passed round asks them for more (`hat`).
+//! them bottle caps; a hat passed round asks them for more (`hat`). Ear
+//! defenders quiet the instruments for who wears them (`earmuffs`).
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! items, sounds, enchantments and the audience's people are the mod's, the
@@ -26,6 +27,7 @@ mod crowd;
 mod dancing;
 #[cfg(test)]
 mod demo;
+mod earmuffs;
 mod hat;
 mod instrument;
 mod looks;
@@ -73,9 +75,9 @@ use mod_api::{
     Identifier, InteractionResult, ItemPart, ItemStack, ItemTooltipEvent, KeyMappingPreEvent,
     KeyRegistration, LayerTarget, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
     LivingEntityUseItemFinishEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
-    LootTableLoadEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, PlayerTurnEvent,
-    RegisterClientCommandsEvent, RegisterCommandsEvent, RegisterEntityLayersEvent,
+    LoopContext, LootTableLoadEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError,
+    PayloadId, PlaySoundEvent, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef,
+    PlayerTurnEvent, RegisterClientCommandsEvent, RegisterCommandsEvent, RegisterEntityLayersEvent,
     RegisterEntityRenderersEvent, Registrar, RegistrationContext, RenderFramePostEvent,
     RenderFramePreEvent, RenderGuiPostEvent, RenderHandEvent, RenderWornEquipmentEvent,
     RightClickItemEvent, RunModCommandEvent, ScreenClosingEvent, ScreenMouseButtonPressedPreEvent,
@@ -724,8 +726,17 @@ impl Hooks for Instruments {
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
         picker_tick(host);
+        earmuffs::tick(host);
         client().tick(host);
         looks::show_notes(host);
+    }
+
+    /// The instruments quieter under the ear defenders (`earmuffs`), as
+    /// they start and while they sound.
+    fn play_sound(&self, _: &dyn LoopContext, event: &mut PlaySoundEvent<'_>) {
+        if let Some(sound) = event.sound {
+            sound.effects.gain = earmuffs::heard(&sound.identifier, sound.effects.gain);
+        }
     }
 
     fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {

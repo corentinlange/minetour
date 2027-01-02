@@ -21,7 +21,7 @@ overworld; its place is in `<world>/hub.txt`.
 
 | Shop | Kept by | Its mod |
 | --- | --- | --- |
-| Au Bon Pavillon | Léonce, luthier | instruments, blank and old scores |
+| Au Bon Pavillon | Léonce, luthier | instruments, ear defenders, blank and old scores |
 | Le Combiné | Nadia | smartphone |
 | Garage Piston | Gégé | vehicles |
 | Ciné Lumen | Ariane, projectionist | frames, screens |
@@ -43,7 +43,8 @@ overworld; its place is in `<world>/hub.txt`.
   it). What was sold is kept in `<world>/hub_sold.txt`: leaving and coming back, or restarting the
   server, doesn't fill the shop again.
 - Prices and wares: `config/hub.txt` in the server's folder, written at the first start, read at
-  each start (`src/prices.rs` is the default).
+  each start (`src/prices.rs` is the default). A file already written keeps its offers: a ware added
+  since (the ear defenders) is added to it by hand.
 - The shopkeepers can't be hurt, pushed away, leashed or renamed. They are in the world only while
   a player is within 48 blocks, and never saved with it.
 
