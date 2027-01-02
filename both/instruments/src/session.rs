@@ -555,9 +555,9 @@ fn reading_step(progress: Progress) -> Option<u8> {
 }
 
 /// What `ticks` of reading count for among `know` players who know the tune:
-/// a tenth more for each after the first, half as much again at most.
+/// a tenth more for each, half as much again at most.
 fn taught(ticks: u32, know: u32) -> u32 {
-    ticks + ticks * know.saturating_sub(1).min(5) / 10
+    ticks + ticks * know.min(5) / 10
 }
 
 pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -649,7 +649,8 @@ mod tests {
         let reader = &session.members[1];
         assert_eq!(reader.reading, Some(0));
         assert!(reader.quality.wrong > Quality::best().wrong + 0.2);
-        // Each bar played in full counts; the first one is only partly heard.
+        // Each bar played in full counts, a tenth more with one who knows it;
+        // the first one is only partly heard.
         let players = [alice, bob];
         let bar = i64::from(session.tune().bars[1]);
         let mut read = 0;
@@ -658,7 +659,9 @@ mod tests {
                 .tick(now, place_of(&players))
                 .read
                 .iter()
-                .filter(|(e, t, ticks)| *e == 2 && *t == MARCH && i64::from(*ticks) == bar)
+                .filter(|(e, t, ticks)| {
+                    *e == 2 && *t == MARCH && i64::from(*ticks) == bar + bar / 10
+                })
                 .count();
         }
         let whole_bars = (session.start + 3 * bar - reader.joined) / bar;
@@ -683,8 +686,8 @@ mod tests {
 
     #[test]
     fn one_learns_faster_among_those_who_know() {
-        let all = [0, 1, 2, 4, 6, 20].map(|know| taught(40, know));
-        assert_eq!(all, [40, 40, 44, 52, 60, 60]);
+        let all = [0, 1, 2, 4, 5, 20].map(|know| taught(40, know));
+        assert_eq!(all, [40, 44, 48, 56, 60, 60]);
     }
 
     #[test]

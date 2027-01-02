@@ -49,7 +49,7 @@ impl Default for Repertoire {
             file: PathBuf::new(),
             players: HashMap::new(),
             everyone: Vec::new(),
-            reading_ticks: 10 * 60 * 20,
+            reading_ticks: 6 * 60 * 20,
             changed: false,
             saved: Instant::now(),
         }
@@ -271,12 +271,12 @@ mod tests {
         assert!(r.knows(ALICE, "marche", Instrument::Trumpet));
         assert!(!r.learn(ALICE, "marche", Instrument::Trumpet));
         assert!(!r.knows(ALICE, "charge", Instrument::Trumpet));
-        // Ten minutes of it, whatever its length.
+        // Six minutes of it, whatever its length.
         let progress = |r: &Repertoire| r.progress(ALICE, call, Instrument::Trumpet);
         assert_eq!(progress(&r), Progress::Reading(0));
-        assert!(!r.read(ALICE, call, Instrument::Trumpet, 6_000));
+        assert!(!r.read(ALICE, call, Instrument::Trumpet, 3_600));
         assert_eq!(progress(&r), Progress::Reading(50));
-        assert!(!r.read(ALICE, call, Instrument::Trumpet, 5_999));
+        assert!(!r.read(ALICE, call, Instrument::Trumpet, 3_599));
         assert_eq!(progress(&r), Progress::Reading(99));
         assert!(r.read(ALICE, call, Instrument::Trumpet, 1));
         assert_eq!(

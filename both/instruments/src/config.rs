@@ -67,7 +67,7 @@ known_tunes = appel charge marche saints riff
 # it (many more wrong notes, fewer and fewer), and how many minutes of playing
 # it takes to know it. It goes faster with several players who know it.
 learn_by_reading = true
-reading_minutes = 10
+reading_minutes = 6
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,7 +131,7 @@ impl Default for Config {
                 .map(str::to_owned)
                 .collect(),
             learn_by_reading: true,
-            reading_minutes: 10.0,
+            reading_minutes: 6.0,
         }
     }
 }

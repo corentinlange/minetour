@@ -189,8 +189,8 @@ shows only the tunes known on the instrument in hand; the panel, those and the o
   unread, and says so. The pool is added to `villages:chests/house` here (`server::extra_loot`).
 - by **reading** it with a band: joining a band whose tune one doesn't know reads it ("déchiffrer"),
   with many more wrong notes (30 % of the notes that would have been right go wrong at first, fewer
-  and fewer after). Each bar read in full counts for its length; ten minutes of the tune
-  (`reading_minutes`) and it is known. Each player of the band who knows it, after the first, makes
+  and fewer after). Each bar read in full counts for its length; six minutes of the tune
+  (`reading_minutes`) and it is known. Each player of the band who knows it makes
   it a tenth faster, up to half as fast again. The panel and the line above the hotbar say how far
   one is ("déchiffré à 45 %"). `learn_by_reading = false` in the config turns
   reading off: then one can't join a band playing a tune one doesn't know.
