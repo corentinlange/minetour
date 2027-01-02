@@ -406,13 +406,9 @@ impl Hooks for Instruments {
     }
 
     /// A firework above a band: more teuf. One with no star bursts nothing.
-    fn firework_explode(&self, host: &mut dyn ServerHost, event: &mut FireworkExplodeEvent) {
-        let level = host
-            .entity(event.entity)
-            .and_then(|e| e.level(&*host))
-            .and_then(|l| l.dimension().id(&*host));
-        if let Some(level) = level.filter(|_| event.bursts > 0) {
-            server().firework(level, event.pos);
+    fn firework_explode(&self, _: &mut dyn ServerHost, event: &mut FireworkExplodeEvent) {
+        if event.bursts > 0 {
+            server().firework(event.pos);
         }
     }
 
