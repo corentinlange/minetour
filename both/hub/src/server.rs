@@ -43,6 +43,10 @@ struct Body {
     scores: usize,
     /// The day its offers are of.
     day: i64,
+    /// What each of its offers is called in `sold`, the scores aside.
+    keys: Vec<String>,
+    /// The prices were read again since.
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -56,6 +60,10 @@ pub struct Hub {
     hailed: HashMap<(u128, &'static str), i64>,
     /// How many times each player talked to each shopkeeper.
     talks: HashMap<(u128, &'static str), usize>,
+    /// What each shopkeeper sold on `sold_day`: kept when they go and when
+    /// the server restarts, or walking away would fill their shop again.
+    sold: HashMap<String, i32>,
+    sold_day: i64,
     /// A square to set down once its ground is loaded, since when, and
     /// whether on the ground (`sol`) rather than in the air.
     building: Option<([i32; 3], i64, bool)>,
@@ -100,7 +108,48 @@ impl Hub {
                     .collect();
                 n.try_into().ok()
             });
+        if let Some(text) = self
+            .sold_file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+        {
+            (self.sold_day, self.sold) = shops::read_sold(&text);
+        }
         self.read_prices();
+    }
+
+    fn sold_file(&self) -> Option<PathBuf> {
+        self.file.as_ref().map(|f| f.with_file_name("hub_sold.txt"))
+    }
+
+    /// Notes what `who` sold since the last time, written when it changed.
+    fn count(&mut self, host: &dyn ServerHost, who: &str) {
+        let Some(body) = self.bodies.get(who).filter(|b| b.day == self.sold_day) else {
+            return;
+        };
+        let Some(offers) = body.merchant.offers(host) else {
+            return;
+        };
+        let mut changed = false;
+        for (key, offer) in body.keys.iter().zip(&offers) {
+            if offer.uses > self.sold.get(key).copied().unwrap_or(0) {
+                self.sold.insert(key.clone(), offer.uses);
+                changed = true;
+            }
+        }
+        if changed && let Some(file) = self.sold_file() {
+            let text = shops::write_sold(self.sold_day, &self.sold);
+            if let Err(e) = std::fs::write(&file, text) {
+                log::error!("hub: {}: {e}", file.display());
+            }
+        }
+    }
+
+    /// Another day: nothing sold yet.
+    fn turn(&mut self, day: i64) {
+        if day != self.sold_day {
+            self.sold_day = day;
+            self.sold.clear();
+        }
     }
 
     /// Reads `config/hub.txt`, written the first time; the lines that don't
@@ -128,7 +177,7 @@ impl Hub {
     pub fn reload(&mut self) -> String {
         let wrong = self.read_prices();
         for body in self.bodies.values_mut() {
-            body.day = i64::MIN;
+            body.stale = true;
         }
         let mut said = format!("Boutiques relues : {} offres.", self.offers.len());
         if !wrong.is_empty() {
@@ -142,6 +191,9 @@ impl Hub {
     }
 
     fn dismiss(&mut self, host: &mut dyn ServerHost) {
+        for place in shops::places() {
+            self.count(&*host, place.who);
+        }
         for (_, body) in self.bodies.drain() {
             body.entity.discard(host);
         }
@@ -203,7 +255,9 @@ impl Hub {
             .filter(|p| p.level(&*host) == Some(level))
             .filter_map(|p| Some((p, p.entity().position(&*host)?)))
             .collect();
+        self.turn(day);
         for place in shops::places() {
+            self.count(&*host, place.who);
             let at = standing(corner, &place);
             let nearest = players
                 .iter()
@@ -360,7 +414,7 @@ impl Hub {
         entity.set_rotation(host, place.yaw, 0.0);
         entity.set_head_yaw(host, place.yaw);
         let _ = entity.set_custom_name(host, Some(Text::literal(keeper.name)));
-        self.stock(host, place.who, merchant);
+        let keys = self.stock(host, place.who, merchant);
         self.bodies.insert(
             keeper.who,
             Body {
@@ -368,21 +422,29 @@ impl Hub {
                 entity,
                 merchant,
                 day,
+                keys,
+                stale: false,
             },
         );
     }
 
-    /// Fresh offers, those whose items exist here.
-    fn stock(&self, host: &mut dyn ServerHost, who: &str, merchant: MerchantRef) {
+    /// The day's offers, those whose items exist here, less what was sold.
+    /// Their names in `sold`.
+    fn stock(&self, host: &mut dyn ServerHost, who: &str, merchant: MerchantRef) -> Vec<String> {
         let old = merchant.offers(&*host).map_or(0, |o| o.len());
         for index in (0..old as u32).rev() {
             merchant.remove_offer(host, index);
         }
+        let mut keys = Vec::new();
         for o in self.offers.iter().filter(|o| o.who == who) {
-            if let Some(sells) = stack(&*host, &o.sells) {
-                add_offer(host, merchant, o, sells);
+            let sold = self.sold.get(&o.key()).copied().unwrap_or(0);
+            if let Some(sells) = stack(&*host, &o.sells)
+                && add_offer(host, merchant, o, sells, sold)
+            {
+                keys.push(o.key());
             }
         }
+        keys
     }
 
     /// The scores `who` sells to `player`, after their other offers: of the
@@ -407,7 +469,7 @@ impl Hub {
                 offers.find(|o| o.who == who && o.score() == Some(name))
             };
             if let Some(o) = sold(&tune).or_else(|| sold(shops::ANY_TUNE))
-                && add_offer(host, merchant, o, score)
+                && add_offer(host, merchant, o, score, 0)
             {
                 count += 1;
             }
@@ -444,7 +506,7 @@ impl Hub {
         let Some(who) = self.who(entity) else {
             return false;
         };
-        let Some(body) = self.bodies.get_mut(who) else {
+        let Some(body) = self.bodies.get(who) else {
             return false;
         };
         let merchant = body.merchant;
@@ -461,10 +523,16 @@ impl Hub {
             .and_then(|l| l.day_time(&*host))
             .unwrap_or(0);
         let day = day_time.div_euclid(24000);
-        if body.day != day {
-            body.day = day;
-            body.scores = 0;
-            self.stock(host, who, merchant);
+        if body.day != day || body.stale {
+            self.count(&*host, who);
+            self.turn(day);
+            let keys = self.stock(host, who, merchant);
+            if let Some(body) = self.bodies.get_mut(who) {
+                body.day = day;
+                body.scores = 0;
+                body.keys = keys;
+                body.stale = false;
+            }
         }
         let sells_scores = self
             .offers
@@ -514,6 +582,7 @@ fn add_offer(
     merchant: MerchantRef,
     o: &Offer,
     sells: ItemStack,
+    sold: i32,
 ) -> bool {
     let Some(price) = stack(&*host, &o.price) else {
         return false;
@@ -527,6 +596,7 @@ fn add_offer(
     };
     let mut offer = MerchantOffer::new(ItemCost::new(price), also, sells, o.times, 0, 0.0);
     offer.reward_exp = false;
+    offer.uses = sold.min(o.times);
     match merchant.add_offer(host, offer) {
         Ok(_) => true,
         Err(e) => {

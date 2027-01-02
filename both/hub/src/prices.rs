@@ -124,7 +124,7 @@ pub const PRICES: &str = "\
 2 capsule -> 8 minecraft:bone_meal
 
 [changeur]
-minecraft:emerald -> capsule x24
+minecraft:emerald -> capsule x10
 4 minecraft:gold_ingot -> capsule x16
 minecraft:diamond -> capsule x4
 3 capsule -> minecraft:emerald x16

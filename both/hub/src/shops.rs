@@ -4,6 +4,7 @@
 use crate::place::PLACES;
 #[cfg(test)]
 use crate::prices::PRICES;
+use std::collections::HashMap;
 
 const CAP: &str = "instruments:bottle_cap";
 /// How many times a day an offer can be taken, when its line doesn't say.
@@ -64,6 +65,15 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// Its name in the file of what was sold.
+    pub fn key(&self) -> String {
+        let (price, sells) = (&self.price, &self.sells);
+        format!(
+            "{} {} {} {} {}",
+            self.who, price.count, price.item, sells.count, sells.item
+        )
+    }
+
     /// The tune whose score it sells, or [`ANY_TUNE`].
     pub fn score(&self) -> Option<&str> {
         self.sells.item.strip_prefix(SCORE)
@@ -127,6 +137,23 @@ pub fn read(text: &str) -> (Vec<Offer>, Vec<String>) {
         }
     }
     (offers, wrong)
+}
+
+/// What was sold on a day: the day, then a line for each offer.
+pub fn write_sold(day: i64, sold: &HashMap<String, i32>) -> String {
+    let mut lines: Vec<String> = sold.iter().map(|(key, n)| format!("{n} {key}\n")).collect();
+    lines.sort();
+    format!("{day}\n{}", lines.concat())
+}
+
+pub fn read_sold(text: &str) -> (i64, HashMap<String, i32>) {
+    let mut lines = text.lines();
+    let day = lines.next().and_then(|l| l.parse().ok()).unwrap_or(0);
+    let sold = lines.filter_map(|l| {
+        let (n, key) = l.split_once(' ')?;
+        Some((key.to_owned(), n.parse().ok()?))
+    });
+    (day, sold.collect())
 }
 
 /// Someone of the square: their name, what they call out to who comes by,
@@ -304,6 +331,19 @@ mod tests {
         assert_eq!((o.price.item.as_str(), o.price.count), (CAP, 4));
         assert_eq!(o.also.as_ref().unwrap().item, "x:b");
         assert_eq!((o.sells.count, o.times), (2, 3));
+    }
+
+    #[test]
+    fn what_was_sold_is_found_again() {
+        let (offers, _) = read(PRICES);
+        let emerald = offers.iter().find(|o| o.price.item.ends_with("emerald"));
+        let emerald = emerald.unwrap();
+        assert_eq!((emerald.sells.count, emerald.times), (1, 10));
+        let sold = HashMap::from([(emerald.key(), 7), (offers[0].key(), 1)]);
+        assert_eq!(read_sold(&write_sold(42, &sold)), (42, sold));
+        assert_eq!(read_sold(""), (0, HashMap::new()));
+        let keys: std::collections::HashSet<String> = offers.iter().map(Offer::key).collect();
+        assert_eq!(keys.len(), offers.len());
     }
 
     #[test]

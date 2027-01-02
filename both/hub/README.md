@@ -39,6 +39,9 @@ overworld; its place is in `<world>/hub.txt`.
 - Things of a mod that isn't installed are left out, so the hub works with any of them.
 - Mireille sells nothing herself: her counter opens the market mod's screen, when it is installed.
 - Offers run out and come back each morning.
+- ` x10` at the end of an offer: ten times a Minecraft day at most, all players together (64 without
+  it). What was sold is kept in `<world>/hub_sold.txt`: leaving and coming back, or restarting the
+  server, doesn't fill the shop again.
 - Prices and wares: `config/hub.txt` in the server's folder, written at the first start, read at
   each start (`src/prices.rs` is the default).
 - The shopkeepers can't be hurt, pushed away, leashed or renamed. They are in the world only while
