@@ -3,7 +3,7 @@
 
     both/vehicles/src/shapes.rs                        the boxes of each vehicle
     both/vehicles/assets/vehicles/textures/entity/     car.png, minibus.png
-    both/vehicles/assets/vehicles/textures/item/       car.png, minibus.png, key.png
+    both/vehicles/assets/vehicles/textures/item/       car.png, minibus.png, key.png, motor.png, wheel.png
 
 Each vehicle is a set of boxes in texels (16 to a block), x to its left, y up,
 z forward, its feet at the origin. Its doors are boxes of their own, turning
@@ -552,6 +552,44 @@ KEY_ICON = [
     "................",
 ]
 
+MOTOR_ICON = [
+    "................",
+    "....kkkk.kkkk...",
+    "....krrk.krrk...",
+    "....krrk.krrk...",
+    "...kkkkkkkkkkk..",
+    "...kggggggggsk..",
+    "...kgdgdgdgdsk..",
+    ".kkkgdgdgdgdskk.",
+    "kggkgdgdgdgdskok",
+    "kgkkggggggggskok",
+    "kggkssssssssskok",
+    ".kkkddddddddkkk.",
+    "...kdtdtdtdtk...",
+    "...kddddddddk...",
+    "....kkkkkkkk....",
+    "................",
+]
+
+WHEEL_ICON = [
+    "................",
+    ".....kkkkkk.....",
+    "...kkttttttkk...",
+    "..kttdttttdttk..",
+    "..ktttkkkkttdk..",
+    ".kttkkgsgskkttk.",
+    ".kttkggkkgsktdk.",
+    ".kdtksksskgkttk.",
+    ".kttkgksskskttk.",
+    ".kttksgkkggkttk.",
+    ".kdtkkgsgskkttk.",
+    "..ktttkkkkttdk..",
+    "..ktdttttdtttk..",
+    "...kkttttttkk...",
+    ".....kkkkkk.....",
+    "................",
+]
+
 PALETTE = {
     ".": CLEAR,
     "k": (24, 24, 28, 255),
@@ -588,6 +626,8 @@ def main():
         ("car", CAR_ICON, PALETTE),
         ("minibus", BUS_ICON, PALETTE),
         ("key", KEY_ICON, KEY_PALETTE),
+        ("motor", MOTOR_ICON, PALETTE),
+        ("wheel", WHEEL_ICON, PALETTE),
     ):
         (TEXTURES / "item" / f"{name}.png").write_bytes(png(16, 16, icon(rows, palette)))
 

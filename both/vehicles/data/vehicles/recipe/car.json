@@ -2,16 +2,15 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "IGI",
-    "BRB",
-    "WIW"
+    "BGB",
+    "WMW",
+    "WBW"
   ],
   "key": {
-    "I": "minecraft:iron_ingot",
-    "G": "minecraft:glass_pane",
     "B": "minecraft:iron_block",
-    "R": "minecraft:redstone_block",
-    "W": "minecraft:black_wool"
+    "G": "minecraft:glass_pane",
+    "W": "vehicles:wheel",
+    "M": "vehicles:motor"
   },
   "result": {
     "id": "vehicles:car",

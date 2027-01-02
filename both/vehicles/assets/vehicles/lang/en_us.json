@@ -5,6 +5,8 @@
   "item.vehicles.car": "Car",
   "item.vehicles.key": "Key",
   "item.vehicles.minibus": "Minibus",
+  "item.vehicles.motor": "Engine",
+  "item.vehicles.wheel": "Wheel",
   "itemGroup.vehicles.vehicles": "Vehicles",
   "key.category.vehicles": "Vehicles",
   "key.vehicles.engine": "Start or stop the engine",

@@ -4,6 +4,8 @@
   "items": [
     "vehicles:car",
     "vehicles:minibus",
-    "vehicles:key"
+    "vehicles:key",
+    "vehicles:motor",
+    "vehicles:wheel"
   ]
 }

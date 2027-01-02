@@ -5,6 +5,8 @@
   "item.vehicles.car": "Voiture",
   "item.vehicles.key": "Clé",
   "item.vehicles.minibus": "Minibus",
+  "item.vehicles.motor": "Moteur",
+  "item.vehicles.wheel": "Roue",
   "itemGroup.vehicles.vehicles": "Véhicules",
   "key.category.vehicles": "Véhicules",
   "key.vehicles.engine": "Démarrer ou couper le moteur",

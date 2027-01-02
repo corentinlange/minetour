@@ -10,9 +10,10 @@ driver's keys, draws the vehicles and plays their engines.
 ## In the game
 
 - **Voiture** and **Minibus**, in the creative tab *Véhicules*, or crafted:
-  - Voiture: `IGI / BRB / WIW`, I iron ingot, G glass pane, B iron block, R redstone block,
-    W black wool.
-  - Minibus: `GGG / BRB / WBW`.
+  - **Moteur** (engine): `BPB / PRP / BPB`, B iron block, P piston, R redstone block.
+  - Two **Roues** (wheels): an iron ingot with black wool on its four sides.
+  - Voiture: `BGB / WMW / WBW`, B iron block, G glass pane, W wheel, M engine.
+  - Minibus: `BGB / WMW / WMW`, two engines.
 - **Placing**: right click a block with the vehicle; it stands there facing the way you look,
   if there is room. A new vehicle draws its quality (one to five stars) and gives its **Clé**
   (key). The key's tooltip names its vehicle and plate (`Voiture rouge · AB-123`).
