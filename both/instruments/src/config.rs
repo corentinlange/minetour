@@ -55,6 +55,9 @@ farm_floor = 0.1
 # they give one cap, and two. Counted in tips_max_per_hour.
 hat_one = 0.1
 hat_two = 0.05
+# Held out in the same place, the hat brings someone with a cap about every
+# this many seconds (0: nobody). Counted in tips_max_per_hour too.
+hat_wait_seconds = 240
 
 # Tunes: the ones every player knows on every instrument (the others are
 # learned from a score, or by reading them with a band), by id, between
@@ -90,6 +93,7 @@ pub struct Config {
     pub farm_floor: f64,
     pub hat_one: f64,
     pub hat_two: f64,
+    pub hat_wait_seconds: u32,
     pub known_tunes: Vec<String>,
     pub learn_by_reading: bool,
     pub reading_times: u32,
@@ -120,6 +124,7 @@ impl Default for Config {
             farm_floor: 0.1,
             hat_one: 0.1,
             hat_two: 0.05,
+            hat_wait_seconds: 240,
             known_tunes: crate::tunes::built_in_ids()
                 .into_iter()
                 .map(str::to_owned)
@@ -175,6 +180,7 @@ impl Config {
                 "farm_floor" => c.farm_floor = number(0.0, 1.0)?,
                 "hat_one" => c.hat_one = number(0.0, 1.0)?,
                 "hat_two" => c.hat_two = number(0.0, 1.0)?,
+                "hat_wait_seconds" => c.hat_wait_seconds = number(0.0, 86400.0)? as u32,
                 "known_tunes" => {
                     c.known_tunes = value.split_whitespace().map(str::to_owned).collect()
                 }

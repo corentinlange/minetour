@@ -1366,6 +1366,15 @@ pub fn is_hat(host: &dyn Host, stack: &ItemStack) -> bool {
         == Some(stack.item())
 }
 
+/// Whether `player` has the hat in a hand.
+pub fn holds_hat(host: &dyn Host, player: PlayerRef) -> bool {
+    [Hand::Main, Hand::Off].into_iter().any(|hand| {
+        LivingRef::new(player.entity())
+            .hand_item(host, hand)
+            .is_some_and(|stack| is_hat(host, &stack))
+    })
+}
+
 /// Whether `stack` is an old score, still to decipher.
 pub fn is_old_score(host: &dyn Host, stack: &ItemStack) -> bool {
     Identifier::parse(OLD_SCORE)

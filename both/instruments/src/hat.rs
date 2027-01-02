@@ -1,10 +1,40 @@
 //! The hat (`instruments:hat`): passed round the audience, a right click on
 //! one of them asks for bottle caps, once for each player and each of them.
+//! Held out long enough in the same place ([`Wait`]), it brings someone with
+//! a cap.
 use crate::crowd::Purse;
 
 pub const ITEM: &str = "instruments:hat";
 /// Whoever passes the hat, or their band, played this lately, in ticks.
 pub const LATELY: i64 = 60 * 20;
+
+/// Whoever holds the hat out stays within this many blocks of where they
+/// started.
+pub const STILL: f64 = 4.0;
+
+/// Someone who holds the hat out, standing there.
+#[derive(Clone, Copy, Debug)]
+pub struct Wait {
+    at: [f64; 3],
+    /// When someone comes.
+    pub next: i64,
+}
+
+impl Wait {
+    /// From `now`, at `at`: `mean` seconds, give or take a third of them,
+    /// with `roll` (0 to 1).
+    pub fn new(at: [f64; 3], now: i64, mean: u32, roll: f64) -> Self {
+        let ticks = f64::from(mean) * 20.0 * (2.0 + 2.0 * roll) / 3.0;
+        Self {
+            at,
+            next: now + ticks as i64,
+        }
+    }
+
+    pub fn still(&self, at: [f64; 3]) -> bool {
+        (at[0] - self.at[0]).hypot(at[2] - self.at[2]) <= STILL
+    }
+}
 
 /// What asking one of the audience gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,12 +141,25 @@ const NO: [&str; 7] = [
     "Joli chapeau ! Il te va bien, vide aussi.",
     "Mes capsules et moi, on a une relation très fusionnelle.",
 ];
+/// Said by someone who comes by with a cap.
+const ALMS: [&str; 6] = [
+    "Tenez, mon brave. Ça ira mieux demain.",
+    "Une capsule pour le chapeau. Il a l'air d'avoir faim.",
+    "Je passais, j'ai vu le chapeau, j'ai craqué.",
+    "Tiens, pour t'acheter un pain au chocolat. Enfin, un bout.",
+    "Courage ! Moi aussi, j'ai fait le conservatoire.",
+    "Une capsule contre la promesse de ne pas jouer de flûte.",
+];
 const ALREADY: [&str; 1] = ["Tu m'as déjà demandé !"];
 const PLAY_FIRST: [&str; 3] = [
     "Joue d'abord quelque chose !",
     "Le chapeau avant la musique ? Joue d'abord !",
     "Je ne paie pas le silence. Joue d'abord quelque chose !",
 ];
+
+pub fn alms(roll: u64) -> &'static str {
+    ALMS[(roll % ALMS.len() as u64) as usize]
+}
 
 /// What they say for `answer`, picked with `roll`.
 pub fn line(answer: Answer, roll: u64) -> &'static str {
@@ -196,6 +239,16 @@ mod tests {
         assert!(lately(2, 0, 10.0, 200));
         assert!(!lately(2, 0, 20.0, 200));
         assert!(!lately(2, 1, 0.0, 200));
+    }
+
+    #[test]
+    fn a_hat_held_out_waits_around_the_mean() {
+        let at = [10.5, 64.0, -3.5];
+        assert_eq!(Wait::new(at, 100, 240, 0.0).next, 100 + 3200);
+        assert_eq!(Wait::new(at, 100, 240, 0.5).next, 100 + 4800);
+        let wait = Wait::new(at, 0, 240, 1.0);
+        assert!(wait.still([13.5, 70.0, -3.5]));
+        assert!(!wait.still([13.5, 64.0, -7.5]));
     }
 
     #[test]

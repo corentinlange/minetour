@@ -441,6 +441,10 @@ someone who played in the last minute, or stands within 16 blocks (`group_distan
 who did; otherwise it doesn't count as asking. The caps are tossed as the tips are and count in
 `tips_max_per_hour`: at the limit they give none.
 
+Whoever keeps the hat in a hand and stays there (within 4 blocks) gets a cap now and then, even
+without music: about every four minutes (`hat_wait_seconds`, give or take a third; 0 for never)
+someone walks up, tosses one with a word, and goes. These count in `tips_max_per_hour` too.
+
 ## The first instrument
 
 A player's first time on the server, a screen asks them to choose their instrument among the

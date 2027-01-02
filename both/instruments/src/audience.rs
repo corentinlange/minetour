@@ -23,9 +23,11 @@
 //! hostile, dropping nothing.
 //!
 //! A right click on one of them with the hat (`hat`) asks them for caps.
+//! Without music, someone comes now and then with a cap for whoever holds
+//! the hat out and stays there.
 use crate::config::Config;
 use crate::crowd::{self, Place, Purse, Role, Show};
-use crate::hat::{self, Answer, Heard};
+use crate::hat::{self, Answer, Heard, Wait};
 use crate::play::seed;
 use crate::spot::{self, Cell, Terrain};
 use mod_api::{
@@ -70,6 +72,10 @@ const WAIT: (i64, i64) = (8 * 20, 25 * 20);
 const OUT_OF_SIGHT: f64 = 24.0;
 /// Someone who couldn't get where they were going in this long gives up.
 const GIVE_UP: i64 = 90 * 20;
+/// Someone with a cap for a hat tosses it from this close, and stays this
+/// long after.
+const GIVES_FROM: f64 = 2.5;
+const GIVEN: i64 = 3 * 20;
 /// The beat dancers keep to free play: 120 a minute.
 const FREE_BEAT: i64 = 10;
 /// Players this close see the dancing and the tossing.
@@ -160,6 +166,8 @@ struct Listener {
     /// Who passed them the hat already, and who they last answered, when.
     asked: Vec<u128>,
     answered: (u128, i64),
+    /// Here to put a cap in this player's hat, not to listen.
+    alms: Option<u128>,
 }
 
 impl Listener {
@@ -193,6 +201,8 @@ pub struct Audience {
     /// Each player's last note, kept for the hat.
     heard: HashMap<u128, Heard<LevelRef>>,
     owed: HashMap<u128, f64>,
+    /// Who holds the hat out.
+    waits: HashMap<u128, Wait>,
     places: HashMap<(String, i32, i32), Place>,
     next_id: u32,
     dice: u64,
@@ -370,6 +380,9 @@ impl Audience {
             let State::Staying { until } = l.state else {
                 continue;
             };
+            if l.alms.is_some() {
+                continue;
+            }
             if self.groups.iter().any(|g| g.id == l.group) {
                 continue;
             }
@@ -408,6 +421,7 @@ impl Audience {
         self.places.retain(|_, p| now - p.last < 24 * crowd::HOUR);
         self.purses.retain(|_, p| !p.is_empty());
         self.owed.retain(|u, _| self.musicians.contains_key(u));
+        self.waits.retain(|&u, _| host.player(u).is_some());
     }
 
     /// After `level` ticked: arrivals, everyone's walk, the tips.
@@ -427,6 +441,7 @@ impl Audience {
                 self.tip(host, i, now);
                 self.show_dancers(host, i);
             }
+            self.hold_out(host, level, now);
         }
     }
 
@@ -480,7 +495,123 @@ impl Audience {
             since: now,
             asked: Vec::new(),
             answered: (0, 0),
+            alms: None,
         });
+    }
+
+    /// Who in `level` holds the hat out, and who comes to them with a cap.
+    fn hold_out(&mut self, host: &mut dyn ServerHost, level: LevelRef, now: i64) {
+        let mean = self.config.hat_wait_seconds;
+        if mean == 0 {
+            return;
+        }
+        for player in host.players().server_players() {
+            if player.level(&*host) != Some(level) {
+                continue;
+            }
+            let uuid = player.uuid();
+            let Some(at) = player
+                .entity()
+                .position(&*host)
+                .filter(|_| crate::server::holds_hat(&*host, player))
+            else {
+                self.waits.remove(&uuid);
+                continue;
+            };
+            let roll = self.roll();
+            let wait = self
+                .waits
+                .entry(uuid)
+                .or_insert_with(|| Wait::new(at, now, mean, roll));
+            if !wait.still(at) {
+                *wait = Wait::new(at, now, mean, roll);
+            }
+            if now < wait.next {
+                continue;
+            }
+            *wait = Wait::new(at, now, mean, roll);
+            if !self.listeners.iter().any(|l| l.alms == Some(uuid)) {
+                self.bring_alms(host, level, player, at, now);
+            }
+        }
+    }
+
+    fn bring_alms(
+        &mut self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        player: PlayerRef,
+        at: [f64; 3],
+        now: i64,
+    ) {
+        let Some(dimension) = player.dimension(&*host).map(|d| d.to_string()) else {
+            return;
+        };
+        let angle = self.roll();
+        let mut world = World {
+            host: &*host,
+            level,
+        };
+        let Some(from) = spot::find(&mut world, at, self.config.arrival_distance, angle) else {
+            return;
+        };
+        let from = standing_at(from);
+        let kind = KINDS[(seed(&[self.dice]) % KINDS.len() as u64) as usize];
+        let Some((entity, mob)) = spawn(host, &dimension, kind, from, at) else {
+            return;
+        };
+        mob.move_to(host, at, COME);
+        self.listeners.push(Listener {
+            entity,
+            mob,
+            level,
+            group: 0,
+            role: Role::Curious,
+            state: State::Coming,
+            to: at,
+            away: from,
+            since: now,
+            asked: Vec::new(),
+            answered: (0, 0),
+            alms: Some(player.uuid()),
+        });
+    }
+
+    /// Listener `n`, at `at`, walks up to the player whose hat they bring a
+    /// cap to, and tosses it.
+    fn give_alms(&mut self, host: &mut dyn ServerHost, n: usize, at: [f64; 3], now: i64) {
+        let roll = self.roll();
+        let max = self.config.tips_max_per_hour;
+        let l = &mut self.listeners[n];
+        let uuid = l.alms.unwrap_or_default();
+        let to = host
+            .player(uuid)
+            .filter(|&p| p.level(&*host) == Some(l.level) && crate::server::holds_hat(&*host, p))
+            .and_then(|p| Some((p, p.entity().position(&*host)?)));
+        // The hat is put away, or its owner walked off: they turn back.
+        let Some((player, to)) = to.filter(|(_, to)| {
+            flat_distance(*to, l.to) <= 2.0 * hat::STILL && now - l.since <= GIVE_UP
+        }) else {
+            l.leave(now);
+            l.mob.move_to(host, l.to, STROLL);
+            return;
+        };
+        if flat_distance(at, to) > GIVES_FROM {
+            if l.mob.is_done(&*host).unwrap_or(true) {
+                l.mob.move_to(host, to, COME);
+            }
+            return;
+        }
+        l.mob.stop(host);
+        l.mob.look_at(host, [to[0], to[1] + 1.6, to[2]]);
+        l.state = State::Staying {
+            until: Some(now + GIVEN),
+        };
+        if self.purses.entry(uuid).or_default().take(now, max) {
+            let line = hat::alms((roll * 1e6) as u64);
+            toss(host, l.entity, l.level, player, to);
+            crate::server::tell(host, player, &format!("§ePassant§r : {line}"));
+        }
     }
 
     /// Where the listeners of group `id` stand or go.
@@ -526,6 +657,10 @@ impl Audience {
             let feet = at.map(|v| v.floor() as i32);
             if matches!(world.cell(feet), Cell::Liquid | Cell::Danger) {
                 gone.push(n);
+                continue;
+            }
+            if l.alms.is_some() && l.state == State::Coming {
+                self.give_alms(host, n, at, now);
                 continue;
             }
             let group = self.groups.iter().find(|g| g.id == l.group);
