@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "III",
+    "L L",
+    "W W"
+  ],
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "L": "minecraft:leather",
+    "W": "#minecraft:wool"
+  },
+  "result": {
+    "id": "instruments:earmuffs"
+  }
+}

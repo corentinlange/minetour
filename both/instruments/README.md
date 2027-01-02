@@ -431,6 +431,15 @@ any hour, and a place (a square of 32 blocks) played for more than an hour gives
 each hour more, down to a tenth; it recovers at half the speed it was played (counted from the
 server's start: a restart forgets it).
 
+### Ear defenders
+
+Three iron ingots over two leathers over two wools (`III`, `L L`, `W W`) make ear defenders
+(`instruments:earmuffs`, `src/earmuffs.rs`), also sold by the hub's luthier for 3 caps. Worn on the
+head (right click), they make every instrument 75 % quieter for who wears them only: their own,
+other players', the bands', and the blow of an instrument used as a club. Voices, videos, note
+blocks and the other sounds of the game are left as they are. A note already sounding follows when
+they go on or off; how far an instrument is heard doesn't change.
+
 ### The hat
 
 Five leathers, the other way up from the game's helmet (`L L` over `LLL`), make a hat

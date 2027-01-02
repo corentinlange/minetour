@@ -31,6 +31,7 @@ pub const PRICES: &str = "\
 10 capsule -> instruments:old_score x12
 20 capsule -> partition tout
 3 capsule -> instruments:hat
+3 capsule -> instruments:earmuffs
 3 capsule -> 4 minecraft:copper_ingot
 
 [telephone]

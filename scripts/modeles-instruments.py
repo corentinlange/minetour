@@ -5,7 +5,8 @@ both/instruments/MODELES.md.
 
     python3 scripts/modeles-instruments.py [INSTRUMENT ...]
 
-Without a name, all eighteen, the drums' accessories and the hat.
+Without a name, all eighteen, the drums' accessories, the hat and
+the ear defenders.
 """
 import importlib
 import sys
@@ -29,6 +30,7 @@ def main():
     if not sys.argv[1:]:
         importlib.import_module("accessoires").write()
         importlib.import_module("chapeau").write()
+        importlib.import_module("casque").write()
     write_rust_poses()
 
 
