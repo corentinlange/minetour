@@ -62,6 +62,12 @@ fn villages() -> MutexGuard<'static, Villages> {
     VILLAGES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether a village looks after the music at `at` at night: its own people
+/// complain there, and its own police come. For other mods, since 0.1.7.
+pub fn minds_music(dimension: &str, at: [f64; 3]) -> bool {
+    villages().minding(dimension, at).is_some()
+}
+
 #[derive(Default)]
 struct VillagesMod;
 

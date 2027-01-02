@@ -152,7 +152,8 @@ fight longer: `arrest_blows` more blows before the station.
 
 With the `instruments` mod: players who play music at night (from 13000 to 23000 in the day),
 anywhere in the Overworld, disturb the neighbors. Players within 48 blocks of each other are one
-place, that follows them. Only players count, not the bands this mod sends.
+place, that follows them. Only players count, not the bands this mod sends. At night the villages of
+the `villages` mod look after the music themselves, with their own police.
 
 - After 30 s of music (silences under 30 s don't start the count over), a neighbor shouts at
   those who play there from their window.

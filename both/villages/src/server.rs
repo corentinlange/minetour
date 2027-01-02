@@ -527,6 +527,13 @@ impl Villages {
             .min_by(|a, b| flat(a.center(), at).total_cmp(&flat(b.center(), at)))
     }
 
+    /// The active village that hears music at `at`.
+    pub fn minding(&self, dimension: &str, at: [f64; 3]) -> Option<usize> {
+        self.villages.iter().position(|v| {
+            v.active && v.dimension == dimension && flat(at, v.center()) <= v.radius + 8.0
+        })
+    }
+
     /// The server started: the teuf of the places manchées, from the
     /// world's folder.
     pub fn start(&mut self, host: &dyn ServerHost) {
@@ -827,9 +834,7 @@ impl Villages {
                 .dimension(&*host)
                 .map(|d| d.to_string())
                 .unwrap_or_default();
-            let Some(n) = self.villages.iter().position(|v| {
-                v.active && v.dimension == dimension && flat(at, v.center()) <= v.radius + 8.0
-            }) else {
+            let Some(n) = self.minding(&dimension, at) else {
                 self.complaints.remove(&uuid);
                 continue;
             };

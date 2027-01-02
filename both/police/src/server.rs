@@ -619,8 +619,9 @@ impl Police {
     /// and the patrol they called do about it.
     fn listen(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         let mut places = std::mem::take(&mut self.places);
-        noise::gather(&mut places, &players_heard(&*host), &mut self.last_place);
         let night = level.day_time(&*host).is_some_and(noise::night);
+        let players = players_heard(&*host, night);
+        noise::gather(&mut places, &players, &mut self.last_place);
         for place in &mut places {
             self.disturbed(host, level, place, night);
         }
@@ -757,9 +758,10 @@ impl Police {
 }
 
 /// The players playing music in the Overworld, and where; none without the
-/// instruments mod.
+/// instruments mod. At night, not those in a village of the villages mod,
+/// which has its own police.
 #[cfg_attr(not(feature = "instruments"), allow(unused_variables, unused_mut))]
-fn players_heard(host: &dyn ServerHost) -> Vec<(u128, [f64; 3])> {
+fn players_heard(host: &dyn ServerHost, night: bool) -> Vec<(u128, [f64; 3])> {
     let mut players = Vec::new();
     mod_api::if_installed!(host, instruments, {
         players = instruments::playing(host)
@@ -767,6 +769,9 @@ fn players_heard(host: &dyn ServerHost) -> Vec<(u128, [f64; 3])> {
             .filter(|p| p.dimension == OVERWORLD)
             .map(|p| (p.player, p.at))
             .collect();
+    });
+    mod_api::if_installed!(host, villages, {
+        players.retain(|(_, at)| !night || !villages::minds_music(OVERWORLD, *at));
     });
     players
 }

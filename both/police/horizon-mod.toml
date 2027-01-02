@@ -1,6 +1,6 @@
 id = "police"
 name = "Police"
-version = "0.2.13"
+version = "0.2.14"
 description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier, a brass band, and the happening: a band in red that plays the instruments mod's tunes, which a thrown Fanfareball catches and lets out again."
 authors = ["Corentin Lange"]
 license = "MIT"
@@ -17,6 +17,8 @@ animations = { version = "^0.2", optional = true }
 instruments = { version = "^0.1.30", optional = true }
 # Whoever the officers hit too often is taken to its police station (`cell`).
 hub = { version = "^0.2", optional = true }
+# At night its villages send their own police (`minds_music`).
+villages = { version = "^0.1.7", optional = true }
 
 [native]
 game = "26.4.1"
