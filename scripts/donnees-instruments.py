@@ -9,7 +9,8 @@ The instruments are melee weapons: each one's damage, speed and quirks are
 in STATS below, the qualities' in RARITIES. None beats a netherite sword or
 axe, which the script checks.
 The instruments', the hat's and the ear defenders' 3D models are written by
-scripts/modeles-instruments.py.
+scripts/modeles-instruments.py, the tip box's block by
+scripts/dessiner-boite.py.
 Usage: python3 scripts/donnees-instruments.py"""
 import json
 import pathlib
@@ -169,6 +170,7 @@ LANG = {
     "item.instruments.beer": ("Kro", "Kro"),
     "item.instruments.hat": ("Chapeau", "Hat"),
     "item.instruments.earmuffs": ("Casque antibruit", "Ear Defenders"),
+    "block.instruments.tip_box": ("Boîte à manche", "Tip Box"),
     "enchantment.instruments.lustre": ("Lustré", "Lustre"),
     "enchantment.instruments.justesse": ("Justesse", "Accuracy"),
     "enchantment.instruments.octave": ("Octave", "Octave"),
@@ -381,6 +383,31 @@ def main():
         "result": {"id": "instruments:earmuffs"},
     })
 
+    # The tip box (src/tip_box.rs), a little open case; its block and its
+    # models are scripts/dessiner-boite.py's.
+    write(DATA / "instruments/recipe/tip_box.json", {
+        "type": "minecraft:crafting_shaped",
+        "category": "misc",
+        "pattern": ["P P", "PLP"],
+        "key": {"P": "#minecraft:planks", "L": "minecraft:leather"},
+        "result": {"id": "instruments:tip_box"},
+    })
+    write(DATA / "instruments/advancement/recipes/misc/tip_box.json", {
+        "parent": "minecraft:recipes/root",
+        "criteria": {
+            "has_cap": {
+                "trigger": "minecraft:inventory_changed",
+                "conditions": {"items": [{"items": "instruments:bottle_cap"}]},
+            },
+            "has_the_recipe": {
+                "trigger": "minecraft:recipe_unlocked",
+                "conditions": {"recipe": "instruments:tip_box"},
+            },
+        },
+        "requirements": [["has_cap", "has_the_recipe"]],
+        "rewards": {"recipes": ["instruments:tip_box"]},
+    })
+
     # A beer: drunk like honey, it leaves its cap (into the inventory, or
     # dropped when full).
     write(DATA / "instruments/horizon/item/beer.json", {
@@ -497,6 +524,7 @@ def main():
         "items": ids + accessories + [
             "instruments:bottle_cap",
             "instruments:hat",
+            "instruments:tip_box",
             "instruments:earmuffs",
             "instruments:beer",
             "instruments:blank_score",

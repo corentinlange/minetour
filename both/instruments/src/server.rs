@@ -1782,7 +1782,7 @@ fn page_turn(host: &mut dyn ServerHost, player: PlayerRef) {
     }
 }
 
-fn action_bar(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
+pub fn action_bar(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
     let _ = player.action_bar(host, Text::literal(line));
 }
 

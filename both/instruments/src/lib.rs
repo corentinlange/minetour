@@ -11,8 +11,9 @@
 //! out ("poqué") until it is mended at an anvil.
 //!
 //! Players who play for a while draw an audience (`audience`), who may toss
-//! them bottle caps; a hat passed round asks them for more (`hat`). Ear
-//! defenders quiet the instruments for who wears them (`earmuffs`).
+//! them bottle caps; a hat passed round asks them for more (`hat`), a box on
+//! the ground gathers some (`tip_box`). Ear defenders quiet the instruments
+//! for who wears them (`earmuffs`).
 //!
 //! Installed on the server and on every client (`side = "both"`): the
 //! items, sounds, enchantments and the audience's people are the mod's, the
@@ -46,6 +47,7 @@ mod spatial;
 mod spot;
 mod stats;
 mod teuf;
+mod tip_box;
 mod tunefile;
 mod tunes;
 
@@ -84,6 +86,7 @@ use mod_api::{
     ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
     ServerTickPhase, SettingSpec, StandaloneModelsEvent,
 };
+use mod_api::{BreakBlockEvent, RightClickBlockEvent};
 use server::{Blow, Server};
 use stats::Measure;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -346,6 +349,7 @@ impl Hooks for Instruments {
         );
         percussion::register(r);
         looks::register(r);
+        tip_box::register(r);
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         for id in [
@@ -475,6 +479,19 @@ impl Hooks for Instruments {
         } else {
             InteractionResult::Fail
         })
+    }
+
+    /// Caps in the tip box, or out of it.
+    fn right_click_block(&self, host: HostSide, event: &mut RightClickBlockEvent<'_>) -> Flow {
+        if !tip_box::clicked(host, event.click) {
+            return Flow::Continue;
+        }
+        *event.cancellation_result = InteractionResult::Success;
+        Flow::Cancel
+    }
+
+    fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
+        tip_box::breaks(host, event.pos)
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {

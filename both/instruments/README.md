@@ -469,6 +469,25 @@ Whoever keeps the hat in a hand and stays there (within 4 blocks) gets a cap now
 without music: about every four minutes (`hat_wait_seconds`, give or take a third; 0 for never)
 someone walks up, tosses one with a word, and goes. These count in `tips_max_per_hour` too.
 
+### The tip box
+
+Four planks and a leather (`P P` over `PLP`) make a tip box (`instruments:tip_box`,
+`src/tip_box.rs`), also sold by the hub's luthier for 5 caps: a little case that stands open on the
+ground, facing who puts it down, and looks emptier or fuller (`scripts/dessiner-boite.py` draws it).
+
+- A right click with caps in the hand drops one in; sneaking, all of them. It holds 2304 at most.
+- Whoever put it down takes everything out with a right click, hand empty; the others see whose it
+  is and how much is in it. Only its owner breaks it, and gets its caps with it: what doesn't fit in
+  the inventory falls at their feet. Operators in creative mode can do both on any box.
+- Explosions, the wither, pistons and hoppers leave it alone. Its item never holds caps.
+  `/setblock … destroy` leaves them on the ground; without `destroy`, `/setblock` and `/fill` remove
+  them with the box, as they do a chest's contents.
+- While a band plays within 16 blocks of it (`group_distance`, from the group's middle), the audience
+  drops in 20 % of what it tips (`box_bonus`; 0 for nothing), on top of the tips tossed to the
+  players, which don't change. Only the closest box gets any. It is earned as the tips are, by each
+  player who plays, with someone staying to listen and less in a place played for hours, and at
+  most `box_bonus` × `tips_max_per_hour` caps an hour for each player: 12.
+
 ## The first instrument
 
 A player's first time on the server, a screen asks them to choose their instrument among the

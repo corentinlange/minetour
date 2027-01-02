@@ -50,6 +50,9 @@ tip_active_seconds = 5
 farm_free_hours = 1.0
 farm_halving_hours = 1.0
 farm_floor = 0.1
+# What a tip box close to a group adds to its tips, caps put in the box
+# (0.2: 20 % more; 0: nothing). As much of tips_max_per_hour too.
+box_bonus = 0.2
 
 # The hat (a right click on someone of the audience, once each): the chance
 # they give one cap, and two. Counted in tips_max_per_hour.
@@ -92,6 +95,7 @@ pub struct Config {
     pub farm_free_hours: f64,
     pub farm_halving_hours: f64,
     pub farm_floor: f64,
+    pub box_bonus: f64,
     pub hat_one: f64,
     pub hat_two: f64,
     pub hat_wait_seconds: u32,
@@ -123,6 +127,7 @@ impl Default for Config {
             farm_free_hours: 1.0,
             farm_halving_hours: 1.0,
             farm_floor: 0.1,
+            box_bonus: 0.2,
             hat_one: 0.1,
             hat_two: 0.05,
             hat_wait_seconds: 240,
@@ -179,6 +184,7 @@ impl Config {
                 "farm_free_hours" => c.farm_free_hours = number(0.0, 1000.0)?,
                 "farm_halving_hours" => c.farm_halving_hours = number(0.01, 1000.0)?,
                 "farm_floor" => c.farm_floor = number(0.0, 1.0)?,
+                "box_bonus" => c.box_bonus = number(0.0, 1.0)?,
                 "hat_one" => c.hat_one = number(0.0, 1.0)?,
                 "hat_two" => c.hat_two = number(0.0, 1.0)?,
                 "hat_wait_seconds" => c.hat_wait_seconds = number(0.0, 86400.0)? as u32,
@@ -226,6 +232,14 @@ mod tests {
     #[test]
     fn the_default_file_is_the_default_config() {
         assert_eq!(Config::parse(DEFAULT).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn a_file_from_before_the_tip_box_still_reads() {
+        let old = DEFAULT.replace("box_bonus = 0.2\n", "");
+        assert_ne!(old, DEFAULT);
+        assert_eq!(Config::parse(&old).unwrap(), Config::default());
+        assert!(Config::parse("box_bonus = 2").is_err());
     }
 
     #[test]

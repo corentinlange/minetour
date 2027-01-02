@@ -31,6 +31,7 @@ pub const PRICES: &str = "\
 10 capsule -> instruments:old_score x12
 20 capsule -> partition tout
 3 capsule -> instruments:hat
+5 capsule -> instruments:tip_box
 3 capsule -> instruments:earmuffs
 6 capsule -> cases:small_case
 10 capsule -> cases:medium_case
