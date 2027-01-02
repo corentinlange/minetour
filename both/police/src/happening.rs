@@ -1,14 +1,19 @@
-//! The happening: a brass band in red that comes when its number is dialed,
-//! stands in an arc in front of the caller and plays one of the instruments
-//! mod's tunes on that mod's instruments, a musician for each part of the
-//! tune, then walks off. The instruments mod plays the tune (`start_band`):
-//! everyone around hears it as a players' band, and players nearby may join
-//! in. Without that mod, or without the tune, nobody comes.
+//! A band passing through a town (`passing`), or let out of a Fanfareball:
+//! who is in it and where each stands, in an arc in front of a place or of
+//! the ball's owner. It plays one of the instruments mod's tunes on that
+//! mod's instruments, a musician for each part of the tune. The instruments
+//! mod plays the tune (`start_band`): everyone around hears it as a players'
+//! band, and players nearby may join in. Without that mod, or without the
+//! tune, nobody comes.
 //!
 //! One entity type per instrument (`police:happening_trumpet`...): the
-//! client draws each with its instrument, in one of the red outfits.
+//! client draws each with its instrument, in one of the outfits, the jacket
+//! in the band's colour.
 use crate::visit::towards;
 use mod_api::ServerHost;
+
+/// The jackets of a band that has no colour of its own.
+pub const RED: u32 = 0xCC1824;
 
 /// Where a musician stands: in the front row, or behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +46,17 @@ pub const PARTS: [(&str, &str, Row); 18] = [
     ("claves", "police:happening_claves", Row::Back),
     ("guiro", "police:happening_guiro", Row::Back),
 ];
+/// Who comes first in a band smaller than its tune's parts; then the others.
+const FIRST: [&str; 8] = [
+    "trumpet",
+    "sousaphone",
+    "snare_drum",
+    "trombone",
+    "alto_sax",
+    "bass_drum",
+    "euphonium",
+    "tenor_sax",
+];
 /// Up to this many musicians stand in one arc; more make two rows.
 const ONE_ROW: usize = 8;
 /// How far from the caller the arc (the front row) stands, and the back row.
@@ -70,7 +86,7 @@ pub fn kind(part: &str) -> Option<&'static str> {
     order(part).map(|n| PARTS[n].1)
 }
 
-/// Whether `kind` is one of the happening's musicians.
+/// Whether `kind` is one of these bands' musicians.
 pub fn is_kind(kind: &str) -> bool {
     PARTS.iter().any(|(_, k, _)| *k == kind)
 }
@@ -92,6 +108,20 @@ pub fn lineup(parts: &[String]) -> Vec<String> {
         .chain(back)
         .map(|(_, p)| p.clone())
         .collect()
+}
+
+/// At most `most` of `parts`, in the order they stand: a musician of each
+/// instrument before the second ones, the most needed first.
+pub fn few(parts: &[String], most: usize) -> Vec<String> {
+    let mut parts = parts.to_vec();
+    parts.sort_by_key(|part| {
+        let instrument = instrument_of(part);
+        let first = FIRST.iter().position(|f| *f == instrument);
+        let second = part.len() > instrument.len();
+        (second, first.unwrap_or(FIRST.len()), part.clone())
+    });
+    parts.truncate(most);
+    lineup(&parts)
 }
 
 /// Where the musician at `place` in `parts` (a lineup) stands, facing
@@ -158,7 +188,7 @@ pub fn start(host: &mut dyn ServerHost, tune: &str, musicians: &[(u32, &str)]) -
     mod_api::if_installed!(host, instruments, {
         band = instruments::start_band(host, tune, musicians);
     });
-    band.map_err(|e| log::warn!("police: the happening can't play {tune}: {e}"))
+    band.map_err(|e| log::warn!("police: the band can't play {tune}: {e}"))
         .ok()
 }
 
@@ -226,6 +256,24 @@ mod tests {
                 .iter()
                 .all(|p| kind(p).is_some() && PARTS[order(p).unwrap()].2 == Row::Back)
         );
+    }
+
+    #[test]
+    fn a_small_band_keeps_a_bit_of_everything() {
+        let parts = names(&[
+            "trumpet",
+            "trumpet_2",
+            "trumpet_3",
+            "flute",
+            "sousaphone",
+            "snare_drum",
+            "trombone",
+            "trombone_2",
+        ]);
+        assert_eq!(few(&parts, 3), ["trumpet", "snare_drum", "sousaphone"]);
+        let six = few(&parts, 6);
+        assert!(six.contains(&"flute".to_owned()) && six.contains(&"trumpet_2".to_owned()));
+        assert_eq!(few(&parts, 32), lineup(&parts));
     }
 
     #[test]

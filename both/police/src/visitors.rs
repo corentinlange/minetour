@@ -1,13 +1,14 @@
-//! The courier's, the brass band's and the happening's visits in the world:
-//! who goes out, where they walk each half second, the item the courier
-//! drops, the tune the band plays, the happening's band started and stopped.
+//! The courier's, the brass band's and the passing bands' visits in the
+//! world: who goes out, where they walk each half second, the item the
+//! courier drops, the tune the brass band plays, a passing band's started and
+//! stopped.
 use crate::config::Config;
 use crate::happening;
 use crate::patrol::{self, TICKS_PER_SECOND, flat_distance};
 use crate::server::{self, EVERY, HURRY, Npc, OUT_OF_SIGHT, WALK};
 use crate::tune::{self, BAND, Hit, TICKS_PER_EIGHTH};
 use crate::visit::{self, Errand, Seen, Trip};
-use mod_api::{Identifier, ItemStack, LevelRef, PlayerRef, ServerHost, SoundSource};
+use mod_api::{Identifier, ItemStack, LevelRef, PlayerRef, ServerHost, SoundSource, Text};
 use std::sync::LazyLock;
 
 /// The courier's entity type.
@@ -26,6 +27,7 @@ const FLEE: f64 = 0.9;
 const THERE: f64 = 1.2;
 /// The band is heard about 48 blocks away.
 const LOUD: f32 = 3.0;
+const HEARD: f64 = 48.0;
 /// How long the courier waits once the item is down.
 const HAND_TICKS: u64 = 3 * TICKS_PER_SECOND;
 
@@ -37,7 +39,24 @@ static SCORE: LazyLock<Vec<Vec<Hit>>> =
 pub enum Service {
     Delivery,
     Band,
-    Happening,
+    /// Nobody called it: it came to a town by itself (`passing`).
+    Passing,
+}
+
+/// What a passing band plays, and where.
+pub struct Concert {
+    /// What they stand in an arc around, and which way from there.
+    pub at: [f64; 3],
+    pub side: [f64; 3],
+    /// Their parts (`trumpet`, `trumpet_2`…), one per musician by place.
+    pub parts: Vec<String>,
+    /// An instruments mod tune id.
+    pub tune: String,
+    /// The band's name and jackets, when it has them.
+    pub name: Option<String>,
+    pub jacket: Option<u32>,
+    /// It playing, in the instruments mod.
+    pub playing: Option<u32>,
 }
 
 /// A visitor, and its place in the group (the band's formation and part).
@@ -48,6 +67,7 @@ pub struct Member {
 
 pub struct Visit {
     pub service: Service,
+    /// 0 for a passing band.
     pub caller: u128,
     pub level: LevelRef,
     pub members: Vec<Member>,
@@ -56,13 +76,8 @@ pub struct Visit {
     pub origin: [f64; 3],
     /// Someone hit one of them: they run off.
     pub hit: bool,
-    /// The happening's parts (`trumpet`, `trumpet_2`…), one per musician
-    /// by place.
-    pub parts: Vec<String>,
-    /// The happening's band playing, in the instruments mod.
-    pub band: Option<u32>,
-    /// The happening's tune (an instruments mod tune id).
-    pub tune: String,
+    /// A passing band's.
+    pub concert: Option<Concert>,
 }
 
 impl Visit {
@@ -71,9 +86,9 @@ impl Visit {
         self.members.iter().any(|m| m.npc.entity.id() == id)
     }
 
-    /// The happening's music stops at once, if it plays.
+    /// A passing band's music stops at once, if it plays.
     pub fn hush(&mut self, host: &mut dyn ServerHost) {
-        if let Some(band) = self.band.take() {
+        if let Some(band) = self.concert.as_mut().and_then(|c| c.playing.take()) {
             happening::stop(host, band);
         }
     }
@@ -90,44 +105,26 @@ impl Visit {
     }
 }
 
-/// The courier, the band or the happening (playing `parts`) appear about
-/// `distance` blocks from `player`.
-#[allow(clippy::too_many_arguments)]
+/// The courier or the brass band appear about `distance` blocks from `player`.
 pub fn send(
     host: &mut dyn ServerHost,
     level: LevelRef,
     player: PlayerRef,
     service: Service,
-    parts: Vec<String>,
     now: u64,
     seed: u64,
     config: &Config,
 ) -> Option<Visit> {
     let center = player.entity().position(&*host)?;
     let dimension = player.dimension(&*host)?.to_string();
-    let count = match service {
-        Service::Delivery => 1,
-        Service::Band => BAND.len(),
-        Service::Happening => parts.len(),
+    let kinds: Vec<&str> = match service {
+        Service::Delivery => vec![COURIER],
+        _ => (0..BAND.len())
+            .map(|n| MUSICIANS[n % MUSICIANS.len()])
+            .collect(),
     };
-    let spots = server::find_spots(&*host, level, center, config.distance, seed, count)?;
-    let origin = server::standing_at(spots[0]);
-    let mut members = Vec::new();
-    for place in 0..count {
-        let at = server::standing_at(spots[place % spots.len()]);
-        let kind = match service {
-            Service::Delivery => COURIER,
-            Service::Band => MUSICIANS[place % MUSICIANS.len()],
-            Service::Happening => match happening::kind(&parts[place]) {
-                Some(kind) => kind,
-                None => continue,
-            },
-        };
-        match server::spawn_npc(host, &dimension, kind, at, center, config.health) {
-            Some(npc) => members.push(Member { npc, place }),
-            None => log::warn!("police: could not summon {kind} at {at:?}"),
-        }
-    }
+    let spots = server::find_spots(&*host, level, center, config.distance, seed, kinds.len())?;
+    let members = appear(host, &dimension, &kinds, &spots, center, config.health);
     if members.is_empty() {
         return None;
     }
@@ -137,12 +134,30 @@ pub fn send(
         level,
         members,
         trip: Trip::new(now),
-        origin,
+        origin: server::standing_at(spots[0]),
         hit: false,
-        parts,
-        band: None,
-        tune: config.happening_tune.clone(),
+        concert: None,
     })
+}
+
+/// One visitor of each of `kinds`, by place, at `spots`, facing `facing`.
+pub fn appear(
+    host: &mut dyn ServerHost,
+    dimension: &str,
+    kinds: &[&str],
+    spots: &[[i32; 3]],
+    facing: [f64; 3],
+    health: f32,
+) -> Vec<Member> {
+    let mut members = Vec::new();
+    for (place, kind) in kinds.iter().enumerate() {
+        let at = server::standing_at(spots[place % spots.len()]);
+        match server::spawn_npc(host, dimension, kind, at, facing, health) {
+            Some(npc) => members.push(Member { npc, place }),
+            None => log::warn!("police: could not summon {kind} at {at:?}"),
+        }
+    }
+    members
 }
 
 /// The visit's half second: what they see, their errand, each one's walk.
@@ -156,10 +171,22 @@ pub fn act(
     visit
         .members
         .retain(|m| host.entity_is_valid(m.npc.entity) && m.npc.living.alive(&*host) == Some(true));
-    let caller_player = host
-        .player(visit.caller)
-        .filter(|&p| p.level(&*host) == Some(visit.level));
-    let caller = caller_player.and_then(|p| p.entity().position(&*host));
+    // Who they come to, or where: a passing band goes to its place.
+    let caller = match &visit.concert {
+        Some(concert) => Some(concert.at),
+        None => host
+            .player(visit.caller)
+            .filter(|&p| p.level(&*host) == Some(visit.level))
+            .and_then(|p| p.entity().position(&*host)),
+    };
+    // Whose eyes they vanish from.
+    let watching: Vec<[f64; 3]> = match &visit.concert {
+        Some(_) => server::players_within(&*host, visit.level, visit.origin, f64::MAX)
+            .into_iter()
+            .filter_map(|p| p.entity().position(&*host))
+            .collect(),
+        None => caller.into_iter().collect(),
+    };
     let mut places = Vec::new();
     let mut in_place = 0;
     let mut seen = Seen {
@@ -174,51 +201,60 @@ pub fn act(
             places.push(None);
             continue;
         };
-        let place = caller.map(|c| match visit.service {
-            Service::Delivery => visit::in_front(c, at, 1.5),
-            Service::Band => visit::formation(c, visit.origin, member.place),
-            Service::Happening => happening::spot(c, visit.origin, &visit.parts, member.place),
+        let place = caller.map(|c| match &visit.concert {
+            Some(concert) => happening::spot(c, concert.side, &concert.parts, member.place),
+            None if visit.service == Service::Delivery => visit::in_front(c, at, 1.5),
+            None => visit::formation(c, visit.origin, member.place),
         });
-        let near_origin = flat_distance(at, visit.origin) < 2.0;
-        match (caller, place) {
-            (Some(c), Some(p)) => {
-                let there = flat_distance(at, p) < THERE;
-                seen.arrived &= there;
-                in_place += usize::from(there);
-                seen.gone &= near_origin || flat_distance(at, c) > OUT_OF_SIGHT;
-            }
-            _ => seen.gone &= near_origin,
+        if let Some(p) = place {
+            let there = flat_distance(at, p) < THERE;
+            seen.arrived &= there;
+            in_place += usize::from(there);
         }
+        let unseen = caller.is_some()
+            && watching
+                .iter()
+                .all(|&w| flat_distance(at, w) > OUT_OF_SIGHT);
+        seen.gone &= unseen || flat_distance(at, visit.origin) < 2.0;
         places.push(Some((at, place)));
     }
     if visit.service != Service::Delivery && visit.trip.errand == Errand::Arriving {
+        let longest = match visit.service {
+            Service::Passing => visit::TOWN_WAIT_TICKS,
+            _ => visit::BAND_WAIT_TICKS,
+        };
         seen.arrived |= visit::band_ready(
             in_place,
             visit.members.len(),
             now.saturating_sub(visit.trip.since),
+            longest,
         );
     }
+    let playing = visit.concert.as_ref().and_then(|c| c.playing);
     let stay = match visit.service {
         Service::Delivery => HAND_TICKS,
         Service::Band => u64::from(config.band_seconds) * TICKS_PER_SECOND,
         // As long as the tune, `happening_seconds` at most.
-        Service::Happening if visit.band.is_some_and(|b| happening::playing(&*host, b)) => {
+        Service::Passing if playing.is_some_and(|b| happening::playing(&*host, b)) => {
             u64::from(config.happening_seconds) * TICKS_PER_SECOND
         }
-        Service::Happening => 0,
+        Service::Passing => 0,
     };
     let before = visit.trip.errand;
     let errand = visit.trip.step(now, seen, stay);
     if before == Errand::Arriving
         && errand == Errand::Visiting
-        && visit.service == Service::Happening
+        && let Some(concert) = &mut visit.concert
     {
         let musicians: Vec<(u32, &str)> = visit
             .members
             .iter()
-            .map(|m| (m.npc.entity.id(), visit.parts[m.place].as_str()))
+            .map(|m| (m.npc.entity.id(), concert.parts[m.place].as_str()))
             .collect();
-        visit.band = happening::start(host, &visit.tune, &musicians);
+        concert.playing = happening::start(host, &concert.tune, &musicians);
+        if concert.playing.is_some() {
+            announce(host, visit.level, concert);
+        }
     }
     if visit::music_stops(errand, visit.hit) {
         visit.hush(host);
@@ -260,6 +296,17 @@ pub fn act(
         }
     }
     errand
+}
+
+/// The players by a passing band that starts read its name and its tune's.
+fn announce(host: &mut dyn ServerHost, level: LevelRef, concert: &Concert) {
+    let tune = happening::tune_name(&*host, &concert.tune).unwrap_or_default();
+    let band = concert.name.as_deref().unwrap_or("La fanfare");
+    log::info!("police: {band} plays {}", concert.tune);
+    for player in server::players_within(&*host, level, concert.at, HEARD) {
+        let line = Text::literal(format!("{band} joue « {tune} »"));
+        let _ = player.action_bar(host, line);
+    }
 }
 
 /// The courier drops one of the items between itself and the caller.

@@ -225,6 +225,16 @@ impl Hub {
         Some((standing(self.corner?, &cell), cell.yaw))
     }
 
+    /// The square's middle, when `at` is on it.
+    pub fn square_at(&self, at: [f64; 3]) -> Option<[f64; 3]> {
+        let corner = self.corner?;
+        let on = (0..3).all(|i| {
+            let from = f64::from(corner[i]);
+            (from..from + f64::from(SIZE[i])).contains(&at[i])
+        });
+        on.then(|| [0, 1, 2].map(|i| f64::from(corner[i] + MIDDLE[i]) + [0.5, 0.0, 0.5][i]))
+    }
+
     /// `/hub fermer`: the shopkeepers leave for good; the blocks stay.
     pub fn close(&mut self, host: &mut dyn ServerHost) -> String {
         self.dismiss(host);
@@ -841,6 +851,7 @@ mod tests {
     fn the_cell_follows_the_square() {
         let mut hub = Hub::default();
         assert_eq!(hub.cell(), None);
+        assert_eq!(hub.square_at([100.0, 100.0, -180.0]), None);
         hub.corner = Some([100, 90, -200]);
         let (at, yaw) = hub.cell().unwrap();
         let cell = shops::cell().unwrap();
@@ -848,5 +859,9 @@ mod tests {
         assert_eq!(at[1], f64::from(90 + cell.at[1]));
         assert_eq!(at[2], f64::from(cell.at[2] - 200) + 0.5);
         assert_eq!(yaw, cell.yaw);
+        let middle = Some([148.5, 104.0, -151.5]);
+        assert_eq!(hub.square_at(at), middle);
+        assert_eq!(hub.square_at([196.9, 104.0, -103.1]), middle);
+        assert_eq!(hub.square_at([197.0, 104.0, -103.1]), None);
     }
 }

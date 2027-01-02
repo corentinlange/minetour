@@ -1,6 +1,6 @@
 id = "villages"
 name = "Villages"
-version = "0.1.7"
+version = "0.1.8"
 description = "Bigger villages, with a square, a bar, shops and a police station, some of them French with their church and their PMU, and French towns with a cathedral, halles, a cours of plane trees and ramparts, whose people live by the clock: work, chat, go home, sleep. They dance to the music; play enough teuf in a place and it is yours; at night the police comes for the noisy."
 authors = ["Corentin Lange"]
 license = "MIT"

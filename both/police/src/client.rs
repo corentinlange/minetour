@@ -8,9 +8,10 @@
 //! and elbows bending), what they carry hanging on the parts as before, and
 //! the musicians march on the spot while they play. With the instruments
 //! mod, the musicians carry its trumpets and snare drums and play them as a
-//! player does: at the mouth, the sticks taking turns. The happening's
+//! player does: at the mouth, the sticks taking turns. A passing band's
 //! musicians carry each their instrument of that mod, and play it on the
 //! notes of their band, which that mod plays.
+use crate::happening::RED;
 use mod_api::{
     BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, EntityRenderer,
     LayerDefinition, MeshDefinition, ModelPart, PartPose,
@@ -50,29 +51,39 @@ fn last_swing(id: u32) -> Option<(Instant, u32)> {
 /// Whether the instruments mod draws the band's instruments.
 static INSTRUMENTS: AtomicBool = AtomicBool::new(false);
 
-/// The happening's outfits, `happening_1.png` to this: each musician wears
-/// one, by entity id.
+/// The passing bands' outfits, `happening_1.png` to this, and their jackets
+/// apart (`happening_1_jacket.png`), white, drawn in the band's colour: each
+/// musician wears one, by entity id.
 pub const HAPPENING_OUTFITS: usize = 6;
 
-/// The outfits of the musicians let out of a Fanfareball, by entity id, as
-/// the server told: they keep the one they wore when they were caught.
-static OUTFITS: Mutex<Option<HashMap<u32, u8>>> = Mutex::new(None);
+/// What the musicians wear, by entity id, as the server told: their outfit
+/// (the one they were caught in, out of a Fanfareball) and jacket.
+static CLOTHES: Mutex<Option<HashMap<u32, (u8, u32)>>> = Mutex::new(None);
 
-/// The server says musician `id` wears outfit `outfit` (from 0).
-pub fn wears(id: u32, outfit: u8) {
-    let mut outfits = OUTFITS.lock().unwrap_or_else(|e| e.into_inner());
-    let outfits = outfits.get_or_insert_with(HashMap::new);
+/// The server says musician `id` wears outfit `outfit` (from 0), its jacket
+/// of the colour `jacket` (0xRRGGBB).
+pub fn wears(id: u32, outfit: u8, jacket: u32) {
+    let mut clothes = CLOTHES.lock().unwrap_or_else(|e| e.into_inner());
+    let clothes = clothes.get_or_insert_with(HashMap::new);
     // A few bands' worth is plenty to remember.
-    if outfits.len() > 256 {
-        outfits.clear();
+    if clothes.len() > 256 {
+        clothes.clear();
     }
-    outfits.insert(id, outfit);
+    clothes.insert(id, (outfit, jacket));
 }
 
-/// The outfit the server gave musician `id`, if it did.
-fn outfit_of(id: u32) -> Option<u8> {
-    let outfits = OUTFITS.lock().unwrap_or_else(|e| e.into_inner());
-    outfits.as_ref()?.get(&id).copied()
+/// What the server told of musician `id`'s clothes, if it did.
+fn clothes_of(id: u32) -> Option<(u8, u32)> {
+    let clothes = CLOTHES.lock().unwrap_or_else(|e| e.into_inner());
+    clothes.as_ref()?.get(&id).copied()
+}
+
+/// `colour` under the light `tint`, both 0xRRGGBB.
+fn tinted(colour: u32, tint: u32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |all, shift| {
+        let of = |c: u32| c >> shift & 0xFF;
+        all | (of(colour) * of(tint) / 0xFF) << shift
+    })
 }
 
 /// How `id` plays in a band of the instruments mod, `partial` ticks after
@@ -455,15 +466,17 @@ fn apply(model: &mut ModelPart, pose: &Pose) {
 
 /// Draws everyone of one type: one of the type's skins, what they carry.
 pub struct Person {
-    /// The skins, one by entity id.
+    /// The skins, one by entity id, and for a passing band the jackets that
+    /// go over each.
     pub sprites: Vec<String>,
+    jackets: Vec<String>,
     pub model: ModelPart,
     pub hold: Hold,
     pub gear: ModelPart,
     /// The instruments mod's instrument for what it holds, and its gear
     /// without the box one (its hat kept).
     instrument: Option<(&'static str, ModelPart)>,
-    /// Plays in a band of the instruments mod (the happening): its notes
+    /// Plays in a band of the instruments mod (a passing one): its notes
     /// come from there, not from `swung`.
     in_band: bool,
 }
@@ -477,6 +490,7 @@ impl Person {
         };
         Self {
             sprites: vec![sprite],
+            jackets: Vec::new(),
             model: player_model(),
             hold,
             gear: gear_model(hold, bag, shako),
@@ -485,7 +499,7 @@ impl Person {
         }
     }
 
-    /// One of the happening's musicians: `outfits` its skins, `instrument`
+    /// One of a passing band's musicians: `outfits` its skins, `instrument`
     /// the instruments mod's (a horn or a drum of the mod's own gear
     /// without that mod), its cap on its skin.
     pub fn happening(outfits: Vec<String>, instrument: &'static str) -> Self {
@@ -495,6 +509,7 @@ impl Person {
             Hold::Horn
         };
         Self {
+            jackets: outfits.iter().map(|o| format!("{o}_jacket")).collect(),
             sprites: outfits,
             model: player_model(),
             hold,
@@ -504,10 +519,31 @@ impl Person {
         }
     }
 
-    /// The skin of entity `id`: the outfit the server gave it, else one by id.
-    fn sprite(&self, id: u32) -> &str {
-        let n = outfit_of(id).map_or(id as usize, usize::from);
-        &self.sprites[n % self.sprites.len().max(1)]
+    /// Draws entity `id`'s body, in the outfit the server gave it, else one
+    /// by its id, in the light `tint`. Err: the type then draws as its
+    /// template does, until resources reload.
+    fn draw_body(
+        &self,
+        draw: &mut dyn BlockEntityDrawContext,
+        model: &ModelPart,
+        id: u32,
+        tint: u32,
+    ) -> Result<(), String> {
+        let (outfit, jacket) =
+            clothes_of(id).map_or((id as usize, RED), |(o, j)| (usize::from(o), j));
+        let n = outfit % self.sprites.len().max(1);
+        let worn = [
+            (self.sprites.get(n), tint),
+            (self.jackets.get(n), tinted(jacket, tint)),
+        ];
+        for (sprite, tint) in worn {
+            if let Some(sprite) = sprite
+                && !draw.model_part(model, sprite, tint)
+            {
+                return Err(format!("no sprite {sprite}"));
+            }
+        }
+        Ok(())
     }
 
     /// What it plays, drawn by the instruments mod, when that is installed;
@@ -536,7 +572,7 @@ impl Person {
         })
     }
 
-    /// The happening's musician `id`, playing `instrument` in its band or
+    /// A passing band's musician `id`, playing `instrument` in its band or
     /// carrying it.
     #[cfg(feature = "instruments")]
     fn in_band(&self, instrument: &'static str, id: u32, head: [f32; 2], partial: f32) -> Played {
@@ -744,11 +780,7 @@ impl EntityRenderer for Person {
         } else {
             0xFF_FFFF
         };
-        let sprite = self.sprite(entity.id);
-        if !draw.model_part(&model, sprite, tint) {
-            // The type then draws as its template does, until resources reload.
-            return Err(format!("no sprite {sprite}"));
-        }
+        self.draw_body(draw, &model, entity.id, tint)?;
         if !draw.model_part(&gear, GEAR, tint) {
             return Err(format!("no sprite {GEAR}"));
         }
@@ -839,10 +871,7 @@ impl Person {
         } else {
             0xFF_FFFF
         };
-        let sprite = self.sprite(entity.id);
-        if !draw.model_part(&model, sprite, tint) {
-            return Err(format!("no sprite {sprite}"));
-        }
+        self.draw_body(draw, &model, entity.id, tint)?;
         if !draw.model_part(&gear, GEAR, tint) {
             return Err(format!("no sprite {GEAR}"));
         }
@@ -960,6 +989,20 @@ mod tests {
         let drum = pose(0.0, 0.0, 0.0, 0.0, 0.0, Hold::Drum, 0.0);
         let hit = pose(0.0, 0.0, 0.0, 0.0, 0.0, Hold::Drum, 0.5);
         assert!(hit.right_arm[0] < drum.right_arm[0] - 0.5);
+    }
+
+    #[test]
+    fn a_jacket_takes_the_bands_colour_and_reddens_when_hit() {
+        assert_eq!(tinted(0x1E3C96, 0xFF_FFFF), 0x1E3C96);
+        assert_eq!(tinted(0xFF_FFFF, 0xFF_9999), 0xFF_9999);
+        assert_eq!(tinted(0x00_FF00, 0xFF_9999), 0x00_9900);
+        wears(77, 4, 0x1E3C96);
+        assert_eq!(
+            (clothes_of(77), clothes_of(78)),
+            (Some((4, 0x1E3C96)), None)
+        );
+        let trumpet = Person::happening(vec!["a".into(), "b".into()], "trumpet");
+        assert_eq!(trumpet.jackets, ["a_jacket", "b_jacket"]);
     }
 
     #[test]

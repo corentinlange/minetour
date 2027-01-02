@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "villages"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "horizon-mod-api",
  "log",

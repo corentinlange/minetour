@@ -534,6 +534,12 @@ impl Villages {
         })
     }
 
+    /// The middle of the French village or town `at` is in.
+    pub fn town_at(&self, dimension: &str, at: [f64; 3]) -> Option<[f64; 3]> {
+        let v = self.village_at(dimension, at, 8.0)?;
+        (v.plan.style == Style::French).then(|| v.center())
+    }
+
     /// The server started: the teuf of the places manchées, from the
     /// world's folder.
     pub fn start(&mut self, host: &dyn ServerHost) {

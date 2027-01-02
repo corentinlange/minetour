@@ -1,13 +1,16 @@
 //! `config/police.toml`, beside `server.properties`. Only flat `key = value`
 //! lines, as the other mods of this repository read theirs.
+use crate::fanfares;
+use crate::tour::Times;
 use std::path::Path;
 
 pub const FILE: &str = "config/police.toml";
 
 pub const DEFAULT: &str = "\
 # Police: officers who walk up to a player who called them, a delivery
-# courier, a brass band and the happening. `/police regler` changes a value at
-# once; it also takes up what was changed here.
+# courier, a brass band, and the bands that pass through the towns.
+# `/police regler` changes a value at once, and like `/fanfare recharger` it
+# takes up what was changed here.
 
 # The numbers to dial on the smartphone.
 police_number = \"17\"
@@ -43,15 +46,19 @@ delivery_cooldown_seconds = 60
 band_seconds = 40
 # How long a player waits, once the band has left, before calling it again.
 band_cooldown_seconds = 120
-# The happening: a band in red that comes and plays one of the instruments
-# mod's tunes (its id: a built-in one, or one of the server's own), then
-# leaves. Its number, \"\" for none: it is for those who know it.
-happening_number = \"\"
+# The bands that pass through the towns (the villages mod's French ones and
+# the hub mod's square): one every fanfare_days Minecraft days (0: never),
+# plus 0 to fanfare_random_days drawn each time, around fanfare_hour (0 to
+# 23), where a player is. It plays one tune and leaves. Needs the
+# instruments mod.
+fanfare_days = 7
+fanfare_random_days = 3
+fanfare_hour = 12
+# What they play when the server has no band of its own in police/fanfares/:
+# the id of one of the instruments mod's tunes, built-in or the server's.
 happening_tune = \"saints\"
-# The longest it plays (a looping tune goes round until then), in seconds.
+# The longest they play (a looping tune goes round until then), in seconds.
 happening_seconds = 600
-# How long a player waits, once it has left, before calling it again.
-happening_cooldown_seconds = 300
 # Music played by players at night, anywhere in the Overworld: after
 # noise_warn_seconds a neighbor complains, and noise_patrol_seconds later, if
 # it goes on, a patrol comes (needs the instruments mod).
@@ -103,11 +110,10 @@ pub struct Config {
     pub delivery_cooldown_seconds: u32,
     pub band_seconds: u32,
     pub band_cooldown_seconds: u32,
-    /// Empty: no happening.
-    pub happening_number: String,
+    /// When the bands pass through the towns.
+    pub fanfare: Times,
     pub happening_tune: String,
     pub happening_seconds: u32,
-    pub happening_cooldown_seconds: u32,
     pub night_noise: bool,
     pub day_noise: bool,
     pub day_noise_seconds: u32,
@@ -146,10 +152,13 @@ impl Default for Config {
             delivery_cooldown_seconds: 60,
             band_seconds: 40,
             band_cooldown_seconds: 120,
-            happening_number: String::new(),
+            fanfare: Times {
+                days: 7,
+                random_days: 3,
+                hour: 12,
+            },
             happening_tune: "saints".into(),
             happening_seconds: 600,
-            happening_cooldown_seconds: 300,
             night_noise: true,
             day_noise: true,
             day_noise_seconds: 600,
@@ -311,19 +320,32 @@ impl Config {
                         .filter(|v| (1..=600).contains(v))
                         .ok_or_else(|| bad("arrest_seconds: 1 to 600"))?
                 }
-                "happening_number" => {
-                    config.happening_number = quoted(value)
-                        .filter(|v| v.chars().all(|c| c.is_ascii_digit()))
-                        .ok_or_else(|| bad("happening_number: quoted digits, or \"\""))?
+                // Until 0.2.17, players called the band with a number.
+                "happening_number" | "happening_cooldown_seconds" => {}
+                "fanfare_days" => {
+                    config.fanfare.days = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 1000)
+                        .ok_or_else(|| bad("fanfare_days: 0 to 1000"))?
+                }
+                "fanfare_random_days" => {
+                    config.fanfare.random_days = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 1000)
+                        .ok_or_else(|| bad("fanfare_random_days: 0 to 1000"))?
+                }
+                "fanfare_hour" => {
+                    config.fanfare.hour = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 23)
+                        .ok_or_else(|| bad("fanfare_hour: 0 to 23"))?
                 }
                 "happening_tune" => {
                     config.happening_tune = quoted(value)
-                        .filter(|v| {
-                            (1..=32).contains(&v.len())
-                                && v.chars().all(|c| {
-                                    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
-                                })
-                        })
+                        .filter(|v| fanfares::is_tune_id(v))
                         .ok_or_else(|| bad("happening_tune: a quoted tune id, [a-z0-9_]"))?
                 }
                 "happening_seconds" => {
@@ -332,14 +354,6 @@ impl Config {
                         .ok()
                         .filter(|v| (10..=3600).contains(v))
                         .ok_or_else(|| bad("happening_seconds: 10 to 3600"))?
-                }
-                "happening_cooldown_seconds" => {
-                    config.happening_cooldown_seconds =
-                        value
-                            .parse()
-                            .ok()
-                            .filter(|v| *v <= 86400)
-                            .ok_or_else(|| bad("happening_cooldown_seconds: 0 to 86400"))?
                 }
                 "night_noise" => {
                     config.night_noise = value
@@ -414,10 +428,9 @@ impl Config {
             &config.police_number,
             &config.delivery_number,
             &config.band_number,
-            &config.happening_number,
         ];
         for (n, number) in numbers.iter().enumerate() {
-            if !number.is_empty() && numbers[..n].contains(number) {
+            if numbers[..n].contains(number) {
                 return Err(format!("{FILE}: two services have the number {number}"));
             }
         }
@@ -530,7 +543,7 @@ mod tests {
 
     #[test]
     fn night_noise_keys_and_their_defaults() {
-        let c = Config::parse("happening_number = \"0000\"").unwrap();
+        let c = Config::default();
         assert!(c.night_noise);
         assert_eq!((c.noise_warn_seconds, c.noise_cooldown_seconds), (20, 240));
         let c = Config::parse("night_noise = false\nnoise_warn_seconds = 5").unwrap();
@@ -548,32 +561,45 @@ mod tests {
     }
 
     #[test]
-    fn the_happening_has_no_number_until_given_one_with_its_zeros() {
+    fn the_bands_days_and_tune() {
         let c = Config::default();
-        assert_eq!(
-            (c.happening_number.as_str(), c.happening_tune.as_str()),
-            ("", "saints")
-        );
+        let week = Times {
+            days: 7,
+            random_days: 3,
+            hour: 12,
+        };
+        assert_eq!((c.fanfare, c.happening_tune.as_str()), (week, "saints"));
         let c = Config::parse(
-            "happening_number = \"0000\"\nhappening_tune = \"you_and_me\"\n\
-             happening_seconds = 900\nhappening_cooldown_seconds = 0",
+            "fanfare_days = 1\nfanfare_random_days = 0\nfanfare_hour = 18\n\
+             happening_tune = \"you_and_me\"\nhappening_seconds = 900",
         )
         .unwrap();
-        assert_eq!(c.happening_number, "0000");
+        let daily = Times {
+            days: 1,
+            random_days: 0,
+            hour: 18,
+        };
+        assert_eq!((c.fanfare, c.happening_seconds), (daily, 900));
         assert_eq!(c.happening_tune, "you_and_me");
-        assert_eq!(
-            (c.happening_seconds, c.happening_cooldown_seconds),
-            (900, 0)
-        );
-        assert!(Config::parse("happening_number = \"\"").is_ok());
-        assert!(Config::parse("happening_number = 0000").is_err());
-        assert!(Config::parse("happening_number = \"00a0\"").is_err());
-        assert!(Config::parse("happening_tune = \"You and Me\"").is_err());
-        assert!(Config::parse("happening_tune = \"\"").is_err());
-        assert!(Config::parse("happening_seconds = 5").is_err());
-        // Two services can't share a number.
-        let twice = Config::parse("happening_number = \"6139\"").unwrap_err();
-        assert!(twice.contains("6139"), "{twice}");
-        assert!(Config::parse("delivery_number = \"17\"").is_err());
+        for wrong in [
+            "fanfare_days = -1",
+            "fanfare_random_days = \"3\"",
+            "fanfare_hour = 24",
+            "happening_tune = \"You and Me\"",
+            "happening_tune = \"\"",
+            "happening_seconds = 5",
+        ] {
+            assert!(Config::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_number_of_old_is_ignored_whatever_it_says() {
+        for old in ["\"0000\"", "\"\"", "\"17\"", "0000"] {
+            let text = format!("happening_number = {old}\nhappening_cooldown_seconds = 300");
+            assert_eq!(Config::parse(&text), Ok(Config::default()));
+        }
+        let twice = Config::parse("band_number = \"17\"").unwrap_err();
+        assert!(twice.contains("17"), "{twice}");
     }
 }

@@ -1,7 +1,7 @@
 id = "police"
 name = "Police"
-version = "0.2.17"
-description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier, a brass band, and the happening: a band in red that plays the instruments mod's tunes, which a thrown Fanfareball catches and lets out again."
+version = "0.2.18"
+description = "Police officers who walk up to a player who calls them, stay a while, then leave; hit one and the patrol strikes back. Also a delivery courier, a brass band, and the bands that pass through the towns now and then and play the instruments mod's tunes, which a thrown Fanfareball catches and lets out again."
 authors = ["Corentin Lange"]
 license = "MIT"
 api = "0.2"
@@ -12,15 +12,17 @@ capabilities = ["registries"]
 # Officers, courier and band walk the animations mod's way when it is installed.
 animations = { version = "^0.2", optional = true }
 # The band's musicians carry and play the instruments mod's trumpets and snare
-# drums when it is installed; the happening plays its tunes (`start_band`), and
+# drums when it is installed; the passing bands play its tunes (`start_band`), and
 # arrests go in its stats (`arrested`).
 instruments = { version = "^0.1.30", optional = true }
-# Whoever the officers hit too often is taken to its police station (`cell`).
-hub = { version = "^0.2", optional = true }
+# Whoever the officers hit too often is taken to its police station (`cell`);
+# bands pass through its square (`square_at`).
+hub = { version = "^0.2.6", optional = true }
 # The riot police come in its minibus (`draw_minibus`).
 vehicles = { version = "^0.3.2", optional = true }
-# At night its villages send their own police (`minds_music`).
-villages = { version = "^0.1.7", optional = true }
+# At night its villages send their own police (`minds_music`); bands pass
+# through the French ones (`town_at`).
+villages = { version = "^0.1.8", optional = true }
 
 [native]
 game = "26.4.1"

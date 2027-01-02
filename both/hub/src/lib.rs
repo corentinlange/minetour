@@ -38,6 +38,12 @@ pub fn cell(_: &dyn ServerHost) -> Option<([f64; 3], f32)> {
     hub().cell()
 }
 
+/// The middle of the square, where people stand, when `at` (in the overworld)
+/// is on it. For other mods, since 0.2.6.
+pub fn square_at(at: [f64; 3]) -> Option<[f64; 3]> {
+    hub().square_at(at)
+}
+
 fn is_ours(kind: &str) -> bool {
     kind.starts_with("hub:")
 }
