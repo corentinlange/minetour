@@ -165,8 +165,17 @@ pub fn desktop_exec(entry: &str) -> Option<PathBuf> {
 /// The Horizon launcher's data folder: HORIZON_LAUNCHER_HOME, else the one it was moved to
 /// (its location.json), else the default.
 pub fn horizon_home() -> PathBuf {
+    homes().0
+}
+
+/// Where it builds the mods (`native/`): the same folder, unless it was moved.
+pub fn horizon_build_home() -> PathBuf {
+    homes().1
+}
+
+fn homes() -> (PathBuf, PathBuf) {
     if let Some(home) = std::env::var_os("HORIZON_LAUNCHER_HOME").filter(|h| !h.is_empty()) {
-        return home.into();
+        return (home.clone().into(), home.into());
     }
     #[derive(Deserialize)]
     struct Location {
@@ -175,6 +184,7 @@ pub fn horizon_home() -> PathBuf {
     #[derive(Deserialize)]
     struct Roots {
         launcher: PathBuf,
+        build: Option<PathBuf>,
     }
     let pointer = std::env::var_os("HORIZON_LAUNCHER_LOCATION_FILE")
         .filter(|p| !p.is_empty())
@@ -184,8 +194,14 @@ pub fn horizon_home() -> PathBuf {
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice::<Location>(&bytes).ok());
     match moved {
-        Some(location) => location.roots.launcher,
-        None => dirs::data_dir().unwrap_or_default().join("horizon-launcher"),
+        Some(Location { roots }) => {
+            let build = roots.build.unwrap_or_else(|| roots.launcher.clone());
+            (roots.launcher, build)
+        }
+        None => {
+            let home = dirs::data_dir().unwrap_or_default().join("horizon-launcher");
+            (home.clone(), home)
+        }
     }
 }
 
@@ -557,11 +573,19 @@ pub fn describe_changes(before: &[InstalledMod], after: &[InstalledMod]) -> Vec<
 struct Installed {
     #[serde(default)]
     installed: Vec<String>,
+    selected: Option<String>,
 }
 
 pub fn parse_installed(json: &str) -> Result<Vec<String>, String> {
     serde_json::from_str::<Installed>(json)
         .map(|i| i.installed)
+        .map_err(|e| format!("Liste des versions illisible : {e}"))
+}
+
+/// The version an instance without its own plays.
+pub fn parse_selected(json: &str) -> Result<Option<String>, String> {
+    serde_json::from_str::<Installed>(json)
+        .map(|i| i.selected)
         .map_err(|e| format!("Liste des versions illisible : {e}"))
 }
 
@@ -866,6 +890,11 @@ mod tests {
         let installed = r#"{"installed":["nightly-2026-11-22-f1bb66f","native-11cd443-70aed060c41f"],
             "selected":"native-11cd443-70aed060c41f"}"#;
         assert_eq!(parse_installed(installed).unwrap().len(), 2);
+        assert_eq!(
+            parse_selected(installed).unwrap().as_deref(),
+            Some("native-11cd443-70aed060c41f")
+        );
+        assert_eq!(parse_selected(r#"{"installed":[]}"#).unwrap(), None);
 
         let pin = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be";
         assert!(game_tag_of("nightly-2026-12-06-11cd443", pin));

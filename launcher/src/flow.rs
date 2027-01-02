@@ -1,6 +1,7 @@
 //! What "Jouer" does, step by step, through the Horizon launcher's commands. Everything that may
 //! change (the manifest, the mods, the Horizon they pin) is read again at every click.
 
+use crate::cleanup;
 use crate::github;
 use crate::horizon::{self, AccountStep, Launcher};
 use crate::install;
@@ -8,11 +9,12 @@ use crate::install;
 use crate::macos;
 use crate::official;
 use crate::settings::{self, Settings, valid_address};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const NATIVE_CODE: &str = "Les mods Minetour sont du code natif : comme un programme, ils ont accès à tout ton ordinateur. \
 Ils sont publics (github.com/corentinlange/minetour) mais pas vérifiés par Horizon. Accepte-le pour les installer.";
@@ -58,6 +60,8 @@ pub enum Event {
     },
     /// The account is ready to play (maybe just signed in): read the accounts again.
     AccountReady,
+    /// Old versions were removed: what, and the space it freed.
+    Freed(String),
     /// The mods were installed from this tag or commit.
     Installed(String),
     /// The game ended after the server refused it for having other mods.
@@ -285,7 +289,13 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
         build.extend(["--version", base]);
     }
     build.push("--trust-native-code");
+    let versions = cleanup::versions(&horizon::horizon_home());
     cli.run(&build).map_err(|e| build_error(&e))?;
+    if !options.installed_only
+        && let Err(e) = clean_up(&cli, settings, &instance, base.as_deref(), &versions)
+    {
+        out.log(format!("Anciennes versions non supprimées : {e}"));
+    }
 
     let name = if settings.test {
         "Minetour (test)"
@@ -315,6 +325,116 @@ fn steps(settings: &Settings, options: Options, out: &Out) -> Result<String, Str
     }
     played?;
     Ok("Partie terminée.".into())
+}
+
+/// Removes the versions the new build of `instance` leaves unused (cleanup.rs). `base` is the one
+/// it was built on, `before` the versions installed until then.
+fn clean_up(
+    cli: &Cli,
+    settings: &Settings,
+    instance: &horizon::Instance,
+    base: Option<&str>,
+    before: &BTreeSet<String>,
+) -> Result<(), String> {
+    let list = horizon::parse_instances(&cli.query(&["--json", "instance", "list"])?)?;
+    let selected = horizon::parse_selected(&cli.query(&["--json", "versions", "--installed"])?)?;
+    let mut used = cleanup::Used::default();
+    used.versions
+        .extend(list.iter().filter_map(|i| i.version.clone()));
+    used.versions.extend(selected);
+    used.versions.extend(base.map(str::to_string));
+    for name in [&settings.instance, &settings.test_instance] {
+        if let Some(found) = horizon::find_instance(&list, name)
+            && let Some(version) = &found.version
+        {
+            used.minetour.push((found.id.clone(), version.clone()));
+        }
+    }
+    let places = cleanup::Places {
+        horizon: horizon::horizon_home(),
+        build: horizon::horizon_build_home(),
+        own: settings::config_dir().ok_or("Dossier de l'application introuvable.")?,
+    };
+    let mut builds = cleanup::Builds::load(&places.own);
+    if cli.dry_run {
+        let (versions, mut folders) = cleanup::plan(&places, &builds, &used);
+        for tag in &versions {
+            cli.out.log(format!("[simulation] suppression de {tag}"));
+        }
+        for folder in &folders {
+            cli.out
+                .log(format!("[simulation] suppression de {}", folder.display()));
+        }
+        folders.extend(
+            versions
+                .iter()
+                .map(|tag| places.horizon.join("versions").join(tag)),
+        );
+        if !folders.is_empty() {
+            let size = cleanup::shown(cleanup::size(&folders));
+            cli.out.log(format!(
+                "[simulation] jusqu'à {size} à libérer, rien n'est supprimé."
+            ));
+        }
+        return Ok(());
+    }
+    let (_, now) = used
+        .minetour
+        .iter()
+        .find(|(id, _)| *id == instance.id)
+        .ok_or("version de l'instance inconnue")?;
+    builds.built(
+        &instance.id,
+        instance.version.as_deref(),
+        now,
+        !before.contains(now),
+    );
+    builds.save(&places.own)?;
+    let (versions, folders) = cleanup::plan(&places, &builds, &used);
+    if versions.is_empty() && folders.is_empty() {
+        return Ok(());
+    }
+    cli.out.status("Nettoyage des anciennes versions…");
+    if let Some(message) = cleanup::run(&places, &builds, &used, &mut cli.clone()).message() {
+        cli.out.log(message.clone());
+        cli.out.send(Event::Freed(message));
+    }
+    Ok(())
+}
+
+/// How long a version's removal may take (antivirus, hard disk) before the game starts anyway.
+const REMOVAL: Duration = Duration::from_secs(180);
+
+impl cleanup::Computer for Cli {
+    fn remove(&mut self, tag: &str) -> Result<(), String> {
+        self.out.log(format!("$ {}", self.shown(&["remove", tag])));
+        let mut child = self
+            .command(&["remove", tag])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Impossible de lancer le launcher Horizon : {e}"))?;
+        let start = Instant::now();
+        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if start.elapsed() > REMOVAL {
+                return Err("le launcher Horizon ne répond pas".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+
+    fn programs(&mut self) -> Option<Vec<String>> {
+        cleanup::programs()
+    }
+
+    fn log(&mut self, line: String) {
+        self.out.log(line);
+    }
 }
 
 /// The shader pack every instance gets, from Horizon's registry: the Horizon launcher checks it
@@ -777,6 +897,7 @@ fn ready(cli: &Cli, tag: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone)]
 struct Cli {
     launcher: Launcher,
     env: Vec<(String, String)>,

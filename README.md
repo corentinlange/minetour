@@ -95,6 +95,16 @@ it are refused, and the app says so. It runs with `HORIZON_LAUNCHER_NO_SELF_UPDA
 (11cd443), the app downloads ours once per Horizon version (about 350 MB, then about 1.5 GB on
 disk), from this repository's `horizon-macos-<commit>` release, and installs it in the same way.
 
+**Disk space**: after each successful build, the app removes the builds it had made that are no
+longer used, and shows the space freed. Each instance keeps the build it plays and the one before.
+Once no installed version uses a Horizon version the app had set up, its developer build, its SDK,
+its source and what was compiled for it go too; what the next update builds with stays. The app
+only removes its own: the builds it recorded in `builds.json` in its folder, or, for older ones,
+those made of exactly Minetour's mods on a Horizon it installed. Versions go through
+`horizon-launcher remove`, which refuses one in use. Nothing is removed while a game or a build
+runs; what can't be removed is written in the log and tried again after the next build. With
+`--dry-run` the app only lists what would go.
+
 **No Horizon launcher**: the app downloads the latest one from Horizon's own site
 (`dl.playhorizon.dev`), checks it against Horizon's signed release list (Ed25519) and installs it
 for you alone, without administrator rights: `~/Applications/Horizon.app` on macOS,

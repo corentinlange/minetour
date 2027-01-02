@@ -38,6 +38,8 @@ pub struct App {
     launcher_missing: bool,
     /// The manifest's notice, and the server, as read at the last click.
     notice: Option<String>,
+    /// What the last cleanup removed.
+    freed: Option<String>,
     server: Option<String>,
     /// The mods couldn't be fetched; true when some are installed to play with.
     unreachable: Option<bool>,
@@ -104,6 +106,7 @@ impl App {
             new_code: false,
             launcher_missing: false,
             notice: None,
+            freed: None,
             server: None,
             unreachable: None,
             note: None,
@@ -276,6 +279,7 @@ impl App {
         self.new_code = false;
         self.note = None;
         self.notice = None;
+        self.freed = None;
         self.unreachable = None;
         self.running = true;
         self.launcher_missing = false;
@@ -345,6 +349,7 @@ impl App {
                     self.sign_in = None;
                 }
                 Event::Notice(text) => self.notice = Some(text),
+                Event::Freed(text) => self.freed = Some(text),
                 Event::Server(server) => self.server = Some(server),
                 Event::ModsUnreachable { installed } => {
                     if self.background.is_none() {
@@ -749,6 +754,9 @@ impl eframe::App for App {
 
             ui.add_space(8.0);
             ui.label(RichText::new(&self.status).size(16.0));
+            if let Some(freed) = &self.freed {
+                ui.label(RichText::new(freed).color(theme.secondary));
+            }
             if let Some(error) = &self.error {
                 ui.label(RichText::new(error).color(Color32::from_rgb(240, 110, 90)));
             }

@@ -1,6 +1,7 @@
 //! Minetour: installs and updates the Minetour mods through the Horizon launcher, then joins the server.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod cleanup;
 mod download;
 mod flow;
 mod github;
@@ -141,7 +142,7 @@ fn headless(settings: &Settings, options: Options) -> i32 {
                 eprintln!("Erreur : {e}");
                 return 1;
             }
-            Event::Notice(text) => println!(">> {text}"),
+            Event::Notice(text) | Event::Freed(text) => println!(">> {text}"),
             Event::ModsRefused => {
                 println!(">> Le serveur a refusé la connexion : ses mods ne sont pas les tiens.")
             }
