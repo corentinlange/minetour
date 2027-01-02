@@ -25,8 +25,10 @@ pub const DAY_WARNINGS: [&str; 4] = [
 ];
 /// Said by the officers once there.
 pub const SCOLDING: &str =
-    "Police : « Bonsoir. Tapage nocturne : on range les instruments, s'il vous plaît. »";
+    "Police : « Bonsoir. Tapage nocturne : on range les instruments, ou on sort les matraques. »";
 pub const DAY_SCOLDING: &str = "Police : « Bonjour. Vous jouez sans arrêt depuis un moment : une petite pause, s'il vous plaît. »";
+/// Said when they get their batons out.
+pub const STRIKING: &str = "Police : « Bon. On vous aura prévenus. »";
 /// Said by the officers when the music stopped.
 pub const THANKS: &str = "Police : « Voilà qui est mieux, merci ! Bonne nuit, les artistes. »";
 
@@ -89,16 +91,19 @@ pub struct Times {
     pub silence: u64,
     /// From one call to the next warning.
     pub cooldown: u64,
+    /// Music after the officers spoke before they strike; None: never.
+    pub strike: Option<u64>,
 }
 
 impl Times {
-    pub fn from_seconds([warn, call, silence, cooldown]: [u32; 4]) -> Self {
+    pub fn from_seconds([warn, call, silence, cooldown]: [u32; 4], strike: Option<u32>) -> Self {
         let ticks = |s: u32| u64::from(s) * TICKS_PER_SECOND;
         Self {
             warn: ticks(warn),
             call: ticks(call),
             silence: ticks(silence),
             cooldown: ticks(cooldown),
+            strike: strike.map(ticks),
         }
     }
 }
@@ -112,6 +117,10 @@ pub enum Action {
     Call,
     /// The officers, there, ask to put the instruments away.
     Scold,
+    /// Still playing: the officers hit whoever does, `first` the first time.
+    Strike {
+        first: bool,
+    },
     /// The music stopped: the officers say so and leave.
     Thank,
 }
@@ -128,8 +137,11 @@ enum State {
         at: u64,
     },
     /// The patrol is called.
-    Called {
-        scolded: bool,
+    Called,
+    /// They spoke then, and may have struck since.
+    Scolded {
+        at: u64,
+        struck: bool,
     },
 }
 
@@ -168,17 +180,28 @@ impl Watch {
         if playing {
             self.last_heard = now;
         }
-        if let State::Called { scolded } = self.state {
-            match patrol {
-                None => self.state = State::Quiet,
-                Some(Phase::Staying) if stopped => return Action::Thank,
-                Some(Phase::Staying) if !scolded => {
-                    self.state = State::Called { scolded: true };
-                    return Action::Scold;
+        if matches!(self.state, State::Called | State::Scolded { .. }) {
+            return match (self.state, patrol) {
+                (_, None) => {
+                    self.state = State::Quiet;
+                    Action::Nothing
                 }
-                Some(_) => {}
-            }
-            return Action::Nothing;
+                (_, Some(Phase::Staying)) if stopped => Action::Thank,
+                (State::Called, Some(Phase::Staying)) => {
+                    self.state = State::Scolded {
+                        at: now,
+                        struck: false,
+                    };
+                    Action::Scold
+                }
+                (State::Scolded { at, struck }, Some(Phase::Staying))
+                    if playing && times.strike.is_some_and(|t| now - at >= t) =>
+                {
+                    self.state = State::Scolded { at, struck: true };
+                    Action::Strike { first: !struck }
+                }
+                _ => Action::Nothing,
+            };
         }
         if !minded || stopped || now < self.next {
             self.state = State::Quiet;
@@ -191,7 +214,7 @@ impl Watch {
                 return Action::Warn;
             }
             State::Warned { at } if playing && now - at >= times.call => {
-                self.state = State::Called { scolded: false };
+                self.state = State::Called;
                 self.next = now + times.cooldown;
                 return Action::Call;
             }
@@ -210,6 +233,7 @@ mod tests {
         call: 600,
         silence: 200,
         cooldown: 12_000,
+        strike: None,
     };
 
     /// The actions from `from` to `to`, a step every half second.
@@ -258,6 +282,25 @@ mod tests {
         w.missed(1810);
         assert!(!w.over(1810));
         assert_eq!(run(&mut w, 1820, 2500, true, None), [(2410, Action::Call)]);
+    }
+
+    #[test]
+    fn they_strike_who_plays_on() {
+        let times = Times {
+            strike: Some(100),
+            ..TIMES
+        };
+        let mut w = Watch::default();
+        run(&mut w, 0, 1810, true, None);
+        let mut step = |now, playing| w.step(now, true, playing, Some(Phase::Staying), times);
+        assert_eq!(step(2000, true), Action::Scold);
+        assert_eq!(step(2090, true), Action::Nothing);
+        assert_eq!(step(2100, true), Action::Strike { first: true });
+        assert_eq!(step(2110, true), Action::Strike { first: false });
+        // A short silence: no blow. Playing again: at once.
+        assert_eq!(step(2120, false), Action::Nothing);
+        assert_eq!(step(2200, true), Action::Strike { first: false });
+        assert_eq!(step(2400, false), Action::Thank);
     }
 
     #[test]

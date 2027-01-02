@@ -35,6 +35,8 @@ const MOST_OUT: usize = 48;
 /// Reinforcements appear no further than this: an officer further than
 /// `anger::GIVE_UP` would let the attacker go.
 const REINFORCEMENT_DISTANCE: f64 = 30.0;
+/// Ticks an officer runs after someone who stopped playing.
+const CALM: u64 = 2 * TICKS_PER_SECOND;
 /// How far away a van appears.
 const VAN_DISTANCE: f64 = 45.0;
 /// Patrols and visitors act every this many ticks.
@@ -812,12 +814,17 @@ impl Police {
             let warn = c.day_noise_seconds.saturating_sub(c.noise_patrol_seconds);
             (c.day_noise, warn)
         };
-        let times = noise::Times::from_seconds([
-            warn,
-            c.noise_patrol_seconds,
-            c.noise_silence_seconds,
-            c.noise_cooldown_seconds,
-        ]);
+        let strikes = night && c.retaliate && c.noise_strike_seconds > 0;
+        let strike = strikes.then_some(c.noise_strike_seconds);
+        let times = noise::Times::from_seconds(
+            [
+                warn,
+                c.noise_patrol_seconds,
+                c.noise_silence_seconds,
+                c.noise_cooldown_seconds,
+            ],
+            strike,
+        );
         // Whoever they came for left: on to another.
         if let Some(n) = patrol
             && host.player(self.patrols[n].caller).is_none()
@@ -860,6 +867,15 @@ impl Police {
             }
             Action::Scold if night => noise::SCOLDING.into(),
             Action::Scold => noise::DAY_SCOLDING.into(),
+            Action::Strike { first } => {
+                if let Some(n) = patrol {
+                    self.strike(host, n, &place.offenders);
+                }
+                if !first {
+                    return;
+                }
+                noise::STRIKING.into()
+            }
             Action::Thank => {
                 if let Some(n) = patrol {
                     self.patrols[n].timeline = Timeline {
@@ -877,6 +893,30 @@ impl Police {
         for &offender in &place.offenders {
             if let Some(player) = host.player(offender) {
                 tell(host, player, &line);
+            }
+        }
+    }
+
+    /// The officers of patrol `n` go for the `players`, who still play, each
+    /// for one of them; they calm down soon after the last note.
+    fn strike(&mut self, host: &dyn ServerHost, n: usize, players: &[u128]) {
+        let targets: Vec<u32> = players
+            .iter()
+            .filter_map(|&p| host.player(p))
+            .filter(|&p| fair_game(host, p))
+            .map(|p| p.entity().id())
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        for (i, officer) in self.patrols[n].officers.iter_mut().enumerate() {
+            // Whoever hit them comes first.
+            let busy = |g: Grudge| g.until > self.now + CALM && !targets.contains(&g.target);
+            if !officer.grudge.is_some_and(busy) {
+                let target = targets[i % targets.len()];
+                let grudge = Grudge::provoke(officer.grudge, target, self.now, CALM);
+                let until = officer.grudge.map_or(0, |g| g.until).max(grudge.until);
+                officer.grudge = Some(Grudge { until, ..grudge });
             }
         }
     }

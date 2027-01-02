@@ -168,11 +168,14 @@ anywhere in the Overworld, disturb the neighbors. Players within 48 blocks of ea
 place, that follows them. Only players count, not the bands this mod sends. At night the villages of
 the `villages` mod look after the music themselves, with their own police.
 
-- After 30 s of music (silences under 30 s don't start the count over), a neighbor shouts at
+- After 20 s of music (silences under 30 s don't start the count over), a neighbor shouts at
   those who play there from their window.
 - By day too, for those who play ten minutes without a pause (`day_noise`).
-- If they still play 20 s later, a patrol comes as for a call, asks them to put the instruments
+- If they still play 10 s later, a patrol comes as for a call, asks them to put the instruments
   away, stays two minutes and leaves. It leaves at once, with a kind word, when the music stops.
+- At night, 5 s after they spoke (`noise_strike_seconds`, 0 for never; nor with `retaliate = false`),
+  they hit whoever still plays, until the music stops. Enough blows in a row, and it is the station,
+  as in any fight.
 - Stop after the warning and nobody comes. One such patrol at a time at each place, and no new
   warning there for four minutes after a patrol was called. When nobody can get there, they try again. It doesn't count as the player's own call.
 
@@ -187,7 +190,7 @@ per blow), `anger_seconds`, `arrest_blows` and `arrest_seconds` (see below), `de
 `happening_number` (quoted digits, `""` for no happening, the default), `happening_tune` (a quoted
 tune id, `"saints"` by default), `happening_seconds` (the longest it plays, 600 by default) and
 `happening_cooldown_seconds` (300),
-`night_noise` and `day_noise` (`true` or `false`), `day_noise_seconds`, `noise_warn_seconds`, `noise_patrol_seconds`,
+`night_noise` and `day_noise` (`true` or `false`), `day_noise_seconds`, `noise_warn_seconds`, `noise_patrol_seconds`, `noise_strike_seconds`,
 `noise_silence_seconds`, `noise_stay_seconds`, `noise_cooldown_seconds`, `waves`
 (`true` or `false`) and `waves_most` (0 to 48; see above), `riot_health`, `riot_damage`. Two services can't share a number. A number is matched as
 dialed, leading zeros included: `"0000"` is reached by 0000, not by 0. The phone never gives a
