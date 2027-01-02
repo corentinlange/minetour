@@ -454,7 +454,8 @@ by UUID, in `instruments/starters.txt` in its folder. `/instruments starter rese
 
 The server counts, for each player, the time they play (while they started a note in the last 30
 ticks, or are in a session: not while they only hold the instrument), in all and by instrument,
-the notes they play, the best teuf of a band they played in, and the beers they drink; and each
+the notes they play, the best teuf of a band they played in, the beers they drink, and the times the
+police mod's officers took them in (`arrests`); and each
 tune's best teuf, with its players. It keeps them by UUID, with the last name it saw, in
 `instruments/stats.json` in its folder, written whole (a temporary file renamed, readable by all)
 at most once a minute when they changed, and when the server stops: a crash loses a minute at
@@ -463,7 +464,7 @@ most. Other programs read that file; its fields stay as they are, new ones only 
 ```json
 {"updated": 1797150000,
  "players": [{"uuid": "59ec5a3b-…", "name": "JackMacGaloche", "play_seconds": 1234,
-              "instruments": {"trumpet": 600, "trombone": 634}, "beers": 12,
+              "instruments": {"trumpet": 600, "trombone": 634}, "beers": 12, "arrests": 2,
               "notes": {"trumpet": 3400}, "best_teuf": 64,
               "best_teuf_by_instrument": {"trumpet": 64}}],
  "tunes": {"marche": {"name": "La Marche", "best_teuf": 64, "players": ["JackMacGaloche"]}}}
@@ -497,6 +498,8 @@ pub fn give_caps(host: &mut dyn ServerHost, player: PlayerRef, count: u32) -> bo
 // Every player's stats, the most played first (uuid, name, play_seconds,
 // instruments: [(id, seconds)], beers, notes, best_teuf).
 pub fn player_stats(host: &dyn ServerHost) -> Vec<PlayerStats>;
+// Counts one more arrest of `player` in the stats.
+pub fn arrested(host: &dyn ServerHost, player: PlayerRef);
 // The bands playing: tune name, teuf (from 0, no top), players' UUIDs.
 pub fn bands(host: &dyn ServerHost) -> Vec<BandTeuf>;
 // On a client: the teuf of the band it hears closest to `at` (32 blocks at most).

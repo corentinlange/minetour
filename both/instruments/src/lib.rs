@@ -145,6 +145,11 @@ pub fn player_stats(_: &dyn ServerHost) -> Vec<PlayerStats> {
     server().stats.all()
 }
 
+/// Counts one more arrest of `player` in the stats. Since 0.1.30.
+pub fn arrested(host: &dyn ServerHost, player: PlayerRef) {
+    server().arrested(host, player);
+}
+
 /// Each tune's record: its name, the teuf and the players who made it.
 pub fn tune_records(_: &dyn ServerHost) -> Vec<(String, u32, Vec<String>)> {
     server().stats.tune_records()

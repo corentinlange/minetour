@@ -130,7 +130,7 @@ happening band, carry it about and let it play again elsewhere.
 With the hub mod and its square in the world, a player who takes `arrest_blows` blows of the baton
 (5; 0 for never), each within `arrest_seconds` (8) of the last, from any officer, is taken to the
 cell of the hub's police station, and the officers calm down. A button opens the cell. Without the
-hub, the officers only hit.
+hub, the officers only hit. With the instruments mod, each arrest counts in the player's stats.
 
 ## Reinforcements
 

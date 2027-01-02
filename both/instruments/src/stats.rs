@@ -44,6 +44,8 @@ struct Entry {
     /// The best teuf played in, by instrument.
     best: [u32; Instrument::COUNT],
     beers: u64,
+    /// Times the police took them in (the police mod counts them).
+    arrests: u64,
 }
 
 /// A tune's best teuf and the players who made it.
@@ -141,6 +143,15 @@ impl Stats {
     pub fn drank(&mut self, uuid: u128, name: Option<String>) {
         let entry = self.players.entry(uuid).or_default();
         entry.beers += 1;
+        if let Some(name) = name {
+            entry.name = name;
+        }
+        self.changed = true;
+    }
+
+    pub fn arrested(&mut self, uuid: u128, name: Option<String>) {
+        let entry = self.players.entry(uuid).or_default();
+        entry.arrests += 1;
         if let Some(name) = name {
             entry.name = name;
         }
@@ -419,6 +430,7 @@ fn write(players: &HashMap<u128, Entry>, tunes: &BTreeMap<String, Record>, now: 
                 "play_seconds": stats.play_seconds,
                 "instruments": instruments,
                 "beers": stats.beers,
+                "arrests": entry.arrests,
                 "notes": by_instrument(entry.notes),
                 "best_teuf": stats.best_teuf,
                 "best_teuf_by_instrument": by_instrument(entry.best.map(u64::from)),
@@ -448,6 +460,7 @@ fn read(text: &str) -> Option<Read> {
         let mut entry = Entry {
             name: p["name"].as_str().unwrap_or_default().to_owned(),
             beers: p["beers"].as_u64().unwrap_or(0),
+            arrests: p["arrests"].as_u64().unwrap_or(0),
             ..Entry::default()
         };
         for (n, instrument) in Instrument::ALL.iter().enumerate() {
@@ -523,6 +536,7 @@ mod tests {
         }
         stats.drank(ALICE, Some("JackMacGaloche".into()));
         stats.drank(ALICE, None);
+        stats.arrested(ALICE, None);
         for _ in 0..12 {
             stats.noted(ALICE, Instrument::Trumpet);
         }
@@ -538,6 +552,7 @@ mod tests {
         assert_eq!(p["play_seconds"], 1234);
         assert_eq!(p["instruments"], json!({"trumpet": 600, "trombone": 634}));
         assert_eq!(p["beers"], 2);
+        assert_eq!(p["arrests"], 1);
         assert_eq!(p["notes"], json!({"trumpet": 12}));
         assert_eq!(p["best_teuf"], 64);
         assert_eq!(v["tunes"]["marche"]["best_teuf"], 64);
@@ -546,6 +561,7 @@ mod tests {
         assert_eq!(public(ALICE, &back[&ALICE]), stats.of(ALICE).unwrap());
         assert_eq!(back[&ALICE].notes, stats.players[&ALICE].notes);
         assert_eq!(back[&ALICE].best, stats.players[&ALICE].best);
+        assert_eq!(back[&ALICE].arrests, 1);
         assert_eq!(tunes, stats.tunes);
         assert_eq!(stats.mine(ALICE)[0].notes, 12);
     }

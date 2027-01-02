@@ -607,6 +607,11 @@ impl Server {
         self.drinks.drank(player.uuid(), self.now);
     }
 
+    /// The police took `player` in.
+    pub fn arrested(&mut self, host: &dyn ServerHost, player: PlayerRef) {
+        self.stats.arrested(player.uuid(), player.name(host));
+    }
+
     /// The bands playing: tune, teuf, players (`uuid` of a player entity).
     pub fn bands(&self, uuid: impl Fn(u32) -> Option<u128>) -> Vec<crate::BandTeuf> {
         self.band
