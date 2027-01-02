@@ -139,7 +139,6 @@ pub struct Client {
     /// For each tune, a byte per instrument: `proto::KNOWN_BYTE` when the
     /// player knows it, else the times they read it through.
     pub(crate) known: Vec<[u8; Instrument::COUNT]>,
-    pub(crate) reading_times: u8,
     pub(crate) reading: bool,
     /// The player's stats, for the panel, once the server sent them.
     pub(crate) mine: Option<[Mine; Instrument::COUNT]>,
@@ -670,8 +669,8 @@ impl Client {
             .is_some_and(|k| k[usize::from(instrument.index())] == proto::KNOWN_BYTE)
     }
 
-    /// Times read through, for a tune not known yet.
-    pub(crate) fn read_through(&self, tune: usize, instrument: Instrument) -> u8 {
+    /// How much of a tune not known yet is learned, in percent.
+    pub(crate) fn learned(&self, tune: usize, instrument: Instrument) -> u8 {
         self.known
             .get(tune)
             .map_or(0, |k| k[usize::from(instrument.index())])
@@ -682,8 +681,7 @@ impl Client {
     }
 
     pub fn known(&mut self, bytes: &[u8]) {
-        if let Some((times, reading, known)) = proto::read_known(bytes) {
-            self.reading_times = times;
+        if let Some((reading, known)) = proto::read_known(bytes) {
             self.reading = reading;
             self.known = known;
         }

@@ -392,12 +392,11 @@ pub fn draw_panel(
     let known = known_tunes(c, instrument)
         .into_iter()
         .map(|n| (n, "connu".to_owned(), TEXT));
-    let times = c.reading_times.max(1);
     let read = (0..c.tunes.len())
         .filter(|n| !c.knows(*n, instrument))
-        .map(|n| (n, c.read_through(n, instrument)))
+        .map(|n| (n, c.learned(n, instrument)))
         .filter(|(_, done)| *done > 0)
-        .map(|(n, done)| (n, format!("déchiffré {done}/{times}"), GREY));
+        .map(|(n, done)| (n, format!("déchiffré à {done} %"), GREY));
     let tunes: Vec<(usize, String, u32)> = known.chain(read).collect();
     for (n, said, color) in tunes.iter().take(7) {
         if let Some(tune) = c.tunes.get(*n) {
@@ -572,15 +571,13 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
     };
     let me = host.local_player().map(|p| p.entity().id());
     if let Some(session) = c.my_session(host) {
-        let reading = session
-            .members
-            .iter()
-            .any(|m| Some(m.entity) == me && m.reading);
+        let mine = session.members.iter().find(|m| Some(m.entity) == me);
+        let reading = mine.filter(|m| m.reading.is_some());
         let teuf = teuf::whole(c.teuf);
         let label = teuf::label(teuf);
         let value = format!("Teuf {teuf}");
         let width = 3.0 + draw.text_width(&value) + 50.0 + draw.text_width(label) + 4.0;
-        let height = if reading { 24.0 } else { 14.0 };
+        let height = if reading.is_some() { 24.0 } else { 14.0 };
         // A long name doesn't fit beside the hotbar: above it, and the food.
         let lift = if width > draw.size()[0] / 2.0 - 95.0 {
             40.0
@@ -599,8 +596,10 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
             color,
         );
         draw.text(label, [bar[0] + bar[2] + 4.0, y + 3.0], TEXT, true);
-        if reading {
-            draw.text("tu déchiffres", [x + 3.0, y + 13.0], GREY, true);
+        if let Some(mine) = reading {
+            let learned = c.learned(session.tune, mine.instrument);
+            let said = format!("déchiffré à {learned} %");
+            draw.text(&said, [x + 3.0, y + 13.0], GREY, true);
         }
         return;
     }

@@ -13,6 +13,7 @@
 //! all the parts a client hears start on the same client tick, however
 //! late the packets come.
 use crate::instrument::{Instrument, Quality};
+use crate::repertoire::Progress;
 use crate::teuf;
 use crate::tunes::{self, Tune};
 use std::sync::Arc;
@@ -27,6 +28,8 @@ pub const JOIN_DISTANCE: f64 = 16.0;
 pub const DRIFT_DISTANCE: f64 = 32.0;
 /// At most this many players in a session.
 pub const MAX_MEMBERS: usize = 32;
+/// Someone reading a tune gets better by steps of this, in percent.
+const READ_STEP: u8 = 5;
 
 /// One player of a session.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,8 +43,9 @@ pub struct Member {
     pub quality: Quality,
     /// The tick they start playing on: the first step of a bar.
     pub joined: i64,
-    /// They don't know the tune yet and read it.
-    pub reading: bool,
+    /// They don't know the tune yet and read it: how far they are, in
+    /// percent, by steps of `READ_STEP`.
+    pub reading: Option<u8>,
 }
 
 /// A tune being played.
@@ -106,12 +110,12 @@ impl Session {
         self.members.iter().any(|m| m.entity == entity)
     }
 
-    /// The bar that ends at `now`, for a player who joined at `joined`:
-    /// true when they played all of it.
-    fn bar_ends(&self, now: i64, joined: i64) -> bool {
+    /// The length of the bar that ends at `now`, for a player who joined at
+    /// `joined`, when they played all of it.
+    fn bar_ends(&self, now: i64, joined: i64) -> Option<u32> {
         let since = now - self.start;
         if since <= 0 {
-            return false;
+            return None;
         }
         let length = self.length();
         let offset = match since % length {
@@ -120,10 +124,10 @@ impl Session {
             _ => since,
         };
         let bars = &self.music.bars;
-        match bars[1..].binary_search(&(offset.min(i64::from(u32::MAX)) as u32)) {
-            Ok(n) => now - offset + i64::from(bars[n]) >= joined,
-            Err(_) => false,
-        }
+        let n = bars[1..]
+            .binary_search(&(offset.min(i64::from(u32::MAX)) as u32))
+            .ok()?;
+        (now - offset + i64::from(bars[n]) >= joined).then(|| bars[n + 1] - bars[n])
     }
 }
 
@@ -216,8 +220,9 @@ pub struct Ticked {
     pub changed: Vec<u32>,
     /// The sessions that ended, now gone.
     pub ended: Vec<u32>,
-    /// A bar read in full, by player entity, of tune number `.1`.
-    pub read: Vec<(u32, usize)>,
+    /// A bar read in full, by player entity, of tune number `.1`, and the
+    /// ticks it counts for.
+    pub read: Vec<(u32, usize, u32)>,
 }
 
 /// Every session of the server.
@@ -260,7 +265,7 @@ impl Band {
     /// `player` asks to play tune number `tune`: with `toggle`, a player
     /// already playing stops instead. Someone playing within
     /// `JOIN_DISTANCE` is joined, whatever the tune asked: reading it when
-    /// `knows` says they don't know it, if `reading` allows; else a new
+    /// `knows` says they don't yet, if `reading` allows; else a new
     /// session starts, of a tune they know.
     #[allow(clippy::too_many_arguments)]
     pub fn ask(
@@ -269,7 +274,7 @@ impl Band {
         tune: (usize, Arc<Tune>),
         toggle: bool,
         now: i64,
-        knows: impl Fn(&Tune) -> bool,
+        knows: impl Fn(&Tune) -> Progress,
         reading: bool,
     ) -> Outcome {
         if let Some(id) = self.session_of(player.entity).map(|s| s.id) {
@@ -285,8 +290,8 @@ impl Band {
             if session.members.len() >= MAX_MEMBERS {
                 return Outcome::Full;
             }
-            let reads = !knows(session.tune());
-            if reads && !reading {
+            let reads = reading_step(knows(session.tune()));
+            if reads.is_some() && !reading {
                 return Outcome::CantRead;
             }
             let joined = session.join_tick(now).unwrap_or(now + LEAD);
@@ -300,13 +305,13 @@ impl Band {
                 reading: reads,
             });
             self.set_place(player);
-            return if reads {
+            return if reads.is_some() {
                 Outcome::Reading(id)
             } else {
                 Outcome::Joined(id)
             };
         }
-        if !knows(&tune.1) {
+        if knows(&tune.1) != Progress::Known {
             return Outcome::Unknown;
         }
         Outcome::Started(self.start(tune, std::slice::from_ref(player), now))
@@ -330,7 +335,7 @@ impl Band {
                 voice,
                 quality: p.quality,
                 joined: start,
-                reading: false,
+                reading: None,
             });
         }
         self.sessions.push(Session {
@@ -355,15 +360,13 @@ impl Band {
         self.sessions.len() != before
     }
 
-    /// `entity`, who read their session's tune, now knows it.
-    pub fn learned(&mut self, entity: u32) -> Option<u32> {
-        for session in &mut self.sessions {
-            if let Some(member) = session.members.iter_mut().find(|m| m.entity == entity) {
-                member.reading = false;
-                return Some(session.id);
-            }
+    /// `entity`, who reads their session's tune, is this far with it: their
+    /// next notes sound like it.
+    pub fn progressed(&mut self, entity: u32, progress: Progress) {
+        let mut members = self.sessions.iter_mut().flat_map(|s| &mut s.members);
+        if let Some(member) = members.find(|m| m.entity == entity) {
+            member.reading = reading_step(progress);
         }
-        None
     }
 
     /// Once a second: each session's teuf, a little closer to what its
@@ -472,9 +475,12 @@ impl Band {
                 session.members.retain(|m| !gone.contains(&m.entity));
                 out.changed.push(session.id);
             }
-            for member in session.members.iter().filter(|m| m.reading) {
-                if session.bar_ends(now, member.joined) {
-                    out.read.push((member.entity, session.tune));
+            let know = session.members.iter().filter(|m| m.reading.is_none());
+            let know = know.count() as u32;
+            for member in session.members.iter().filter(|m| m.reading.is_some()) {
+                if let Some(ticks) = session.bar_ends(now, member.joined) {
+                    let ticks = taught(ticks, know);
+                    out.read.push((member.entity, session.tune, ticks));
                 }
             }
         }
@@ -512,8 +518,21 @@ pub fn free_voice(tune: &Tune, instrument: Instrument, members: &[Member]) -> u8
 }
 
 /// How a member's part sounds: worse while they read it.
-fn played(quality: Quality, reading: bool) -> Quality {
-    if reading { quality.reading() } else { quality }
+fn played(quality: Quality, reading: Option<u8>) -> Quality {
+    reading.map_or(quality, |percent| quality.reading(percent))
+}
+
+fn reading_step(progress: Progress) -> Option<u8> {
+    match progress {
+        Progress::Known => None,
+        Progress::Reading(percent) => Some(percent - percent % READ_STEP),
+    }
+}
+
+/// What `ticks` of reading count for among `know` players who know the tune:
+/// a tenth more for each after the first, half as much again at most.
+fn taught(ticks: u32, know: u32) -> u32 {
+    ticks + ticks * know.saturating_sub(1).min(5) / 10
 }
 
 pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -555,7 +574,7 @@ mod tests {
 
     /// Asks as someone who knows every tune.
     fn ask(band: &mut Band, p: &Player, n: usize, now: i64) -> Outcome {
-        band.ask(p, tune(n), true, now, |_| true, true)
+        band.ask(p, tune(n), true, now, |_| Progress::Known, true)
     }
 
     #[test]
@@ -587,7 +606,7 @@ mod tests {
         let mut band = Band::default();
         let alice = player(1, Trumpet, 0.0);
         let bob = player(2, Trombone, 4.0);
-        let knows_none = |_: &Tune| false;
+        let knows_none = |_: &Tune| Progress::Reading(0);
         assert_eq!(
             band.ask(&alice, tune(MARCH), true, 0, knows_none, true),
             Outcome::Unknown
@@ -603,7 +622,7 @@ mod tests {
         );
         let session = band.session_of(2).unwrap().clone();
         let reader = &session.members[1];
-        assert!(reader.reading);
+        assert_eq!(reader.reading, Some(0));
         assert!(reader.quality.wrong > Quality::best().wrong + 0.2);
         // Each bar played in full counts; the first one is only partly heard.
         let players = [alice, bob];
@@ -614,16 +633,33 @@ mod tests {
                 .tick(now, place_of(&players))
                 .read
                 .iter()
-                .filter(|(e, t)| *e == 2 && *t == MARCH)
+                .filter(|(e, t, ticks)| *e == 2 && *t == MARCH && i64::from(*ticks) == bar)
                 .count();
         }
         let whole_bars = (session.start + 3 * bar - reader.joined) / bar;
         assert_eq!(read as i64, whole_bars);
-        // Learned: the wrong notes go back to the instrument's.
-        assert_eq!(band.learned(2), Some(1));
-        band.tick(session.start + 3 * bar + 1, place_of(&players));
-        let member = &band.session_of(2).unwrap().members[1];
-        assert!(!member.reading && member.quality == Quality::best());
+        // Fewer wrong notes as it goes, and the instrument's own once learned.
+        let mut now = session.start + 3 * bar;
+        let mut wrong = reader.quality.wrong;
+        for progress in [
+            Progress::Reading(48),
+            Progress::Reading(99),
+            Progress::Known,
+        ] {
+            band.progressed(2, progress);
+            now += 1;
+            assert_eq!(band.tick(now, place_of(&players)).changed, [1]);
+            let quality = band.session_of(2).unwrap().members[1].quality;
+            assert!(quality.wrong < wrong);
+            wrong = quality.wrong;
+        }
+        assert_eq!(wrong, Quality::best().wrong);
+    }
+
+    #[test]
+    fn one_learns_faster_among_those_who_know() {
+        let all = [0, 1, 2, 4, 6, 20].map(|know| taught(40, know));
+        assert_eq!(all, [40, 40, 44, 52, 60, 60]);
     }
 
     #[test]
@@ -729,7 +765,7 @@ mod tests {
         // A player close by joins them, reading a tune they don't know.
         let mut everyone = people.to_vec();
         everyone.push(player(1, Trombone, 6.0));
-        let knows_none = |_: &Tune| false;
+        let knows_none = |_: &Tune| Progress::Reading(0);
         let outcome = band.ask(&everyone[3], tune(0), true, 150, knows_none, true);
         assert_eq!(outcome, Outcome::Reading(id));
         assert!(band.tick(160, place_of(&everyone)).ended.is_empty());
@@ -760,7 +796,7 @@ mod tests {
             .map(|n| player(n, if n == 4 { Trombone } else { Trumpet }, f64::from(n)))
             .collect();
         for (n, p) in players.iter().enumerate() {
-            band.ask(p, two_trumpets(), true, n as i64, |_| true, true);
+            band.ask(p, two_trumpets(), true, n as i64, |_| Progress::Known, true);
         }
         let session = band.session_of(1).unwrap().clone();
         let voices: Vec<u8> = session.members.iter().map(|m| m.voice).collect();
@@ -775,7 +811,7 @@ mod tests {
             two_trumpets(),
             true,
             50,
-            |_| true,
+            |_| Progress::Known,
             true,
         );
         let session = band.session_of(5).unwrap();
@@ -837,7 +873,7 @@ mod tests {
             voice: 0,
             quality: Quality::best(),
             joined: 100,
-            reading: false,
+            reading: None,
         };
         let session = Session {
             id: 1,

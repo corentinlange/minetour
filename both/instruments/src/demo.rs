@@ -45,7 +45,7 @@ fn band(session_id: u32, tune: usize, rarity: Rarity, at: i64, bars: u32, out: &
             voice,
             quality,
             joined: at,
-            reading: false,
+            reading: None,
         })
         .collect();
     let upto = at + i64::from(music.bars[bars as usize]) - 1;

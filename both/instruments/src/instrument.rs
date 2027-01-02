@@ -750,8 +750,8 @@ impl Scale {
     }
 }
 
-/// How much more often a note goes wrong for someone reading a tune: this
-/// share of the notes that would have been right.
+/// How much more often a note goes wrong for someone who starts reading a
+/// tune: this share of the notes that would have been right.
 pub const READING_WRONG: f64 = 0.3;
 
 /// An item's quality: the colour of its name, how good it sounds and how
@@ -948,8 +948,6 @@ impl Quality {
         }
     }
 
-    /// The same instrument, played by someone reading a tune they don't
-    /// know yet: many more wrong notes.
     /// With `extra` more chance of a wrong note (a beer too many).
     pub fn tipsy(self, extra: f64) -> Quality {
         Quality {
@@ -958,11 +956,10 @@ impl Quality {
         }
     }
 
-    pub fn reading(self) -> Quality {
-        Quality {
-            wrong: self.wrong + (1.0 - self.wrong) * READING_WRONG,
-            ..self
-        }
+    /// The same instrument, played by someone who is `percent` of the way
+    /// through learning the tune: many more wrong notes, then fewer and fewer.
+    pub fn reading(self, percent: u8) -> Quality {
+        self.tipsy(READING_WRONG * (1.0 - f64::from(percent.min(100)) / 100.0))
     }
 
     /// The perfect player.

@@ -64,9 +64,10 @@ hat_wait_seconds = 240
 # spaces. The built-in ones: appel charge marche saints riff.
 known_tunes = appel charge marche saints riff
 # Whether a player can join a band playing a tune they don't know, reading
-# it (many more wrong notes), and how many times through it takes to know it.
+# it (many more wrong notes, fewer and fewer), and how many minutes of playing
+# it takes to know it. It goes faster with several players who know it.
 learn_by_reading = true
-reading_times = 3
+reading_minutes = 10
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +97,7 @@ pub struct Config {
     pub hat_wait_seconds: u32,
     pub known_tunes: Vec<String>,
     pub learn_by_reading: bool,
-    pub reading_times: u32,
+    pub reading_minutes: f64,
 }
 
 impl Default for Config {
@@ -130,7 +131,7 @@ impl Default for Config {
                 .map(str::to_owned)
                 .collect(),
             learn_by_reading: true,
-            reading_times: 3,
+            reading_minutes: 10.0,
         }
     }
 }
@@ -189,7 +190,9 @@ impl Config {
                         .parse()
                         .map_err(|_| bad("learn_by_reading: true or false"))?
                 }
-                "reading_times" => c.reading_times = number(1.0, 50.0)? as u32,
+                "reading_minutes" => c.reading_minutes = number(0.1, 600.0)?,
+                // Up to 0.1.34: times through the tune.
+                "reading_times" => {}
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
         }
@@ -229,10 +232,12 @@ mod tests {
     fn reads_values_and_names_mistakes() {
         let c = Config::parse("audience = false\naudience_max = 4\nfarm_floor = 0.5").unwrap();
         assert_eq!((c.audience, c.audience_max, c.farm_floor), (false, 4, 0.5));
-        let c = Config::parse("known_tunes = marche  saints\nreading_times = 5").unwrap();
+        let c =
+            Config::parse("known_tunes = marche  saints\nreading_times = 5\nreading_minutes = 7.5")
+                .unwrap();
         assert_eq!(
-            (c.known_tunes, c.reading_times),
-            (vec!["marche".into(), "saints".into()], 5)
+            (c.known_tunes, c.reading_minutes),
+            (vec!["marche".into(), "saints".into()], 7.5)
         );
         assert!(
             Config::parse("known_tunes =")

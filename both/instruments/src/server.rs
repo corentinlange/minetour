@@ -157,14 +157,14 @@ impl Server {
             .filter_map(|l| u128::from_str_radix(l.trim(), 16).ok())
             .collect();
         self.stats = Stats::load(dir);
-        self.repertoire = Repertoire::load(dir);
         self.tunes = load_tunes(&dir.join("tunes")).0;
+        self.repertoire = Repertoire::load(dir, &self.tunes);
         self.apply(config);
     }
 
     fn apply(&mut self, config: Config) {
         self.repertoire.everyone = config.known_tunes.clone();
-        self.repertoire.reading_times = config.reading_times;
+        self.repertoire.reading_ticks = (config.reading_minutes * 1200.0) as u32;
         self.audience.config = config;
     }
 
@@ -308,7 +308,7 @@ impl Server {
             .map_or(music.name.clone(), |s| s.tune().name.clone());
         let uuid = player.uuid();
         let repertoire = &self.repertoire;
-        let knows = |t: &Tune| repertoire.knows(uuid, &t.id, instrument);
+        let knows = |t: &Tune| repertoire.progress(uuid, t, instrument);
         let reading = self.audience.config.learn_by_reading;
         let on = instrument.on_it();
         let line = match self.band.ask(
@@ -419,13 +419,9 @@ impl Server {
         };
         let band = &self.band;
         self.puppets.retain(|e, _| band.session_of(*e).is_some());
-        let mut changed = ticked.changed;
-        for (entity, tune) in ticked.read {
-            if let Some(player) = by_entity.get(&entity)
-                && self.read_bar(host, *player, tune)
-                && let Some(id) = self.band.learned(entity)
-            {
-                changed.push(id);
+        for (entity, tune, ticks) in ticked.read {
+            if let Some(player) = by_entity.get(&entity) {
+                self.read(host, *player, tune, ticks);
             }
         }
         // The sessions' notes count for the audience as the clients play them.
@@ -478,7 +474,7 @@ impl Server {
         let ids: Vec<u32> = if resend {
             self.band.sessions.iter().map(|s| s.id).collect()
         } else {
-            changed
+            ticked.changed
         };
         for id in ids.into_iter().chain(ticked.ended) {
             self.send_session(host, id);
@@ -933,30 +929,33 @@ impl Server {
             .map(|tune| {
                 Instrument::ALL.map(|i| match r.progress(player.uuid(), tune, i) {
                     Progress::Known => proto::KNOWN_BYTE,
-                    Progress::Reading(done, _) => done.min(254) as u8,
+                    Progress::Reading(percent) => percent,
                 })
             })
             .collect();
         let reading = self.audience.config.learn_by_reading;
-        let bytes = proto::write_known(r.reading_times, reading, &known);
+        let bytes = proto::write_known(reading, &known);
         send(host, &[player], proto::KNOWN, bytes);
     }
 
-    /// `player` read a bar of tune number `tune` in full: true when they
-    /// know it now.
-    fn read_bar(&mut self, host: &mut dyn ServerHost, player: PlayerRef, tune: usize) -> bool {
+    /// `player` read tune number `tune` for `ticks` more.
+    fn read(&mut self, host: &mut dyn ServerHost, player: PlayerRef, tune: usize, ticks: u32) {
+        let entity = player.entity().id();
         let Some(member) = self
             .band
-            .session_of(player.entity().id())
-            .and_then(|s| s.members.iter().find(|m| m.entity == player.entity().id()))
+            .session_of(entity)
+            .and_then(|s| s.members.iter().find(|m| m.entity == entity))
         else {
-            return false;
+            return;
         };
         let instrument = member.instrument;
         let Some(music) = self.tunes.get(tune).cloned() else {
-            return false;
+            return;
         };
-        let learned = self.repertoire.read_bar(player.uuid(), &music, instrument);
+        let uuid = player.uuid();
+        let learned = self.repertoire.read(uuid, &music, instrument, ticks);
+        let progress = self.repertoire.progress(uuid, &music, instrument);
+        self.band.progressed(entity, progress);
         self.send_known(host, player);
         if learned {
             let line = format!(
@@ -966,7 +965,6 @@ impl Server {
             );
             tell(host, player, &line);
         }
-        learned
     }
 
     /// A score used from `hand`: its tune learned, the score gone. False

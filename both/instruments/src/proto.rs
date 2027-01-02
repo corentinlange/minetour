@@ -99,7 +99,7 @@ pub fn write_session(session: &Session) -> Vec<u8> {
         out.push(member.voice);
         member.quality.write(&mut out);
         out.extend_from_slice(&member.joined.to_le_bytes());
-        out.push(u8::from(member.reading));
+        out.push(member.reading.unwrap_or(KNOWN_BYTE));
     }
     out
 }
@@ -137,7 +137,7 @@ pub fn read_session(bytes: &[u8], tunes: &Tunes) -> Option<Session> {
                 joined: i64::from_le_bytes(
                     m[6 + Quality::BYTES..14 + Quality::BYTES].try_into().ok()?,
                 ),
-                reading: m[14 + Quality::BYTES] != 0,
+                reading: Some(m[14 + Quality::BYTES]).filter(|r| *r != KNOWN_BYTE),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -308,30 +308,26 @@ fn read_part(r: &mut Reader, instrument: Instrument) -> Option<Vec<tunes::Note>>
 
 // ---- What the player knows ----
 
-/// A byte for a tune on an instrument: known, or the times read through.
+/// A byte for a tune on an instrument: known, or how much of it is learned,
+/// in percent.
 pub const KNOWN_BYTE: u8 = 255;
 
-/// `[reading_times, reading allowed]`, then for each tune a byte per
+/// `[reading allowed]`, then for each tune a byte per
 /// instrument, `Instrument::ALL`'s order.
-pub fn write_known(
-    reading_times: u32,
-    reading: bool,
-    tunes: &[[u8; Instrument::COUNT]],
-) -> Vec<u8> {
-    let mut out = vec![reading_times.min(254) as u8, u8::from(reading)];
+pub fn write_known(reading: bool, tunes: &[[u8; Instrument::COUNT]]) -> Vec<u8> {
+    let mut out = vec![u8::from(reading)];
     for t in tunes {
         out.extend_from_slice(t);
     }
     out
 }
 
-pub fn read_known(bytes: &[u8]) -> Option<(u8, bool, Vec<[u8; Instrument::COUNT]>)> {
-    let [times, reading, rest @ ..] = bytes else {
+pub fn read_known(bytes: &[u8]) -> Option<(bool, Vec<[u8; Instrument::COUNT]>)> {
+    let [reading, rest @ ..] = bytes else {
         return None;
     };
     let (chunks, left) = rest.as_chunks::<{ Instrument::COUNT }>();
-    left.is_empty()
-        .then(|| (*times, *reading != 0, chunks.to_vec()))
+    left.is_empty().then(|| (*reading != 0, chunks.to_vec()))
 }
 
 // ---- The panel's stats ----
@@ -426,7 +422,7 @@ mod tests {
                 voice: 1,
                 quality,
                 joined: 44,
-                reading: true,
+                reading: Some(45),
             }],
             teuf: 342.0,
         };
@@ -453,8 +449,8 @@ mod tests {
         assert_eq!(read_mine(&[0; 10]), None);
         let mut tune = [0; Instrument::COUNT];
         tune[..4].copy_from_slice(&[255, 0, 1, 2]);
-        let known = write_known(3, true, &[tune]);
-        assert_eq!(read_known(&known), Some((3, true, vec![tune])));
+        let known = write_known(true, &[tune]);
+        assert_eq!(read_known(&known), Some((true, vec![tune])));
     }
 
     #[test]
