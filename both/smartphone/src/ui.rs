@@ -4,7 +4,8 @@
 use crate::clock::{GameTime, Local};
 use crate::field::{self, Field};
 use crate::proto::{
-    Album, Call, Dialed, Directory, Glance, Line, Locate, Lookup, Music, Person, Shop, Spot, Thread,
+    Album, Call, Dialed, Directory, GENERAL, Glance, Line, Locate, Lookup, Music, Person, Shop,
+    Spot, Thread,
 };
 use crate::shop::{CONDITIONS, RARITIES, RARITY_COLOURS};
 use std::collections::HashMap;
@@ -284,6 +285,8 @@ pub struct View<'a> {
     pub directory: &'a Directory,
     /// The conversation last received.
     pub thread: Option<&'a Thread>,
+    /// How many of its latest messages are scrolled past.
+    pub older: usize,
     /// The answer for the number typed, once it came.
     pub lookup: Option<&'a Lookup>,
     /// How the last number that isn't a player's went.
@@ -857,9 +860,14 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
     };
     header(b, content, title);
     let [x, y, w, h] = content;
-    let mut people: Vec<_> = view.directory.people.iter().filter(|p| p.contact).collect();
-    // Those online first.
-    people.sort_by_key(|p| (!p.online, p.name.to_lowercase()));
+    // A photo may go to everyone too.
+    let to_all = matches!(pick, Pick::Photo(_));
+    let people = view.directory.people.iter();
+    let mut people: Vec<_> = people
+        .filter(|p| p.contact || (to_all && p.uuid == GENERAL))
+        .collect();
+    // Everyone, then those online first.
+    people.sort_by_key(|p| (p.uuid != GENERAL, !p.online, p.name.to_lowercase()));
     let mut top = y + HEADER + 3.0;
     if pick == Pick::Open {
         b.button(
@@ -900,7 +908,11 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
             None,
         );
         let room = ((row[2] - 24.0) / CHAR) as usize;
-        let number = format!("{:04}", person.number);
+        let number = if person.uuid == GENERAL {
+            String::new()
+        } else {
+            format!("{:04}", person.number)
+        };
         b.text(
             [row[0] + 21.0, row[1] + 2.0, row[2] - 24.0, 9.0],
             &cut(&person.name, room.saturating_sub(5)),
@@ -927,6 +939,9 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
                 colour,
                 false,
             );
+        } else if person.uuid == GENERAL {
+            let text = [row[0] + 21.0, row[1] + 11.0, row[2] - 24.0, 9.0];
+            b.text(text, "Chat général", GREY, false);
         }
         // The client does what the pick says with the one clicked.
         b.click(row, Click::Contact(person.uuid));
@@ -1150,9 +1165,10 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
         .directory
         .people
         .iter()
-        .filter(|p| p.last_sent != 0)
+        .filter(|p| p.last_sent != 0 || p.uuid == GENERAL)
         .collect();
-    people.sort_by_key(|p| std::cmp::Reverse(p.last_sent));
+    // The chat with everyone stays at the top.
+    people.sort_by_key(|p| (p.uuid != GENERAL, std::cmp::Reverse(p.last_sent)));
     let top = y + HEADER + 3.0;
     b.button(
         [x + 3.0, top, w - 6.0, 16.0],
@@ -1168,7 +1184,8 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
         if row[1] + row[3] > y + h {
             break;
         }
-        b.fill(row, 0x3000_0000);
+        let general = person.uuid == GENERAL;
+        b.fill(row, if general { 0x601e_88e5 } else { 0x3000_0000 });
         let mut name_x = row[0] + 3.0;
         if let Some((online, _)) = presence(person, view.unix) {
             dot(b, [name_x, row[1] + 4.0], online);
@@ -1181,7 +1198,9 @@ fn messages(b: &mut Builder, content: Rect, view: &View) {
             false,
         );
         let room = ((row[2] - 6.0) / CHAR) as usize;
-        let last = if person.last.is_empty() {
+        let last = if general && person.last.is_empty() {
+            "Écris au serveur !"
+        } else if person.last.is_empty() {
             "[Photo]"
         } else {
             person.last.as_str()
@@ -1210,7 +1229,7 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     );
     let [x, y, w, h] = content;
     let mut top = y + HEADER + 2.0;
-    if person.is_some_and(|p| !p.contact) {
+    if person.is_some_and(|p| !p.contact && p.uuid != GENERAL) {
         let add = [x + 3.0, top + 1.0, w - 6.0, 14.0];
         b.fill(add, BLUE);
         b.text(add, "Ajouter aux contacts", WHITE, true);
@@ -1268,102 +1287,70 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     };
     let width = w - 24.0;
     let mut bottom = hint[1] - 2.0;
-    for line in thread.lines.iter().rev() {
-        if line.memo != 0 {
-            let (bw, bh) = (width.min(120.0), 18.0);
-            let at_y = bottom - bh;
-            if at_y < top {
-                break;
-            }
-            let at_x = if line.mine { x + w - 3.0 - bw } else { x + 3.0 };
-            let colour = if line.mine { BLUE } else { 0xff42_4550 };
-            let bubble = [at_x, at_y, bw, bh];
-            memo_bubble(b, view, bubble, colour, line);
-            b.click(bubble, Click::Memo(line.memo));
-            bottom = at_y - 3.0;
-            continue;
-        }
-        if line.clip != 0 {
-            let (tw, th) = (64.0, 36.0);
-            let at_y = bottom - th - 4.0;
-            if at_y < top {
-                break;
-            }
-            let at_x = if line.mine {
-                x + w - 3.0 - tw - 4.0
-            } else {
-                x + 3.0
-            };
-            let colour = if line.mine { BLUE } else { 0xff42_4550 };
-            let bubble = [at_x, at_y, tw + 4.0, th + 4.0];
-            b.fill(bubble, colour);
-            let screen = [at_x + 2.0, at_y + 2.0, tw, th];
-            poster(b, view, screen, line.clip);
-            // A play button, and the length on a dark strip.
-            let button = [screen[0] + tw / 2.0 - 7.0, screen[1] + 7.0, 14.0, 13.0];
-            b.fill(button, 0xb000_0000);
-            play_sign(b, [button[0] + 5.0, button[1] + 2.0], WHITE);
-            b.fill([screen[0], screen[1] + th - 10.0, tw, 10.0], 0x9000_0000);
-            let length = duration(u32::from(line.seconds));
-            b.text(
-                [screen[0], screen[1] + th - 9.0, tw, 9.0],
-                &length,
-                WHITE,
-                true,
-            );
-            b.click(bubble, Click::Clip(line.clip));
-            bottom = at_y - 3.0;
-            continue;
-        }
-        if line.photo != 0 {
+    for line in thread.lines.iter().rev().skip(view.older) {
+        let mut texts = Vec::new();
+        let [bw, bh] = if line.memo != 0 {
+            [width.min(120.0), 18.0]
+        } else if line.clip != 0 {
+            [68.0, 40.0]
+        } else if line.photo != 0 {
             // In the photo's shape, once its thumbnail says it.
             let shape = view.thumbs.get(&line.photo).copied().unwrap_or([4.0, 3.0]);
             let [_, _, tw, th] = letterbox([0.0, 0.0, 64.0, 64.0], shape);
-            let at_y = bottom - th - 4.0;
-            if at_y < top {
-                break;
-            }
-            let at_x = if line.mine {
-                x + w - 3.0 - tw - 4.0
-            } else {
-                x + 3.0
-            };
-            let colour = if line.mine { BLUE } else { 0xff42_4550 };
-            let bubble = [at_x, at_y, tw + 4.0, th + 4.0];
-            b.fill(bubble, colour);
-            let picture = [at_x + 2.0, at_y + 2.0, tw, th];
-            thumbnail(b, view, picture, line.photo);
-            b.click(bubble, Click::Picture(line.photo));
-            bottom = at_y - 3.0;
-            continue;
-        }
-        let lines = wrap(&line.text, (width / CHAR) as usize);
-        let bubble_w = lines
-            .iter()
-            .map(|l| l.chars().count() as f32 * CHAR)
-            .fold(0.0, f32::max)
-            + 6.0;
-        let bubble_h = 9.0 * lines.len() as f32 + 3.0;
-        let at_y = bottom - bubble_h;
-        if at_y < top {
+            [tw + 4.0, th + 4.0]
+        } else {
+            texts = wrap(&line.text, (width / CHAR) as usize);
+            let longest = texts.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            [longest as f32 * CHAR + 6.0, 9.0 * texts.len() as f32 + 3.0]
+        };
+        // Who wrote, above what they wrote to everyone.
+        let name_h = if line.author.is_empty() { 0.0 } else { 10.0 };
+        let at_y = bottom - bh;
+        if at_y - name_h < top {
             break;
         }
-        let at_x = if line.mine {
-            x + w - 3.0 - bubble_w
-        } else {
-            x + 3.0
+        let side = |wide: f32| {
+            if line.mine {
+                x + w - 3.0 - wide
+            } else {
+                x + 3.0
+            }
         };
-        let colour = if line.mine { BLUE } else { 0xff42_4550 };
-        b.fill([at_x, at_y, bubble_w, bubble_h], colour);
-        for (i, text) in lines.iter().enumerate() {
-            b.text(
-                [at_x + 3.0, at_y + 2.0 + 9.0 * i as f32, bubble_w, 9.0],
-                text,
-                WHITE,
-                false,
-            );
+        if name_h > 0.0 {
+            let name = cut(&line.author, (width / CHAR) as usize);
+            let name_w = name.chars().count() as f32 * CHAR;
+            b.text([side(name_w), at_y - 9.0, name_w, 9.0], &name, GREY, false);
         }
-        bottom = at_y - 3.0;
+        bottom = at_y - name_h - 3.0;
+
+        let bubble = [side(bw), at_y, bw, bh];
+        let colour = if line.mine { BLUE } else { 0xff42_4550 };
+        if line.memo != 0 {
+            memo_bubble(b, view, bubble, colour, line);
+            b.click(bubble, Click::Memo(line.memo));
+            continue;
+        }
+        b.fill(bubble, colour);
+        let inner = [bubble[0] + 2.0, at_y + 2.0, bw - 4.0, bh - 4.0];
+        if line.clip != 0 {
+            poster(b, view, inner, line.clip);
+            // A play button, and the length on a dark strip.
+            let [sx, sy, sw, sh] = inner;
+            let button = [sx + sw / 2.0 - 7.0, sy + 7.0, 14.0, 13.0];
+            b.fill(button, 0xb000_0000);
+            play_sign(b, [button[0] + 5.0, button[1] + 2.0], WHITE);
+            b.fill([sx, sy + sh - 10.0, sw, 10.0], 0x9000_0000);
+            let length = duration(u32::from(line.seconds));
+            b.text([sx, sy + sh - 9.0, sw, 9.0], &length, WHITE, true);
+            b.click(bubble, Click::Clip(line.clip));
+        } else if line.photo != 0 {
+            thumbnail(b, view, inner, line.photo);
+            b.click(bubble, Click::Picture(line.photo));
+        }
+        for (i, text) in texts.iter().enumerate() {
+            let at = [bubble[0] + 3.0, at_y + 2.0 + 9.0 * i as f32, bw, 9.0];
+            b.text(at, text, WHITE, false);
+        }
     }
 }
 
@@ -1815,6 +1802,7 @@ pub fn glance(glance: &Glance, size: [f32; 2], now: Local, unix: i64) -> Vec<Wid
         shown: None,
         directory: &Directory::default(),
         thread: None,
+        older: 0,
         lookup: None,
         dialed: None,
         draft: "",
@@ -2882,6 +2870,7 @@ mod tests {
             shown: None,
             directory,
             thread: None,
+            older: 0,
             lookup: None,
             dialed,
             draft,
@@ -2938,6 +2927,7 @@ mod tests {
             shown: None,
             directory: &directory,
             thread: None,
+            older: 0,
             lookup: None,
             dialed: None,
             draft: "",
@@ -3550,19 +3540,13 @@ mod tests {
         assert!(names.contains(&"ça sonne..."));
     }
 
-    #[test]
-    fn photos_show_in_the_conversation_and_open_full_screen() {
-        let album = album(0);
-        let dir = directory();
-        let thread = Thread {
-            with: 7,
-            lines: vec![crate::proto::Line {
-                mine: false,
-                sent: 1,
-                photo: 42,
-                ..crate::proto::Line::default()
-            }],
-        };
+    fn conversation(
+        album: &Album,
+        directory: &Directory,
+        page: &Page,
+        thread: &Thread,
+        older: usize,
+    ) -> Vec<Widget> {
         let thumbs = HashMap::new();
         let videos = HashMap::new();
         let posters = HashMap::new();
@@ -3571,8 +3555,8 @@ mod tests {
         let (locate, music) = (Locate::default(), Music::default());
         let empty = Field::default();
         let unloadable = HashMap::new();
-        let view = |page| View {
-            album: &album,
+        build(&View {
+            album,
             page,
             size: [480.0, 270.0],
             slide: 1.0,
@@ -3582,8 +3566,9 @@ mod tests {
             shown_size: [4.0, 3.0],
             unloadable: &unloadable,
             shown: None,
-            directory: &dir,
-            thread: Some(&thread),
+            directory,
+            thread: Some(thread),
+            older,
             lookup: None,
             dialed: None,
             draft: "",
@@ -3611,13 +3596,29 @@ mod tests {
             speaking: None,
             heard: None,
             format: "16:9".into(),
+        })
+    }
+
+    #[test]
+    fn photos_show_in_the_conversation_and_open_full_screen() {
+        let album = album(0);
+        let dir = directory();
+        let thread = Thread {
+            with: 7,
+            lines: vec![crate::proto::Line {
+                mine: false,
+                sent: 1,
+                photo: 42,
+                ..crate::proto::Line::default()
+            }],
         };
-        let page = build(&view(&Page::Chat(7)));
+        let view = |page| conversation(&album, &dir, page, &thread, 0);
+        let page = view(&Page::Chat(7));
         assert_eq!(
             click_at(&page, centre(&page, Click::Picture(42))),
             Some(Click::Picture(42))
         );
-        let picture = build(&view(&Page::Picture { id: 42, chat: 7 }));
+        let picture = view(&Page::Picture { id: 42, chat: 7 });
         // Full screen, opaque: a click anywhere goes back to the conversation.
         assert_eq!(click_at(&picture, [5.0, 5.0]), Some(Click::Back));
         assert!(
@@ -3786,6 +3787,67 @@ mod tests {
         );
         assert!(page.iter().any(|w| matches!(&w.paint,
             Paint::Text { text, .. } if text == "salut")));
+    }
+
+    fn with_everyone(unread: u16) -> Directory {
+        let mut dir = directory();
+        dir.people.push(crate::proto::Person {
+            uuid: GENERAL,
+            name: "Tout le monde".into(),
+            unread,
+            ..Default::default()
+        });
+        dir
+    }
+
+    #[test]
+    fn the_chat_with_everyone_is_first_and_always_there() {
+        let (album, dir) = (album(0), with_everyone(3));
+        let page = with(&album, &dir, Page::Messages, "", &Call::Idle);
+        let everyone = centre(&page, Click::Chat(GENERAL));
+        assert!(everyone[1] < centre(&page, Click::Chat(7))[1]);
+        // No number, nobody to add, and not among the contacts.
+        let chat = with(&album, &dir, Page::Chat(GENERAL), "", &Call::Idle);
+        assert!(texts(&chat).contains(&"Tout le monde"));
+        assert!(
+            chat.iter()
+                .all(|w| w.click != Some(Click::AddPerson(GENERAL)))
+        );
+        let contacts = |pick| with(&album, &dir, Page::Contacts { pick }, "", &Call::Idle);
+        let listed = |page: &[Widget]| {
+            page.iter()
+                .any(|w| w.click == Some(Click::Contact(GENERAL)))
+        };
+        assert!(!listed(&contacts(Pick::Open)));
+        assert!(!listed(&contacts(Pick::Call)));
+        assert!(listed(&contacts(Pick::Photo(1))));
+    }
+
+    #[test]
+    fn messages_to_everyone_say_who_wrote_them() {
+        let line = |author: &str, mine, text: &str| Line {
+            author: author.into(),
+            mine,
+            text: text.into(),
+            ..Line::default()
+        };
+        let thread = Thread {
+            with: GENERAL,
+            lines: vec![line("Léa", false, "salut"), line("Moi", true, "yo")],
+        };
+        let (album, dir) = (album(0), with_everyone(0));
+        let page = Page::Chat(GENERAL);
+        let chat = conversation(&album, &dir, &page, &thread, 0);
+        let at = |page: &[Widget], text: &str| {
+            let found = |w: &&Widget| matches!(&w.paint, Paint::Text { text: t, .. } if t == text);
+            page.iter().find(found).map(|w| w.rect)
+        };
+        let (name, text) = (at(&chat, "Léa").unwrap(), at(&chat, "salut").unwrap());
+        assert!(name[1] + 9.0 <= text[1] && name[0] < at(&chat, "Moi").unwrap()[0]);
+        // Scrolled past the last one.
+        let older = conversation(&album, &dir, &page, &thread, 1);
+        assert!(at(&older, "yo").is_none());
+        assert!(at(&older, "salut").unwrap()[1] > text[1]);
     }
 
     #[test]

@@ -15,8 +15,8 @@ use crate::lens;
 use crate::png::{self, Image};
 use crate::pose::{self, Arm, Hold};
 use crate::proto::{
-    self, Album, Ask, Call, Dialed, Directory, Glance, Locate, Lookup, MemoLevel, Music, Notice,
-    NoticeKind, Saved, Shop, Thread, Upload,
+    self, Album, Ask, Call, Dialed, Directory, GENERAL, Glance, Locate, Lookup, MemoLevel, Music,
+    Notice, NoticeKind, Person, Saved, Shop, Thread, Upload,
 };
 use crate::screen::{self, Icons, Shown};
 use crate::store::MAX_TEXT;
@@ -134,8 +134,10 @@ pub struct Client {
     here: Option<Here>,
     /// Something is unread: the phone's icon shows a red dot.
     unread: Arc<AtomicBool>,
-    /// The conversation last received.
+    /// The conversation last received, and how many of its latest messages
+    /// are scrolled past.
     thread: Option<Thread>,
+    older: usize,
     lookup: Option<Lookup>,
     dialed: Option<Dialed>,
     /// leboncoin, as last told, when its next offers come (Unix time),
@@ -621,6 +623,16 @@ impl Client {
     pub fn directory_received(&mut self, directory: Directory) {
         self.directory = directory;
         self.update_unread();
+        // Nothing else says that something was said to everyone.
+        let reading = self.opened.is_some()
+            && matches!(
+                self.page,
+                Some(Page::Chat(GENERAL) | Page::Picture { chat: GENERAL, .. })
+            );
+        let unread = |p: &Person| p.unread > 0;
+        if reading && self.directory.person(GENERAL).is_some_and(unread) {
+            self.asks.push_back(Ask::Thread(GENERAL));
+        }
     }
 
     pub fn locate_received(&mut self, locate: Locate) {
@@ -888,6 +900,17 @@ impl Client {
     }
 
     pub fn thread_received(&mut self, thread: Thread) {
+        // Scrolled up, the conversation stays where it is as others write.
+        let before = self.thread.as_ref().filter(|t| t.with == thread.with);
+        let last = before.and_then(|t| t.lines.last());
+        let new = last.and_then(|last| thread.lines.iter().rev().position(|l| l == last));
+        let wrote = new != Some(0) && thread.lines.last().is_some_and(|l| l.mine);
+        self.older = match new {
+            Some(new) if self.older > 0 && !wrote => {
+                (self.older + new).min(thread.lines.len().saturating_sub(1))
+            }
+            _ => 0,
+        };
         self.thread = Some(thread);
     }
 
@@ -1610,7 +1633,7 @@ impl Client {
             let lines = self.thread.iter().filter(|t| t.with == *with);
             wanted.extend(
                 lines
-                    .flat_map(|t| t.lines.iter().rev())
+                    .flat_map(|t| t.lines.iter().rev().skip(self.older))
                     .filter(|l| l.clip != 0)
                     .map(|l| l.clip)
                     .take(POSTERS / 2),
@@ -1833,7 +1856,7 @@ impl Client {
             Some(Page::Chat(with)) if self.opened.is_some() => {
                 let lines = self.thread.iter().filter(|t| t.with == *with);
                 let mut ids: Vec<u32> = lines
-                    .flat_map(|t| t.lines.iter().rev())
+                    .flat_map(|t| t.lines.iter().rev().skip(self.older))
                     .filter(|l| l.photo != 0)
                     .map(|l| l.photo)
                     .take(6)
@@ -2296,6 +2319,16 @@ impl Client {
                 (*scroll + 1).min(last)
             };
         }
+        if let (Some(Page::Chat(with)), Some(thread)) = (&self.page, &self.thread)
+            && thread.with == *with
+        {
+            let last = thread.lines.len().saturating_sub(1);
+            self.older = if amount > 0.0 {
+                (self.older + 1).min(last)
+            } else {
+                self.older.saturating_sub(1)
+            };
+        }
         true
     }
 
@@ -2681,6 +2714,7 @@ impl Client {
                     self.message.clear();
                     self.message_to = Some(with);
                 }
+                self.older = 0;
                 self.asks.push_back(Ask::Thread(with));
                 Page::Chat(with)
             }
@@ -2930,6 +2964,7 @@ impl Client {
             shown: self.shown,
             directory: &self.directory,
             thread: self.thread.as_ref(),
+            older: self.older,
             lookup: self.lookup.as_ref(),
             dialed: self.dialed.as_ref(),
             draft: &self.draft,
@@ -4051,6 +4086,67 @@ mod tests {
         client.sending = Some((2, b"png".to_vec()));
         client.saved(Saved { shot: 2, id: 43 });
         assert!(client.asks.iter().all(|a| !matches!(a, Ask::Send { .. })));
+    }
+
+    fn everyone(unread: u16) -> Directory {
+        let person = Person {
+            uuid: GENERAL,
+            unread,
+            ..Person::default()
+        };
+        Directory {
+            number: 1,
+            people: vec![person],
+        }
+    }
+
+    #[test]
+    fn what_is_said_to_everyone_is_fetched_once_on_screen() {
+        let mut client = Client {
+            page: Some(Page::Chat(GENERAL)),
+            ..Client::default()
+        };
+        // The phone put away: a count, no sound, no banner.
+        client.directory_received(everyone(2));
+        assert!(client.asks.is_empty() && client.sounds.is_empty() && client.popups.is_empty());
+        assert!(client.unread.load(Ordering::Relaxed));
+        client.opened = Some(Instant::now());
+        client.directory_received(everyone(2));
+        assert_eq!(client.asks.pop_front(), Some(Ask::Thread(GENERAL)));
+        client.directory_received(everyone(0));
+        assert!(client.asks.is_empty());
+    }
+
+    #[test]
+    fn a_conversation_scrolled_up_stays_where_it_is() {
+        let thread = |said: &[(&str, bool)]| Thread {
+            with: GENERAL,
+            lines: said
+                .iter()
+                .map(|&(text, mine)| proto::Line {
+                    text: text.into(),
+                    mine,
+                    ..proto::Line::default()
+                })
+                .collect(),
+        };
+        let mut client = Client {
+            page: Some(Page::Chat(GENERAL)),
+            opened: Some(Instant::now()),
+            size: [480.0, 270.0],
+            ..Client::default()
+        };
+        client.thread_received(thread(&[("a", false), ("b", false), ("c", false)]));
+        for _ in 0..5 {
+            client.scrolled(1.0);
+        }
+        assert_eq!(client.older, 2, "the oldest one still shows");
+        client.scrolled(-1.0);
+        client.thread_received(thread(&[("b", false), ("c", false), ("d", false)]));
+        assert_eq!(client.older, 2, "b is still the last shown");
+        // The player's own message shows.
+        client.thread_received(thread(&[("c", false), ("d", false), ("e", true)]));
+        assert_eq!(client.older, 0);
     }
 
     #[test]

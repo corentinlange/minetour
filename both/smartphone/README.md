@@ -81,6 +81,14 @@ A phone for every player, GTA style. Installed on the server and on each player'
   for the player alone, not from where they stand, at the game's « Voix » volume. It needs the
   `voice_server` mod on the server and the voice chat on the player's game, the microphone on (with
   push to talk, the key held while recording).
+  The wheel goes back up a conversation, to its last 100 messages.
+- **Tout le monde**, always first in the messages: one chat for all the players of the server, no
+  contact to add. Texts, photos, videos and voice messages as in any conversation, each under the
+  name of who sent it; a photo goes there from the gallery too (« Envoyer », first of the list).
+  A message makes no sound and no banner, only the unread badge goes up (the row, the app, the
+  red dot), within a second. Its photos go in nobody's gallery. It keeps the last 100 messages,
+  30 of them at most with a photo, a video or a voice; a player sends one a second at most. Who
+  comes for the first time finds what was said before, already read.
 - **Appel**: a keypad (« Composer ») to call a number: a player's four digits, or one of the
   secret numbers of the `police` mod, for those who know them; nothing on the phone shows them.
   The server decides what a number is: the service that answers says what happens, or why not;
@@ -237,7 +245,8 @@ keeps it beside the world, in `smartphone/`:
 - `photos/<id>.png`, the photos, readable anywhere;
 - `voice/<id>.voice`, the voice messages: the voice chat's Opus frames, 20 ms each;
 - `index.json`: each photo's author, date and recipients; the photos printed, which anyone may then see; each player's deleted and new photos,
-  number, contacts, unread messages and when they were last on; the messages.
+  number, contacts, unread messages and when they were last on; the messages, and those to
+  everyone, kept once (`general`), with the last one each player read.
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
 thumbnails 112 pixels on their longest side, the open photo 512, each in the photo's own shape
@@ -250,8 +259,15 @@ asked again after 8 seconds, three times; a photo the server refuses or has lost
 empty (and written in the server's log). Either way the phone then says « Impossible de charger
 la photo », and tries again 30 seconds later. Each step is in the game's log (`smartphone:
 asking for photo 4`, `photo 4 received`, `photo 4 shown`, or what failed). A photo's shape is its PNG's, and a video frame's its own width and height: nothing else says which
-way up it is. Nothing is thrown away with time: photos, video and voice messages stay until the
-files are removed by hand.
+way up it is. Nothing between players is thrown away with time: photos, video and voice messages
+stay until the files are removed by hand. Only the chat with everyone is: a message over its
+limits goes with its video or voice file, and with its photo once that is in no gallery, no other
+conversation and on no wall (`Store::trim_general`).
+
+The chat with everyone is a conversation with `proto::GENERAL`, nobody's UUID: the phone asks for
+it, writes to it and fetches its photos, posters and voices as with a player. The server sets the
+author. Every second, if something was said, it sends each phone its directory again, where the
+unread count is; a phone with the chat open then asks for the messages.
 
 A voice message is what the voice server keeps of the player's voice (`record`), taken every tick
 and recorded on, so the phone shows how loud it is as it comes (`src/memo.rs`). The voice chat
