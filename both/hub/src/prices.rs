@@ -32,6 +32,10 @@ pub const PRICES: &str = "\
 20 capsule -> partition tout
 3 capsule -> instruments:hat
 3 capsule -> instruments:earmuffs
+6 capsule -> cases:small_case
+10 capsule -> cases:medium_case
+16 capsule -> cases:large_case
+24 capsule -> cases:huge_case
 3 capsule -> 4 minecraft:copper_ingot
 
 [telephone]

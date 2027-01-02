@@ -124,7 +124,7 @@ impl Kind {
         match id.split_once(':') {
             Some(("instruments", "score" | "blank_score" | "old_score")) => Kind::Scores,
             Some(("instruments", "beer" | "hat" | "earmuffs")) => Kind::Others,
-            Some(("instruments", _)) => Kind::Instruments,
+            Some(("instruments" | "cases", _)) => Kind::Instruments,
             // Not tools, armour, potions…
             Some(("minecraft", _)) if !single => Kind::Resources,
             _ => Kind::Others,
@@ -607,6 +607,7 @@ pub mod tests {
         }
         let kind = |id, single| Kind::of(id, single);
         assert_eq!(kind("instruments:trumpet_epic", true), Kind::Instruments);
+        assert_eq!(kind("cases:small_case", true), Kind::Instruments);
         assert_eq!(kind("instruments:old_score", true), Kind::Scores);
         assert_eq!(kind("instruments:beer", false), Kind::Others);
         assert_eq!(kind("minecraft:iron_ingot", false), Kind::Resources);
