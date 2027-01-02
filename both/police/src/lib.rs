@@ -270,7 +270,7 @@ impl Hooks for PoliceMod {
         }
         event.drops.clear();
         let at = host.entity(event.entity).and_then(|e| e.position(&*host));
-        let (Some(at), true, Some(_)) = (at, server::is_officer(event.kind), event.player) else {
+        let Some(at) = at.filter(|_| event.recently_hit && server::is_officer(event.kind)) else {
             return Flow::Cancel;
         };
         let riot = server::RIOT.contains(&event.kind);

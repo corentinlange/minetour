@@ -663,13 +663,15 @@ impl EntityRenderer for Van {
         let Some(living) = entity.living else {
             return Ok(());
         };
+        // Its wheels stand square once it is parked.
         #[cfg(feature = "vehicles")]
-        vehicles::draw_minibus(
-            draw,
-            "police:entity/van",
-            living.body_rot,
-            living.walk_animation_pos / 4.0,
-        );
+        let driven = if living.walk_animation_speed > 0.02 {
+            living.walk_animation_pos / 4.0
+        } else {
+            0.0
+        };
+        #[cfg(feature = "vehicles")]
+        vehicles::draw_minibus(draw, "police:entity/van", living.body_rot, driven);
         draw.push();
         draw.rotate_about([0.0, 1.0, 0.0], -living.body_rot, [0.0; 3]);
         draw.scale([1.0, -1.0, -1.0]);
