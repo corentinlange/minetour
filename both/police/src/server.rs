@@ -7,10 +7,12 @@ use crate::arrest::Blows;
 use crate::balls::Balls;
 use crate::config::Config;
 use crate::happening;
+use crate::missiles::Missiles;
 use crate::noise::{self, Action};
 use crate::passing::{self, Passing};
 use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
 use crate::spot::{self, Cell, Terrain};
+use crate::throwing::{self, PICK_UP, RANGE, Reach, Rules, Throw, WIND_UP};
 use crate::vans::{Step, Van};
 use crate::visit::Errand;
 use crate::visitors::{self, Service, Visit};
@@ -69,6 +71,12 @@ pub const SWING: &str = "police:swing";
 /// of a ball, wear: entity id (four bytes, little-endian), outfit (a byte)
 /// and jacket (red, green, blue), each.
 pub const CLOTHES: &str = "police:clothes";
+/// Tells the clients around that officers raise an arm to throw something:
+/// entity ids, as `SWING`.
+pub const THROW: &str = "police:throw";
+/// Officers who may look for a way to who they are after in the same tick
+/// (the game allows 16 searches, for all the mods).
+const SEARCHES: usize = 8;
 /// Players this close to a blow see the swing.
 const SEEN_FROM: f64 = 64.0;
 /// Sent to the players within this, not the template's 160 blocks: they
@@ -101,6 +109,26 @@ struct Officer {
     grudge: Option<Grudge>,
     /// What their blows take, in half hearts.
     damage: f32,
+    /// Whether they can get to who they are angry at.
+    reach: Reach,
+    throwing: Option<Throwing>,
+}
+
+/// An officer about to throw something.
+#[derive(Clone, Copy)]
+struct Throwing {
+    throw: Throw,
+    target: u32,
+    /// When it leaves their hand.
+    at: u64,
+}
+
+/// What the officers throw, as a patrol's half second needs it.
+struct Arms<'a> {
+    missiles: &'a mut Missiles,
+    rules: Rules,
+    /// Ways that may still be looked for this tick.
+    searches: usize,
 }
 
 /// What the officers of a patrol are made of.
@@ -184,6 +212,8 @@ pub struct Police {
     pub visits: Vec<Visit>,
     /// The Fanfareballs out of their owners' inventories.
     pub balls: Balls,
+    /// What the officers threw.
+    pub missiles: Missiles,
     /// Where players play music, and the last number given to a place.
     places: Vec<noise::Place>,
     last_place: u32,
@@ -299,12 +329,14 @@ impl Police {
             desk.tidy(self.now);
         }
         self.balls_half_second(host);
+        self.missiles.chases.tidy(self.now);
     }
 
     /// After `level` ticked: the patrols and visitors called there go out,
     /// those there act, the bands there play.
     pub fn level_ticked(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         self.balls_ticked(host, level);
+        self.missiles_ticked(host, level);
         if !self.now.is_multiple_of(EVERY) {
             self.play(host, level);
             return;
@@ -348,6 +380,12 @@ impl Police {
         let mut beaten = Vec::new();
         let cooldown = u64::from(self.config.cooldown_seconds) * TICKS_PER_SECOND;
         let now = self.now;
+        let c = &self.config;
+        let mut arms = Arms {
+            missiles: &mut self.missiles,
+            rules: Rules::from_seconds(c.smoke_seconds, c.smoke_cooldown_seconds, c.stone_seconds),
+            searches: SEARCHES,
+        };
         let mut i = 0;
         while i < self.patrols.len() {
             let patrol = &mut self.patrols[i];
@@ -360,7 +398,7 @@ impl Police {
             } else {
                 stay
             };
-            if act(host, patrol, now, stay, &mut beaten) == Phase::Done {
+            if act(host, patrol, now, stay, &mut beaten, &mut arms) == Phase::Done {
                 let patrol = self.patrols.swap_remove(i);
                 for officer in &patrol.officers {
                     officer.entity.discard(host);
@@ -753,6 +791,7 @@ impl Police {
             visit.remove(host);
         }
         self.balls_stop(host);
+        self.missiles_stop(host);
         for van in self.vans.drain(..) {
             van.entity.discard(host);
         }
@@ -1063,6 +1102,8 @@ fn spawn(
         living,
         grudge: None,
         damage: squad.damage,
+        reach: Reach::default(),
+        throwing: None,
     })
 }
 
@@ -1118,6 +1159,7 @@ fn act(
     now: u64,
     stay: u64,
     beaten: &mut Vec<PlayerRef>,
+    arms: &mut Arms,
 ) -> Phase {
     // The killed drop out; the game takes them away once they have fallen.
     patrol.officers.retain(|o| {
@@ -1126,8 +1168,10 @@ fn act(
             && o.living.alive(&*host) == Some(true)
     });
     let mut fighting = vec![false; patrol.officers.len()];
+    let count = patrol.officers.len();
     for (n, officer) in patrol.officers.iter_mut().enumerate() {
         let Some(mut grudge) = officer.grudge else {
+            officer.throwing = None;
             continue;
         };
         let Some(at) = officer.entity.position(&*host) else {
@@ -1141,9 +1185,16 @@ fn act(
                 continue;
             }
             Move::Chase(to) => {
-                officer.mob.move_to(host, to, CHASE);
+                // One of them at a time looks whether to throw a canister.
+                let turn = (now / EVERY + n as u64).is_multiple_of(count as u64);
+                let who = target.map(|t| t.0);
+                if !throws(host, patrol.level, officer, who, [at, to], now, turn, arms) {
+                    officer.mob.move_to(host, to, CHASE);
+                }
             }
             Move::Strike(to) => {
+                officer.throwing = None;
+                officer.reach.open(now, to);
                 officer.mob.look_at(host, [to[0], to[1] + 1.0, to[2]]);
                 officer.living.swing(host, Hand::Main, false);
                 let victim = target.map(|t| t.0);
@@ -1194,7 +1245,6 @@ fn act(
     if let Some(c) = caller.filter(|_| patrol.timeline.late(now, EVERY)) {
         come_closer(host, patrol, c, now);
     }
-    let count = patrol.officers.len();
     for (n, officer) in patrol.officers.iter().enumerate() {
         keep_free(host, officer.entity);
         if fighting[n] {
@@ -1240,6 +1290,117 @@ fn act(
         }
     }
     phase
+}
+
+/// What an angry officer at `at` throws at `target`, who is at `to`, instead
+/// of running after them: a canister when everyone has been after them for
+/// too long, stones when there is no way to them. False when they run on.
+#[allow(clippy::too_many_arguments)]
+fn throws(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    officer: &mut Officer,
+    target: Option<EntityRef>,
+    [at, to]: [[f64; 3]; 2],
+    now: u64,
+    turn: bool,
+    arms: &mut Arms,
+) -> bool {
+    let Some(target) = target.filter(|&t| player_of(&*host, t).is_some()) else {
+        officer.throwing = None;
+        return false;
+    };
+    let id = target.id();
+    arms.missiles.chases.after(id, now, to);
+    if let Some(t) = officer.throwing {
+        if t.target != id {
+            officer.throwing = None;
+        } else if now >= t.at {
+            officer.throwing = None;
+            let entity = officer.entity;
+            (arms.missiles).launch(host, level, t.throw, entity, (id, to), now);
+            return true;
+        } else {
+            raise_arm(host, level, officer, to, at, t.at - now);
+            return true;
+        }
+    }
+    let far = flat_distance(at, to) > RANGE;
+    if arms.rules.stones_after.is_none() || far {
+        officer.reach.open(now, to);
+    } else if arms.searches > 0 && officer.reach.ask(now, to) {
+        arms.searches -= 1;
+        let feet = to.map(|c| c.floor() as i32);
+        match officer.mob.find_path(&*host, feet, 1) {
+            Ok(Some(path)) => {
+                let end = path.can_reach.then(|| f64::from(path.target[1]));
+                officer.reach.found(now, to, end);
+            }
+            // In the air, or too many searches: another time.
+            _ => officer.reach.unknown(now, to),
+        }
+    }
+    let perched = officer.reach.perched(now, arms.rules);
+    let rules = Rules {
+        smoke_after: arms.rules.smoke_after.filter(|_| turn),
+        ..arms.rules
+    };
+    let ready = perched && officer.reach.rested(now);
+    let due = (arms.missiles).due(id, now, rules, ready).filter(|_| !far);
+    // They look at them only to throw something, or to stay where they do.
+    let sees = (due.is_some() || perched && now.is_multiple_of(2 * EVERY))
+        && officer.living.has_line_of_sight(&*host, target) == Some(true);
+    if let Some(throw) = due.filter(|_| sees) {
+        arms.missiles.chases.thrown(id, now, throw, arms.rules);
+        officer.mob.stop(host);
+        let pick_up = match throw {
+            Throw::Smoke => 0,
+            Throw::Stone => {
+                officer.reach.threw(now);
+                // At their feet, for a stone.
+                let ahead = [0, 2].map(|k| at[k] + (to[k] - at[k]).clamp(-0.6, 0.6));
+                officer.mob.look_at(host, [ahead[0], at[1], ahead[1]]);
+                PICK_UP
+            }
+        };
+        let leaves = now + pick_up + WIND_UP;
+        officer.throwing = Some(Throwing {
+            throw,
+            target: id,
+            at: leaves,
+        });
+        raise_arm(host, level, officer, to, at, leaves - now);
+        return true;
+    }
+    if !perched {
+        return false;
+    }
+    if sees {
+        officer.mob.stop(host);
+        officer.mob.look_at(host, [to[0], to[1] + 1.0, to[2]]);
+    } else if now.is_multiple_of(2 * EVERY) {
+        let left = officer.entity.id().is_multiple_of(2);
+        let post = throwing::post(to, at, officer.reach.tries, left);
+        officer.reach.tries += 1;
+        officer.mob.move_to(host, post, CHASE);
+    }
+    true
+}
+
+/// `officer`, at `at`, looks at who is at `to` and raises an arm, when what
+/// they throw leaves it `left` ticks from now.
+fn raise_arm(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    officer: &Officer,
+    to: [f64; 3],
+    at: [f64; 3],
+    left: u64,
+) {
+    if left == WIND_UP {
+        officer.mob.look_at(host, [to[0], to[1] + 1.0, to[2]]);
+        show(host, level, THROW, &[officer.entity], at);
+    }
 }
 
 /// The officers of `patrol` who found no way to `caller` appear nearer.
@@ -1322,7 +1483,7 @@ fn player_of(host: &dyn ServerHost, entity: EntityRef) -> Option<PlayerRef> {
 }
 
 /// Officers fight players in survival or adventure only.
-fn fair_game(host: &dyn ServerHost, player: PlayerRef) -> bool {
+pub fn fair_game(host: &dyn ServerHost, player: PlayerRef) -> bool {
     player.is_creative(host) != Some(true) && player.is_spectator(host) != Some(true)
 }
 
@@ -1373,10 +1534,21 @@ pub fn show_clothes(
 /// The players around `at` see `swung` move their arm: a baton's blow, a
 /// courier handing over, a musician playing.
 pub fn show_swings(host: &mut dyn ServerHost, level: LevelRef, swung: &[EntityRef], at: [f64; 3]) {
+    show(host, level, SWING, swung, at);
+}
+
+/// Sends the players around `at` who does what `payload` says.
+fn show(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    payload: &str,
+    who: &[EntityRef],
+    at: [f64; 3],
+) {
     let near = players_within(&*host, level, at, SEEN_FROM);
     if !near.is_empty() {
-        let bytes = PayloadBytes(swung.iter().flat_map(|e| e.id().to_le_bytes()).collect());
-        let _ = host.send_payload_to_players(&near, &PayloadId(SWING.into()), bytes);
+        let bytes = PayloadBytes(who.iter().flat_map(|e| e.id().to_le_bytes()).collect());
+        let _ = host.send_payload_to_players(&near, &PayloadId(payload.into()), bytes);
     }
 }
 

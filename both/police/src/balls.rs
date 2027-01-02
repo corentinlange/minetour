@@ -968,8 +968,9 @@ fn give(host: &mut dyn ServerHost, player: PlayerRef, stack: ItemStack) {
     }
 }
 
-/// A ball that doesn't move or fall, never saved: on the ground, catching.
-fn summon_still(
+/// A ball (or a smoke canister) that doesn't move or fall, never saved: on
+/// the ground, catching.
+pub fn summon_still(
     host: &mut dyn ServerHost,
     level: LevelRef,
     kind: &str,

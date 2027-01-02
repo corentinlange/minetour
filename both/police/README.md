@@ -167,6 +167,25 @@ With the hub mod and its square in the world, a player who takes `arrest_blows` 
 cell of the hub's police station, and the officers calm down. A button opens the cell. Without the
 hub, the officers only hit. With the instruments mod, each arrest counts in the player's stats.
 
+## Smoke and stones
+
+All angry officers use them: patrols, reinforcements, riot officers, the night's patrols.
+
+- **Smoke**: after 25 s on the same player without an arrest (`smoke_seconds`; landing blows
+  doesn't start the count over), one of them who sees the player out of reach stops, raises an arm and throws a smoke canister a
+  little ahead of the player. It hisses and makes a cloud 4 blocks around for 10 s. Everyone in it,
+  chased or not, sees two or three blocks ahead through a grey fog (blindness) and walks a bit
+  slower (slowness I); both are gone a second and a half after they leave it. It takes no health
+  and does nothing to the officers, the animals and the villagers. One canister at a time for each
+  player chased, and 30 s between two (`smoke_cooldown_seconds`).
+- **Stones**: an officer who sees the player but has no way to them (a roof, a pillar, a ditch) for
+  4 s (`stone_seconds`) steps back and throws stones, one every 3 s each, one every 2 s in all on
+  the same player. A stone takes half a heart (`stone_damage`) and pushes a little, enough to fall
+  from a narrow perch. It always leaves half a heart (the fall may not), doesn't count towards the
+  arrest, and only hurts the player it is for: it flies through anyone else. Moving dodges it.
+- Nobody in creative or spectator is touched. Nothing breaks or burns, and nothing is saved with
+  the world: a restart leaves no canister and no cloud.
+
 ## Reinforcements
 
 A player who keeps hitting officers gets more of them, in waves. Each wave called also makes the
@@ -228,7 +247,9 @@ default: what the band plays when `police/fanfares/` has none), `happening_secon
 passing band plays, 600),
 `night_noise` and `day_noise` (`true` or `false`), `day_noise_seconds`, `noise_warn_seconds`, `noise_patrol_seconds`, `noise_strike_seconds`,
 `noise_silence_seconds`, `noise_stay_seconds`, `noise_cooldown_seconds`, `waves`
-(`true` or `false`) and `waves_most` (0 to 48; see above), `riot_health`, `riot_damage`. Two services can't share a number. A number is matched as
+(`true` or `false`) and `waves_most` (0 to 48; see above), `riot_health`, `riot_damage`,
+`smoke_seconds` and `stone_seconds` (0: no smoke, no stones), `smoke_cooldown_seconds`, `stone_damage`
+(0 to 2 half hearts; at 0 they only push). Two services can't share a number. A number is matched as
 dialed, leading zeros included: `"0000"` is reached by 0000, not by 0. The phone never gives a
 player a service's number (it gives a new one to a player who had it).
 
@@ -306,6 +327,14 @@ renamed) at most every half second when it changed, and when the server stops.
 
 The ball's textures (`textures/entity/fanfareball.png`, the net of the model's four boxes, and
 `textures/item/fanfareball.png`) are drawn by `scripts/dessiner-fanfareball.py`.
+
+The canister and the stone (`src/throwing.rs` without the world, `src/missiles.rs` in it,
+`src/missile_look.rs` on the client) are thrown entity types on the snowball's template too, their
+impact cancelled as the ball's. An officer who can't strike asks for a path every 2 s at most, 8
+searches a tick for all of them, and only looks for a clear line when about to throw. The cloud is
+counted twice a second: its puffs (`police:fumes`, `assets/police/particles/fumes.json`), and the
+effects of those inside, whose clients turn blindness's black fog grey (payload `police:smoked`).
+Textures by `scripts/dessiner-fumigene.py`.
 
 ## Limits
 

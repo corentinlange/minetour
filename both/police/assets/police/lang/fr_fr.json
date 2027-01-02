@@ -37,5 +37,11 @@
   "item.police.baton": "Matraque",
   "item.police.kepi": "Képi",
   "item.police.riot_baton": "Matraque de CRS",
-  "item.police.riot_helmet": "Casque de CRS"
+  "item.police.riot_helmet": "Casque de CRS",
+  "item.police.smoke": "Fumigène",
+  "entity.police.smoke": "Fumigène",
+  "item.police.smoke_landed": "Fumigène (posé)",
+  "entity.police.smoke_landed": "Fumigène",
+  "item.police.stone": "Caillou",
+  "entity.police.stone": "Caillou"
 }

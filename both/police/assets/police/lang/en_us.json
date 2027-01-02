@@ -37,5 +37,11 @@
   "item.police.baton": "Baton",
   "item.police.kepi": "Kepi",
   "item.police.riot_baton": "Riot baton",
-  "item.police.riot_helmet": "Riot helmet"
+  "item.police.riot_helmet": "Riot helmet",
+  "item.police.smoke": "Smoke canister",
+  "entity.police.smoke": "Smoke canister",
+  "item.police.smoke_landed": "Smoke canister (landed)",
+  "entity.police.smoke_landed": "Smoke canister",
+  "item.police.stone": "Stone",
+  "entity.police.stone": "Stone"
 }

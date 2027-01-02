@@ -85,6 +85,16 @@ waves_most = 16
 # health, and what their blows take, in half hearts.
 riot_health = 50
 riot_damage = 5
+# Angry officers who have been after the same player for this long, in
+# seconds, throw a smoke canister at them (0: never); then another every
+# smoke_cooldown_seconds, one at a time.
+smoke_seconds = 25
+smoke_cooldown_seconds = 30
+# They throw stones at a player they see but have had no way to for this
+# long, in seconds: on a roof, a tree, a pillar, across a gap (0: never).
+# What a stone takes, in half hearts, 0 to 2; it never kills.
+stone_seconds = 4
+stone_damage = 1
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +135,12 @@ pub struct Config {
     pub noise_cooldown_seconds: u32,
     pub waves: bool,
     pub waves_most: usize,
+    /// 0: no smoke.
+    pub smoke_seconds: u32,
+    pub smoke_cooldown_seconds: u32,
+    /// 0: no stones.
+    pub stone_seconds: u32,
+    pub stone_damage: f32,
 }
 
 impl Default for Config {
@@ -170,6 +186,10 @@ impl Default for Config {
             noise_cooldown_seconds: 240,
             waves: true,
             waves_most: 16,
+            smoke_seconds: 25,
+            smoke_cooldown_seconds: 30,
+            stone_seconds: 4,
+            stone_damage: 1.0,
         }
     }
 }
@@ -420,6 +440,34 @@ impl Config {
                         .filter(|v| *v <= 48)
                         .ok_or_else(|| bad("waves_most: 0 to 48"))?
                 }
+                "smoke_seconds" => {
+                    config.smoke_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 600)
+                        .ok_or_else(|| bad("smoke_seconds: 0 to 600"))?
+                }
+                "smoke_cooldown_seconds" => {
+                    config.smoke_cooldown_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 3600)
+                        .ok_or_else(|| bad("smoke_cooldown_seconds: 0 to 3600"))?
+                }
+                "stone_seconds" => {
+                    config.stone_seconds = value
+                        .parse()
+                        .ok()
+                        .filter(|v| *v <= 600)
+                        .ok_or_else(|| bad("stone_seconds: 0 to 600"))?
+                }
+                "stone_damage" => {
+                    config.stone_damage = value
+                        .parse()
+                        .ok()
+                        .filter(|v: &f32| (0.0..=2.0).contains(v))
+                        .ok_or_else(|| bad("stone_damage: 0 to 2"))?
+                }
                 other => return Err(bad(&format!("unknown key {other}"))),
             }
         }
@@ -558,6 +606,24 @@ mod tests {
         assert_eq!((c.waves, c.waves_most), (false, 4));
         assert!(Config::parse("waves_most = 100").is_err());
         assert!(Config::parse("noise_silence_seconds = 0").is_err());
+    }
+
+    #[test]
+    fn smoke_and_stones_even_from_a_file_of_before() {
+        let (before, _) = DEFAULT.split_once("# Angry officers").unwrap();
+        assert_eq!(Config::parse(before), Ok(Config::default()));
+        let c = Config::parse("smoke_seconds = 0\nstone_seconds = 0\nstone_damage = 1.5").unwrap();
+        assert_eq!(
+            (c.smoke_seconds, c.stone_seconds, c.stone_damage),
+            (0, 0, 1.5)
+        );
+        for wrong in [
+            "smoke_seconds = -1",
+            "stone_damage = 3",
+            "stone_seconds = x",
+        ] {
+            assert!(Config::parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
