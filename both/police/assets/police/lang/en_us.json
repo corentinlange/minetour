@@ -30,5 +30,12 @@
   "item.police.fanfareball_landed": "Fanfareball (landed)",
   "entity.police.fanfareball": "Fanfareball",
   "entity.police.fanfareball_landed": "Fanfareball",
-  "itemGroup.police.police": "Police"
+  "itemGroup.police.police": "Police",
+  "entity.police.riot_1": "Riot officer",
+  "entity.police.riot_2": "Riot officer",
+  "entity.police.van": "Riot police van",
+  "item.police.baton": "Baton",
+  "item.police.kepi": "Kepi",
+  "item.police.riot_baton": "Riot baton",
+  "item.police.riot_helmet": "Riot helmet"
 }

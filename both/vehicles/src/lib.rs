@@ -88,6 +88,26 @@ impl Items {
     }
 }
 
+/// Draws a minibus from its feet, doors shut and lights on, for another
+/// mod's entity: in `texture`, laid out as `minibus.png` (a sprite, its
+/// paint in its own colours), facing `yaw` (degrees), after `driven` blocks.
+/// Since 0.3.2.
+pub fn draw_minibus(
+    draw: &mut dyn mod_api::BlockEntityDrawContext,
+    texture: &str,
+    yaw: f32,
+    driven: f32,
+) {
+    let radius = Kind::Minibus.spec().wheel_radius as f32;
+    let look = client::Look {
+        color: 0xFFFFFF,
+        lit: true,
+        wheel: (driven / radius).to_degrees() % 360.0,
+        ..client::Look::new(0)
+    };
+    render::draw_vehicle(draw, Kind::Minibus, &look, texture, yaw, 1.0);
+}
+
 static ITEMS: OnceLock<Items> = OnceLock::new();
 
 pub(crate) fn items() -> Option<&'static Items> {

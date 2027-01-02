@@ -32,11 +32,13 @@ mod balls;
 mod client;
 mod config;
 mod happening;
+mod loot;
 mod noise;
 mod patrol;
 mod server;
 mod spot;
 mod tune;
+mod vans;
 mod visit;
 mod visitors;
 mod waves;
@@ -45,12 +47,13 @@ use config::Config;
 use mod_api::{
     ClientHost, ClientSetupEvent, Command, CommandArgumentValue, CommandSource,
     EntityInteractEvent, EntityJoinLevelEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
-    HostSide, IPayloadContext, IPayloadHandler, InteractionResult, ItemStack, ItemTooltipEvent,
-    LevelRandomHost, LevelTickPostEvent, LivingDamagePostEvent, LivingDeathEvent, LivingDropsEvent,
-    LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError,
-    PayloadId, ProjectileImpactEvent, RegisterCommandsEvent, RegisterEntityRenderersEvent,
-    Registrar, RegistrationContext, RightClickItemEvent, RunModCommandEvent, ServerHost,
-    ServerStartedEvent, ServerStoppingEvent, ServerTickEvent, ServerTickPhase, Text,
+    HostSide, IPayloadContext, IPayloadHandler, Identifier, InteractionResult, ItemDrop, ItemStack,
+    ItemTooltipEvent, LevelRandomHost, LevelTickPostEvent, LivingDamagePostEvent, LivingDeathEvent,
+    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes,
+    PayloadHandleError, PayloadId, ProjectileImpactEvent, RegisterCommandsEvent,
+    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RightClickItemEvent,
+    RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
+    ServerTickPhase, Text,
 };
 use server::Police;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -125,6 +128,16 @@ impl Hooks for PoliceMod {
                 .renderers
                 .register(kind.to_string(), Arc::new(officer));
         }
+        for (n, kind) in server::RIOT.iter().enumerate() {
+            let sprite = format!("police:entity/riot_{}", n + 1);
+            let officer = Person::new(sprite, Hold::Riot, false, false);
+            event
+                .renderers
+                .register(kind.to_string(), Arc::new(officer));
+        }
+        event
+            .renderers
+            .register(vans::VAN.into(), Arc::new(client::Van::new()));
         let courier = Person::new("police:entity/courier".into(), Hold::Nothing, true, false);
         event
             .renderers
@@ -218,7 +231,7 @@ impl Hooks for PoliceMod {
         if !is_ours(event.kind) {
             return Flow::Continue;
         }
-        if HARMLESS.contains(&event.source.damage_type) {
+        if event.kind == vans::VAN || HARMLESS.contains(&event.source.damage_type) {
             return Flow::Cancel;
         }
         if event.source.causing > 0 && event.entity > 0 {
@@ -237,26 +250,43 @@ impl Hooks for PoliceMod {
         _: &mut dyn LevelRandomHost,
         event: &mut LivingDamagePostEvent<'_>,
     ) {
-        if event.container.health_damage() > 0.0 && server::KINDS.contains(&event.kind) {
+        if event.container.health_damage() > 0.0 && server::is_officer(event.kind) {
             server::struck(event.source.causing, 1);
         }
     }
 
     /// ...and one that killed them for more.
     fn living_death(&self, _: &mut dyn ServerHost, event: &mut LivingDeathEvent<'_>) -> Flow {
-        if server::KINDS.contains(&event.kind) {
+        if server::is_officer(event.kind) {
             server::struck(event.source.causing, waves::KILL);
         }
         Flow::Continue
     }
 
-    /// None of them drops anything when killed...
-    fn living_drops(&self, _: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
-        if is_ours(event.kind) {
-            Flow::Cancel
-        } else {
-            Flow::Continue
+    /// Only an officer a player killed drops anything (`loot`)...
+    fn living_drops(&self, host: &mut dyn ServerHost, event: &mut LivingDropsEvent<'_>) -> Flow {
+        if !is_ours(event.kind) {
+            return Flow::Continue;
         }
+        event.drops.clear();
+        let at = host.entity(event.entity).and_then(|e| e.position(&*host));
+        let (Some(at), true, Some(_)) = (at, server::is_officer(event.kind), event.player) else {
+            return Flow::Cancel;
+        };
+        let riot = server::RIOT.contains(&event.kind);
+        let mut dice = loot::Dice::new(event.entity);
+        for item in loot::draw(riot, || dice.roll()) {
+            let key = Identifier::parse(item)
+                .ok()
+                .and_then(|id| host.item_key(&id));
+            if let Some(stack) = key.and_then(|key| ItemStack::new(key, 1)) {
+                let at = [at[0], at[1] + 0.5, at[2]];
+                event
+                    .drops
+                    .push(ItemDrop::new(stack, at, [0.0, 0.2, 0.0], 10));
+            }
+        }
+        Flow::Continue
     }
 
     /// ...nor experience.
@@ -398,7 +428,8 @@ fn throw(
 
 /// Whether `kind` is one of this mod's people.
 fn is_ours(kind: &str) -> bool {
-    server::KINDS.contains(&kind)
+    server::is_officer(kind)
+        || kind == vans::VAN
         || kind == visitors::COURIER
         || visitors::MUSICIANS.contains(&kind)
         || happening::is_kind(kind)

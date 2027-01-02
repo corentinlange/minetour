@@ -30,5 +30,12 @@
   "item.police.fanfareball_landed": "Fanfareball (posée)",
   "entity.police.fanfareball": "Fanfareball",
   "entity.police.fanfareball_landed": "Fanfareball",
-  "itemGroup.police.police": "Police"
+  "itemGroup.police.police": "Police",
+  "entity.police.riot_1": "CRS",
+  "entity.police.riot_2": "CRS",
+  "entity.police.van": "Minibus de CRS",
+  "item.police.baton": "Matraque",
+  "item.police.kepi": "Képi",
+  "item.police.riot_baton": "Matraque de CRS",
+  "item.police.riot_helmet": "Casque de CRS"
 }

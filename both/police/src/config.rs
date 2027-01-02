@@ -70,6 +70,10 @@ noise_cooldown_seconds = 240
 # (none when `retaliate` is false), and the most officers around one player.
 waves = true
 waves_most = 16
+# The riot police (CRS), who come in vans after the first waves: their
+# health, and what their blows take, in half hearts.
+riot_health = 50
+riot_damage = 5
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +88,8 @@ pub struct Config {
     pub health: f32,
     pub retaliate: bool,
     pub damage: f32,
+    pub riot_health: f32,
+    pub riot_damage: f32,
     pub anger_seconds: u32,
     /// 0: nobody is arrested.
     pub arrest_blows: u32,
@@ -123,6 +129,8 @@ impl Default for Config {
             health: 30.0,
             retaliate: true,
             damage: 3.0,
+            riot_health: 50.0,
+            riot_damage: 5.0,
             anger_seconds: 30,
             arrest_blows: 5,
             arrest_seconds: 8,
@@ -261,6 +269,20 @@ impl Config {
                         .ok()
                         .filter(|v: &f32| (0.0..=100.0).contains(v))
                         .ok_or_else(|| bad("damage: 0 to 100"))?
+                }
+                "riot_health" => {
+                    config.riot_health = value
+                        .parse()
+                        .ok()
+                        .filter(|v: &f32| (1.0..=1024.0).contains(v))
+                        .ok_or_else(|| bad("riot_health: 1 to 1024"))?
+                }
+                "riot_damage" => {
+                    config.riot_damage = value
+                        .parse()
+                        .ok()
+                        .filter(|v: &f32| (0.0..=100.0).contains(v))
+                        .ok_or_else(|| bad("riot_damage: 0 to 100"))?
                 }
                 "anger_seconds" => {
                     config.anger_seconds = value

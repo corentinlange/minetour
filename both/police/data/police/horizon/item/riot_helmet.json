@@ -1,0 +1,26 @@
+{
+  "template": "minecraft:paper",
+  "max_stack_size": 1,
+  "rarity": "uncommon",
+  "components": {
+    "minecraft:equippable": {
+      "slot": "head"
+    },
+    "minecraft:attribute_modifiers": [
+      {
+        "type": "minecraft:armor",
+        "id": "police:riot_helmet",
+        "amount": 3.0,
+        "operation": "add_value",
+        "slot": "head"
+      },
+      {
+        "type": "minecraft:armor_toughness",
+        "id": "police:riot_helmet",
+        "amount": 1.0,
+        "operation": "add_value",
+        "slot": "head"
+      }
+    ]
+  }
+}

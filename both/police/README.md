@@ -17,7 +17,7 @@ client as people.
   (3 damage, with knockback), until 30 s after the last hit they took, or until the attacker is
   dead, gone, in another dimension or more than 40 blocks away. Then they go back to what they
   were doing, or leave if their stay is over. Players in creative or spectator are left alone.
-- They have 30 health (15 hearts) and can be killed: a killed officer drops nothing, no item and
+- They have 30 health (15 hearts) and can be killed: a killed officer drops little (below) and
   no experience, and isn't replaced. Once a whole patrol is killed, it counts as having left.
   Falling, suffocating and crowding don't hurt them.
 - They can't be led on a lead, put in a boat or traded with. They are never saved with the world:
@@ -139,14 +139,27 @@ fight longer: `arrest_blows` more blows before the station.
 
 - Each blow that hurts an officer counts once (a sweep too), a blow that kills one counts 3;
   creative and spectator players don't count.
-- At 3, 8, 15 and 25 blows a wave of 2, 3, 4 then 6 officers is called; after that, 6 more every 12
-  blows. Never a wave without a new blow.
+- At 3, 8, 15 and 25 blows a wave of 2, 3, 4 then 6 officers is called; after that, a van of 6 riot
+  officers (CRS) every 12 blows. Never a wave without a new blow.
 - It appears 5 to 10 s later, about 30 blocks away, says so in the chat, and runs at the attacker.
   Once calm, it leaves at once.
+- The van (the `vehicles` mod's minibus, in their colours) appears about 45 blocks away, drives up
+  with its siren and lights on, parks some 9 blocks from the attacker (or where it got stuck, or
+  after 20 s), and lets its squad out. It drives off once they are back or dead. Nobody can hurt
+  it or get in. Without `vehicles`, they come on foot.
+- Riot officers have a helmet, a shield and a longer fight in them: `riot_health` (50), 8 points
+  of armour, hardly pushed back, and `riot_damage` (5) a blow.
 - At most `waves_most` (16) officers around one player, their other patrols included (a wave waits
   for room), and 48 out in all.
 - The count starts over after 60 s without a blow, when the player dies, leaves the game or is
   taken to the station. `waves = false`, or `retaliate = false`: no waves.
+
+## What they drop
+
+An officer killed by a player drops, each on its own chance: a **Matraque** (15 %, 5 damage, pushes
+back), a **Képi** to wear (12 %), a schmeg of the `bar` mod (4 %), a Kro of the `instruments` mod (4 %).
+A riot officer: a **Matraque de CRS** (12 %, 7 damage), a **Casque de CRS** (10 %, 3 armour and 1
+toughness), and the same schmeg and Kro. Never any experience.
 
 ## Night noise
 
@@ -176,7 +189,7 @@ tune id, `"saints"` by default), `happening_seconds` (the longest it plays, 600 
 `happening_cooldown_seconds` (300),
 `night_noise` and `day_noise` (`true` or `false`), `day_noise_seconds`, `noise_warn_seconds`, `noise_patrol_seconds`,
 `noise_silence_seconds`, `noise_stay_seconds`, `noise_cooldown_seconds`, `waves`
-(`true` or `false`) and `waves_most` (0 to 48; see above). Two services can't share a number. A number is matched as
+(`true` or `false`) and `waves_most` (0 to 48; see above), `riot_health`, `riot_damage`. Two services can't share a number. A number is matched as
 dialed, leading zeros included: `"0000"` is reached by 0000, not by 0. The phone never gives a
 player a service's number (it gives a new one to a player who had it).
 

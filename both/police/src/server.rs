@@ -9,6 +9,7 @@ use crate::happening;
 use crate::noise::{self, Action};
 use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
 use crate::spot::{self, Cell, Terrain};
+use crate::vans::{Step, Van};
 use crate::visit::Errand;
 use crate::visitors::{self, Service, Visit};
 use crate::waves::{Fury, Wave};
@@ -25,6 +26,8 @@ pub const KINDS: [&str; 4] = [
     "police:officer_3",
     "police:officer_4",
 ];
+/// The riot police's.
+pub const RIOT: [&str; 2] = ["police:riot_1", "police:riot_2"];
 /// The world spawn is in this dimension.
 const OVERWORLD: &str = "minecraft:overworld";
 /// No reinforcements past this many officers out, all players together.
@@ -32,6 +35,8 @@ const MOST_OUT: usize = 48;
 /// Reinforcements appear no further than this: an officer further than
 /// `anger::GIVE_UP` would let the attacker go.
 const REINFORCEMENT_DISTANCE: f64 = 30.0;
+/// How far away a van appears.
+const VAN_DISTANCE: f64 = 45.0;
 /// Patrols and visitors act every this many ticks.
 pub const EVERY: u64 = 10;
 /// How far around the caller the officers stand.
@@ -84,6 +89,24 @@ struct Officer {
     mob: MobRef,
     living: LivingRef,
     grudge: Option<Grudge>,
+    /// What their blows take, in half hearts.
+    damage: f32,
+}
+
+/// What the officers of a patrol are made of.
+#[derive(Clone, Copy)]
+struct Squad {
+    kinds: &'static [&'static str],
+    health: f32,
+    damage: f32,
+    /// Their armour's points, and how much they stand their ground (0 to 1).
+    armor: f64,
+    steady: f64,
+}
+
+/// Whether `kind` is one of the officers', in a cap or a helmet.
+pub fn is_officer(kind: &str) -> bool {
+    KINDS.contains(&kind) || RIOT.contains(&kind)
 }
 
 /// Officers hit since the last tick, and by whom (entity ids), as the damage
@@ -120,6 +143,8 @@ enum Why {
     Noise(u32),
     /// Against whoever keeps hitting officers: they leave once calm.
     Reinforcement,
+    /// The same, out of this van.
+    Van(u32),
 }
 
 struct Patrol {
@@ -155,6 +180,8 @@ pub struct Police {
     last_place: u32,
     /// Who keeps hitting officers.
     fury: Fury,
+    vans: Vec<Van>,
+    last_van: u32,
 }
 
 impl Police {
@@ -298,6 +325,7 @@ impl Police {
                 host,
                 level,
                 player,
+                self.squad(false),
                 self.config.officers,
                 self.config.distance,
             ) {
@@ -325,9 +353,9 @@ impl Police {
             self.listen(host, level);
         }
         self.reinforce(host, level);
+        self.drive(host, level);
         let stay = u64::from(self.config.stay_seconds) * TICKS_PER_SECOND;
         let noise_stay = u64::from(self.config.noise_stay_seconds) * TICKS_PER_SECOND;
-        let damage = self.config.damage;
         let mut beaten = Vec::new();
         let cooldown = u64::from(self.config.cooldown_seconds) * TICKS_PER_SECOND;
         let now = self.now;
@@ -343,7 +371,7 @@ impl Police {
             } else {
                 stay
             };
-            if act(host, patrol, now, stay, damage, &mut beaten) == Phase::Done {
+            if act(host, patrol, now, stay, &mut beaten) == Phase::Done {
                 let patrol = self.patrols.swap_remove(i);
                 for officer in &patrol.officers {
                     officer.entity.discard(host);
@@ -516,33 +544,171 @@ impl Police {
                     p.officers.iter().filter(theirs).count()
                 })
                 .sum();
+            let loaded = |v: &&Van| v.loaded();
+            let riding = |v: &Van| v.wave.officers;
+            let coming: usize = self.vans.iter().filter(loaded).map(riding).sum();
+            let theirs = |v: &&Van| v.loaded() && v.target == uuid;
+            let around = around + self.vans.iter().filter(theirs).map(riding).sum::<usize>();
             let out: usize = self.patrols.iter().map(|p| p.officers.len()).sum();
+            let out = out + coming;
             let most = self.config.waves_most;
             let officers = wave.officers.min(most);
             if officers == 0 || around + officers > most || out + officers > MOST_OUT {
                 continue;
             }
-            let distance = self.config.distance.min(REINFORCEMENT_DISTANCE);
-            if let Some(patrol) = self.send(host, level, player, officers, distance) {
-                self.charge(host, player, wave, patrol);
+            let wave = Wave { officers, ..wave };
+            let sent = wave.riot && self.send_van(host, level, player, wave)
+                || self.send_on_foot(host, level, player, wave);
+            if sent {
+                self.fury.sent(uuid);
+                let line = wave.line(self.now / EVERY);
+                tell(host, player, &format!("Police : « {line} »"));
+            }
+        }
+    }
+
+    fn send_on_foot(
+        &mut self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        player: PlayerRef,
+        wave: Wave,
+    ) -> bool {
+        let distance = self.config.distance.min(REINFORCEMENT_DISTANCE);
+        let squad = self.squad(wave.riot);
+        let Some(patrol) = self.send(host, level, player, squad, wave.officers, distance) else {
+            return false;
+        };
+        self.charge(player, wave, patrol, Why::Reinforcement);
+        true
+    }
+
+    /// The van of `wave` sets off towards `player`; false when none can come.
+    fn send_van(
+        &mut self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        player: PlayerRef,
+        wave: Wave,
+    ) -> bool {
+        #[allow(unused_mut)] // Only the game's build has `vehicles`.
+        let mut driven = false;
+        mod_api::if_installed!(&*host, vehicles, {
+            driven = true;
+        });
+        let (Some(to), Some(dimension)) =
+            (player.entity().position(&*host), player.dimension(&*host))
+        else {
+            return false;
+        };
+        if !driven {
+            return false;
+        }
+        let dimension = dimension.to_string();
+        let seed = self.now / EVERY + (player.uuid() as u64 & 0xffff);
+        let Some(spots) = find_spots(&*host, level, to, VAN_DISTANCE, seed, 1) else {
+            return false;
+        };
+        let at = standing_at(spots[0]);
+        self.last_van = self.last_van.wrapping_add(1);
+        let (id, now) = (self.last_van, self.now);
+        let Some(van) = Van::send(
+            host,
+            id,
+            player.uuid(),
+            level,
+            &dimension,
+            at,
+            to,
+            wave,
+            now,
+        ) else {
+            return false;
+        };
+        log::info!("police: a van to {:032x}", van.target);
+        self.vans.push(van);
+        true
+    }
+
+    /// The vans' half second in `level`.
+    fn drive(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
+        let mut vans = std::mem::take(&mut self.vans);
+        vans.retain_mut(|van| {
+            if van.level != level {
+                return true;
+            }
+            let player = host
+                .player(van.target)
+                .filter(|p| p.level(&*host) == Some(level) && self.fury.called(van.target) > 0);
+            let to = player.and_then(|p| p.entity().position(&*host));
+            let squad = self.patrols.iter().any(|p| p.why == Why::Van(van.id));
+            match van.step(host, self.now, to, squad) {
+                Step::Nothing => {}
+                Step::Unload => {
+                    if let Some(player) = player {
+                        self.unload(host, player, van);
+                    }
+                }
+                Step::Gone => {
+                    van.entity.discard(host);
+                    return false;
+                }
+            }
+            true
+        });
+        self.vans = vans;
+    }
+
+    /// The squad of `van` gets out around it and runs at `player`.
+    fn unload(&mut self, host: &mut dyn ServerHost, player: PlayerRef, van: &Van) {
+        let Some(at) = van.entity.position(&*host) else {
+            self.send_on_foot(host, van.level, player, van.wave);
+            return;
+        };
+        let spots = spots_near(&*host, van.level, at, van.wave.officers + 1);
+        // Not under the van, when there is room elsewhere.
+        let spots = spots.get(1..).filter(|s| !s.is_empty()).unwrap_or(&spots);
+        let squad = self.squad(true);
+        match self.appear(host, van.level, player, squad, van.wave.officers, spots) {
+            Some(mut patrol) => {
+                patrol.origin = at;
+                self.charge(player, van.wave, patrol, Why::Van(van.id));
+            }
+            None => {
+                self.send_on_foot(host, van.level, player, van.wave);
+            }
+        }
+    }
+
+    fn squad(&self, riot: bool) -> Squad {
+        let c = &self.config;
+        if riot {
+            Squad {
+                kinds: &RIOT,
+                health: c.riot_health,
+                damage: c.riot_damage,
+                armor: 8.0,
+                steady: 0.6,
+            }
+        } else {
+            Squad {
+                kinds: &KINDS,
+                health: c.health,
+                damage: c.damage,
+                armor: 0.0,
+                steady: 0.0,
             }
         }
     }
 
     /// The officers of `wave`, just there, run at `player`.
-    fn charge(
-        &mut self,
-        host: &mut dyn ServerHost,
-        player: PlayerRef,
-        wave: Wave,
-        mut patrol: Patrol,
-    ) {
+    fn charge(&mut self, player: PlayerRef, wave: Wave, mut patrol: Patrol, why: Why) {
         let anger = u64::from(self.config.anger_seconds) * TICKS_PER_SECOND;
         let target = player.entity().id();
         for officer in &mut patrol.officers {
             officer.grudge = Some(Grudge::provoke(None, target, self.now, anger));
         }
-        patrol.why = Why::Reinforcement;
+        patrol.why = why;
         patrol.timeline.phase = Phase::Leaving;
         log::info!(
             "police: wave {} of {} officers against {:032x}",
@@ -551,9 +717,6 @@ impl Police {
             patrol.caller
         );
         self.patrols.push(patrol);
-        self.fury.sent(player.uuid());
-        let line = wave.line(self.now / EVERY);
-        tell(host, player, &format!("Police : « {line} »"));
     }
 
     /// Officer `hit` was hit by `attacker`: its patrol and the officers
@@ -610,6 +773,9 @@ impl Police {
             visit.remove(host);
         }
         self.balls_stop(host);
+        for van in self.vans.drain(..) {
+            van.entity.discard(host);
+        }
         self.places.clear();
         self.fury.clear();
         self.running = false;
@@ -677,7 +843,8 @@ impl Police {
             Action::Call => {
                 let target = place.offenders.iter().find_map(|&p| host.player(p));
                 match target.and_then(|p| {
-                    self.send(host, level, p, self.config.officers, self.config.distance)
+                    let c = &self.config;
+                    self.send(host, level, p, self.squad(false), c.officers, c.distance)
                 }) {
                     Some(mut patrol) => {
                         log::info!("police: noise, a patrol to {:032x}", patrol.caller);
@@ -720,15 +887,31 @@ impl Police {
         host: &mut dyn ServerHost,
         level: LevelRef,
         player: PlayerRef,
+        squad: Squad,
         count: usize,
         distance: f64,
     ) -> Option<Patrol> {
         let center = player.entity().position(&*host)?;
-        let dimension = player.dimension(&*host)?.to_string();
-        // A direction and skins that change from call to call.
+        // A direction that changes from call to call.
         let seed = self.now / EVERY + (player.uuid() as u64 & 0xffff);
         let spots = find_spots(&*host, level, center, distance, seed, count)?;
-        let origin = spots[0].map(f64::from);
+        self.appear(host, level, player, squad, count, &spots)
+    }
+
+    /// `count` officers of `squad` appear at `spots`, for `player`.
+    fn appear(
+        &self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        player: PlayerRef,
+        squad: Squad,
+        count: usize,
+        spots: &[[i32; 3]],
+    ) -> Option<Patrol> {
+        let center = player.entity().position(&*host)?;
+        let dimension = player.dimension(&*host)?.to_string();
+        let seed = self.now / EVERY + (player.uuid() as u64 & 0xffff);
+        let origin = spots.first()?.map(f64::from);
         let mut officers = Vec::new();
         for n in 0..count {
             let at = spots[n % spots.len()];
@@ -737,8 +920,8 @@ impl Police {
                 f64::from(at[1]),
                 f64::from(at[2]) + 0.5,
             ];
-            let kind = KINDS[(seed as usize + n) % KINDS.len()];
-            match spawn(host, &dimension, kind, at, center, self.config.health) {
+            let kind = squad.kinds[(seed as usize + n) % squad.kinds.len()];
+            match spawn(host, &dimension, kind, at, center, squad) {
                 Some(officer) => officers.push(officer),
                 None => log::warn!("police: could not summon {kind} at {at:?}"),
             }
@@ -840,25 +1023,28 @@ pub struct Npc {
     pub living: LivingRef,
 }
 
-/// One officer, unsaved, with `health` and only the goals it needs.
+/// One officer of `squad`, unsaved, with only the goals it needs.
 fn spawn(
     host: &mut dyn ServerHost,
     dimension: &str,
     kind: &str,
     at: [f64; 3],
     facing: [f64; 3],
-    health: f32,
+    squad: Squad,
 ) -> Option<Officer> {
     let Npc {
         entity,
         mob,
         living,
-    } = spawn_npc(host, dimension, kind, at, facing, health)?;
+    } = spawn_npc(host, dimension, kind, at, facing, squad.health)?;
+    living.set_attribute_base(host, "minecraft:armor", squad.armor);
+    living.set_attribute_base(host, "minecraft:knockback_resistance", squad.steady);
     Some(Officer {
         entity,
         mob,
         living,
         grudge: None,
+        damage: squad.damage,
     })
 }
 
@@ -913,7 +1099,6 @@ fn act(
     patrol: &mut Patrol,
     now: u64,
     stay: u64,
-    damage: f32,
     beaten: &mut Vec<PlayerRef>,
 ) -> Phase {
     // The killed drop out; the game takes them away once they have fallen.
@@ -948,7 +1133,7 @@ fn act(
                     v.hurt(
                         host,
                         "minecraft:mob_attack",
-                        damage,
+                        officer.damage,
                         Some(officer.entity),
                         Some(officer.entity),
                     )

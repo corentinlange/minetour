@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Draws the police mod's 64x64 skins, in
 both/police/assets/police/textures/entity/: the four officers
-(officer_{1..4}.png), the delivery courier (courier.png), the four musicians
+(officer_{1..4}.png), the two riot officers (riot_{1..2}.png), the delivery courier (courier.png), the four musicians
 of the brass band (musician_{1..4}.png), the happening's six musicians in red
 (happening_{1..6}.png), and gear.png, what they carry: the baton, the
-courier's bag, the trumpet, the drum and its stick, the shako.
+courier's bag, the trumpet, the drum and its stick, the shako, the riot
+police's shield and their van's lights. Also the 16x16 textures of what they
+drop, in textures/item/.
 
 Written by hand, without libraries. Run it again after changing the drawing.
 The layout is a player skin's (64x64, wide arms): every box of the model has its
@@ -62,6 +64,8 @@ STICK = box_faces(50, 0, 1, 7, 1)
 BATON = box_faces(54, 0, 1, 10, 1)  # along its length, its grip end at the top
 SHAKO = box_faces(0, 32, 9, 7, 9)
 PLUME = box_faces(40, 32, 2, 4, 2)
+SHIELD = box_faces(38, 40, 9, 15, 1)
+LIGHT = box_faces(0, 48, 12, 3, 5)
 BATON_DARK, BATON_GRIP = (28, 28, 32, 255), (48, 46, 50, 255)
 GREEN = (52, 168, 72, 255)
 GREEN_DARK = (34, 118, 50, 255)
@@ -224,6 +228,54 @@ def draw(officer):
             put(x + i, y + 5, shade(VEST, 30))
         put(x + 5, y + 2, GOLD)
         put(x + 6, y + 2, GOLD)
+    return pixels
+
+
+# The riot police: an officer under a helmet, its visor up, and padding.
+RIOT_BLUE = (22, 28, 48, 255)
+PADDING = (14, 16, 24, 255)
+VISOR = (126, 146, 170, 255)
+YELLOW = (236, 200, 60, 255)
+RIGHT_SLEEVE, LEFT_SLEEVE = box_faces(40, 32, 4, 12, 4), box_faces(48, 48, 4, 12, 4)
+RIGHT_GUARD, LEFT_GUARD = box_faces(0, 32, 4, 12, 4), box_faces(0, 48, 4, 12, 4)
+
+
+def draw_riot(officer):
+    pixels = draw(dict(officer, vest=False))
+    for face in HAT.values():
+        paint(pixels, face, CLEAR)
+    for name in ("top", "right", "left", "back"):
+        paint(pixels, HAT[name], RIOT_BLUE)
+    for name in ("right", "left"):
+        paint(pixels, HAT[name], shade(RIOT_BLUE, -8), [7])
+    paint(pixels, HAT["front"], RIOT_BLUE, [0])
+    paint(pixels, HAT["front"], VISOR, [1])
+    paint(pixels, HAT["front"], shade(VISOR, -40), [2])
+    paint(pixels, HAT["front"], BLACK, [7])  # the chin strap
+    x, y, _, _ = HAT["top"]
+    for row in range(8):
+        for i in (2, 5):
+            pixels[y + row][x + i] = YELLOW
+    x, y, _, _ = HAT["back"]
+    for row in range(3):
+        for i in (2, 5):
+            pixels[y + row][x + i] = YELLOW
+    # A padded vest, a white band on its back, shoulder pads, leg guards.
+    for name in SIDES:
+        paint(pixels, JACKET[name], PADDING, range(0, 10))
+        paint(pixels, JACKET[name], shade(PADDING, 16), [3, 7])
+    paint(pixels, JACKET["top"], PADDING)
+    paint(pixels, JACKET["back"], WHITE, [4, 5])
+    for sleeve in (RIGHT_SLEEVE, LEFT_SLEEVE):
+        paint(pixels, sleeve["top"], PADDING)
+        for name in SIDES:
+            paint(pixels, sleeve[name], PADDING, [0, 1, 2, 3, 6, 7, 8])
+            paint(pixels, sleeve[name], shade(PADDING, 20), [3, 8])
+            paint(pixels, sleeve[name], BLACK, [10, 11])  # gloves
+    for guard in (RIGHT_GUARD, LEFT_GUARD):
+        for name in SIDES:
+            paint(pixels, guard[name], PADDING, range(3, 11))
+        paint(pixels, guard["front"], shade(PADDING, 26), [4, 5, 9])
     return pixels
 
 
@@ -447,6 +499,95 @@ def draw_gear():
     paint(pixels, PLUME["top"], RED)
     for name in SIDES:
         paint(pixels, PLUME[name], RED, [0])
+
+    # The shield: clear, a dark rim, a dark band across it with the letters.
+    every(SHIELD, shade(BLACK, 8))
+    for name in ("front", "back"):
+        paint(pixels, SHIELD[name], (150, 176, 198, 255))
+        edges(SHIELD[name], BLACK)
+        paint(pixels, SHIELD[name], RIOT_BLUE, range(9, 14))
+        edges(SHIELD[name], BLACK)
+    x, y, _, _ = SHIELD["front"]
+    for i, row in ((2, 2), (3, 2), (2, 3), (6, 5), (5, 6)):
+        pixels[y + row][x + i] = (214, 228, 238, 255)  # shine
+    for i in range(1, 8, 2):
+        pixels[y + 11][x + i] = WHITE
+    every(LIGHT, WHITE)
+    return pixels
+
+
+# ---- What they drop ----
+
+
+def icon(rows, palette):
+    return [[palette.get(c, CLEAR) for c in row.ljust(16)] for row in rows.split("\n")[1:17]]
+
+
+BATON_ICON = """
+                
+             ## 
+            #ss#
+           #sd# 
+          #sd#  
+         #sd#   
+        #sd#    
+       #sd#     
+      #sd#      
+     #sd#       
+    #gd#        
+   #gh#         
+  #gh#          
+ #gh#           
+ ###            
+                
+"""
+RIOT_BATON_ICON = """
+             ## 
+            #ss#
+           #ssd#
+          #ssd# 
+         #ssd#  
+        #ssd#   
+       #ssd#    
+   ## #ssd#     
+  #gh#ssd#      
+  #hg#sd#       
+   #hg##        
+   #ghg#        
+  #gh#hg#       
+ #gh# ###       
+ ###            
+                
+"""
+BATON_INK = {"#": (10, 10, 12, 255), "s": (74, 74, 82, 255), "d": BATON_DARK, "g": (92, 88, 92, 255), "h": BATON_GRIP}
+
+
+def draw_kepi():
+    pixels = [[CLEAR] * 16 for _ in range(16)]
+    for x in range(14):
+        for y, colour in enumerate((NAVY_LIGHT, NAVY, NAVY, NAVY, SILVER, NAVY_DARK)):
+            pixels[y][x] = colour
+        for y in range(10, 16):
+            edge = x in (0, 13) or y in (10, 15)
+            pixels[y][x] = NAVY if edge else NAVY_LIGHT
+    for y in range(7, 9):
+        for x in range(8):
+            pixels[y][x] = BLACK if y == 8 else (40, 40, 46, 255)
+    for y in range(2):
+        for x in (14, 15):
+            pixels[y][x] = GOLD if (x + y) % 2 else shade(GOLD, -30)
+    return pixels
+
+
+def draw_riot_helmet():
+    pixels = [[CLEAR] * 16 for _ in range(16)]
+    for y in range(4):
+        for x in range(4):
+            pixels[y][x] = RIOT_BLUE if y < 3 else shade(RIOT_BLUE, -8)
+            pixels[y][x + 4] = VISOR if y < 3 else shade(VISOR, -40)
+    for y in range(2):
+        for x in (8, 9):
+            pixels[y][x] = YELLOW
     return pixels
 
 
@@ -456,7 +597,7 @@ def png(rows):
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
-    header = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)
@@ -467,12 +608,18 @@ def png(rows):
 
 out = Path(__file__).parent.parent / "both/police/assets/police/textures/entity"
 drawings = {f"officer_{n}": draw(officer) for n, officer in enumerate(OFFICERS, 1)}
+for n, officer in enumerate(OFFICERS[2:], 1):
+    drawings[f"riot_{n}"] = draw_riot(officer)
 drawings["courier"] = draw_courier()
 for n, person in enumerate(MUSICIANS, 1):
     drawings[f"musician_{n}"] = draw_musician(person)
 for n, person in enumerate(HAPPENING, 1):
     drawings[f"happening_{n}"] = draw_happening(person)
 drawings["gear"] = draw_gear()
+drawings["../item/baton"] = icon(BATON_ICON, BATON_INK)
+drawings["../item/riot_baton"] = icon(RIOT_BATON_ICON, BATON_INK)
+drawings["../item/kepi"] = draw_kepi()
+drawings["../item/riot_helmet"] = draw_riot_helmet()
 for name, pixels in drawings.items():
     path = out / f"{name}.png"
     path.write_bytes(png(pixels))

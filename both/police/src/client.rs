@@ -180,6 +180,8 @@ pub enum Hold {
     Nothing,
     /// An officer's baton.
     Baton,
+    /// The riot police's: a baton, and a shield on the left arm.
+    Riot,
     /// A trumpet, raised to play.
     Horn,
     /// A drum on the chest, a stick in the right hand.
@@ -225,7 +227,7 @@ pub fn gear_model(hold: Hold, bag: bool, shako: bool) -> ModelPart {
     );
     match hold {
         Hold::Nothing => {}
-        Hold::Baton => {
+        Hold::Baton | Hold::Riot => {
             // Held in the fist, laid forward: its grip end behind the hand.
             let baton = CubeListBuilder::create()
                 .tex_offs(54, 0)
@@ -248,8 +250,25 @@ pub fn gear_model(hold: Hold, bag: bool, shako: bool) -> ModelPart {
             mesh.add_or_replace_child(arm, "stick", stick, laid_forward(-1.0, 9.0));
         }
     }
+    let left = mesh.add_or_replace_child(
+        root,
+        "left_arm",
+        CubeListBuilder::create(),
+        PartPose::offset(5.0, 2.0, 0.0),
+    );
+    if hold == Hold::Riot {
+        // Upright in front of the fist of an arm held out by `SHIELD_ARM`.
+        let shield = CubeListBuilder::create()
+            .tex_offs(38, 40)
+            .add_box([-5.5, -8.5, -1.5], [9.0, 15.0, 1.0]);
+        let upright = PartPose::offset_and_rotation(1.0, 11.0, 0.0, -SHIELD_ARM as f32, 0.0, 0.0);
+        mesh.add_or_replace_child(left, "shield", shield, upright);
+    }
     LayerDefinition::create(mesh, 64, 64).bake_root()
 }
+
+/// How far the shield's arm is raised, in radians.
+const SHIELD_ARM: f64 = -1.1;
 
 /// One part of a player's model: where its faces start on the skin, for the
 /// body and its outer layer, its box and where it turns.
@@ -366,6 +385,10 @@ pub fn pose(
     match hold {
         // The baton arm swings half as far and is held a little forward.
         Hold::Baton => right[0] = -arm * 0.5 - PI / 10.0 + breathe_x,
+        Hold::Riot => {
+            right[0] = -arm * 0.5 - PI / 10.0 + breathe_x;
+            left = [SHIELD_ARM, 0.25, 0.0];
+        }
         // Both hands on the trumpet, at the mouth; it lifts on the notes.
         Hold::Horn => {
             right = [-1.45 - beat * 0.2, -0.3, 0.0];
@@ -380,10 +403,12 @@ pub fn pose(
     }
     // `setupAttackAnimation`: the body twists, the arm comes down across it.
     let mut body = 0.0;
-    if attack > 0.0 && matches!(hold, Hold::Baton | Hold::Nothing) {
+    if attack > 0.0 && matches!(hold, Hold::Baton | Hold::Riot | Hold::Nothing) {
         body = (attack.sqrt() * 2.0 * PI).sin() * 0.2;
-        left[1] += body;
-        left[0] += body;
+        if hold != Hold::Riot {
+            left[1] += body;
+            left[0] += body;
+        }
         let eased = 1.0 - (1.0 - attack).powi(4);
         let lift = (attack * PI).sin() * -(head_x - 0.7) * 0.75;
         right[0] -= (eased * PI).sin() * 1.2 + lift;
@@ -600,6 +625,67 @@ fn part_poses(model: &ModelPart) -> [PartPose; 4] {
     })
 }
 
+/// The riot police's van: the vehicles mod's minibus in their colours, blue
+/// lights flashing on its roof.
+pub struct Van {
+    lights: [ModelPart; 2],
+}
+
+/// Full light, block and sky.
+const BRIGHT: u32 = 0xF0F0;
+/// Ticks each light stays on.
+const FLASH: f32 = 5.0;
+
+impl Van {
+    pub fn new() -> Self {
+        // On the roof, in the van's frame: +y down, the front towards -z.
+        let light = |x: f32| {
+            let mut mesh = MeshDefinition::new();
+            let root = mesh.root();
+            let light = CubeListBuilder::create()
+                .tex_offs(0, 48)
+                .add_box([x, -43.0, -24.0], [12.0, 3.0, 5.0]);
+            mesh.add_or_replace_child(root, "light", light, PartPose::ZERO);
+            LayerDefinition::create(mesh, 64, 64).bake_root()
+        };
+        Self {
+            lights: [light(-12.5), light(0.5)],
+        }
+    }
+}
+
+impl EntityRenderer for Van {
+    fn submit(
+        &self,
+        entity: &EntityRenderState,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        let Some(living) = entity.living else {
+            return Ok(());
+        };
+        #[cfg(feature = "vehicles")]
+        vehicles::draw_minibus(
+            draw,
+            "police:entity/van",
+            living.body_rot,
+            living.walk_animation_pos / 4.0,
+        );
+        draw.push();
+        draw.rotate_about([0.0, 1.0, 0.0], -living.body_rot, [0.0; 3]);
+        draw.scale([1.0, -1.0, -1.0]);
+        let light = draw.light();
+        let on = (entity.age / FLASH) as usize % 2;
+        for (n, part) in self.lights.iter().enumerate() {
+            let tint = if n == on { 0x3C78FF } else { 0x14285A };
+            draw.set_light(if n == on { BRIGHT } else { light });
+            draw.model_part(part, GEAR, tint);
+        }
+        draw.set_light(light);
+        draw.pop();
+        Ok(())
+    }
+}
+
 impl EntityRenderer for Person {
     fn submit(
         &self,
@@ -711,7 +797,7 @@ impl Person {
         let striking = attack > 0.0;
         let (mut right, mut left) = match hold {
             Hold::Baton => (true, striking),
-            Hold::Horn | Hold::Drum => (true, true),
+            Hold::Horn | Hold::Drum | Hold::Riot => (true, true),
             Hold::Nothing => (striking, striking),
         };
         if let Some([r, l]) = played.as_ref().and_then(Played::arms) {
@@ -732,7 +818,10 @@ impl Person {
         let model = animations::person_model(&bones);
         let mut gear = self.gear_for(played.as_ref()).clone();
         let poses = animations::part_poses(&bones);
-        for (name, pose) in ["head", "body", "right_arm"].into_iter().zip([0, 1, 2]) {
+        for (name, pose) in ["head", "body", "right_arm", "left_arm"]
+            .into_iter()
+            .zip(0..)
+        {
             if let Some(part) = gear.get_child_mut(name) {
                 let p = poses[pose];
                 (part.x, part.y, part.z) = (p.x, p.y, p.z);

@@ -2,6 +2,10 @@
   "title": "itemGroup.police.police",
   "icon": "police:fanfareball",
   "items": [
-    "police:fanfareball"
+    "police:fanfareball",
+    "police:baton",
+    "police:kepi",
+    "police:riot_baton",
+    "police:riot_helmet"
   ]
 }

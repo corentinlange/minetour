@@ -85,89 +85,108 @@ impl EntityRenderer for VehicleRenderer {
     ) -> Result<(), String> {
         far::drawn(entity.id);
         let spec = self.0.spec();
-        let shape = spec.shape;
-        let model = model(self.0);
         let look = client::look(entity.id).unwrap_or_else(|| Look::new(spec.color));
-        // From here: x to the vehicle's left, y up, z forward, in blocks.
-        // The game gives its yaw (and its place) at the frame's partial tick.
-        draw.push();
-        draw.rotate_about([0.0, 1.0, 0.0], -entity.yaw, [0.0; 3]);
-
-        // The body on its springs, about the middle of its axles; the
-        // wheels stay on the ground.
-        let sway = look.sway_before.lerp(look.sway, entity.partial);
-        let axles = blocks([0.0, shape.wheels[0].0[1], 0.0]);
-        draw.push();
-        draw.translate([0.0, sway.lift, 0.0]);
-        draw.rotate_about([1.0, 0.0, 0.0], -sway.pitch, axles);
-        draw.rotate_about([0.0, 0.0, 1.0], -sway.roll, axles);
-
-        // The model's own frame: y down, its front towards -z.
-        draw.push();
-        draw.scale([1.0, -1.0, -1.0]);
-        draw.model_part(&model.paint, shape.texture, look.color);
-        draw.model_part(&model.trim, shape.texture, 0xFFFFFF);
-        let light = draw.light();
-        if look.lit {
-            draw.set_light(BRIGHT);
-        }
-        draw.model_part(&model.head_lights, shape.texture, 0xFFFFFF);
-        // Tail lights: dim when lit, bright when braking.
-        let tail = match (look.brake, look.lit) {
-            (true, _) => 0xFFFFFF,
-            (false, true) => 0xA0A0A0,
-            (false, false) => 0xFFFFFF,
-        };
-        if look.brake {
-            draw.set_light(BRIGHT);
-        }
-        draw.model_part(&model.tail_lights, shape.texture, tail);
-        draw.set_light(light);
-        draw.pop();
-
-        for (i, (door, part)) in shape.doors.iter().zip(&model.doors).enumerate() {
-            let open = if i < client::DOORS {
-                look.door(i, entity.partial)
-            } else {
-                0.0
-            };
-            draw.push();
-            // Turned, slid or lifted about its hinge (`doors.rs`, as a look
-            // finds it).
-            let moved = doors::moved(door.opening, open);
-            draw.translate(blocks(door.hinge));
-            draw.translate(moved.offset);
-            draw.rotate_about(moved.axis, moved.degrees, [0.0; 3]);
-            draw.scale([1.0, -1.0, -1.0]);
-            draw.model_part(part, shape.texture, look.color);
-            draw.pop();
-        }
-
-        let steer = look.steer_at(entity.partial);
-        draw.push();
-        draw.translate(blocks(shape.steering_at));
-        draw.rotate_about([0.0, 0.0, 1.0], -steer * ride::STEERING_RATIO, [0.0; 3]);
-        draw.scale([1.0, -1.0, -1.0]);
-        draw.model_part(&model.steering, shape.texture, 0xFFFFFF);
-        draw.pop();
-        draw.pop();
-
-        let spin = look.wheel - look.wheel_step * (1.0 - entity.partial);
-        for (at, steers) in shape.wheels {
-            draw.push();
-            draw.translate(blocks(*at));
-            if *steers {
-                draw.rotate_about([0.0, 1.0, 0.0], steer, [0.0; 3]);
-            }
-            draw.rotate_about([1.0, 0.0, 0.0], spin, [0.0; 3]);
-            draw.scale([1.0, -1.0, -1.0]);
-            draw.model_part(&model.wheel, shape.texture, 0xFFFFFF);
-            draw.pop();
-        }
-
-        draw.pop();
+        draw_vehicle(
+            draw,
+            self.0,
+            &look,
+            spec.shape.texture,
+            entity.yaw,
+            entity.partial,
+        );
         Ok(())
     }
+}
+
+/// Draws a `kind` of vehicle looking as `look`, in `texture`, facing `yaw`.
+pub fn draw_vehicle(
+    draw: &mut dyn BlockEntityDrawContext,
+    kind: Kind,
+    look: &Look,
+    texture: &str,
+    yaw: f32,
+    partial: f32,
+) {
+    let shape = kind.spec().shape;
+    let model = model(kind);
+    // From here: x to the vehicle's left, y up, z forward, in blocks.
+    // The game gives its yaw (and its place) at the frame's partial tick.
+    draw.push();
+    draw.rotate_about([0.0, 1.0, 0.0], -yaw, [0.0; 3]);
+
+    // The body on its springs, about the middle of its axles; the
+    // wheels stay on the ground.
+    let sway = look.sway_before.lerp(look.sway, partial);
+    let axles = blocks([0.0, shape.wheels[0].0[1], 0.0]);
+    draw.push();
+    draw.translate([0.0, sway.lift, 0.0]);
+    draw.rotate_about([1.0, 0.0, 0.0], -sway.pitch, axles);
+    draw.rotate_about([0.0, 0.0, 1.0], -sway.roll, axles);
+
+    // The model's own frame: y down, its front towards -z.
+    draw.push();
+    draw.scale([1.0, -1.0, -1.0]);
+    draw.model_part(&model.paint, texture, look.color);
+    draw.model_part(&model.trim, texture, 0xFFFFFF);
+    let light = draw.light();
+    if look.lit {
+        draw.set_light(BRIGHT);
+    }
+    draw.model_part(&model.head_lights, texture, 0xFFFFFF);
+    // Tail lights: dim when lit, bright when braking.
+    let tail = match (look.brake, look.lit) {
+        (true, _) => 0xFFFFFF,
+        (false, true) => 0xA0A0A0,
+        (false, false) => 0xFFFFFF,
+    };
+    if look.brake {
+        draw.set_light(BRIGHT);
+    }
+    draw.model_part(&model.tail_lights, texture, tail);
+    draw.set_light(light);
+    draw.pop();
+
+    for (i, (door, part)) in shape.doors.iter().zip(&model.doors).enumerate() {
+        let open = if i < client::DOORS {
+            look.door(i, partial)
+        } else {
+            0.0
+        };
+        draw.push();
+        // Turned, slid or lifted about its hinge (`doors.rs`, as a look
+        // finds it).
+        let moved = doors::moved(door.opening, open);
+        draw.translate(blocks(door.hinge));
+        draw.translate(moved.offset);
+        draw.rotate_about(moved.axis, moved.degrees, [0.0; 3]);
+        draw.scale([1.0, -1.0, -1.0]);
+        draw.model_part(part, texture, look.color);
+        draw.pop();
+    }
+
+    let steer = look.steer_at(partial);
+    draw.push();
+    draw.translate(blocks(shape.steering_at));
+    draw.rotate_about([0.0, 0.0, 1.0], -steer * ride::STEERING_RATIO, [0.0; 3]);
+    draw.scale([1.0, -1.0, -1.0]);
+    draw.model_part(&model.steering, texture, 0xFFFFFF);
+    draw.pop();
+    draw.pop();
+
+    let spin = look.wheel - look.wheel_step * (1.0 - partial);
+    for (at, steers) in shape.wheels {
+        draw.push();
+        draw.translate(blocks(*at));
+        if *steers {
+            draw.rotate_about([0.0, 1.0, 0.0], steer, [0.0; 3]);
+        }
+        draw.rotate_about([1.0, 0.0, 0.0], spin, [0.0; 3]);
+        draw.scale([1.0, -1.0, -1.0]);
+        draw.model_part(&model.wheel, texture, 0xFFFFFF);
+        draw.pop();
+    }
+
+    draw.pop();
 }
 
 /// The invisible seats.

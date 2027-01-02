@@ -8,7 +8,8 @@ use std::collections::{HashMap, VecDeque};
 pub const KILL: u32 = 3;
 /// The blows that call the first waves, and each wave's officers.
 const FIRST: [(u32, usize); 4] = [(3, 2), (8, 3), (15, 4), (25, 6)];
-/// Then as many as in the last one, every this many blows.
+/// Then a van of riot police, this many of them, every this many blows.
+const RIOT: usize = 6;
 const EVERY_BLOWS: u32 = 12;
 /// Without a blow this long, all is forgotten.
 pub const FORGET: u64 = 60 * TICKS_PER_SECOND;
@@ -39,9 +40,9 @@ const LINES: [[&str; 3]; 5] = [
         "Toutes les unités, toutes !",
     ],
     [
-        "Plan Orsec déclenché.",
-        "Le préfet est au courant. Rendez-vous.",
-        "On annule les congés de toute la brigade pour vous.",
+        "Les CRS sont en route. On vous avait prévenu.",
+        "Un minibus de CRS quitte la caserne. Ils ont sauté le dessert pour vous.",
+        "Le préfet a dit oui. Les CRS n'attendaient que ça.",
     ],
 ];
 
@@ -50,12 +51,18 @@ pub struct Wave {
     /// 0 for the first one.
     pub rank: usize,
     pub officers: usize,
+    /// Riot police, in a van.
+    pub riot: bool,
 }
 
 impl Wave {
     fn nth(rank: usize) -> Self {
-        let officers = FIRST[rank.min(FIRST.len() - 1)].1;
-        Self { rank, officers }
+        let first = FIRST.get(rank).map(|&(_, officers)| officers);
+        Self {
+            rank,
+            officers: first.unwrap_or(RIOT),
+            riot: first.is_none(),
+        }
     }
 
     /// The blows that call it.
@@ -214,6 +221,12 @@ mod tests {
         fury.strike(ALEX, 0, 3);
         fury.tidy(FORGET);
         assert!(fury.players().is_empty());
+    }
+
+    #[test]
+    fn the_riot_police_come_after_the_first_waves() {
+        let riot: Vec<bool> = (0..7).map(|rank| Wave::nth(rank).riot).collect();
+        assert_eq!(riot, [false, false, false, false, true, true, true]);
     }
 
     #[test]

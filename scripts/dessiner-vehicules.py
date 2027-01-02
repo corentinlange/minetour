@@ -4,6 +4,7 @@
     both/vehicles/src/shapes.rs                        the boxes of each vehicle
     both/vehicles/assets/vehicles/textures/entity/     car.png, minibus.png
     both/vehicles/assets/vehicles/textures/item/       car.png, minibus.png, key.png, motor.png, wheel.png
+    both/police/assets/police/textures/entity/van.png  the minibus in the riot police's colours
 
 Each vehicle is a set of boxes in texels (16 to a block), x to its left, y up,
 z forward, its feet at the origin. Its doors are boxes of their own, turning
@@ -313,6 +314,54 @@ def minibus():
     }
 
 
+# ---- The riot police's paint ----
+
+FONT = {
+    "P": ("###", "#.#", "###", "#..", "#.."),
+    "O": ("###", "#.#", "#.#", "#.#", "###"),
+    "L": ("#..", "#..", "#..", "#..", "###"),
+    "I": ("#", "#", "#", "#", "#"),
+    "C": ("###", "#..", "#..", "#..", "###"),
+    "E": ("###", "#..", "##.", "#..", "###"),
+    "R": ("###", "#.#", "##.", "#.#", "#.#"),
+    "S": ("###", "#..", "###", "..#", "###"),
+}
+
+
+def written(text, along, y, top, size=1):
+    """Whether the pixel `along` (from the text's middle, to the right) at
+    height `y` is in `text`, whose top is at `top`."""
+    rows = [".".join(FONT[c][r] for c in text) for r in range(5)]
+    i = math.floor(along / size + len(rows[0]) / 2)
+    j = math.floor((top - y) / size)
+    return 0 <= j < 5 and 0 <= i < len(rows[0]) and rows[j][i] == "#"
+
+
+def police(paint):
+    """`paint` (greys) in white, a blue band round it, POLICE on the sides,
+    CRS at the back and on the bonnet, read from the front."""
+    blue, white = (28, 52, 120, 255), (240, 242, 246, 255)
+
+    def repaint(side, x, y, z):
+        grey_ = paint(side, x, y, z)
+        if not grey_[3] or grey_[0] < 200:
+            return grey_ if not (grey_[3] and grey_[0] == 60) else (200, 40, 48, 255)
+        along = {"left": -z, "right": z, "front": x, "back": -x}.get(side)
+        if side == "top" and z > 32 and written("CRS", x, -z, -34, 2):
+            return blue
+        if side in ("left", "right") and abs(x) > 17.5:
+            # Between the wheels.
+            if written("POLICE", along + (-1 if side == "left" else 1), y, 18, 2):
+                return white
+        if side == "back" and written("CRS", along, y, 18, 2):
+            return white
+        if along is not None and 7 <= y < 19:
+            return blue
+        return shade(white, grey_[0] / 232)
+
+    return repaint
+
+
 # ---- Texture sheet ----
 
 
@@ -619,6 +668,12 @@ def main():
         (TEXTURES / "entity").mkdir(parents=True, exist_ok=True)
         (TEXTURES / "entity" / f"{texture}.png").write_bytes(png(width, height, sheet))
         shapes.append(rust_shape(vehicle, texture, (width, height)))
+        if texture == "minibus":
+            for b in boxes:
+                if b.group == "paint":
+                    b.paint = police(b.paint)
+                paint_box(sheet, b)
+            (ROOT / "both/police/assets/police/textures/entity/van.png").write_bytes(png(width, height, sheet))
     (MOD / "src/shapes.rs").write_text("\n".join(shapes) + "\n")
 
     (TEXTURES / "item").mkdir(parents=True, exist_ok=True)
