@@ -13,8 +13,7 @@ pub struct Field {
 
 impl Field {
     /// A field holding `text`, without the keys.
-    #[cfg(test)]
-    pub fn filled(text: &str) -> Field {
+    pub fn holding(text: &str) -> Field {
         Field {
             text: text.to_owned(),
             caret: text.chars().count(),

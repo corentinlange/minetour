@@ -5,6 +5,7 @@
 //! player sees.
 use crate::caption::{self, MAX_CAPTION};
 use crate::capture::{self, Aim};
+use crate::chart::{Chart, Signal};
 use crate::clock::GameTime;
 use crate::crack;
 use crate::field::Field;
@@ -12,20 +13,22 @@ use crate::frame::{self, Walls};
 use crate::image::{self, PHOTO, SHOWN, Shape, THUMB};
 use crate::jitter::Jitter;
 use crate::lens;
+use crate::map::{self, Look, SHEET, Sheet};
 use crate::png::{self, Image};
 use crate::pose::{self, Arm, Hold};
 use crate::proto::{
     self, Album, Ask, Call, Dialed, Directory, GENERAL, Glance, Locate, Lookup, MemoLevel, Music,
-    Notice, NoticeKind, Person, Saved, Shop, Thread, Upload,
+    Notice, NoticeKind, Person, Place, Point, Points, Saved, Shop, Thread, Upload,
 };
 use crate::screen::{self, Icons, Shown};
-use crate::store::MAX_TEXT;
+use crate::store::{MAX_POINT_NAME, MAX_TEXT};
 use crate::ui::{self, Click, Here, Lens, Page, Paint, Pick, Widget};
 use crate::{clock, memo, movie, server, video};
 use mod_api::client::hud_layout::PoseOp;
 use mod_api::{
-    CameraType, ClientHost, DrawContext, GuiDraw, Hand, HudMode, Identifier, ItemStack, LivingRef,
-    PayloadBytes, PayloadId, PayloadSendError, SoundPlay, SoundRef, SoundSource, SoundState, Text,
+    CameraType, ClientHost, DrawContext, GuiDraw, Hand, HostBlockStates, HudMode, Identifier,
+    ItemStack, LivingRef, PayloadBytes, PayloadId, PayloadSendError, SoundPlay, SoundRef,
+    SoundSource, SoundState, Text,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -111,6 +114,8 @@ const FRAMED: usize = 4;
 const OTHERS_EVERY: Duration = Duration::from_millis(250);
 /// How often the phone in the hand paints its screen again.
 const HAND_EVERY: Duration = Duration::from_millis(50);
+/// How often the map is drawn again as the player sees more land.
+const MAP_EVERY: Duration = Duration::from_millis(500);
 /// A voice message let go of sooner is a click, not a message.
 const MEMO_SHORTEST: Duration = Duration::from_millis(400);
 
@@ -324,6 +329,25 @@ pub struct Client {
     framed: VecDeque<frame::Print>,
     /// A framed photo's texture was refused: none more for a while.
     framed_refused: Option<Instant>,
+    /// The land the player saw; the world they are in, as the server names
+    /// it, and their points there.
+    chart: Chart,
+    world: Option<u128>,
+    points: Vec<Point>,
+    /// Where the phone looks on the map, and the block the mouse holds
+    /// while it moves it.
+    look: Look,
+    grab: Option<[f64; 2]>,
+    /// What the map's texture shows, when it was last drawn, and whether
+    /// it is made.
+    sheet: Option<Sheet>,
+    sheet_at: Option<Instant>,
+    sheet_made: bool,
+    /// The game's map colours, by packed colour.
+    map_colours: Option<Box<[[u8; 4]; 256]>>,
+    /// The point shown, and its name as it is typed.
+    pin: Place,
+    point_name: Field,
 }
 
 /// A voice message being recorded.
@@ -1034,7 +1058,10 @@ impl Client {
     }
 
     pub fn disconnected(&mut self) {
+        self.chart.close();
         *self = Client {
+            sheet_made: self.sheet_made,
+            map_colours: self.map_colours.take(),
             walls: self.walls.clone(),
             framed: std::mem::take(&mut self.framed),
             main_left: self.main_left,
@@ -1213,6 +1240,8 @@ impl Client {
         self.video_textures(host);
         self.listen(host);
         self.framed_textures(host);
+        self.chart.tick(host, self.world);
+        self.map_texture(host);
         // The phone in the hand: the main one if both hold one.
         let in_main = holds_phone(host, Hand::Main);
         self.phone_held = in_main || holds_phone(host, Hand::Off);
@@ -1728,6 +1757,10 @@ impl Client {
             Page::Contacts {
                 pick: Pick::Photo(id),
             } if !in_album(id) => gallery,
+            Page::Point { id, .. }
+            | Page::Contacts {
+                pick: Pick::Point(id),
+            } if id != 0 && !self.points.iter().any(|p| p.id == id) => Page::Map,
             Page::Contact(who) if self.directory.person(who).is_none() => {
                 Page::Contacts { pick: Pick::Open }
             }
@@ -2119,8 +2152,16 @@ impl Client {
         true
     }
 
-    /// The mouse dragged with a button down: the caption's band follows it.
+    /// The mouse dragged with a button down: the caption's band, or the
+    /// map, follows it.
     pub fn dragged(&mut self, at: [f32; 2]) -> bool {
+        if let (Some(spot), Some(Page::Map)) = (self.grab, &self.page) {
+            let at = [at[0] / self.scale(), at[1] / self.scale()];
+            self.look = self.look();
+            self.look.follow = false;
+            self.look.hold(self.map_area(), at, spot);
+            return true;
+        }
         if self.opened.is_none() || self.page != Some(Page::Caption) {
             return false;
         }
@@ -2264,7 +2305,10 @@ impl Client {
         }
         self.tapped();
         if button == 1 {
-            self.back();
+            let at = [at[0] / self.scale(), at[1] / self.scale()];
+            if !self.point_at(at) {
+                self.back();
+            }
             return true;
         }
         if self.missed() {
@@ -2274,11 +2318,17 @@ impl Client {
         let at = [at[0] / self.scale(), at[1] / self.scale()];
         let click = ui::click_at(&widgets, at);
         // The caption keeps the keys while its band is moved.
-        if !matches!(click, Some(Click::Field | Click::Shot)) {
+        if !matches!(
+            click,
+            Some(Click::Field | Click::Shot | Click::PointColour(_))
+        ) {
             self.let_go();
         }
         if click == Some(Click::Shot) {
             self.place_band(&widgets, at);
+        }
+        if click == Some(Click::Land) {
+            self.grab = Some(self.look().spot(self.map_area(), at));
         }
         if let Some(click) = click {
             self.act(click);
@@ -2289,6 +2339,9 @@ impl Client {
     /// The mouse button let go: a voice message being recorded goes if it
     /// is let go on its button.
     pub fn released(&mut self, at: [f32; 2], button: i32) -> bool {
+        if button == 0 && self.grab.take().is_some() {
+            return true;
+        }
         if self.opened.is_none() || button != 0 || self.speaking.is_none() {
             return false;
         }
@@ -2329,7 +2382,117 @@ impl Client {
                 self.older.saturating_sub(1)
             };
         }
+        if let Some(Page::Points { scroll }) = &mut self.page {
+            let last = self.points.len().saturating_sub(1);
+            *scroll = if amount > 0.0 {
+                scroll.saturating_sub(1)
+            } else {
+                (*scroll + 1).min(last)
+            };
+        }
+        let area = self.map_area();
+        if self.page == Some(Page::Map) && ui::inside(area, self.mouse) {
+            self.look = self.look();
+            self.look.zoom(area, self.mouse, amount > 0.0);
+        }
         true
+    }
+
+    // ---- The map ----
+
+    pub fn points_received(&mut self, points: Points) {
+        self.world = Some(points.world);
+        self.points = points.points;
+        if let Some(page @ (Page::Point { .. } | Page::Contacts { .. })) = self.page.clone() {
+            self.page = Some(self.still(page));
+        }
+    }
+
+    /// Where the map is on the phone, all the way up.
+    fn map_area(&self) -> ui::Rect {
+        let screen = ui::screen_rect(ui::phone_rect(self.phone_size(), 1.0));
+        ui::map_area(ui::content_rect(screen))
+    }
+
+    /// Where the phone looks on the map now: at the player once put away.
+    fn look(&self) -> Look {
+        let mut look = self.look;
+        look.follow |= self.opened.is_none();
+        if let Some(here) = self.here.as_ref().filter(|_| look.follow) {
+            look.centre = [here.pos[0], here.pos[2]];
+        }
+        look
+    }
+
+    /// A right click on the map: a new point there. False elsewhere.
+    fn point_at(&mut self, at: [f32; 2]) -> bool {
+        if self.page != Some(Page::Map) || self.chart.signal != Signal::On {
+            return false;
+        }
+        let click = ui::click_at(&self.widgets(Instant::now()), at);
+        if !matches!(click, Some(Click::Land | Click::Point(_))) {
+            return false;
+        }
+        let spot = self.look().spot(self.map_area(), at);
+        self.new_point(spot);
+        true
+    }
+
+    /// The page of a new point at `spot`, its name to type.
+    fn new_point(&mut self, spot: [f64; 2]) {
+        let Some(here) = &self.here else {
+            return;
+        };
+        self.pin = Place {
+            name: String::new(),
+            colour: self.pin.colour,
+            dimension: here.dimension.clone(),
+            at: spot.map(|v| v.floor() as i32),
+        };
+        self.point_name = Field::default();
+        self.point_name.activate();
+        self.caret_since = Some(Instant::now());
+        self.page = Some(Page::Point {
+            id: 0,
+            listed: false,
+            confirm: false,
+        });
+    }
+
+    /// The map drawn in its texture, when what it shows moved out of it or
+    /// changed.
+    fn map_texture(&mut self, host: &mut dyn ClientHost) {
+        let shows = self.page == Some(Page::Map)
+            && self.chart.signal == Signal::On
+            && (self.opened.is_some() || self.phone_held);
+        if !shows || self.here.is_none() {
+            return;
+        }
+        let look = self.look();
+        let area = self.map_area();
+        let drawn = self.sheet.is_some_and(|s| s.covers(&look, area));
+        let lately = self.sheet_at.is_some_and(|t| t.elapsed() < MAP_EVERY);
+        if (drawn && !self.chart.changed) || (lately && (drawn || self.sheet.is_none())) {
+            return;
+        }
+        let colours = self.map_colours.get_or_insert_with(|| {
+            let states = host.block_states();
+            let colour = |packed: usize| states.map_color_rgba(packed as u8).unwrap_or_default();
+            let mut colours: Box<[[u8; 4]; 256]> = Box::new(std::array::from_fn(colour));
+            colours[usize::from(map::VOID)] = [10, 8, 18, 255];
+            colours
+        });
+        self.chart.changed = false;
+        let sheet = Sheet::around(&look);
+        let picture = Image {
+            width: SHEET[0],
+            height: SHEET[1],
+            rgba: self.chart.paint(&sheet, colours),
+        };
+        let made = self.upload(host, ui::MAP_TEXTURE, &picture, self.sheet_made);
+        self.sheet_made |= made;
+        self.sheet = made.then_some(sheet);
+        self.sheet_at = Some(Instant::now());
     }
 
     pub fn key(&mut self, key: &str) -> bool {
@@ -2367,6 +2530,7 @@ impl Client {
                     let click = match self.page {
                         Some(Page::Chat(_)) => Click::SendText,
                         Some(Page::Caption) => Click::SendShot,
+                        Some(Page::Point { .. }) => Click::SavePoint,
                         Some(Page::Music) if is_link(self.search.text()) => Click::MusicPlayTyped,
                         _ => Click::MusicSearch,
                     };
@@ -2402,6 +2566,7 @@ impl Client {
             Some(Page::Chat(_)) => Some(&mut self.message),
             Some(Page::Music) => Some(&mut self.search),
             Some(Page::Caption) => Some(&mut self.caption),
+            Some(Page::Point { .. }) => Some(&mut self.point_name),
             _ => None,
         }
     }
@@ -2416,10 +2581,10 @@ impl Client {
         if self.missed() {
             return true;
         }
-        let most = if self.page == Some(Page::Caption) {
-            MAX_CAPTION
-        } else {
-            MAX_TEXT
+        let most = match self.page {
+            Some(Page::Caption) => MAX_CAPTION,
+            Some(Page::Point { .. }) => MAX_POINT_NAME,
+            _ => MAX_TEXT,
         };
         if let Some(field) = self.field()
             && field.typed(c, most)
@@ -2441,6 +2606,7 @@ impl Client {
         self.message.active = false;
         self.search.active = false;
         self.caption.active = false;
+        self.point_name.active = false;
     }
 
     fn back(&mut self) {
@@ -2451,6 +2617,15 @@ impl Client {
             Some(Page::Picture { chat, .. }) => Some(Page::Chat(chat)),
             Some(Page::Contacts { pick: Pick::Call }) => Some(Page::Call),
             Some(Page::Contacts { pick: Pick::Locate }) => Some(Page::Locate),
+            Some(Page::Contacts {
+                pick: Pick::Point(id),
+            }) => Some(Page::Point {
+                id,
+                listed: false,
+                confirm: false,
+            }),
+            Some(Page::Point { listed: true, .. }) => Some(Page::Points { scroll: 0 }),
+            Some(Page::Point { .. } | Page::Points { .. }) => Some(Page::Map),
             Some(Page::Photo { full: true, id, .. }) => Some(Page::Photo {
                 id,
                 full: false,
@@ -2517,6 +2692,83 @@ impl Client {
             (Click::Pick(pick), _) => Page::Contacts { pick },
             (Click::Messages, _) => Page::Messages,
             (Click::Locate, _) => Page::Locate,
+            (Click::Map, _) => Page::Map,
+            (Click::Land, _) => page,
+            (Click::MapZoom(closer), _) => {
+                let area = self.map_area();
+                let middle = [area[0] + area[2] / 2.0, area[1] + area[3] / 2.0];
+                self.look.zoom(area, middle, closer);
+                page
+            }
+            (Click::MapFollow, _) => {
+                self.look.follow = true;
+                page
+            }
+            (Click::PointHere, _) => {
+                if let Some(here) = &self.here {
+                    self.new_point([here.pos[0], here.pos[2]]);
+                }
+                return;
+            }
+            (Click::Points, _) => Page::Points { scroll: 0 },
+            (Click::Point(id), _) => match self.points.iter().find(|p| p.id == id) {
+                Some(point) => {
+                    self.pin = point.place.clone();
+                    self.point_name = Field::holding(&self.pin.name);
+                    Page::Point {
+                        id,
+                        listed: matches!(page, Page::Points { .. }),
+                        confirm: false,
+                    }
+                }
+                None => page,
+            },
+            (Click::PointColour(colour), _) => {
+                self.pin.colour = colour;
+                page
+            }
+            (Click::SavePoint, Page::Point { id, .. }) => {
+                let name = self.point_name.text().to_owned();
+                let colour = self.pin.colour;
+                self.asks.push_back(match *id {
+                    0 => Ask::AddPoint(Place {
+                        name,
+                        ..self.pin.clone()
+                    }),
+                    id => Ask::EditPoint { id, name, colour },
+                });
+                self.back();
+                return;
+            }
+            (
+                Click::DeletePoint(id),
+                Page::Point {
+                    listed,
+                    confirm: false,
+                    ..
+                },
+            ) => Page::Point {
+                id,
+                listed: *listed,
+                confirm: true,
+            },
+            (Click::DeletePoint(id), _) => {
+                self.asks.push_back(Ask::RemovePoint(id));
+                self.back();
+                return;
+            }
+            (Click::ShowPoint, _) => {
+                self.look.centre = self.pin.at.map(|v| f64::from(v) + 0.5);
+                self.look.follow = false;
+                Page::Map
+            }
+            (Click::AddPoint(i), _) => {
+                let line = self.thread.as_ref().and_then(|t| t.lines.get(i));
+                if let Some(place) = line.and_then(|l| l.point.clone()) {
+                    self.asks.push_back(Ask::AddPoint(place));
+                }
+                page
+            }
             (Click::Shop, _) => {
                 self.shop_asked = Some(Instant::now());
                 self.asks.push_back(Ask::Shop);
@@ -2836,6 +3088,10 @@ impl Client {
                     self.asks.push_back(Ask::Locate(to));
                     Page::Locate
                 }
+                Pick::Point(id) => {
+                    self.asks.push_back(Ask::SharePoint { id: *id, to });
+                    self.write_to(to)
+                }
             },
             (Click::Contact(who), _) => Page::Contact(who),
             _ => page,
@@ -2885,6 +3141,11 @@ impl Client {
     /// Sends a photo, and shows it in the conversation.
     fn send_photo(&mut self, photo: u32, to: u128) -> Page {
         self.asks.push_back(Ask::Send { photo, to });
+        self.write_to(to)
+    }
+
+    /// The conversation with `to`, fresh.
+    fn write_to(&mut self, to: u128) -> Page {
         self.asks.push_back(Ask::Thread(to));
         if self.message_to != Some(to) {
             self.message.clear();
@@ -3005,6 +3266,14 @@ impl Client {
                 playing: l.since.is_some(),
             }),
             format: image::ratio(self.photo_size()),
+            map: ui::MapView {
+                signal: self.chart.signal,
+                look: self.look(),
+                sheet: self.sheet,
+                points: &self.points,
+                pin: Some(&self.pin),
+            },
+            point_name: &self.point_name,
         });
         if self.cracked {
             // Over the whole view for a page that fills it.
@@ -3846,6 +4115,7 @@ fn free(host: &mut dyn ClientHost, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::Line;
 
     const BOB: u128 = 7;
 
@@ -4063,6 +4333,179 @@ mod tests {
         client.asks.clear();
         client.ask_photos(&wanted);
         assert_eq!(client.asks.len(), 2, "{:?}", client.asks);
+    }
+
+    /// The map open, the player at block 10, -20 looking south.
+    fn on_map() -> Client {
+        let mut client = Client {
+            page: Some(Page::Map),
+            opened: Instant::now().checked_sub(SLIDE),
+            here: Some(Here {
+                dimension: "minecraft:overworld".into(),
+                pos: [10.5, 64.0, -19.5],
+                yaw: 0.0,
+            }),
+            ..viewing(0)
+        };
+        client.chart.signal = Signal::On;
+        client.points_received(Points {
+            world: 1,
+            points: vec![
+                point(3, "La buvette", "minecraft:overworld", [40, -20]),
+                point(4, "Enfer", "minecraft:the_nether", [0, 0]),
+            ],
+        });
+        client
+    }
+
+    fn point(id: u32, name: &str, dimension: &str, at: [i32; 2]) -> Point {
+        let place = Place {
+            name: name.into(),
+            colour: 2,
+            dimension: dimension.into(),
+            at,
+        };
+        Point { id, place }
+    }
+
+    fn at_of(client: &Client, click: Click) -> [f32; 2] {
+        let widgets = client.widgets(Instant::now());
+        let place = widgets.iter().find(|w| w.click == Some(click));
+        let [x, y, w, h] = place.unwrap_or_else(|| panic!("no {click:?}")).rect;
+        [x + w / 2.0, y + h / 2.0]
+    }
+
+    fn shown(client: &Client) -> Vec<String> {
+        texts(&client.widgets(Instant::now()))
+    }
+
+    #[test]
+    fn the_map_moves_with_the_mouse_until_followed_again() {
+        let mut client = on_map();
+        let start = client.look().centre;
+        assert_eq!(start, [10.5, -19.5]);
+        let [x, y] = at_of(&client, Click::Land);
+        let at = [x - 30.0, y + 20.0];
+        client.clicked(at, 0);
+        assert!(client.look.follow, "only held");
+        assert!(client.dragged([at[0] + 12.0, at[1] - 5.0]));
+        assert_eq!(client.look().centre, [start[0] - 12.0, start[1] + 5.0]);
+        assert!(client.released(at, 0));
+        assert!(!client.dragged(at));
+        // The wheel over the map; the button brings back the player.
+        client.mouse = at;
+        let spot = client.look().spot(client.map_area(), at);
+        client.scrolled(1.0);
+        assert_eq!(client.look().spot(client.map_area(), at), spot);
+        client.opened = None;
+        assert_eq!(client.look().centre, start, "in the hand");
+        client.opened = Some(Instant::now());
+        assert_ne!(client.look().centre, start);
+        client.act(Click::MapFollow);
+        assert_eq!(client.look().centre, start);
+    }
+
+    #[test]
+    fn a_right_click_puts_a_point_on_the_map() {
+        let mut client = on_map();
+        let [x, y] = at_of(&client, Click::Land);
+        client.clicked([x - 30.0, y + 20.0], 1);
+        assert_eq!(client.pin.at, [-20, 0]);
+        "Le PMU".chars().for_each(|c| assert!(client.typed(c)));
+        client.clicked(at_of(&client, Click::PointColour(5)), 0);
+        client.typed('!');
+        client.key("key.keyboard.enter");
+        let wanted = Place {
+            colour: 5,
+            ..point(0, "Le PMU!", "minecraft:overworld", [-20, 0]).place
+        };
+        assert_eq!(client.asks.pop_back(), Some(Ask::AddPoint(wanted)));
+        assert_eq!(client.page, Some(Page::Map));
+        // Elsewhere, a right click goes back.
+        client.clicked([1.0, 1.0], 1);
+        assert_eq!(client.page, Some(Page::Home));
+    }
+
+    #[test]
+    fn points_are_changed_shared_and_deleted() {
+        let mut client = on_map();
+        // Only those of this dimension are on the map.
+        let clicks = |client: &Client| {
+            let widgets = client.widgets(Instant::now());
+            let points = widgets.iter().filter_map(|w| match w.click {
+                Some(Click::Point(id)) => Some(id),
+                _ => None,
+            });
+            points.collect::<Vec<u32>>()
+        };
+        assert_eq!(clicks(&client), [3]);
+        client.act(Click::Points);
+        assert_eq!(clicks(&client), [3, 4]);
+        let lines = shown(&client);
+        assert!(lines.iter().any(|l| l == "30 blocs"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "Nether"));
+
+        client.act(Click::Point(3));
+        assert!(!shown(&client).contains(&"Enregistrer".to_owned()));
+        client.clicked(at_of(&client, Click::Field), 0);
+        client.typed('s');
+        client.act(Click::SavePoint);
+        let edit = Ask::EditPoint {
+            id: 3,
+            name: "La buvettes".into(),
+            colour: 2,
+        };
+        assert_eq!(client.asks.pop_back(), Some(edit));
+        assert_eq!(client.page, Some(Page::Points { scroll: 0 }));
+
+        client.act(Click::Point(3));
+        client.act(Click::Pick(Pick::Point(3)));
+        client.act(Click::Contact(GENERAL));
+        assert_eq!(client.page, Some(Page::Chat(GENERAL)));
+        assert!(
+            client
+                .asks
+                .contains(&Ask::SharePoint { id: 3, to: GENERAL })
+        );
+
+        client.act(Click::Point(3));
+        client.clicked(at_of(&client, Click::DeletePoint(3)), 0);
+        assert!(!client.asks.contains(&Ask::RemovePoint(3)), "asked first");
+        client.clicked(at_of(&client, Click::DeletePoint(3)), 0);
+        assert_eq!(client.asks.pop_back(), Some(Ask::RemovePoint(3)));
+    }
+
+    #[test]
+    fn a_point_sent_is_added_in_a_click() {
+        let mut client = on_map();
+        client.page = Some(Page::Chat(BOB));
+        let fete = point(0, "La fête", "minecraft:overworld", [110, -20]).place;
+        let line = |mine, place: &Place| Line {
+            mine,
+            point: Some(place.clone()),
+            ..Line::default()
+        };
+        let mine = client.points[0].place.clone();
+        client.thread_received(Thread {
+            with: BOB,
+            lines: vec![line(false, &fete), line(false, &mine), line(true, &fete)],
+        });
+        let lines = shown(&client);
+        assert_eq!(lines.iter().filter(|l| *l == "La fête").count(), 2);
+        assert!(lines.iter().any(|l| l == "100 blocs"));
+        let offers = lines.iter().filter(|l| *l == "Ajouter à ma carte");
+        assert_eq!(offers.count(), 1, "not one's own, nor one already there");
+        client.clicked(at_of(&client, Click::AddPoint(0)), 0);
+        assert_eq!(client.asks.pop_back(), Some(Ask::AddPoint(fete)));
+    }
+
+    #[test]
+    fn the_nether_has_no_map() {
+        let mut client = on_map();
+        client.chart.signal = Signal::Lost;
+        assert!(shown(&client).contains(&"Pas de réseau ici.".to_owned()));
+        client.clicked([850.0, 300.0], 1);
+        assert_eq!(client.page, Some(Page::Home));
     }
 
     #[test]

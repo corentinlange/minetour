@@ -187,7 +187,7 @@ source first if you don't know us.
 | `server/voice-server` | Voice Server: the server side of that voice chat | server |
 | `server/fast-leaf-decay` | Fast Leaf Decay: leaves fall within a second or two once their tree's trunk is cut | server |
 | `server/spawn-guard` | Spawn Guard: explosions break nothing at the world spawn | server |
-| `both/smartphone` | Smartphone: photos, messages, a chat with everyone, video messages, video calls, music and videos | both |
+| `both/smartphone` | Smartphone: photos, messages, a chat with everyone, video messages, video calls, music and videos, a map of the land seen | both |
 | `both/police` | Police: officers who walk up to whoever calls them, stay two minutes, then leave, and hit back with their batons, up to vans of riot police for whoever keeps hitting them; also a delivery courier, a brass band, and bands that pass through the towns every week or so and play the instruments mod's tunes, which a thrown Fanfareball catches and lets out again elsewhere | both |
 | `both/instruments` | Instruments: a brass band's seven instruments to play alone or together in time, in five qualities, for an audience that dances and tips in bottle caps; they also make fine clubs | both |
 | `both/screens` | Screens: screen blocks that join into big screens on a wall or a floor, showing a leaderboard of the players' stats (and the instruments' ones), a title and lines of text, who is online or the time, in colours chosen with a right click | both |

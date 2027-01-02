@@ -2,10 +2,11 @@
 //! `photos/<id>.png` for each photo, `clips/<id>.clip` for each video
 //! message, `voice/<id>.voice` for each voice message, and `index.json` for
 //! who took each photo and who has it, the photos printed, every player's
-//! number and contacts, the messages, and those to everyone.
+//! number, contacts and points on the map, the messages, and those to
+//! everyone.
 use crate::clock;
 use crate::json::Json;
-use crate::proto::{Entry, GENERAL};
+use crate::proto::{Entry, GENERAL, Place, Point};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -40,6 +41,8 @@ pub struct Message {
     /// The voice message, 0 for none, and its waveform.
     pub memo: u32,
     pub wave: Vec<u8>,
+    /// The point sent, and the world it is in.
+    pub point: Option<(u128, Place)>,
 }
 
 impl Message {
@@ -55,6 +58,10 @@ impl Message {
 
 /// The longest text message, in characters.
 pub const MAX_TEXT: usize = 200;
+/// The longest name of a point, in characters.
+pub const MAX_POINT_NAME: usize = 24;
+/// The most points on a player's map.
+pub const MAX_POINTS: usize = 64;
 /// Messages to everyone kept, and those with a photo, a video or a voice
 /// among them: the oldest go first.
 pub const GENERAL_KEPT: usize = 100;
@@ -99,6 +106,11 @@ pub struct Store {
     unread: BTreeSet<(u128, u32)>,
     /// Photos printed and framed: anyone may see them, on a wall.
     printed: BTreeSet<u32>,
+    /// The world the players are in, and every player's points, each with
+    /// its world: those of another world wait for it to come back.
+    world: u128,
+    points: BTreeMap<u128, Vec<(u128, Point)>>,
+    next_point: u32,
 }
 
 impl Store {
@@ -110,6 +122,7 @@ impl Store {
             next_message: 1,
             next_clip: 1,
             next_memo: 1,
+            next_point: 1,
             ..Store::default()
         };
         let text = match fs::read_to_string(dir.join("index.json")) {
@@ -198,6 +211,20 @@ impl Store {
             if !calls.is_empty() {
                 self.calls.insert(who, calls);
             }
+            let points: Vec<(u128, Point)> = player
+                .get("points")
+                .map_or(&[][..], Json::array)
+                .iter()
+                .filter_map(|p| {
+                    let (world, place) = read_place(p)?;
+                    let id = p.get("id").and_then(id)?;
+                    Some((world, Point { id, place }))
+                })
+                .collect();
+            if let Some(last) = points.iter().map(|(_, p)| p.id).max() {
+                self.next_point = self.next_point.max(last + 1);
+                self.points.insert(who, points);
+            }
         }
         let messages = |key| index.get(key).map_or(&[][..], Json::array).iter();
         self.messages
@@ -214,6 +241,7 @@ impl Store {
         self.next_message = next_message;
         self.next_clip = next_clip;
         self.next_memo = next_memo;
+        self.next_point = self.next_point.max(next("next_point"));
         let printed = index.get("printed").map_or(&[][..], Json::array);
         self.printed.extend(printed.iter().filter_map(id));
         if let Some(next) = index.get("next").and_then(id) {
@@ -251,6 +279,7 @@ impl Store {
             .chain(self.seen.keys())
             .chain(self.contacts.keys())
             .chain(self.calls.keys())
+            .chain(self.points.keys())
             .chain(self.general_read.keys())
             .chain(self.unread.iter().map(|(who, _)| who))
             .chain(self.unseen.iter().map(|(who, _)| who))
@@ -280,6 +309,12 @@ impl Store {
             let seen = self
                 .last_seen(who)
                 .map_or(Json::Null, |t| Json::Number(t as f64));
+            let points = self.points.get(&who).into_iter().flatten();
+            let points = points.map(|(world, point)| {
+                let mut fields = vec![("id".into(), Json::Number(f64::from(point.id)))];
+                fields.extend(write_place(*world, &point.place));
+                Json::Object(fields)
+            });
             Json::Object(vec![
                 ("uuid".into(), string(&format_uuid(who))),
                 ("name".into(), string(self.name(who))),
@@ -295,6 +330,7 @@ impl Store {
                 ("unseen".into(), ids(&self.unseen)),
                 ("unread".into(), ids(&self.unread)),
                 ("general_read".into(), read),
+                ("points".into(), Json::Array(points.collect())),
             ])
         });
         let number = |n: u32| Json::Number(f64::from(n));
@@ -304,6 +340,7 @@ impl Store {
             ("next_message".into(), number(self.next_message)),
             ("next_clip".into(), number(self.next_clip)),
             ("next_voice".into(), number(self.next_memo)),
+            ("next_point".into(), number(self.next_point)),
             ("photos".into(), Json::Array(photos.collect())),
             ("players".into(), Json::Array(players.collect())),
             ("messages".into(), messages(&self.messages)),
@@ -535,6 +572,66 @@ impl Store {
             }
         }
         strangers
+    }
+
+    // ---- Points on the map ----
+
+    /// The world the players are in.
+    pub fn world(&self) -> u128 {
+        self.world
+    }
+
+    pub fn set_world(&mut self, world: u128) {
+        self.world = world;
+    }
+
+    /// `who`'s points in this world.
+    pub fn points(&self, who: u128) -> Vec<Point> {
+        let points = self.points.get(&who).into_iter().flatten();
+        points
+            .filter(|(world, _)| *world == self.world)
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+
+    /// Puts a point, already checked, on `who`'s map. False when it is full.
+    pub fn add_point(&mut self, who: u128, place: Place) -> bool {
+        if self.points(who).len() >= MAX_POINTS {
+            return false;
+        }
+        let id = self.next_point;
+        self.next_point += 1;
+        let points = self.points.entry(who).or_default();
+        points.push((self.world, Point { id, place }));
+        true
+    }
+
+    /// Changes one of `who`'s points. False when they don't have it.
+    pub fn edit_point(&mut self, who: u128, id: u32, name: &str, colour: u8) -> bool {
+        let points = self.points.get_mut(&who).into_iter().flatten();
+        let Some((_, point)) = points.into_iter().find(|(_, p)| p.id == id) else {
+            return false;
+        };
+        point.place.name = name.to_owned();
+        point.place.colour = colour;
+        true
+    }
+
+    pub fn remove_point(&mut self, who: u128, id: u32) {
+        if let Some(points) = self.points.get_mut(&who) {
+            points.retain(|(_, p)| p.id != id);
+        }
+    }
+
+    /// Keeps `place` as a message from `from` to `to`.
+    pub fn share_point(&mut self, from: u128, to: u128, sent: i64, place: Place) -> u32 {
+        self.post(Message {
+            from,
+            to,
+            sent,
+            point: Some((self.world, place)),
+            ..Message::default()
+        })
     }
 
     // ---- Text messages ----
@@ -855,7 +952,32 @@ fn read_message(message: &Json) -> Option<Message> {
             .and_then(Json::str)
             .map(from_hex)
             .unwrap_or_default(),
+        point: message.get("point").and_then(read_place),
     })
+}
+
+fn read_place(place: &Json) -> Option<(u128, Place)> {
+    let number = |key| place.get(key).and_then(Json::number);
+    let text = |key| place.get(key).and_then(Json::str);
+    let place = Place {
+        name: text("name")?.to_owned(),
+        colour: number("colour")? as u8,
+        dimension: text("dimension")?.to_owned(),
+        at: [number("x")? as i32, number("z")? as i32],
+    };
+    Some((text("world").and_then(parse_uuid)?, place))
+}
+
+fn write_place(world: u128, place: &Place) -> Vec<(String, Json)> {
+    let string = |s: &str| Json::String(s.to_owned());
+    vec![
+        ("name".into(), string(&place.name)),
+        ("colour".into(), Json::Number(f64::from(place.colour))),
+        ("dimension".into(), string(&place.dimension)),
+        ("x".into(), Json::Number(f64::from(place.at[0]))),
+        ("z".into(), Json::Number(f64::from(place.at[1]))),
+        ("world".into(), string(&format_uuid(world))),
+    ]
 }
 
 fn write_message(m: &Message) -> Json {
@@ -880,6 +1002,10 @@ fn write_message(m: &Message) -> Json {
         fields.push(("seconds".into(), number(m.seconds.into())));
         fields.push(("wave".into(), string(&to_hex(&m.wave))));
     }
+    if let Some((world, place)) = &m.point {
+        let place = Json::Object(write_place(*world, place));
+        fields.push(("point".into(), place));
+    }
     Json::Object(fields)
 }
 
@@ -903,6 +1029,17 @@ pub fn clean_text(text: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// A point's name as it is kept: plain text on one line, at most
+/// [`MAX_POINT_NAME`] characters.
+pub fn clean_point_name(name: &str) -> String {
+    let name = name.replace('§', "");
+    let name: String = clean_text(&name).chars().take(MAX_POINT_NAME).collect();
+    match name.trim() {
+        "" => "Coin sans nom".into(),
+        name => name.to_owned(),
+    }
 }
 
 /// `2026-12-12 21:04`, French time.
@@ -1348,7 +1485,63 @@ mod tests {
         assert_eq!(store.unread_from(BOB, GENERAL), 1);
         assert_eq!(store.clip(ALICE, BOB, 12, 1, b"x").unwrap(), 5);
         assert_eq!(store.memo(ALICE, BOB, 12, 1, vec![], b"x").unwrap(), 3);
+        assert!(store.points(BOB).is_empty());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    fn place(name: &str) -> Place {
+        Place {
+            name: name.into(),
+            colour: 3,
+            dimension: "minecraft:overworld".into(),
+            at: [-1204, 88],
+        }
+    }
+
+    #[test]
+    fn points_are_kept_with_their_world() {
+        let dir = scratch("points");
+        let mut store = Store::open(&dir).unwrap();
+        store.set_world(7);
+        assert!(store.add_point(ALICE, place("La buvette")));
+        assert!(store.add_point(ALICE, place("Chez Mémé")));
+        let [buvette, meme] = &store.points(ALICE)[..] else {
+            panic!("two points");
+        };
+        assert!(store.edit_point(ALICE, buvette.id, "Le PMU", 1));
+        assert!(!store.edit_point(BOB, buvette.id, "Volé", 1));
+        store.remove_point(BOB, meme.id);
+        store.share_point(ALICE, BOB, 5, store.points(ALICE)[0].place.clone());
+        store.save().unwrap();
+
+        let mut store = Store::open(&dir).unwrap();
+        assert!(store.points(ALICE).is_empty(), "another world");
+        store.set_world(7);
+        let points = store.points(ALICE);
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].place.name, "Le PMU");
+        assert_eq!(points[0].place.colour, 1);
+        assert_eq!(points[1], *meme);
+        let sent = store.thread(ALICE, BOB, 1)[0].point.clone();
+        assert_eq!(sent, Some((7, points[0].place.clone())));
+        // Ids are never given again.
+        store.remove_point(ALICE, meme.id);
+        store.add_point(ALICE, place("Ailleurs"));
+        assert!(store.points(ALICE)[1].id > meme.id);
+        for i in store.points(ALICE).len()..MAX_POINTS {
+            assert!(store.add_point(ALICE, place(&i.to_string())));
+        }
+        assert!(!store.add_point(ALICE, place("de trop")));
+        store.set_world(8);
+        assert!(store.add_point(ALICE, place("Nouveau monde")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_points_name_is_plain_text() {
+        assert_eq!(clean_point_name(" §cLe\tPMU "), "cLe PMU");
+        assert_eq!(clean_point_name("\n §"), "Coin sans nom");
+        assert_eq!(clean_point_name(&"é".repeat(99)).chars().count(), 24);
     }
 
     #[test]
