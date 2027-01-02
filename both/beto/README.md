@@ -7,7 +7,8 @@ nausea; each game draws the mixer and the cups and sways its own view.
 
 ## In the game
 
-- **Bétonnière**: only in the creative tab *Beto*, **not craftable**. It is **2 blocks wide, long
+- **Bétonnière**, crafted: `CBC / BKB / WMW`, C orange concrete, B iron block, K cauldron, W wheel
+  and M motor of the vehicles mod (without it, only in the creative tab *Beto*). It is **2 blocks wide, long
   and high** (eight blocks that are one mixer). The block you aim at is the one nearest you, the
   other seven reach away from you, to the side you look to and up. It is set down only where all
   eight fit (air and small plants give way), facing you, its drum leaning your way. Breaking any of
@@ -57,7 +58,7 @@ nausea; each game draws the mixer and the cups and sways its own view.
 - Data: the mixer (`data/beto/horizon/block/concrete_mixer.json`: `facing` and `part` properties, an
   outline per part that cuts the whole's footprint, 2 blocks by 1.875 high, its loot table), the ecocup (`minecraft:paper`'s behaviour) and
   the Jacqueline (`minecraft:honey_bottle`'s, with its own `consumable`, `food` and
-  `use_remainder`, one per stack). The recipes are the ecocup's and its dyeing, a
+  `use_remainder`, one per stack). The recipes are the mixer's, the ecocup's and its dyeing, a
   `minecraft:crafting_dye` as leather armour's, plus their recipe-book unlocks. The ecocup is
   also in the `minecraft:dyeable` item tag, for the cauldron.
 - Assets: the mixer is drawn once, in cuboids on a grid of 32 texels, facing south, with the drum

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "CBC",
+    "BKB",
+    "WMW"
+  ],
+  "key": {
+    "C": "minecraft:orange_concrete",
+    "B": "minecraft:iron_block",
+    "K": "minecraft:cauldron",
+    "W": "vehicles:wheel",
+    "M": "vehicles:motor"
+  },
+  "result": {
+    "id": "beto:concrete_mixer",
+    "count": 1
+  }
+}
