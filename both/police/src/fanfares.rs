@@ -5,6 +5,7 @@
 //! tunes = ["you_and_me", "saints"]
 //! jacket = "#1E3C96"
 //! musicians = 12
+//! parts = ["trumpet", "trumpet_2", "snare_drum"]
 //! ```
 //!
 //! Read when the server starts and again with `/fanfare recharger`. A file
@@ -29,6 +30,8 @@ pub struct Band {
     pub jacket: Option<u32>,
     /// The most musicians it brings; None for one per part.
     pub most: Option<usize>,
+    /// The parts of the tune it brings a musician for; every one when empty.
+    pub parts: Vec<String>,
 }
 
 impl Band {
@@ -40,7 +43,16 @@ impl Band {
             tunes: vec![tune.to_owned()],
             jacket: None,
             most: None,
+            parts: Vec::new(),
         }
+    }
+
+    /// Those of a tune's `parts` it plays; all of them when the tune has
+    /// none it asks for.
+    pub fn of(&self, parts: Vec<String>) -> Vec<String> {
+        let mine = |p: &&String| self.parts.contains(p);
+        let asked: Vec<String> = parts.iter().filter(mine).cloned().collect();
+        if asked.is_empty() { parts } else { asked }
     }
 
     pub fn label(&self) -> &str {
@@ -179,9 +191,14 @@ pub fn parse(id: &str, text: &str) -> Result<Band, String> {
                     .ok_or_else(|| bad(&format!("musicians : de 1 à {MOST}")))?;
                 band.most = Some(most);
             }
+            "parts" => {
+                band.parts = strings(value)
+                    .filter(|p| !p.is_empty() && p.iter().all(|p| is_tune_id(p)))
+                    .ok_or_else(|| bad("parts : des parties, [\"trumpet\", \"trumpet_2\"]"))?;
+            }
             other => {
                 return Err(bad(&format!(
-                    "{other} inconnu (name, tunes, jacket, musicians)"
+                    "{other} inconnu (name, tunes, jacket, musicians, parts)"
                 )));
             }
         }
@@ -288,6 +305,19 @@ musicians = 12
     }
 
     #[test]
+    fn a_band_brings_the_parts_it_asks_for() {
+        let text = "name = \"Trio\"\ntunes = [\"a\"]\nparts = [\"tenor_sax\", \"snare_drum\"]";
+        let trio = parse("trio", text).unwrap();
+        let of = |parts: &[&str]| trio.of(parts.iter().map(|p| p.to_string()).collect());
+        let tune = ["trumpet", "tenor_sax", "tenor_sax_2", "snare_drum"];
+        assert_eq!(of(&tune), ["tenor_sax", "snare_drum"]);
+        // A tune with none of them: everyone rather than no one.
+        assert_eq!(of(&["trumpet", "trombone"]), ["trumpet", "trombone"]);
+        let all = parse("meute", MEUTE).unwrap();
+        assert_eq!(all.of(vec!["trumpet".into()]), ["trumpet"]);
+    }
+
+    #[test]
     fn mistakes_are_named() {
         let wrong = |text: &str| parse("x", text).unwrap_err();
         assert_eq!(wrong("tunes = [\"saints\"]"), "il manque name");
@@ -304,6 +334,7 @@ musicians = 12
             ("jacket = \"bleu\"", "ligne 2 : jacket"),
             ("jacket = \"#+12345\"", "ligne 2 : jacket"),
             ("musicians = 0", "ligne 2 : musicians"),
+            ("parts = [\"Trompette 1\"]", "ligne 2 : parts"),
             ("color = 3", "ligne 2 : color inconnu"),
             ("meute", "ligne 2 : clé = valeur"),
             ("[band]", "ligne 2 : pas de [section]"),

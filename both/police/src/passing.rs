@@ -172,6 +172,7 @@ impl Police {
         };
         let tune = one_of(&known(&*host, band)).cloned().unwrap_or_default();
         let mut parts = happening::band_for(&*host, &tune).unwrap_or_default();
+        parts = band.of(parts);
         if let Some(most) = band.most {
             parts = happening::few(&parts, most);
         }

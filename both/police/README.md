@@ -90,6 +90,7 @@ name = "La Marche bleue"          # the name the players read
 tunes = ["you_and_me", "saints"]  # it plays one of them, drawn at random
 jacket = "#2050C8"                # its jackets; red without this line
 musicians = 8                     # at most; everyone its tune needs without this line
+parts = ["trumpet", "trumpet_2"]  # only these parts of its tune; all of them without this line
 ```
 
 Then `/fanfare recharger`: no restart, nothing to update on the players' games. The tunes are ids
