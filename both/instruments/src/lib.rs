@@ -516,7 +516,7 @@ impl Hooks for Instruments {
             return;
         }
         if let Some(player) = host.players().acting_player() {
-            server().drank(&*host, player);
+            server().drank(host, player);
         }
     }
 

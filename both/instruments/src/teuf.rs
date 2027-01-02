@@ -47,11 +47,17 @@ pub const PER_TIER: f64 = 0.05;
 pub const EASE: f64 = 0.15;
 /// How many bars a musician's accuracy looks back.
 pub const ACCURACY_BARS: i64 = 8;
-/// The factor of each drunkenness level, from sober; past the last, the last.
-pub const DRUNK: [f64; 5] = [1.0, 1.25, 1.4, 1.3, 1.1];
-/// One beer more is one level up; it goes down a level after this many
-/// ticks (5 minutes).
+/// The factor of each drunkenness level, from sober: a beer or two help, from
+/// the fourth on they spoil it. Nobody gets past the last.
+pub const DRUNK: [f64; 9] = [1.0, 1.25, 1.4, 1.2, 0.9, 0.7, 0.5, 0.35, 0.25];
+/// One beer more is one level up. The first level lasts this many ticks (5
+/// minutes), each one above it `SOBERING_MORE` longer than the one below.
 pub const SOBERING: i64 = 5 * 60 * 20;
+pub const SOBERING_MORE: i64 = 60 * 20;
+/// From the level after this one, a beer makes one dizzy, this many ticks more
+/// each time.
+pub const DIZZY_FROM: u32 = 3;
+pub const DIZZY: u32 = 10 * 20;
 /// From this level on, each level more adds this chance of a wrong note.
 pub const DRUNK_WRONG_FROM: u32 = 2;
 pub const DRUNK_WRONG: f64 = 0.05;
@@ -92,6 +98,34 @@ pub fn lights(at: [f64; 3], place: [f64; 3]) -> bool {
 /// How drunkenness `level` changes how a musician plays.
 pub fn drunk_factor(level: u32) -> f64 {
     DRUNK[(level as usize).min(DRUNK.len() - 1)]
+}
+
+/// Ticks from drunkenness `level` to sober.
+fn sobering(level: u32) -> i64 {
+    let n = i64::from(level);
+    n * SOBERING + n * (n - 1) / 2 * SOBERING_MORE
+}
+
+/// What a beer that took them to `level` tells its drinker, sober in `left`
+/// ticks.
+pub fn beer_line(level: u32, left: i64) -> String {
+    let said = match level {
+        0 | 1 => "Ça met en jambes",
+        2 => "Pile ce qu'il faut",
+        3 => "Une de plus et ça se gâte",
+        4 => "Celle de trop",
+        5 => "Tu vois deux trombones",
+        6 => "Ton instrument est à l'envers",
+        7 => "Tu joues un autre morceau que les autres",
+        _ => "Même la bière a honte",
+    };
+    let percent = ((drunk_factor(level) - 1.0) * 100.0).round();
+    let sign = if percent < 0.0 { "−" } else { "+" };
+    let minutes = (left + 60 * 20 - 1) / (60 * 20);
+    format!(
+        "{said} : teuf {sign}{} %, sobre dans {minutes} min",
+        percent.abs()
+    )
 }
 
 /// The chance of a wrong note drunkenness `level` adds.
@@ -154,25 +188,25 @@ pub fn progress(teuf: u32) -> f32 {
 }
 
 /// How drunk each player is, by UUID: up a level with each beer, down one
-/// every `SOBERING` ticks. Kept in memory only.
+/// level after the other. Kept in memory only.
 #[derive(Default)]
 pub struct Drinks {
-    /// Their level and the tick it was last set.
-    levels: HashMap<u128, (u32, i64)>,
+    /// The tick they are sober at.
+    sober: HashMap<u128, i64>,
 }
 
 impl Drinks {
-    pub fn drank(&mut self, uuid: u128, now: i64) {
-        let level = self.level(uuid, now);
-        self.levels.insert(uuid, (level + 1, now));
+    /// A beer: how drunk they are now, and the ticks until they are sober.
+    pub fn drank(&mut self, uuid: u128, now: i64) -> (u32, i64) {
+        let level = (self.level(uuid, now) + 1).min(DRUNK.len() as u32 - 1);
+        self.sober.insert(uuid, now + sobering(level));
+        (level, sobering(level))
     }
 
     pub fn level(&self, uuid: u128, now: i64) -> u32 {
-        let Some((level, at)) = self.levels.get(&uuid) else {
-            return 0;
-        };
-        let gone = ((now - at) / SOBERING).clamp(0, i64::from(u32::MAX)) as u32;
-        level.saturating_sub(gone)
+        let left = self.sober.get(&uuid).map_or(0, |at| at - now);
+        let most = DRUNK.len() as u32 - 1;
+        (0..most).find(|n| sobering(*n) >= left).unwrap_or(most)
     }
 }
 
@@ -226,19 +260,33 @@ mod tests {
 
     #[test]
     fn a_little_drunk_is_best() {
-        let factors: Vec<f64> = (0..6).map(drunk_factor).collect();
-        assert_eq!(factors, [1.0, 1.25, 1.4, 1.3, 1.1, 1.1]);
+        assert!(drunk_factor(2) > drunk_factor(1) && drunk_factor(1) > 1.0);
+        // Too many: worse than sober, and worse with each.
+        for level in 4..9 {
+            assert!(drunk_factor(level) < drunk_factor(level - 1).min(1.0));
+        }
+        assert_eq!(drunk_factor(50), drunk_factor(8));
         assert_eq!(drunk_wrong(2), 0.0);
         assert!((drunk_wrong(4) - 0.1).abs() < 1e-9);
         let mut drinks = Drinks::default();
-        drinks.drank(7, 0);
-        drinks.drank(7, 100);
+        assert_eq!(drinks.drank(7, 0), (1, SOBERING));
+        assert_eq!(drinks.drank(7, 100).0, 2);
         assert_eq!(drinks.level(7, 200), 2);
-        assert_eq!(drinks.level(7, 100 + SOBERING), 1);
-        drinks.drank(7, 100 + SOBERING);
-        assert_eq!(drinks.level(7, 100 + SOBERING), 2);
-        assert_eq!(drinks.level(7, 100 + 4 * SOBERING), 0);
+        let down = 100 + SOBERING + SOBERING_MORE;
+        assert_eq!(drinks.level(7, down - 1), 2);
+        assert_eq!(drinks.level(7, down), 1);
+        assert_eq!(drinks.level(7, down + SOBERING), 0);
         assert_eq!(drinks.level(8, 0), 0);
+        // Each beer stays longer than the one before, up to a point.
+        let minutes: Vec<i64> = (0..10).map(|_| drinks.drank(9, 0).1 / 1200).collect();
+        assert_eq!(minutes, [5, 11, 18, 26, 35, 45, 56, 68, 68, 68]);
+        assert_eq!(drinks.level(9, 0), 8);
+        let line = beer_line(5, 35 * 1200 - 5);
+        assert_eq!(
+            line,
+            "Tu vois deux trombones : teuf −30 %, sobre dans 35 min"
+        );
+        assert!(beer_line(2, 11 * 1200).contains("teuf +40 %"));
     }
 
     #[test]

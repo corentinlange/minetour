@@ -613,9 +613,17 @@ impl Server {
     }
 
     /// `player` finished drinking a beer.
-    pub fn drank(&mut self, host: &dyn ServerHost, player: PlayerRef) {
-        self.stats.drank(player.uuid(), player.name(host));
-        self.drinks.drank(player.uuid(), self.now);
+    pub fn drank(&mut self, host: &mut dyn ServerHost, player: PlayerRef) {
+        self.stats.drank(player.uuid(), player.name(&*host));
+        let (level, left) = self.drinks.drank(player.uuid(), self.now);
+        action_bar(host, player, &teuf::beer_line(level, left));
+        let dizzy = level.saturating_sub(teuf::DIZZY_FROM) * teuf::DIZZY;
+        if dizzy > 0
+            && let Some(key) = host.effect_key("minecraft:nausea")
+        {
+            let effect = mod_api::ActiveEffect::new(key, dizzy as i32, 0, false, true, true);
+            let _ = LivingRef::new(player.entity()).add_effect(host, &effect);
+        }
     }
 
     /// The police took `player` in.
