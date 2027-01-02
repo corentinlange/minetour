@@ -1,6 +1,6 @@
 //! The Fanfareball in the world. Thrown with a right click (a projectile of
 //! this mod's, `police:fanfareball`, which the client draws as a brass ball
-//! spinning), an empty ball catches the thrower's own happening: the band
+//! spinning), an empty ball catches a band passing through a town: the band
 //! stops, shrinks into the ball, which wobbles three times on the ground and
 //! goes « clic », and the full ball goes to the thrower. A full ball lets the
 //! band out where it lands: they grow out of it, line up in front of the
@@ -15,23 +15,19 @@ use crate::happening;
 use crate::patrol::{TICKS_PER_SECOND, flat_distance};
 use crate::server::{self, EVERY, HURRY, Npc, Police, tell};
 use crate::visit::Errand;
-use crate::visitors::Service;
 use mod_api::{
     Compound, EntityRef, Flow, Hand, Identifier, ItemKey, ItemStack, LevelRef, LivingRef,
-    ParticleKey, ParticleOptions, PayloadBytes, PayloadId, PlayerRef, ProjectileImpactEvent,
-    ServerHost, SoundSource, Tag, Text,
+    ParticleKey, ParticleOptions, PlayerRef, ProjectileImpactEvent, ServerHost, SoundSource, Tag,
+    Text,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 /// The ball's item and its flying entity type.
 pub const BALL: &str = "police:fanfareball";
 /// The ball on the ground, wobbling while it catches a band.
 pub const LANDED: &str = "police:fanfareball_landed";
-/// Tells the clients around which outfit the musicians of a band let out
-/// wear: entity id (four bytes, little-endian) and outfit (a byte), each.
-pub const OUTFITS: &str = "police:outfits";
 /// A player throws a ball at most every this many ticks.
 const THROW_GAP: u64 = 8;
 /// A snowball's throw.
@@ -41,11 +37,12 @@ const INACCURACY: f32 = 1.0;
 const FLIGHT_TICKS: u64 = 30 * TICKS_PER_SECOND;
 /// Within this of their place, a musician is there.
 const THERE: f64 = 1.2;
-/// Players this close to a band let out are told its outfits.
-const NEAR: f64 = 80.0;
-/// An empty ball landing this close to one of its thrower's musicians
-/// catches their band.
+/// An empty ball landing this close to a musician passing through catches
+/// their band.
 const CATCH_REACH: f64 = 3.5;
+/// An empty ball landing this close to a band being caught was thrown at it
+/// too, a little late.
+const LATE_REACH: f64 = 16.0;
 
 fn within(a: [f64; 3], b: [f64; 3], reach: f64) -> bool {
     let d = [a[0] - b[0], a[1] + 1.0 - b[1], a[2] - b[2]];
@@ -174,6 +171,7 @@ struct Band {
     /// Where the ball opened.
     origin: [f64; 3],
     tune: String,
+    jacket: Option<u32>,
     ledger: u64,
     outing: Outing,
     /// Its band in the instruments mod, while it plays.
@@ -222,6 +220,19 @@ pub struct Balls {
     last_throw: HashMap<u128, u64>,
 }
 
+/// Writes `file` whole, through another renamed over it.
+pub fn write(file: &Path, text: &str) {
+    let tmp = file.with_extension("tmp");
+    let written = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&tmp, text))
+        .and_then(|()| std::fs::rename(&tmp, file));
+    if let Err(e) = written {
+        log::error!("police: writing {}: {e}", file.display());
+    }
+}
+
 impl Balls {
     /// The ledger of the world in `dir`: every ball in it waits for its owner.
     pub fn load(&mut self, dir: Option<PathBuf>) {
@@ -246,15 +257,7 @@ impl Balls {
             return;
         };
         self.dirty = false;
-        let tmp = file.with_extension("tmp");
-        let written = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&tmp, self.ledger.to_text()))
-            .and_then(|()| std::fs::rename(&tmp, file));
-        if let Err(e) = written {
-            log::error!("police: writing {}: {e}", file.display());
-        }
+        write(file, &self.ledger.to_text());
     }
 
     /// The musicians to spare from hits: those of the captures and bands.
@@ -487,38 +490,40 @@ impl Police {
 
     /// A thrown ball met something.
     fn landed(&mut self, host: &mut dyn ServerHost, flight: Flight, impact: Impact) {
-        // The happening the ball fell on, if it did: its place in the visits.
-        let visit = impact
-            .entity
-            .and_then(|id| {
-                self.visits.iter().position(|v| {
-                    v.service == Service::Happening && v.trip.errand != Errand::Done && v.has(id)
-                })
-            })
-            .or_else(|| {
-                // An empty ball falling near one's own band catches it too:
-                // a musician is a narrow thing to hit.
-                if flight.fanfare.is_some() {
-                    return None;
-                }
-                self.visits.iter().position(|v| {
-                    v.service == Service::Happening
-                        && v.trip.errand != Errand::Done
-                        && v.caller == flight.thrower
-                        && v.members.iter().any(|m| {
-                            m.npc
-                                .entity
-                                .position(&*host)
-                                .is_some_and(|at| within(at, impact.at, CATCH_REACH))
-                        })
-                })
-            });
-        let caller = visit.map(|n| self.visits[n].caller);
-        match ball::landing(flight.fanfare.is_some(), flight.thrower, caller) {
+        // The passing band the ball fell on, or near: a musician is a narrow
+        // thing to hit.
+        let visit = self.visits.iter().position(|v| {
+            v.concert.is_some()
+                && v.level == flight.level
+                && v.trip.errand != Errand::Done
+                && (impact.entity.is_some_and(|id| v.has(id))
+                    || v.members.iter().any(|m| {
+                        m.npc
+                            .entity
+                            .position(&*host)
+                            .is_some_and(|at| within(at, impact.at, CATCH_REACH))
+                    }))
+        });
+        let taken = self
+            .balls
+            .captures
+            .iter()
+            .any(|c| c.level == flight.level && within(c.at, impact.at, LATE_REACH));
+        match ball::landing(flight.fanfare.is_some(), visit.is_some(), taken) {
             Landing::Capture => {
                 if let Some(n) = visit {
                     self.capture(host, flight, n, impact.at);
                 }
+            }
+            Landing::Return => {
+                if let Some(player) = host.player(flight.thrower) {
+                    bar(
+                        host,
+                        player,
+                        "Trop tard : quelqu'un vient de l'attraper. Ta Fanfareball te revient.",
+                    );
+                }
+                self.balls.hand_back(host, flight.ledger);
             }
             Landing::Release => self.release(host, flight, &impact),
             Landing::Drop => {
@@ -543,28 +548,37 @@ impl Police {
         }
     }
 
-    /// The empty ball of `flight` caught the happening `visit` (its place in
-    /// the visits) at `at`: the music stops, the visit is over for its
-    /// caller, and the band shrinks into the ball.
+    /// The empty ball of `flight` caught the passing band `visit` (its place
+    /// in the visits) at `at`: the music stops, the visit is over, and the
+    /// band shrinks into the ball.
     fn capture(&mut self, host: &mut dyn ServerHost, flight: Flight, visit: usize, at: [f64; 3]) {
         let mut visit = self.visits.swap_remove(visit);
         visit.hush(host);
-        let cooldown = u64::from(self.config.happening_cooldown_seconds) * TICKS_PER_SECOND;
-        self.happenings.finished(visit.caller, self.now, cooldown);
-        let name = happening::tune_name(&*host, &visit.tune).unwrap_or_else(|| visit.tune.clone());
+        let Some(concert) = visit.concert else {
+            return;
+        };
+        log::info!(
+            "police: {:032x} caught the band playing {}",
+            flight.thrower,
+            concert.tune
+        );
+        let name =
+            happening::tune_name(&*host, &concert.tune).unwrap_or_else(|| concert.tune.clone());
         let musicians = visit
             .members
             .iter()
             .map(|m| Musician {
-                part: visit.parts[m.place].clone(),
-                outfit: (m.npc.entity.id() as usize % HAPPENING_OUTFITS) as u8,
+                part: concert.parts[m.place].clone(),
+                outfit: outfit(m.npc.entity),
             })
             .collect();
         let fanfare = Fanfare {
-            tune: visit.tune.clone(),
+            tune: concert.tune,
             name,
             owner: flight.thrower,
             musicians,
+            band: concert.name,
+            jacket: concert.jacket,
         };
         // The empty ball's line becomes the full one's.
         self.balls.ledger.remove(flight.ledger);
@@ -749,6 +763,7 @@ impl Police {
             parts: lineup,
             origin: at,
             tune: fanfare.tune,
+            jacket: fanfare.jacket,
             ledger: flight.ledger,
             outing: Outing::new(self.now),
             playing: None,
@@ -756,7 +771,7 @@ impl Police {
             recalled: false,
             target: at,
         };
-        show_outfits(host, &band);
+        show_clothes(host, &band);
         self.balls.bands.push(band);
     }
 
@@ -802,7 +817,7 @@ impl Police {
                 continue;
             }
             if now.is_multiple_of(4 * EVERY) {
-                show_outfits(host, band);
+                show_clothes(host, band);
             }
             if band_step(host, band, now, longest) == Stage::Done {
                 let band = self.balls.bands.swap_remove(i);
@@ -1008,33 +1023,20 @@ fn click(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) {
     }
 }
 
-/// The players around `band` hear which outfit each of its musicians wears.
-fn show_outfits(host: &mut dyn ServerHost, band: &Band) {
+/// The outfit of a musician who came by themselves.
+pub fn outfit(musician: EntityRef) -> u8 {
+    (musician.id() as usize % HAPPENING_OUTFITS) as u8
+}
+
+/// The players around `band` hear what each of its musicians wears.
+fn show_clothes(host: &mut dyn ServerHost, band: &Band) {
     let centre = band.centre(&*host);
-    let near: Vec<PlayerRef> = host
-        .players()
-        .server_players()
-        .into_iter()
-        .filter(|p| p.level(&*host) == Some(band.level))
-        .filter(|p| {
-            p.entity()
-                .position(&*host)
-                .is_some_and(|at| flat_distance(at, centre) < NEAR)
-        })
-        .collect();
-    if near.is_empty() {
-        return;
-    }
-    let bytes = band
+    let worn: Vec<(EntityRef, u8)> = band
         .members
         .iter()
-        .flat_map(|m| {
-            let mut b = m.npc.entity.id().to_le_bytes().to_vec();
-            b.push(m.outfit);
-            b
-        })
+        .map(|m| (m.npc.entity, m.outfit))
         .collect();
-    let _ = host.send_payload_to_players(&near, &PayloadId(OUTFITS.into()), PayloadBytes(bytes));
+    server::show_clothes(host, band.level, centre, &worn, band.jacket);
 }
 
 fn bar(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {

@@ -126,7 +126,7 @@ pub fn tooltip(stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
         None => {
             lines.push(line("Vide", "gray"));
             lines.push(line(
-                "Lance-la sur la fanfare du happening que tu as appelée",
+                "Lance-la sur une fanfare de passage en ville",
                 "dark_gray",
             ));
         }

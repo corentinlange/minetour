@@ -1,12 +1,14 @@
 //! The server half: the patrols out, what their officers do each half
-//! second, who they fight, and where they appear; the calls to the courier,
-//! the band and the happening, whose visits `visitors` runs.
+//! second, who they fight, and where they appear; the calls to the courier
+//! and the brass band, whose visits `visitors` runs with those of the bands
+//! passing through (`passing`).
 use crate::anger::{self, Grudge, Move};
 use crate::arrest::Blows;
 use crate::balls::Balls;
 use crate::config::Config;
 use crate::happening;
 use crate::noise::{self, Action};
+use crate::passing::{self, Passing};
 use crate::patrol::{self, Desk, Phase, Refusal, Seen, TICKS_PER_SECOND, Timeline, flat_distance};
 use crate::spot::{self, Cell, Terrain};
 use crate::vans::{Step, Van};
@@ -29,7 +31,7 @@ pub const KINDS: [&str; 4] = [
 /// The riot police's.
 pub const RIOT: [&str; 2] = ["police:riot_1", "police:riot_2"];
 /// The world spawn is in this dimension.
-const OVERWORLD: &str = "minecraft:overworld";
+pub const OVERWORLD: &str = "minecraft:overworld";
 /// No reinforcements past this many officers out, all players together.
 const MOST_OUT: usize = 48;
 /// Reinforcements appear no further than this: an officer further than
@@ -61,6 +63,10 @@ const CHASE: f64 = 0.53;
 /// Tells the clients around that officers or visitors move their arm: their
 /// entity ids, four bytes each, little-endian.
 pub const SWING: &str = "police:swing";
+/// Tells the clients around what a passing band's musicians, or one let out
+/// of a ball, wear: entity id (four bytes, little-endian), outfit (a byte)
+/// and jacket (red, green, blue), each.
+pub const CLOTHES: &str = "police:clothes";
 /// Players this close to a blow see the swing.
 const SEEN_FROM: f64 = 64.0;
 /// Sent to the players within this, not the template's 160 blocks: they
@@ -169,11 +175,10 @@ pub struct Police {
     pub desk: Desk,
     patrols: Vec<Patrol>,
     blows: Blows,
-    /// The calls to the courier, the band and the happening, with their
-    /// own cooldowns.
+    /// The calls to the courier and the brass band, with their own cooldowns.
     pub deliveries: Desk,
     pub bands: Desk,
-    pub happenings: Desk,
+    pub passing: Passing,
     pub visits: Vec<Visit>,
     /// The Fanfareballs out of their owners' inventories.
     pub balls: Balls,
@@ -198,51 +203,41 @@ impl Police {
         })
     }
 
-    /// The calls to `service`.
-    fn desk(&mut self, service: Service) -> &mut Desk {
+    /// The calls to `service`; nobody calls a passing band.
+    fn desk(&mut self, service: Service) -> Option<&mut Desk> {
         match service {
-            Service::Delivery => &mut self.deliveries,
-            Service::Band => &mut self.bands,
-            Service::Happening => &mut self.happenings,
+            Service::Delivery => Some(&mut self.deliveries),
+            Service::Band => Some(&mut self.bands),
+            Service::Passing => None,
         }
     }
 
-    /// The courier, the band or the happening for `caller`; Err, a sentence
-    /// for them, when refused.
+    /// The courier or the brass band for `caller`; Err, a sentence for them,
+    /// when refused.
     pub fn order(&mut self, caller: u128, service: Service) -> Result<(), String> {
         if !self.running {
             return Err("Personne ne répond.".into());
         }
         let now = self.now;
-        self.desk(service)
-            .call(caller, now)
-            .map_err(|r| match (r, service) {
-                (Refusal::Busy, Service::Delivery) => "Un livreur est déjà en route.".into(),
-                (Refusal::Busy, Service::Band) => "La fanfare est déjà en route.".into(),
-                (Refusal::Busy, Service::Happening) => "Ils sont déjà en route !".into(),
-                (Refusal::Wait(s), Service::Delivery) => {
-                    format!("Aucun livreur disponible, rappelle dans {s} s.")
-                }
-                (Refusal::Wait(s), Service::Band) => {
-                    format!("La fanfare se repose, rappelle dans {s} s.")
-                }
-                (Refusal::Wait(s), Service::Happening) => {
-                    format!("Ils reprennent leur souffle, rappelle dans {s} s.")
-                }
-            })
+        let Some(desk) = self.desk(service) else {
+            return Err("Personne ne répond.".into());
+        };
+        desk.call(caller, now).map_err(|r| match (r, service) {
+            (Refusal::Busy, Service::Delivery) => "Un livreur est déjà en route.".into(),
+            (Refusal::Busy, _) => "La fanfare est déjà en route.".into(),
+            (Refusal::Wait(s), Service::Delivery) => {
+                format!("Aucun livreur disponible, rappelle dans {s} s.")
+            }
+            (Refusal::Wait(s), _) => format!("La fanfare se repose, rappelle dans {s} s."),
+        })
     }
 
-    /// Whether `number` is one of the services' (the happening's when it has one).
+    /// Whether `number` is one of the services'.
     pub fn is_service_number(&self, number: &str) -> bool {
         let c = &self.config;
-        [
-            &c.police_number,
-            &c.delivery_number,
-            &c.band_number,
-            &c.happening_number,
-        ]
-        .iter()
-        .any(|n| !n.is_empty() && n.as_str() == number)
+        [&c.police_number, &c.delivery_number, &c.band_number]
+            .iter()
+            .any(|n| n.as_str() == number)
     }
 
     /// `caller` dials `number`: None when it is no service's; else the
@@ -263,11 +258,6 @@ impl Police {
                 .order(caller, Service::Band)
                 .map(|()| "La fanfare arrive !".to_owned());
             Some(("Fanfare".into(), answer))
-        } else if !number.is_empty() && number == self.config.happening_number {
-            let answer = self
-                .order(caller, Service::Happening)
-                .map(|()| "Ça arrive… ouvre grand tes oreilles !".to_owned());
-            Some(("Happening".into(), answer))
         } else {
             None
         }
@@ -281,7 +271,7 @@ impl Police {
             if self.ball_hit(host, hit) {
                 // A band let out goes back into its ball.
             } else if let Some(visit) = self.visits.iter_mut().find(|v| v.has(hit)) {
-                // They run off, and the happening's music stops now.
+                // They run off, and a passing band's music stops now.
                 visit.hit = true;
                 visit.hush(host);
             } else if self.config.retaliate {
@@ -293,12 +283,7 @@ impl Police {
             return;
         }
         // Calls from players who left before anyone went out.
-        let desks = [
-            &mut self.desk,
-            &mut self.deliveries,
-            &mut self.bands,
-            &mut self.happenings,
-        ];
+        let desks = [&mut self.desk, &mut self.deliveries, &mut self.bands];
         for desk in desks {
             let gone: Vec<u128> = desk
                 .pending()
@@ -391,7 +376,9 @@ impl Police {
         }
         self.visit(host, level, Service::Delivery);
         self.visit(host, level, Service::Band);
-        self.visit(host, level, Service::Happening);
+        if host.level(OVERWORLD) == Some(level) {
+            self.pass_by(host, level);
+        }
         let now = self.now;
         let mut i = 0;
         while i < self.visits.len() {
@@ -406,13 +393,17 @@ impl Police {
                 visit.remove(host);
                 let cooldown = match visit.service {
                     Service::Delivery => self.config.delivery_cooldown_seconds,
-                    Service::Band => self.config.band_cooldown_seconds,
-                    Service::Happening => self.config.happening_cooldown_seconds,
+                    _ => self.config.band_cooldown_seconds,
                 };
                 let cooldown = u64::from(cooldown) * TICKS_PER_SECOND;
-                self.desk(visit.service)
-                    .finished(visit.caller, now, cooldown);
+                match self.desk(visit.service) {
+                    Some(desk) => desk.finished(visit.caller, now, cooldown),
+                    None => log::info!("police: the band left"),
+                }
             } else {
+                if now.is_multiple_of(4 * EVERY) {
+                    passing::show_clothes(host, visit);
+                }
                 i += 1;
             }
         }
@@ -428,49 +419,34 @@ impl Police {
         }
     }
 
-    /// The courier, the band or the happening, called from `level`, goes out.
+    /// The courier or the brass band, called from `level`, goes out.
     fn visit(&mut self, host: &mut dyn ServerHost, level: LevelRef, service: Service) {
-        for (caller, player) in callers_in(self.desk(service), host, level) {
+        let callers = match self.desk(service) {
+            Some(desk) => callers_in(desk, host, level),
+            None => return,
+        };
+        for (caller, player) in callers {
             let seed = self.now / EVERY + (caller as u64 & 0xffff);
             let (coming, nobody) = match service {
                 Service::Delivery => (
                     "Livraison : un livreur arrive.",
                     "Livraison : aucun livreur ne peut venir jusqu'ici.",
                 ),
-                Service::Band => (
+                _ => (
                     "La fanfare arrive !",
                     "La fanfare ne peut pas venir jusqu'ici.",
                 ),
-                Service::Happening => (
-                    "Tends l'oreille… une fanfare approche !",
-                    "La fanfare ne peut pas venir jusqu'ici.",
-                ),
-            };
-            // The happening's tune, and a musician for each of its parts.
-            let parts = match service {
-                Service::Happening => {
-                    let tune = &self.config.happening_tune;
-                    let parts = happening::band_for(&*host, tune).unwrap_or_default();
-                    if parts.is_empty() {
-                        log::warn!(
-                            "police: no happening without the instruments mod's tune {tune}"
-                        );
-                        self.desk(service).cancelled(caller);
-                        tell(host, player, "Personne ne répond.");
-                        continue;
-                    }
-                    parts
-                }
-                _ => Vec::new(),
             };
             let config = &self.config;
-            match visitors::send(host, level, player, service, parts, self.now, seed, config) {
+            match visitors::send(host, level, player, service, self.now, seed, config) {
                 Some(visit) => {
                     tell(host, player, coming);
                     self.visits.push(visit);
                 }
                 None => {
-                    self.desk(service).cancelled(caller);
+                    if let Some(desk) = self.desk(service) {
+                        desk.cancelled(caller);
+                    }
                     tell(host, player, nobody);
                 }
             }
@@ -1325,20 +1301,54 @@ fn fair_game(host: &dyn ServerHost, player: PlayerRef) -> bool {
     player.is_creative(host) != Some(true) && player.is_spectator(host) != Some(true)
 }
 
+/// The players of `level` within `distance` of `at`, heights aside.
+pub fn players_within(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    at: [f64; 3],
+    distance: f64,
+) -> Vec<PlayerRef> {
+    let near = |p: &PlayerRef| {
+        p.level(host) == Some(level)
+            && p.entity()
+                .position(host)
+                .is_some_and(|pos| flat_distance(pos, at) < distance)
+    };
+    host.players()
+        .server_players()
+        .into_iter()
+        .filter(near)
+        .collect()
+}
+
+/// The players around `at` hear what the musicians `worn` wear: each one's
+/// outfit, and their band's `jacket`.
+pub fn show_clothes(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    at: [f64; 3],
+    worn: &[(EntityRef, u8)],
+    jacket: Option<u32>,
+) {
+    let near = players_within(&*host, level, at, TRACKED);
+    if near.is_empty() {
+        return;
+    }
+    let [_, r, g, b] = jacket.unwrap_or(happening::RED).to_be_bytes();
+    let bytes = worn
+        .iter()
+        .flat_map(|(musician, outfit)| {
+            let [i, j, k, l] = musician.id().to_le_bytes();
+            [i, j, k, l, *outfit, r, g, b]
+        })
+        .collect();
+    let _ = host.send_payload_to_players(&near, &PayloadId(CLOTHES.into()), PayloadBytes(bytes));
+}
+
 /// The players around `at` see `swung` move their arm: a baton's blow, a
 /// courier handing over, a musician playing.
 pub fn show_swings(host: &mut dyn ServerHost, level: LevelRef, swung: &[EntityRef], at: [f64; 3]) {
-    let near: Vec<PlayerRef> = host
-        .players()
-        .server_players()
-        .into_iter()
-        .filter(|p| p.level(&*host) == Some(level))
-        .filter(|p| {
-            p.entity()
-                .position(&*host)
-                .is_some_and(|pos| flat_distance(pos, at) < SEEN_FROM)
-        })
-        .collect();
+    let near = players_within(&*host, level, at, SEEN_FROM);
     if !near.is_empty() {
         let bytes = PayloadBytes(swung.iter().flat_map(|e| e.id().to_le_bytes()).collect());
         let _ = host.send_payload_to_players(&near, &PayloadId(SWING.into()), bytes);
@@ -1350,9 +1360,9 @@ pub fn tell(host: &mut dyn ServerHost, player: PlayerRef, line: &str) {
 }
 
 /// The world as the spot search reads it.
-struct World<'a> {
-    host: &'a dyn ServerHost,
-    level: LevelRef,
+pub struct World<'a> {
+    pub host: &'a dyn ServerHost,
+    pub level: LevelRef,
 }
 
 impl Terrain for World<'_> {
@@ -1458,32 +1468,16 @@ mod tests {
     }
 
     #[test]
-    fn the_happening_answers_on_its_number_zeros_and_all() {
+    fn no_number_calls_a_passing_band_any_more() {
         let mut police = Police {
+            config: Config::parse("happening_number = \"0000\"").unwrap(),
             running: true,
             ..Police::default()
         };
-        // No number by default: nothing answers, not even an empty one.
-        assert!(!police.is_service_number(""));
-        assert!(police.dial(1, "").is_none() && police.dial(1, "0000").is_none());
-        police.config.happening_number = "0000".into();
-        assert!(police.is_service_number("0000"));
-        for other in ["0", "00", "000", "00000"] {
-            assert!(!police.is_service_number(other) && police.dial(1, other).is_none());
+        for number in ["", "0", "0000"] {
+            assert!(!police.is_service_number(number));
+            assert!(police.dial(1, number).is_none());
         }
-        let (name, answer) = police.dial(1, "0000").unwrap();
-        assert_eq!(name, "Happening");
-        assert!(answer.is_ok());
-        let busy = police.dial(1, "0000").unwrap().1.unwrap_err();
-        assert!(busy.contains("déjà"), "{busy}");
-        // Its own desk and cooldown: the band still comes.
-        assert!(police.dial(1, "6139").unwrap().1.is_ok());
-        police.happenings.sent(1);
-        police
-            .happenings
-            .finished(1, police.now, 300 * TICKS_PER_SECOND);
-        let wait = police.dial(1, "0000").unwrap().1.unwrap_err();
-        assert!(wait.contains("300 s"), "{wait}");
-        assert!(police.dial(2, "0000").unwrap().1.is_ok());
+        assert!(police.order(1, Service::Passing).is_err());
     }
 }

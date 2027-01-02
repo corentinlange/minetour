@@ -1,6 +1,8 @@
 //! Where officers can appear: a block to stand on with room for a body
 //! above it, no water, lava or fire, about `distance` blocks from the caller.
-//! Pure: the world is read through [`Terrain`].
+//! Where a band plays in a town, and where it can walk there from. Pure:
+//! the world is read through [`Terrain`].
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// What a block of the world is, for someone standing on or in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +23,28 @@ pub enum Cell {
 
 pub trait Terrain {
     fn cell(&mut self, pos: [i32; 3]) -> Cell;
+}
+
+/// A terrain that reads each block once.
+pub struct Cached<'a> {
+    terrain: &'a mut dyn Terrain,
+    cells: HashMap<[i32; 3], Cell>,
+}
+
+impl<'a> Cached<'a> {
+    pub fn new(terrain: &'a mut dyn Terrain) -> Self {
+        Self {
+            terrain,
+            cells: HashMap::new(),
+        }
+    }
+}
+
+impl Terrain for Cached<'_> {
+    fn cell(&mut self, pos: [i32; 3]) -> Cell {
+        let terrain = &mut self.terrain;
+        *self.cells.entry(pos).or_insert_with(|| terrain.cell(pos))
+    }
 }
 
 /// How far up and down from the caller's height a column is searched.
@@ -101,10 +125,105 @@ pub fn around(terrain: &mut dyn Terrain, spot: [i32; 3], count: usize) -> Vec<[i
     spots
 }
 
+/// Where a walker at height `y` stands in column (`x`, `z`): up a block at
+/// most, or down a few. On the level any floor will do, a path's or a slab's;
+/// up or down, a whole block.
+fn step(terrain: &mut dyn Terrain, x: i32, y: i32, z: i32) -> Option<[i32; 3]> {
+    [0, 1, -1, -2].into_iter().find_map(|d| {
+        let [feet, below] = [y + d, y + d - 1].map(|y| [x, y, z]);
+        let floor = match terrain.cell(below) {
+            Cell::Ground => true,
+            Cell::Blocked => d == 0,
+            _ => false,
+        };
+        let head = [x, y + d + 1, z];
+        let room = terrain.cell(feet) == Cell::Air && terrain.cell(head) == Cell::Air;
+        (floor && room).then_some(feet)
+    })
+}
+
+/// Everywhere one can walk to from `from` without going further than
+/// `distance` from it, the nearest first.
+pub fn reach(terrain: &mut dyn Terrain, from: [i32; 3], distance: f64) -> Vec<[i32; 3]> {
+    let mut found = vec![from];
+    let mut seen = HashSet::from([[from[0], from[2]]]);
+    let mut next = VecDeque::from([from]);
+    while let Some([x, y, z]) = next.pop_front() {
+        for [dx, dz] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            let (x, z) = (x + dx, z + dz);
+            let (ax, az) = (f64::from(x - from[0]), f64::from(z - from[2]));
+            if ax * ax + az * az > distance * distance || seen.contains(&[x, z]) {
+                continue;
+            }
+            if let Some(spot) = step(terrain, x, y, z) {
+                seen.insert([x, z]);
+                found.push(spot);
+                next.push_back(spot);
+            }
+        }
+    }
+    found
+}
+
+/// How far from a town's middle a band may play, and how far apart the
+/// places tried are.
+const STAGE_REACH: i32 = 12;
+const STAGE_STEP: usize = 3;
+
+/// Where a band plays.
+pub struct Stage {
+    /// What it faces.
+    pub at: [f64; 3],
+    /// Which way from there it stands: 0 to 1, a fraction of a turn.
+    pub way: f64,
+    /// Where its musicians stand, those who have room.
+    pub spots: Vec<[i32; 3]>,
+}
+
+/// Where a band plays around `middle`, `places` giving its musicians' spots
+/// for a middle and a way. The closest place with room for everyone, else
+/// the one with the most room; `start` is the first way tried.
+pub fn stage(
+    terrain: &mut dyn Terrain,
+    middle: [f64; 3],
+    start: f64,
+    places: impl Fn([f64; 3], f64) -> Vec<[f64; 3]>,
+) -> Option<Stage> {
+    let tries = || (-STAGE_REACH..=STAGE_REACH).step_by(STAGE_STEP);
+    let mut offsets: Vec<[i32; 2]> = tries().flat_map(|x| tries().map(move |z| [x, z])).collect();
+    offsets.sort_by_key(|[x, z]| x * x + z * z);
+    let mut best: Option<Stage> = None;
+    for [dx, dz] in offsets {
+        let at = [
+            middle[0] + f64::from(dx),
+            middle[1],
+            middle[2] + f64::from(dz),
+        ];
+        for eighth in 0..8 {
+            let way = (start + f64::from(eighth) / 8.0).fract();
+            let wanted = places(at, way);
+            let spots: Vec<[i32; 3]> = wanted
+                .iter()
+                .filter_map(|p| {
+                    let [x, y, z] = p.map(|c| c.floor() as i32);
+                    step(terrain, x, y, z)
+                })
+                .collect();
+            if spots.len() > best.as_ref().map_or(0, |b| b.spots.len()) {
+                let all = spots.len() == wanted.len();
+                best = Some(Stage { at, way, spots });
+                if all {
+                    return best;
+                }
+            }
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     /// A flat world of grass at y = 63 (stand at 64), with exceptions.
     #[derive(Default)]
@@ -233,5 +352,75 @@ mod tests {
             }
         }
         assert_eq!(around(&mut world, [20, 64, 20], 4), vec![[20, 64, 20]]);
+    }
+
+    /// Four places in a row, three blocks from the middle.
+    fn row(at: [f64; 3], way: f64) -> Vec<[f64; 3]> {
+        let (sin, cos) = (way * std::f64::consts::TAU).sin_cos();
+        (0..4)
+            .map(|i| {
+                let along = f64::from(i) - 1.5;
+                [
+                    at[0] + 3.0 * cos - along * sin,
+                    at[1],
+                    at[2] + 3.0 * sin + along * cos,
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_band_plays_in_the_middle_or_where_there_is_room() {
+        let middle = [0.5, 64.0, 0.5];
+        let mut flat = Flat::default();
+        let there = stage(&mut flat, middle, 0.25, row).unwrap();
+        assert_eq!((there.at, there.way), (middle, 0.25));
+        assert_eq!(there.spots.len(), 4);
+        // A basin in the middle of the square: beside it.
+        for x in -5..=5 {
+            for z in -5..=5 {
+                flat.cells.insert([x, 63, z], Cell::Liquid);
+            }
+        }
+        let Stage { at, spots, .. } = stage(&mut flat, middle, 0.25, row).unwrap();
+        assert!(distance([at[0] as i32, 64, at[2] as i32], middle) < 9.0);
+        assert!(spots.len() == 4 && spots.iter().all(|s| s[0].abs() > 5 || s[2].abs() > 5));
+        // Nowhere at all.
+        let mut sea = Flat::default();
+        for x in -40..=40 {
+            for z in -40..=40 {
+                sea.cells.insert([x, 63, z], Cell::Liquid);
+            }
+        }
+        assert!(stage(&mut sea, middle, 0.0, row).is_none());
+    }
+
+    #[test]
+    fn they_come_from_where_they_can_walk() {
+        let mut town = Flat::default();
+        // A wall across, three high, with a gate at z = 20 and a step up.
+        for z in -40..=40 {
+            for y in 64..67 {
+                if z != 20 {
+                    town.cells.insert([10, y, z], Cell::Blocked);
+                }
+            }
+        }
+        town.cells.insert([10, 64, 20], Cell::Ground);
+        // A path's blocks, not whole, are walked on.
+        town.cells.insert([-1, 63, 0], Cell::Blocked);
+        let mut town = Cached::new(&mut town);
+        let all = reach(&mut town, [0, 64, 0], 30.0);
+        assert!(all.contains(&[10, 65, 20]) && all.contains(&[11, 64, 20]));
+        assert!(all.contains(&[-1, 64, 0]));
+        assert!(!all.iter().any(|s| s[0] == 10 && s[2] != 20));
+        let from = [0.5, 64.0, 0.5];
+        assert!(all.iter().all(|s| distance(*s, from) <= 31.0));
+        // Shut in: only there.
+        let mut shut = Flat::default();
+        for [x, z] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            shut.cells.insert([x, 64, z], Cell::Blocked);
+        }
+        assert_eq!(reach(&mut shut, [0, 64, 0], 30.0), [[0, 64, 0]]);
     }
 }

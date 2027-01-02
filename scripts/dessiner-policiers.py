@@ -2,8 +2,9 @@
 """Draws the police mod's 64x64 skins, in
 both/police/assets/police/textures/entity/: the four officers
 (officer_{1..4}.png), the two riot officers (riot_{1..2}.png), the delivery courier (courier.png), the four musicians
-of the brass band (musician_{1..4}.png), the happening's six musicians in red
-(happening_{1..6}.png), and gear.png, what they carry: the baton, the
+of the brass band (musician_{1..4}.png), the passing bands' six musicians
+(happening_{1..6}.png, and happening_{1..6}_jacket.png, the cloth the client
+tints with the band's colour), and gear.png, what they carry: the baton, the
 courier's bag, the trumpet, the drum and its stick, the shako, the riot
 police's shield and their van's lights. Also the 16x16 textures of what they
 drop, in textures/item/.
@@ -382,6 +383,8 @@ def draw_musician(person):
 # a black peaked cap with a red band for some. Each their own face.
 SCARLET = (204, 24, 36, 255)
 SCARLET_DARK = (150, 14, 26, 255)
+WHITE_CLOTH = (255, 255, 255, 255)
+GREY_CLOTH = (184, 184, 184, 255)
 HAPPENING = [
     {"skin": (234, 192, 164), "hair": (60, 40, 26), "eyes": (70, 110, 160), "style": "short", "vest": False, "cap": True, "gloves": False},
     {"skin": (120, 80, 56), "hair": (22, 18, 16), "eyes": (52, 34, 24), "style": "bun", "vest": False, "cap": False, "gloves": True},
@@ -439,6 +442,20 @@ def draw_happening(person):
         pixels[y + 1][x + 3] = GOLD
         pixels[y + 1][x + 4] = GOLD  # a plain badge
     return pixels
+
+
+def undress(pixels):
+    """The red of a happening's outfit apart, in white and grey: the client
+    draws it over the rest in the band's colour."""
+    rest, jacket = ([[CLEAR] * SIZE for _ in range(SIZE)] for _ in range(2))
+    cloth = {SCARLET: WHITE_CLOTH, SCARLET_DARK: GREY_CLOTH}
+    for y, row in enumerate(pixels):
+        for x, colour in enumerate(row):
+            if colour in cloth:
+                jacket[y][x] = cloth[colour]
+            else:
+                rest[y][x] = colour
+    return rest, jacket
 
 
 def draw_gear():
@@ -614,7 +631,7 @@ drawings["courier"] = draw_courier()
 for n, person in enumerate(MUSICIANS, 1):
     drawings[f"musician_{n}"] = draw_musician(person)
 for n, person in enumerate(HAPPENING, 1):
-    drawings[f"happening_{n}"] = draw_happening(person)
+    drawings[f"happening_{n}"], drawings[f"happening_{n}_jacket"] = undress(draw_happening(person))
 drawings["gear"] = draw_gear()
 drawings["../item/baton"] = icon(BATON_ICON, BATON_INK)
 drawings["../item/riot_baton"] = icon(RIOT_BATON_ICON, BATON_INK)

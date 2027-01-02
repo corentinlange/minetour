@@ -47,6 +47,9 @@ pub struct Fanfare {
     /// The player's UUID.
     pub owner: u128,
     pub musicians: Vec<Musician>,
+    /// The band's own name and jackets (0xRRGGBB), when it has them.
+    pub band: Option<String>,
+    pub jacket: Option<u32>,
 }
 
 impl Fanfare {
@@ -63,7 +66,7 @@ impl Fanfare {
                 ])
             })
             .collect();
-        let fanfare = Tag::compound([
+        let mut fanfare = Tag::compound([
             ("tune", Tag::String(self.tune.as_str().into())),
             ("name", Tag::String(self.name.as_str().into())),
             (
@@ -72,6 +75,14 @@ impl Fanfare {
             ),
             ("musicians", Tag::List(musicians)),
         ]);
+        if let Tag::Compound(fanfare) = &mut fanfare {
+            if let Some(band) = &self.band {
+                fanfare.insert("band".into(), Tag::String(band.as_str().into()));
+            }
+            if let Some(jacket) = self.jacket {
+                fanfare.insert("jacket".into(), Tag::Int(jacket as i32));
+            }
+        }
         Compound::from([("fanfare".into(), fanfare)])
     }
 
@@ -107,41 +118,53 @@ impl Fanfare {
         if musicians.is_empty() {
             return None;
         }
+        let jacket = match fanfare.get("jacket") {
+            Some(Tag::Int(n)) => Some(*n as u32),
+            _ => None,
+        };
         Some(Fanfare {
             tune,
             name,
             owner,
             musicians,
+            band: text("band"),
+            jacket,
         })
     }
 
-    /// The tooltip's line: « Fanfare · Les Saints · 7 musiciens ».
+    /// The tooltip's line: « Meute · Les Saints · 7 musiciens », « Fanfare »
+    /// for a band without a name.
     pub fn label(&self) -> String {
         let n = self.musicians.len();
         let who = if n == 1 { "musicien" } else { "musiciens" };
-        format!("Fanfare · {} · {n} {who}", self.name)
+        let band = self.band.as_deref().unwrap_or("Fanfare");
+        format!("{band} · {} · {n} {who}", self.name)
     }
 }
 
 /// What a thrown ball does where it lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landing {
-    /// An empty ball on a musician of the thrower's own happening: the band
-    /// goes in.
+    /// An empty ball on a band passing through: it goes in.
     Capture,
+    /// An empty ball on a band that another one is catching: it goes back to
+    /// its thrower.
+    Return,
     /// A full ball, wherever it lands: the band comes out.
     Release,
     /// An empty ball on anything else: it drops, as an item.
     Drop,
 }
 
-/// A ball, `full` or not, thrown by `thrower`, lands on a musician of the
-/// happening called by `caller` (None: on anything else).
-pub fn landing(full: bool, thrower: u128, caller: Option<u128>) -> Landing {
+/// What a ball, `full` or not, does on a band passing through (`free`), or
+/// beside one being caught (`taken`).
+pub fn landing(full: bool, free: bool, taken: bool) -> Landing {
     if full {
         Landing::Release
-    } else if caller == Some(thrower) {
+    } else if free {
         Landing::Capture
+    } else if taken {
+        Landing::Return
     } else {
         Landing::Drop
     }
@@ -384,7 +407,8 @@ impl Ledger {
     }
 
     /// The file: a line per ball, its owner, its tune and name and its
-    /// musicians (`part:outfit`), tab separated; `-` for an empty ball.
+    /// musicians (`part:outfit`), then the band's name and jackets when it
+    /// has them, tab separated; `-` for an empty ball.
     pub fn to_text(&self) -> String {
         let mut text = String::from(
             "# Fanfareballs out of their owners' inventories, given back at their next login.\n",
@@ -406,6 +430,11 @@ impl Ledger {
                         clean(&f.name),
                         musicians.join(" ")
                     ));
+                    if f.band.is_some() || f.jacket.is_some() {
+                        let band = clean(f.band.as_deref().unwrap_or_default());
+                        let jacket = f.jacket.map_or(String::new(), |j| format!("{j:06x}"));
+                        text.push_str(&format!("\t{band}\t{jacket}"));
+                    }
                 }
             }
             text.push('\n');
@@ -430,7 +459,8 @@ impl Ledger {
             };
             let fanfare = match fields[1..] {
                 ["-"] => None,
-                [tune, name, musicians] if !tune.is_empty() => {
+                [tune, name, musicians, ref own @ ..] if !tune.is_empty() && own.len() <= 2 => {
+                    let own = |n: usize| own.get(n).filter(|o| !o.is_empty());
                     let musicians: Option<Vec<Musician>> = musicians
                         .split(' ')
                         .filter(|m| !m.is_empty())
@@ -448,6 +478,8 @@ impl Ledger {
                             name: name.to_owned(),
                             owner,
                             musicians,
+                            band: own(0).map(|b| b.to_string()),
+                            jacket: own(1).and_then(|j| u32::from_str_radix(j, 16).ok()),
                         }),
                         _ => continue,
                     }
@@ -486,6 +518,16 @@ mod tests {
                     outfit: 3,
                 },
             ],
+            band: None,
+            jacket: None,
+        }
+    }
+
+    fn meute() -> Fanfare {
+        Fanfare {
+            band: Some("Meute".into()),
+            jacket: Some(0x1e3c96),
+            ..band()
         }
     }
 
@@ -495,6 +537,9 @@ mod tests {
         let data = band.to_nbt();
         assert_eq!(Fanfare::from_nbt(&data), Some(band.clone()));
         assert_eq!(band.label(), "Fanfare · Les Saints · 3 musiciens");
+        let meute = meute();
+        assert_eq!(Fanfare::from_nbt(&meute.to_nbt()), Some(meute.clone()));
+        assert_eq!(meute.label(), "Meute · Les Saints · 3 musiciens");
         let mut one = band.clone();
         one.musicians.truncate(1);
         assert_eq!(one.label(), "Fanfare · Les Saints · 1 musicien");
@@ -517,12 +562,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_caller_catches_their_band_and_a_full_ball_always_opens() {
-        assert_eq!(landing(false, ME, Some(ME)), Landing::Capture);
-        assert_eq!(landing(false, ME, Some(YOU)), Landing::Drop);
-        assert_eq!(landing(false, ME, None), Landing::Drop);
-        for caller in [Some(ME), Some(YOU), None] {
-            assert_eq!(landing(true, ME, caller), Landing::Release);
+    fn the_first_ball_catches_the_next_goes_back_and_a_full_one_opens() {
+        assert_eq!(landing(false, true, false), Landing::Capture);
+        assert_eq!(landing(false, false, true), Landing::Return);
+        assert_eq!(landing(false, false, false), Landing::Drop);
+        for (free, taken) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(landing(true, free, taken), Landing::Release);
         }
     }
 
@@ -684,10 +729,12 @@ mod tests {
         ledger.add(ME, Some(band()), Out::Released);
         ledger.add(ME, None, Out::Flying);
         ledger.add(YOU, Some(tabbed), Out::Capturing);
+        ledger.add(ME, Some(meute()), Out::Waiting);
         let text = ledger.to_text();
         let back = Ledger::from_text(&text);
         let waiting = back.waiting();
-        assert_eq!(waiting.len(), 3);
+        assert_eq!(waiting.len(), 4);
+        assert_eq!(back.get(waiting[3].0).unwrap().fanfare, Some(meute()));
         let entries: Vec<&Entry> = waiting
             .iter()
             .map(|(id, _)| back.get(*id).unwrap())
@@ -704,7 +751,7 @@ mod tests {
         assert_eq!(Ledger::from_text(&back.to_text()), back);
         // Lines that don't read are left out, the others kept.
         let messy = format!("{text}nonsense\n12\tsaints\tLes Saints\ttrumpet:x\n\n");
-        assert_eq!(Ledger::from_text(&messy).waiting().len(), 3);
+        assert_eq!(Ledger::from_text(&messy).waiting().len(), 4);
         assert_eq!(Ledger::from_text(""), Ledger::default());
     }
 }

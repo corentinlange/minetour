@@ -8,16 +8,19 @@
 //!
 //! Other mods call them with [`dispatch`]; `/police` calls them for testing.
 //! [`dial`] also answers for more services: a delivery courier who brings
-//! the caller a little something, a brass band that comes and plays for
-//! them, and the happening, a band in red that plays one of the instruments
-//! mod's tunes on its instruments.
+//! the caller a little something, and a brass band that comes and plays for
+//! them.
+//!
+//! Every week or so a band passes through a town where a player is, and plays
+//! one of the instruments mod's tunes on its instruments (`passing`, `tour`);
+//! the server's owner adds bands with a file each (`fanfares`).
 //!
 //! Players who play the instruments mod's instruments at night by the world
 //! spawn get a patrol too, after a neighbor's warning (`noise`). Whoever keeps
 //! hitting officers gets waves of reinforcements (`waves`).
 //!
-//! The Fanfareball, a brass ball to throw, catches a happening band called
-//! by its thrower and lets it out again where it is thrown (`balls`).
+//! The Fanfareball, a brass ball to throw, catches one of these bands and lets
+//! it out again where it is thrown (`balls`).
 //!
 //! Installed on the server and on every client (`side = "both"`): officers,
 //! courier and musicians are entity types of this mod (`police:officer_1`
@@ -31,12 +34,15 @@ mod ball_look;
 mod balls;
 mod client;
 mod config;
+mod fanfares;
 mod happening;
 mod loot;
 mod noise;
+mod passing;
 mod patrol;
 mod server;
 mod spot;
+mod tour;
 mod tune;
 mod vans;
 mod visit;
@@ -84,8 +90,7 @@ pub fn number() -> String {
 
 /// `caller` (a player's UUID) dials `number`: None when it is no service's
 /// number. Else the service's name, for the call screen ("Police",
-/// "Livraison", "Fanfare", "Happening"), and Ok with a sentence saying who
-/// is coming, or
+/// "Livraison", "Fanfare"), and Ok with a sentence saying who is coming, or
 /// Err with why nobody is (both in French). The police goes as with
 /// [`dispatch`]; the others have cooldowns of their own.
 pub fn dial(caller: u128, number: &str) -> Option<(String, Result<String, String>)> {
@@ -112,7 +117,7 @@ impl Hooks for PoliceMod {
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         channels.play_to_client(PayloadId(server::SWING.into()), Some(Arc::new(Swing)));
-        channels.play_to_client(PayloadId(balls::OUTFITS.into()), Some(Arc::new(Outfits)));
+        channels.play_to_client(PayloadId(server::CLOTHES.into()), Some(Arc::new(Clothes)));
     }
 
     fn register_entity_renderers(
@@ -150,7 +155,7 @@ impl Hooks for PoliceMod {
                 .renderers
                 .register(kind.to_string(), Arc::new(musician));
         }
-        // The happening's musicians: a type per instrument, in red outfits.
+        // The passing bands' musicians: a type per instrument.
         let outfits: Vec<String> = (1..=client::HAPPENING_OUTFITS)
             .map(|n| format!("police:entity/happening_{n}"))
             .collect();
@@ -188,6 +193,7 @@ impl Hooks for PoliceMod {
         let mut police = police();
         police.config = config;
         police.balls.load(host.world_dir());
+        police.passing.load(host.world_dir(), &dir);
         police.running = true;
     }
 
@@ -369,6 +375,13 @@ impl Hooks for PoliceMod {
         event
             .commands
             .push(Command::op("police [player:player]", 2));
+        for line in [
+            "fanfare venir [nom:word]",
+            "fanfare prochaine",
+            "fanfare recharger",
+        ] {
+            event.commands.push(Command::op(line, 2));
+        }
     }
 
     fn run_mod_command(
@@ -376,7 +389,30 @@ impl Hooks for PoliceMod {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
-        if event.command.literals.first().map(String::as_str) != Some("police") {
+        let words: Vec<&str> = event.command.literals.iter().map(String::as_str).collect();
+        if words.first() == Some(&"fanfare") {
+            let me = match event.source {
+                CommandSource::Player { player, .. } => Some(*player),
+                _ => None,
+            };
+            let name = match event.command.argument("nom") {
+                Some(CommandArgumentValue::String(name)) => Some(name.as_str()),
+                _ => None,
+            };
+            let lines = match words.get(1) {
+                Some(&"venir") => vec![police().invite(host, me, name)],
+                Some(&"prochaine") => vec![police().next_band(&*host)],
+                _ => police().reload_bands(&*host),
+            };
+            for line in lines {
+                match me {
+                    Some(me) => server::tell(host, me, &line),
+                    None => log::info!("police: {line}"),
+                }
+            }
+            return Flow::Cancel;
+        }
+        if words.first() != Some(&"police") {
             return Flow::Continue;
         }
         let named = event.command.argument("player").and_then(|v| match v {
@@ -457,24 +493,25 @@ impl IPayloadHandler for Swing {
     }
 }
 
-/// The client hears which outfit the musicians let out of a ball wear:
-/// entity ids and outfits.
-struct Outfits;
+/// The client hears what a band's musicians wear: entity ids, outfits and
+/// jackets.
+struct Clothes;
 
-impl IPayloadHandler for Outfits {
+impl IPayloadHandler for Clothes {
     fn handle(
         &self,
         payload: PayloadBytes,
         _: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
         let bytes = &payload.0;
-        let (each, rest) = bytes.as_chunks::<5>();
+        let (each, rest) = bytes.as_chunks::<8>();
         if !rest.is_empty() {
-            let error = format!("{}: {} bytes", balls::OUTFITS, bytes.len());
+            let error = format!("{}: {} bytes", server::CLOTHES, bytes.len());
             return Err(PayloadHandleError::Failed(error));
         }
-        for [a, b, c, d, outfit] in each {
-            client::wears(u32::from_le_bytes([*a, *b, *c, *d]), *outfit);
+        for &[i, j, k, l, outfit, r, g, b] in each {
+            let jacket = u32::from_be_bytes([0, r, g, b]);
+            client::wears(u32::from_le_bytes([i, j, k, l]), outfit, jacket);
         }
         Ok(())
     }
