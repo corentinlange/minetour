@@ -11,7 +11,7 @@ A phone for every player, GTA style. Installed on the server and on each player'
   mod is on an arrow. While a call rings, P opens the phone on the call, to answer or refuse with a
   click. Out, it it slides up at the bottom right, with the time, the world's time of day
   (`Minecraft : 14:32 · jour 12`, also in the status bar with a sun or a moon), the player's
-  number, unread badges and seven apps. The phone draws at about three quarters of the game's
+  number, unread badges and nine apps. The phone draws at about three quarters of the game's
   GUI scale, rounded so its pixels stay whole on screen: smaller text, more on each page. Put away
   and taken out again, it opens where it was (app, conversation, photo, scroll), unless that page
   has nothing to show any more: a call that ended goes back to the page before it. The world behind stays as it is: no grey veil, no blur. The home button under the
@@ -200,6 +200,22 @@ A phone for every player, GTA style. Installed on the server and on each player'
   (`data/smartphone/recipe/repair.json`, a vanilla transmute that keeps the stack's components;
   in the recipe book once a cracked phone is in the inventory). `src/crack.rs`.
 
+### Carte
+
+- The map shows only the land this player has seen: the chunks within 8 of them, as they go. The
+  rest is dark, dotted paper. Two players don't have the same map.
+- It follows the player, a white arrow turned the way they look. Dragged with the mouse, it stays
+  where it is put; the button with a cross goes back to the player, as does the phone put away in
+  the hand. The wheel, or + and -, zooms from 1/8 to 4 pixels a block. Under it, the
+  player's coordinates, or those of the place under the mouse and how far it is.
+- Points: « + Point ici », or a right click on the map, then a name (24 characters) and one of
+  eight colours. A point is clicked to rename it, change its colour, share or delete it. « Points »
+  lists them, the nearest first, with how far and which way. 64 a player at most.
+- A point is shared with a contact or the general chat: the message shows its name and how far it
+  is, with « Ajouter à ma carte ». Only the point goes, not the land around it.
+- The Nether has no map (« Pas de réseau ici. »), its roof would be all there is to see; nor has
+  any dimension with a ceiling. Points work in each dimension that has one.
+
 ### leboncoin
 
 The optional dependency `instruments` 0.1 (0.1.18 for the flute, clarinet, mellophone, tenor and
@@ -245,7 +261,7 @@ keeps it beside the world, in `smartphone/`:
 - `photos/<id>.png`, the photos, readable anywhere;
 - `voice/<id>.voice`, the voice messages: the voice chat's Opus frames, 20 ms each;
 - `index.json`: each photo's author, date and recipients; the photos printed, which anyone may then see; each player's deleted and new photos,
-  number, contacts, unread messages and when they were last on; the messages, and those to
+  number, contacts, points on the map, unread messages and when they were last on; the messages, and those to
   everyone, kept once (`general`), with the last one each player read.
 
 Phones ask the server for the photos they show (one PNG per message) and turn them into textures:
@@ -284,6 +300,19 @@ the client makes from the PNG (160 pixels on its longest side, the four pictures
 most), and the frame on the picture's edges. The first of its blocks removed drops the item, and
 the server removes the others at the next tick.
 
+The map is drawn by the client from the chunks it has (`src/chart.rs`): the colours of the game's own maps, with
+their shading from north to south and the depth of water. Two chunks a tick at most, and one that
+changes again after 3 seconds. Tiles of 256 x 256 blocks, a byte a block, are kept in
+`horizon-mod-data/smartphone/maps/<world>/<player>/<dimension>/` on the player's disk, compressed,
+128 in memory at most; a thread reads and writes them, every 30 seconds and when leaving. A player
+who changes computer starts a new map there. The phone shows one texture of 256 x 384, drawn again
+when the view leaves it or the land changes, twice a second at most. `<world>` is a random number the
+server keeps in `smartphone.txt` in the world's folder: a new world gets a blank map.
+
+The points are the server's, in `index.json`, with the world they are in: they follow the player
+from a computer to another. The server checks each: its name as plain text, its colour, its place within
+the world, a dimension that exists, one change every 200 ms and one share a second.
+
 The phone's camera for calls and video messages is a second view of the world, drawn by the game
 from where the phone is (two mixins on Horizon's world views, `src/mixins/`; a third draws the
 fisheye over the frame) and copied off the GPU
@@ -317,6 +346,8 @@ numbered, all sent in order, and the game plays them from a 0.7 s buffer (`src/j
   `src/capture.rs`, `src/mixins/`: the camera. `src/video.rs`: frames. `src/movie.rs`: video
   messages. `src/memo.rs`: voice messages. `src/frame.rs`: printed photos on the walls.
   `src/tube.rs`: YouTube's picture; `src/jitter.rs`: its frames played evenly.
+- `src/map.rs`: the map's tiles, colours, zoom and moves, testable without a game; `src/chart.rs`:
+  the land seen and the files.
 - `src/png.rs`, `src/image.rs`: pictures. `src/lens.rs` and `src/mixins/lens.rs`: the wide angle, a
   pass on the GPU over the game's picture (one table of the lens, read by the shader and, for a
   frame the pass couldn't draw on, by the CPU). `src/caption.rs`: captions and their pixel font.

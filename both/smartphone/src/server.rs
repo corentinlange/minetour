@@ -13,11 +13,12 @@ use crate::movie::{self, Movie};
 use crate::pose::{self, Hold};
 use crate::proto::{
     self, Album, Ask, Call, Directory, GENERAL, Glance, Line, Locate, Lookup, MemoLevel, Music,
-    Notice, NoticeKind, Peer, Person, Saved, Spot, Thread, Upload,
+    Notice, NoticeKind, Peer, Person, Place, Points, Saved, Spot, Thread, Upload,
 };
 use crate::shop::{self, Dice, Market, Offer, Till};
-use crate::store::{Message, Store};
+use crate::store::{Message, Store, clean_point_name, format_uuid, parse_uuid};
 use crate::tube::Tube;
+use crate::ui::POINT_COLOURS;
 use crate::voice::{self, Done, Job, Jukebox};
 use crate::{clock, png, video};
 use mod_api::{
@@ -55,6 +56,12 @@ const GLANCE_DISTANCE: f64 = 16.0;
 const TUBE_WAITING: usize = 30;
 /// The least time between two frames of a player's camera.
 const FRAME_PAUSE: Duration = Duration::from_millis(60);
+/// The least time between two changes of a player's points, and between two
+/// they share.
+const POINT_PAUSE: Duration = Duration::from_millis(200);
+const SHARE_PAUSE: Duration = Duration::from_secs(1);
+/// The edge of the world, in blocks: no point is past it.
+const WORLD_EDGE: u32 = 30_000_000;
 /// The least time between two haggles of a player.
 const HAGGLE_PAUSE: Duration = Duration::from_secs(1);
 
@@ -270,14 +277,19 @@ pub struct Server {
     /// What each phone held shows, as its player's game says; and what
     /// each player was told last of the phones they look at.
     glances: HashMap<u128, Glance>,
+    /// When each player last changed or shared a point.
+    last_point: HashMap<u128, Instant>,
     glanced: HashMap<u128, Vec<(u32, Glance)>>,
 }
 
 impl Server {
-    pub fn start(&mut self, dir: &Path) {
+    pub fn start(&mut self, dir: &Path, world: Option<PathBuf>) {
         self.bon_plan = Some(BonPlan::open(dir));
         match Store::open(dir) {
-            Ok(store) => self.store = Some(store),
+            Ok(mut store) => {
+                store.set_world(world.map_or(0, |w| world_id(&w)));
+                self.store = Some(store);
+            }
             // Starting empty would overwrite every gallery at the next save.
             Err(e) => log::error!("smartphone off: {}: {e}", dir.join("index.json").display()),
         }
@@ -321,6 +333,7 @@ impl Server {
         }
         self.presence(host, uuid, true);
         self.queue(uuid, proto::CALL, Call::Idle.write());
+        self.points(uuid);
         let left = self.left_handed.contains(&uuid);
         self.queue(uuid, proto::HAND, vec![u8::from(left)]);
         // How the others hold their phones, now.
@@ -471,6 +484,7 @@ impl Server {
         self.frames
             .retain(|(to, from), _| *to != uuid && *from != uuid);
         self.tube_frames.remove(&uuid);
+        self.last_point.remove(&uuid);
         self.presence(host, uuid, false);
     }
 
@@ -684,6 +698,56 @@ impl Server {
             }
             Ask::Text { to, text } => {
                 self.text(host, uuid, to, &text);
+                return;
+            }
+            Ask::AddPoint(place) => {
+                let place = Place {
+                    name: clean_point_name(&place.name),
+                    ..place
+                };
+                let known = place.at.iter().all(|v| v.unsigned_abs() <= WORLD_EDGE)
+                    && usize::from(place.colour) < POINT_COLOURS.len()
+                    && host.level(&place.dimension).is_some();
+                if !known || !self.point_in_time(uuid, POINT_PAUSE) {
+                    return;
+                }
+                let Some(store) = &mut self.store else {
+                    return;
+                };
+                let line = format!("Ajouté : {}", place.name);
+                if store.add_point(uuid, place) {
+                    save(store);
+                    self.notice(uuid, Notice::info(&line));
+                } else {
+                    self.notice(uuid, Notice::info("Carte pleine : fais du tri"));
+                }
+                self.points(uuid);
+                return;
+            }
+            Ask::EditPoint { id, name, colour } => {
+                let known = usize::from(colour) < POINT_COLOURS.len();
+                if known
+                    && self.point_in_time(uuid, POINT_PAUSE)
+                    && let Some(store) = &mut self.store
+                    && store.edit_point(uuid, id, &clean_point_name(&name), colour)
+                {
+                    save(store);
+                }
+                self.points(uuid);
+                return;
+            }
+            Ask::RemovePoint(id) => {
+                if self.point_in_time(uuid, POINT_PAUSE)
+                    && let Some(store) = &mut self.store
+                {
+                    store.remove_point(uuid, id);
+                    save(store);
+                }
+                self.points(uuid);
+                return;
+            }
+            Ask::SharePoint { id, to } => {
+                self.share_point(host, uuid, id, to);
                 return;
             }
             Ask::Thread(with) => {
@@ -1432,6 +1496,52 @@ impl Server {
         self.sent(host, from, to, NoticeKind::Text, &text, 0);
     }
 
+    /// Whether `who` may change or share a point now: not twice within
+    /// `pause`.
+    fn point_in_time(&mut self, who: u128, pause: Duration) -> bool {
+        let now = Instant::now();
+        if self.last_point.get(&who).is_some_and(|t| now - *t < pause) {
+            self.notice(who, Notice::info("Doucement, un à la fois !"));
+            return false;
+        }
+        self.last_point.insert(who, now);
+        true
+    }
+
+    /// Sends one of `from`'s points to `to`, as a message.
+    fn share_point(&mut self, host: &dyn ServerHost, from: u128, id: u32, to: u128) {
+        let points = self.store.as_ref().map(|s| s.points(from));
+        let point = points.and_then(|p| p.into_iter().find(|p| p.id == id));
+        let Some(point) = point else {
+            return;
+        };
+        if !self.may_write(from, to)
+            || !self.point_in_time(from, SHARE_PAUSE)
+            || !self.in_time(from, to)
+        {
+            return;
+        }
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let line = format!("t'a envoyé un point : {}", point.place.name);
+        store.share_point(from, to, clock::now_secs(), point.place);
+        save(store);
+        self.sent(host, from, to, NoticeKind::Text, &line, 0);
+    }
+
+    /// Sends `uuid` their points, and which world they are in.
+    fn points(&mut self, uuid: u128) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let points = Points {
+            world: store.world(),
+            points: store.points(uuid),
+        };
+        self.queue(uuid, proto::POINTS, points.write());
+    }
+
     fn may_write(&self, from: u128, to: u128) -> bool {
         self.store.as_ref().is_some_and(|s| s.may_write(from, to))
     }
@@ -1451,7 +1561,18 @@ impl Server {
                     String::new()
                 },
                 sent: m.sent,
-                text: m.text.clone(),
+                text: match &m.point {
+                    // Of a world that is no more: only its name is left.
+                    Some((world, place)) if *world != store.world() => {
+                        format!("Un point d'un autre monde : {}", place.name)
+                    }
+                    _ => m.text.clone(),
+                },
+                point: m
+                    .point
+                    .as_ref()
+                    .filter(|(world, _)| *world == store.world())
+                    .map(|(_, place)| place.clone()),
                 photo: m.photo,
                 clip: m.clip,
                 seconds: m.seconds,
@@ -1862,7 +1983,15 @@ impl Server {
     fn queue(&mut self, uuid: u128, id: &'static str, bytes: Vec<u8>) {
         let outbox = self.outbox.entry(uuid).or_default();
         // A newer gallery, directory, map or music replaces one not sent yet.
-        if [proto::ALBUM, proto::DIRECTORY, proto::LOCATE, proto::MUSIC].contains(&id) {
+        if [
+            proto::ALBUM,
+            proto::DIRECTORY,
+            proto::LOCATE,
+            proto::MUSIC,
+            proto::POINTS,
+        ]
+        .contains(&id)
+        {
             outbox.retain(|(waiting, _)| *waiting != id);
         }
         outbox.push_back((id, bytes));
@@ -2217,8 +2346,31 @@ fn preview(m: &Message) -> &str {
         "Message vocal"
     } else if m.photo != 0 {
         "Photo"
+    } else if m.point.is_some() {
+        "Point"
     } else {
         &m.text
+    }
+}
+
+/// The id of the world in `folder`, kept in it, drawn at random the first
+/// time: the phones keep their map under it, and a new world, even of the
+/// same seed, gets a blank one.
+fn world_id(folder: &Path) -> u128 {
+    let file = folder.join("smartphone.txt");
+    let kept = std::fs::read_to_string(&file).ok();
+    if let Some(id) = kept.and_then(|text| parse_uuid(text.trim())) {
+        return id;
+    }
+    let draw = || u128::from(RandomState::new().hash_one(Instant::now()));
+    let id = draw() << 64 | draw();
+    match std::fs::write(&file, format_uuid(id)) {
+        Ok(()) => id,
+        // Another one at each start would lose the maps each time.
+        Err(e) => {
+            log::error!("smartphone: writing {}: {e}", file.display());
+            0
+        }
     }
 }
 
@@ -2261,6 +2413,27 @@ mod tests {
             *last -= GENERAL_PAUSE;
         }
         assert!(server.in_time(7, GENERAL));
+    }
+
+    #[test]
+    fn a_world_keeps_its_id() {
+        let dir = std::env::temp_dir().join(format!("smartphone-world-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = world_id(&dir);
+        assert_ne!(id, 0);
+        assert_eq!(world_id(&dir), id);
+        std::fs::remove_file(dir.join("smartphone.txt")).unwrap();
+        assert_ne!(world_id(&dir), id);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(world_id(&dir), 0);
+    }
+
+    #[test]
+    fn points_take_a_pause() {
+        let mut server = Server::default();
+        assert!(server.point_in_time(7, SHARE_PAUSE));
+        assert!(!server.point_in_time(7, SHARE_PAUSE));
+        assert!(server.point_in_time(8, SHARE_PAUSE), "each their own");
     }
 
     #[test]

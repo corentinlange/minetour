@@ -49,6 +49,9 @@ pub const MEMO: &str = "smartphone:memo";
 /// Server to client: the voice message being recorded, as it goes
 /// ([`MemoLevel`]).
 pub const MEMO_LEVEL: &str = "smartphone:memo_level";
+/// Server to client: the world the player is in, and their points on its
+/// map ([`Points`]).
+pub const POINTS: &str = "smartphone:points";
 
 /// Who a message to every player of the server is to: no player's UUID.
 pub const GENERAL: u128 = 1;
@@ -232,6 +235,19 @@ pub enum Ask {
     },
     /// What the phone shows now, for the players who look at it.
     Screen(Glance),
+    /// Put a point on the player's map: one they set, or one sent to them.
+    AddPoint(Place),
+    EditPoint {
+        id: u32,
+        name: String,
+        colour: u8,
+    },
+    RemovePoint(u32),
+    /// Send one of the player's points to a player, or to everyone.
+    SharePoint {
+        id: u32,
+        to: u128,
+    },
 }
 
 /// What a phone held shows, as the players around may see it: the app,
@@ -451,6 +467,25 @@ impl Ask {
                 w.u8(36);
                 glance.put(&mut w);
             }
+            Ask::AddPoint(place) => {
+                w.u8(37);
+                place.put(&mut w);
+            }
+            Ask::EditPoint { id, name, colour } => {
+                w.u8(38);
+                w.u32(*id);
+                w.string(name);
+                w.u8(*colour);
+            }
+            Ask::RemovePoint(id) => {
+                w.u8(39);
+                w.u32(*id);
+            }
+            Ask::SharePoint { id, to } => {
+                w.u8(40);
+                w.u32(*id);
+                w.u128(*to);
+            }
         }
         w.0
     }
@@ -518,6 +553,17 @@ impl Ask {
                 height: r.u8()?,
             },
             36 => Ask::Screen(Glance::take(&mut r)?),
+            37 => Ask::AddPoint(Place::take(&mut r)?),
+            38 => Ask::EditPoint {
+                id: r.u32()?,
+                name: r.string()?,
+                colour: r.u8()?,
+            },
+            39 => Ask::RemovePoint(r.u32()?),
+            40 => Ask::SharePoint {
+                id: r.u32()?,
+                to: r.u128()?,
+            },
             _ => return None,
         };
         r.0.is_empty().then_some(ask)
@@ -764,7 +810,79 @@ impl Directory {
     }
 }
 
-/// A message in a conversation: a text, a photo or a video.
+/// A place on the map: only where it is, nothing of the land around.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub name: String,
+    /// One of the colours of `ui::POINT_COLOURS`.
+    pub colour: u8,
+    /// `minecraft:overworld`, ...
+    pub dimension: String,
+    /// The block: x and z.
+    pub at: [i32; 2],
+}
+
+impl Place {
+    fn put(&self, w: &mut Writer) {
+        w.string(&self.name);
+        w.u8(self.colour);
+        w.string(&self.dimension);
+        w.i32(self.at[0]);
+        w.i32(self.at[1]);
+    }
+
+    fn take(r: &mut Reader<'_>) -> Option<Place> {
+        Some(Place {
+            name: r.string()?,
+            colour: r.u8()?,
+            dimension: r.string()?,
+            at: [r.i32()?, r.i32()?],
+        })
+    }
+}
+
+/// A point on a player's map.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Point {
+    pub id: u32,
+    pub place: Place,
+}
+
+/// The world the player is in, which their phone keeps its map under, and
+/// their points in it, in the order they were added.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Points {
+    pub world: u128,
+    pub points: Vec<Point>,
+}
+
+impl Points {
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u128(self.world);
+        w.u16(self.points.len() as u16);
+        for point in &self.points {
+            w.u32(point.id);
+            point.place.put(&mut w);
+        }
+        w.0
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Points> {
+        let mut r = Reader(bytes);
+        let world = r.u128()?;
+        let mut points = Vec::new();
+        for _ in 0..r.u16()? {
+            points.push(Point {
+                id: r.u32()?,
+                place: Place::take(&mut r)?,
+            });
+        }
+        r.0.is_empty().then_some(Points { world, points })
+    }
+}
+
+/// A message in a conversation: a text, a photo, a video or a point.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Line {
     /// Sent by the player, not to them.
@@ -782,6 +900,8 @@ pub struct Line {
     /// The voice message sent, 0 for none, and its waveform.
     pub memo: u32,
     pub wave: Vec<u8>,
+    /// The point sent.
+    pub point: Option<Place>,
 }
 
 /// The last messages with `with`, or to everyone ([`GENERAL`]), oldest
@@ -808,6 +928,10 @@ impl Thread {
             w.u32(line.memo);
             w.u8(line.wave.len().min(255) as u8);
             w.0.extend(line.wave.iter().take(255));
+            w.u8(u8::from(line.point.is_some()));
+            if let Some(place) = &line.point {
+                place.put(&mut w);
+            }
         }
         w.0
     }
@@ -831,6 +955,10 @@ impl Thread {
                         let wave = r.0.get(..len)?.to_vec();
                         r.0 = &r.0[len..];
                         wave
+                    },
+                    point: match r.u8()? {
+                        0 => None,
+                        _ => Some(Place::take(&mut r)?),
                     },
                 })
             })
@@ -1313,6 +1441,9 @@ impl Writer {
     fn u32(&mut self, v: u32) {
         self.0.extend(v.to_be_bytes());
     }
+    fn i32(&mut self, v: i32) {
+        self.0.extend(v.to_be_bytes());
+    }
     fn i64(&mut self, v: i64) {
         self.0.extend(v.to_be_bytes());
     }
@@ -1350,6 +1481,9 @@ impl Reader<'_> {
     fn u32(&mut self) -> Option<u32> {
         self.take().map(u32::from_be_bytes)
     }
+    fn i32(&mut self) -> Option<i32> {
+        self.take().map(i32::from_be_bytes)
+    }
     fn i64(&mut self) -> Option<i64> {
         self.take().map(i64::from_be_bytes)
     }
@@ -1370,6 +1504,29 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn place() -> Place {
+        Place {
+            name: "La buvette".into(),
+            colour: 2,
+            dimension: "minecraft:overworld".into(),
+            at: [-1204, 88],
+        }
+    }
+
+    #[test]
+    fn points_round_trip() {
+        let points = Points {
+            world: 1 << 100,
+            points: vec![Point {
+                id: 4,
+                place: place(),
+            }],
+        };
+        let bytes = points.write();
+        assert_eq!(Points::read(&bytes), Some(points));
+        assert_eq!(Points::read(&bytes[..bytes.len() - 1]), None);
+    }
 
     #[test]
     fn asks_round_trip() {
@@ -1436,6 +1593,17 @@ mod tests {
                 total: 180,
                 paused: true,
             }),
+            Ask::AddPoint(place()),
+            Ask::EditPoint {
+                id: 20,
+                name: "Chez Mémé".into(),
+                colour: 3,
+            },
+            Ask::RemovePoint(21),
+            Ask::SharePoint {
+                id: 22,
+                to: GENERAL,
+            },
         ] {
             assert_eq!(Ask::read(&ask.write()), Some(ask));
         }
@@ -1592,6 +1760,11 @@ mod tests {
                     seconds: 12,
                     memo: 4,
                     wave: vec![0, 90, 255],
+                    ..Line::default()
+                },
+                Line {
+                    sent: 9,
+                    point: Some(place()),
                     ..Line::default()
                 },
             ],

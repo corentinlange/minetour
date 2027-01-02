@@ -11,6 +11,7 @@
 mod calls;
 mod caption;
 pub mod capture;
+mod chart;
 mod client;
 mod clock;
 mod crack;
@@ -23,6 +24,7 @@ mod jitter;
 mod json;
 pub mod lens;
 mod locate;
+mod map;
 mod memo;
 mod movie;
 mod png;
@@ -144,6 +146,7 @@ impl Hooks for Smartphone {
             proto::MEMO_LEVEL,
             proto::HAND,
             proto::GLANCE,
+            proto::POINTS,
         ] {
             let handler = ToClient {
                 client: self.client.clone(),
@@ -155,11 +158,11 @@ impl Hooks for Smartphone {
 
     // ---- Server ----
 
-    fn server_started(&self, _: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+    fn server_started(&self, host: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
         let dir = std::env::current_dir()
             .unwrap_or_default()
             .join("smartphone");
-        self.server.lock().unwrap().start(&dir);
+        self.server.lock().unwrap().start(&dir, host.world_dir());
     }
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
@@ -727,6 +730,11 @@ impl IPayloadHandler for ToClient {
             proto::GLANCE => {
                 if let Some(glances) = proto::read_glances(bytes) {
                     client.glances_received(glances);
+                }
+            }
+            proto::POINTS => {
+                if let Some(points) = proto::Points::read(bytes) {
+                    client.points_received(points);
                 }
             }
             proto::MEMO_LEVEL => {

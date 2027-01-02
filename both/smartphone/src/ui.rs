@@ -1,11 +1,13 @@
 //! The phone on screen: what to draw where, and what each place does when
 //! clicked. Built as a plain list from the phone's state, so drawing and
 //! clicking always agree, and it can be tested without a game.
+use crate::chart::Signal;
 use crate::clock::{GameTime, Local};
 use crate::field::{self, Field};
+use crate::map::{Look, PAPER, SHEET, Sheet};
 use crate::proto::{
-    Album, Call, Dialed, Directory, GENERAL, Glance, Line, Locate, Lookup, Music, Person, Shop,
-    Spot, Thread,
+    Album, Call, Dialed, Directory, GENERAL, Glance, Line, Locate, Lookup, Music, Person, Place,
+    Point, Shop, Spot, Thread,
 };
 use crate::shop::{CONDITIONS, RARITIES, RARITY_COLOURS};
 use std::collections::HashMap;
@@ -53,6 +55,18 @@ pub enum Page {
     },
     /// Who the player sees on the map, and who sees them.
     Locate,
+    /// The map of what the player saw.
+    Map,
+    /// Their points on it, as a list.
+    Points {
+        scroll: usize,
+    },
+    /// One of them, by its id, or 0 for a new one; opened from the list.
+    Point {
+        id: u32,
+        listed: bool,
+        confirm: bool,
+    },
     Music,
     /// leboncoin: instruments for sale.
     Shop,
@@ -89,6 +103,8 @@ pub enum Pick {
     Call,
     /// Asks them to share their position.
     Locate,
+    /// Sends them this point of the map.
+    Point(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +202,26 @@ pub enum Click {
     Print(u32),
     /// Print the photo at this size, in blocks.
     PrintAt(u32, [u8; 2]),
+    Map,
+    /// The map itself: held, it moves with the mouse.
+    Land,
+    /// Closer (true) or farther.
+    MapZoom(bool),
+    /// The map goes along with the player again.
+    MapFollow,
+    /// A new point where the player is.
+    PointHere,
+    Points,
+    Point(u32),
+    /// The colour of the point shown.
+    PointColour(u8),
+    /// Keeps the point shown: put on the map, or changed.
+    SavePoint,
+    DeletePoint(u32),
+    /// The point shown, on the map.
+    ShowPoint,
+    /// Put the point of this message of the conversation on the map.
+    AddPoint(usize),
 }
 
 /// A voice message being recorded, as the phone shows it: how long, how
@@ -333,6 +369,21 @@ pub struct View<'a> {
     pub heard: Option<Heard>,
     /// The next photo's shape, `16:9`.
     pub format: String,
+    pub map: MapView<'a>,
+    /// The name of the point shown.
+    pub point_name: &'a Field,
+}
+
+/// The map, as the phone shows it.
+#[derive(Clone, Copy, Default)]
+pub struct MapView<'a> {
+    pub signal: Signal,
+    pub look: Look,
+    /// What its texture shows.
+    pub sheet: Option<Sheet>,
+    pub points: &'a [Point],
+    /// The point shown: a new one, or one being changed.
+    pub pin: Option<&'a Place>,
 }
 
 /// The video the player plays, among [`View::videos`].
@@ -452,6 +503,18 @@ pub const THUMB_TEXTURE: &str = "smartphone:thumb";
 pub const PHOTO_TEXTURE: &str = "smartphone:photo";
 /// The photo just taken, with its caption.
 pub const SHOT_TEXTURE: &str = "smartphone:shot";
+pub const MAP_TEXTURE: &str = "smartphone:map";
+/// The colours a point may have.
+pub const POINT_COLOURS: [u32; 8] = [
+    0xffe5_3935,
+    0xfffb_8c00,
+    0xffff_d54f,
+    0xff43_a047,
+    0xff26_c6da,
+    0xff1e_88e5,
+    0xffab_47bc,
+    0xffff_8fc0,
+];
 const WHITE: u32 = 0xffff_ffff;
 const GREY: u32 = 0xffb8_bcc8;
 const RED: u32 = 0xffe5_3935;
@@ -492,6 +555,18 @@ pub fn screen_rect(phone: Rect) -> Rect {
         phone[2] - 12.0,
         phone[3] - 36.0,
     ]
+}
+
+/// The screen under its status bar.
+pub fn content_rect(screen: Rect) -> Rect {
+    let [x, y, w, h] = screen;
+    [x, y + 11.0, w, h - 11.0]
+}
+
+/// The map on its page, over the line of coordinates.
+pub fn map_area(content: Rect) -> Rect {
+    let [x, y, w, h] = content;
+    [x, y + HEADER, w, h - HEADER - 12.0]
 }
 
 /// How many rows of the gallery fit, and how many there are.
@@ -542,7 +617,7 @@ pub fn build(view: &View) -> Vec<Widget> {
     b.gradient(screen, 0xff23_3e8a, 0xffc0_6e7e);
     b.push(screen, Paint::Clip, None);
     status_bar(&mut b, screen, view);
-    let content = [screen[0], screen[1] + 11.0, screen[2], screen[3] - 11.0];
+    let content = content_rect(screen);
     match view.page {
         Page::Home => home_page(&mut b, content, view),
         Page::Gallery { scroll, pick } => gallery(&mut b, content, view, *scroll, pick),
@@ -558,6 +633,9 @@ pub fn build(view: &View) -> Vec<Widget> {
         Page::Call => call(&mut b, content, view),
         Page::Picture { chat, .. } => chat_page(&mut b, content, view, *chat),
         Page::Locate => locate(&mut b, content, view),
+        Page::Map => map(&mut b, content, view),
+        Page::Points { scroll } => points(&mut b, content, view, *scroll),
+        Page::Point { id, confirm, .. } => point(&mut b, content, view, *id, *confirm),
         Page::Music => music(&mut b, content, view),
         Page::Shop => shop(&mut b, content, view),
         Page::Ad(id) => ad(&mut b, content, view, *id),
@@ -689,6 +767,7 @@ fn home_page(b: &mut Builder, content: Rect, view: &View) {
             "Localiser",
             view.locate.asked_by.len(),
         ),
+        (Click::Map, "minecraft:filled_map", 0xff5d_8a3a, "Carte", 0),
         (Click::Music, "minecraft:jukebox", 0xffff_8f00, "Musique", 0),
         // Its icon is drawn below: a house outline, not an item.
         (Click::Shop, "", ORANGE, "leboncoin", 0),
@@ -857,11 +936,12 @@ fn contacts(b: &mut Builder, content: Rect, view: &View, pick: Pick) {
         Pick::Photo(_) => "Envoyer à...",
         Pick::Call => "Ajouter à l'appel",
         Pick::Locate => "Localiser qui ?",
+        Pick::Point(_) => "Partager avec...",
     };
     header(b, content, title);
     let [x, y, w, h] = content;
-    // A photo may go to everyone too.
-    let to_all = matches!(pick, Pick::Photo(_));
+    // A photo or a point may go to everyone too.
+    let to_all = matches!(pick, Pick::Photo(_) | Pick::Point(_));
     let people = view.directory.people.iter();
     let mut people: Vec<_> = people
         .filter(|p| p.contact || (to_all && p.uuid == GENERAL))
@@ -1287,9 +1367,18 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
     };
     let width = w - 24.0;
     let mut bottom = hint[1] - 2.0;
-    for line in thread.lines.iter().rev().skip(view.older) {
+    for (i, line) in thread.lines.iter().enumerate().rev().skip(view.older) {
         let mut texts = Vec::new();
-        let [bw, bh] = if line.memo != 0 {
+        let [bw, bh] = if let Some(place) = &line.point {
+            [
+                width.min(132.0),
+                if offered(view, line, place) {
+                    41.0
+                } else {
+                    24.0
+                },
+            ]
+        } else if line.memo != 0 {
             [width.min(120.0), 18.0]
         } else if line.clip != 0 {
             [68.0, 40.0]
@@ -1331,6 +1420,16 @@ fn chat_page(b: &mut Builder, content: Rect, view: &View, with: u128) {
             continue;
         }
         b.fill(bubble, colour);
+        if let Some(place) = &line.point {
+            point_bubble(b, view, bubble, place);
+            if offered(view, line, place) {
+                let add = [bubble[0] + 3.0, at_y + 24.0, bw - 6.0, 14.0];
+                b.fill(add, GREEN);
+                b.text(add, "Ajouter à ma carte", WHITE, true);
+                b.click(add, Click::AddPoint(i));
+            }
+            continue;
+        }
         let inner = [bubble[0] + 2.0, at_y + 2.0, bw - 4.0, bh - 4.0];
         if line.clip != 0 {
             poster(b, view, inner, line.clip);
@@ -1616,6 +1715,323 @@ fn locate(b: &mut Builder, content: Rect, view: &View) {
     }
 }
 
+/// The map of what the player saw, with them and their points on it.
+fn map(b: &mut Builder, content: Rect, view: &View) {
+    header(b, content, "Carte");
+    let [x, y, w, h] = content;
+    b.button([x + w - 47.0, y + 2.0, 44.0, 14.0], "Points", Click::Points);
+    let area = map_area(content);
+    let [ax, ay, aw, ah] = area;
+    b.fill(
+        area,
+        0xff00_0000 | u32::from_be_bytes([0, PAPER[0], PAPER[1], PAPER[2]]),
+    );
+    let line = [x, ay + ah, w, h - HEADER - ah];
+    b.fill(line, 0xc010_1218);
+    let line = [x + 2.0, line[1] + 2.0, w - 4.0, 9.0];
+    let MapView { look, points, .. } = view.map;
+    let middle = ay + (ah / 2.0).floor();
+    match view.map.signal {
+        Signal::On => {}
+        Signal::Searching => {
+            b.text([x, middle, w, 9.0], "Recherche du réseau...", GREY, true);
+            return;
+        }
+        Signal::Lost => {
+            b.text(
+                [x, middle - 12.0, w, 9.0],
+                "Pas de réseau ici.",
+                WHITE,
+                true,
+            );
+            b.text([x, middle, w, 9.0], "Même les ondes", GREY, true);
+            b.text([x, middle + 10.0, w, 9.0], "ont trop chaud.", GREY, true);
+            return;
+        }
+    }
+
+    // Two clips don't nest: the screen's is set again after the map's.
+    b.push(content, Paint::Unclip, None);
+    b.push(area, Paint::Clip, None);
+    if let Some(sheet) = view.map.sheet {
+        let name = MAP_TEXTURE.to_owned();
+        let size = SHEET.map(|n| n as f32);
+        b.push(sheet.rect(&look, area), Paint::Sprite { name, size }, None);
+    }
+    b.click(area, Click::Land);
+    let over = inside(area, view.mouse);
+    let mut pointed = None;
+    for point in points {
+        if view
+            .here
+            .is_none_or(|h| h.dimension != point.place.dimension)
+        {
+            continue;
+        }
+        let [px, py] = look.on_screen(area, middle_of(&point.place));
+        if px < ax - 4.0 || px > ax + aw + 4.0 || py < ay || py > ay + ah + 10.0 {
+            continue;
+        }
+        let head = pin(b, [px, py], point.place.colour);
+        b.click(head, Click::Point(point.id));
+        if over && inside(head, view.mouse) {
+            pointed = Some((&point.place, head));
+        }
+    }
+    if let Some(here) = view.here {
+        let [px, py] = look.on_screen(area, [here.pos[0], here.pos[2]]);
+        let arrow = Paint::Arrow {
+            degrees: here.yaw + 180.0,
+            colour: WHITE,
+        };
+        b.push([px - 7.0, py - 7.0, 14.0, 14.0], arrow, None);
+    }
+    if let Some((place, head)) = pointed {
+        let wide = place.name.chars().count() as f32 * CHAR + 6.0;
+        let left = (head[0] + head[2] / 2.0 - wide / 2.0).clamp(ax, (ax + aw - wide).max(ax));
+        let label = [left.floor(), (head[1] - 12.0).max(ay), wide, 11.0];
+        b.fill(label, 0xe010_1218);
+        b.text(label, &place.name, WHITE, true);
+    }
+    b.push(area, Paint::Unclip, None);
+    b.push(content, Paint::Clip, None);
+
+    let button = |b: &mut Builder, rect: Rect, label: &str, click: Click| {
+        b.fill(rect, 0xd020_232b);
+        b.text(rect, label, WHITE, true);
+        b.click(rect, click);
+    };
+    let bottom = ay + ah - 18.0;
+    button(
+        b,
+        [x + 3.0, bottom, 74.0, 15.0],
+        "+ Point ici",
+        Click::PointHere,
+    );
+    let right = x + w - 18.0;
+    let follow = [right, bottom, 15.0, 15.0];
+    button(b, follow, "", Click::MapFollow);
+    let lit = if look.follow { 0xff64_b5f6 } else { WHITE };
+    b.fill([right + 7.0, bottom + 2.0, 1.0, 11.0], lit);
+    b.fill([right + 2.0, bottom + 7.0, 11.0, 1.0], lit);
+    b.fill([right + 5.0, bottom + 5.0, 5.0, 5.0], lit);
+    button(
+        b,
+        [right, bottom - 18.0, 15.0, 15.0],
+        "-",
+        Click::MapZoom(false),
+    );
+    button(
+        b,
+        [right, bottom - 35.0, 15.0, 15.0],
+        "+",
+        Click::MapZoom(true),
+    );
+
+    let Some(here) = view.here else {
+        return;
+    };
+    let text = if let Some((place, _)) = pointed {
+        format!(
+            "{} · {}",
+            at_text(place.at),
+            blocks(view.here, &spot_of(place, here))
+        )
+    } else if over {
+        let at = look.spot(area, view.mouse).map(|v| v.floor() as i32);
+        let far =
+            (f64::from(at[0]) + 0.5 - here.pos[0]).hypot(f64::from(at[1]) + 0.5 - here.pos[2]);
+        format!("{} · {}", at_text(at), blocks_of(far.round() as u32))
+    } else {
+        let [px, py, pz] = here.pos.map(|v| v.floor() as i32);
+        format!("X {px}  Y {py}  Z {pz}")
+    };
+    b.text(line, &cut(&text, (line[2] / CHAR) as usize), GREY, true);
+}
+
+/// `-1204, 88`: a block's x and z.
+fn at_text([x, z]: [i32; 2]) -> String {
+    format!("{x}, {z}")
+}
+
+/// The middle of a point's block.
+fn middle_of(place: &Place) -> [f64; 2] {
+    place.at.map(|v| f64::from(v) + 0.5)
+}
+
+/// A place as a position at the player's own height: how far it is, and
+/// which way, is said as of the players they see.
+fn spot_of(place: &Place, here: &Here) -> Spot {
+    let [x, z] = middle_of(place);
+    Spot {
+        uuid: 0,
+        name: place.name.clone(),
+        dimension: place.dimension.clone(),
+        pos: [x, here.pos[1], z],
+    }
+}
+
+fn point_colour(colour: u8) -> u32 {
+    POINT_COLOURS[usize::from(colour) % POINT_COLOURS.len()]
+}
+
+/// A pin of a point's colour, its tip at `at`. Where its head is.
+fn pin(b: &mut Builder, at: [f32; 2], colour: u8) -> Rect {
+    let [x, y] = at.map(f32::floor);
+    let (edge, colour) = (0xff10_1218, point_colour(colour));
+    b.fill([x - 3.0, y - 11.0, 6.0, 8.0], edge);
+    b.fill([x - 4.0, y - 10.0, 8.0, 6.0], edge);
+    b.fill([x - 2.0, y - 3.0, 4.0, 2.0], edge);
+    b.fill([x - 1.0, y - 1.0, 2.0, 1.0], edge);
+    b.fill([x - 2.0, y - 10.0, 4.0, 6.0], colour);
+    b.fill([x - 3.0, y - 9.0, 6.0, 4.0], colour);
+    b.fill([x - 1.0, y - 4.0, 2.0, 2.0], colour);
+    b.fill([x - 1.0, y - 8.0, 2.0, 2.0], WHITE);
+    [x - 5.0, y - 12.0, 10.0, 12.0]
+}
+
+/// The player's points, the nearest first, `scroll` of them passed.
+fn points(b: &mut Builder, content: Rect, view: &View, scroll: usize) {
+    header(b, content, "Mes points");
+    let [x, y, w, h] = content;
+    if view.map.points.is_empty() {
+        let middle = y + 60.0;
+        b.text([x, middle, w, 9.0], "Aucun point.", WHITE, true);
+        b.text(
+            [x, middle + 14.0, w, 9.0],
+            "Clic droit sur la carte",
+            GREY,
+            true,
+        );
+        b.text([x, middle + 24.0, w, 9.0], "pour en poser un.", GREY, true);
+        return;
+    }
+    let way = |p: &Point| view.here.and_then(|h| bearing(h, &spot_of(&p.place, h)));
+    let mut points: Vec<_> = view.map.points.iter().map(|p| (way(p), p)).collect();
+    points.sort_by_key(|(way, _)| way.map_or(u32::MAX, |(far, _)| far));
+    let room = ((w - 46.0) / CHAR) as usize;
+    for (i, (way, point)) in points.into_iter().skip(scroll).enumerate() {
+        let row = [x + 3.0, y + HEADER + 3.0 + i as f32 * 22.0, w - 6.0, 20.0];
+        if row[1] + row[3] > y + h {
+            break;
+        }
+        b.fill(row, 0x3000_0000);
+        pin(b, [row[0] + 10.0, row[1] + 16.0], point.place.colour);
+        let text = [row[0] + 20.0, row[1] + 2.0, row[2] - 40.0, 9.0];
+        b.text(text, &cut(&point.place.name, room), WHITE, false);
+        let far = match way {
+            Some((far, _)) => blocks_of(far),
+            None => dimension_name(&point.place.dimension),
+        };
+        b.text([text[0], text[1] + 9.0, text[2], 9.0], &far, GREY, false);
+        if let Some((_, degrees)) = way {
+            let arrow = Paint::Arrow {
+                degrees,
+                colour: point_colour(point.place.colour),
+            };
+            b.push(
+                [row[0] + row[2] - 18.0, row[1] + 3.0, 14.0, 14.0],
+                arrow,
+                None,
+            );
+        }
+        b.click(row, Click::Point(point.id));
+    }
+}
+
+/// Point `id`, or a new one: its name and colour, where it is, and what to
+/// do with it.
+fn point(b: &mut Builder, content: Rect, view: &View, id: u32, confirm: bool) {
+    let kept = view.map.points.iter().find(|p| p.id == id);
+    let title = if kept.is_some() {
+        "Point"
+    } else {
+        "Nouveau point"
+    };
+    header(b, content, title);
+    let [x, y, w, _] = content;
+    let Some(place) = view.map.pin else {
+        return;
+    };
+    let mut line = y + HEADER + 6.0;
+    let field = [x + 3.0, line, w - 6.0, 13.0];
+    text_field(b, field, view.point_name, "Nom du point", view.blink);
+    line += 19.0;
+    let pitch = ((w - 6.0) / POINT_COLOURS.len() as f32).floor();
+    let side = (pitch - 3.0).min(16.0);
+    let left = x + ((w - pitch * POINT_COLOURS.len() as f32 + pitch - side) / 2.0).floor();
+    for (i, colour) in POINT_COLOURS.into_iter().enumerate() {
+        let tile = [left + pitch * i as f32, line, side, side];
+        if i == usize::from(place.colour) {
+            b.fill(
+                [tile[0] - 1.0, tile[1] - 1.0, side + 2.0, side + 2.0],
+                WHITE,
+            );
+        }
+        b.fill(tile, colour);
+        b.click(tile, Click::PointColour(i as u8));
+    }
+    line += side + 7.0;
+    b.text([x, line, w, 9.0], &at_text(place.at), WHITE, true);
+    let far = view.here.map(|h| blocks(view.here, &spot_of(place, h)));
+    b.text(
+        [x, line + 11.0, w, 9.0],
+        &far.unwrap_or_default(),
+        GREY,
+        true,
+    );
+    line += 27.0;
+    let mut button = |label: &str, colour: u32, click: Click| {
+        let rect = [x + 3.0, line, w - 6.0, 16.0];
+        b.fill(rect, colour);
+        b.text(rect, label, WHITE, true);
+        b.click(rect, click);
+        line += 19.0;
+    };
+    let Some(kept) = kept else {
+        button("Poser le point", GREEN, Click::SavePoint);
+        return;
+    };
+    if kept.place.colour != place.colour || kept.place.name != view.point_name.text() {
+        button("Enregistrer", BLUE, Click::SavePoint);
+    }
+    button("Voir sur la carte", BUTTON, Click::ShowPoint);
+    button("Partager", BUTTON, Click::Pick(Pick::Point(id)));
+    let delete = if confirm { "Vraiment ?" } else { "Supprimer" };
+    button(
+        delete,
+        if confirm { RED } else { BUTTON },
+        Click::DeletePoint(id),
+    );
+}
+
+/// Whether the phone offers to add the point of a message: one from
+/// someone else, not on the map yet.
+fn offered(view: &View, line: &Line, place: &Place) -> bool {
+    let there = |p: &Point| p.place.at == place.at && p.place.dimension == place.dimension;
+    !line.mine && !view.map.points.iter().any(there)
+}
+
+/// A point sent: its name, where it is and how far.
+fn point_bubble(b: &mut Builder, view: &View, bubble: Rect, place: &Place) {
+    let [x, y, w, _] = bubble;
+    b.fill([x + 3.0, y + 3.0, 13.0, 18.0], 0xc010_1218);
+    pin(b, [x + 9.5, y + 18.0], place.colour);
+    let text = [x + 19.0, y + 3.0, w - 21.0, 9.0];
+    let room = (text[2] / CHAR) as usize;
+    b.text(text, &cut(&place.name, room), WHITE, false);
+    let far = match view.here {
+        Some(here) => blocks(view.here, &spot_of(place, here)),
+        None => at_text(place.at),
+    };
+    b.text(
+        [text[0], y + 13.0, text[2], 9.0],
+        &cut(&far, room),
+        GREY,
+        false,
+    );
+}
+
 /// A compass to the nearest of those the player sees, at the top of
 /// `area`: the cardinal points turn as they look, the needle points to
 /// them, with how far and how much higher. Where the next line goes.
@@ -1730,6 +2146,7 @@ pub fn app_name(page: &Page) -> &'static str {
         Page::Messages | Page::Chat(_) | Page::Picture { .. } => "Messages",
         Page::Dialer | Page::Dialing(_) | Page::Call => "Téléphone",
         Page::Locate => "Localiser",
+        Page::Map | Page::Points { .. } | Page::Point { .. } => "Carte",
         Page::Music | Page::Watch { .. } => "Musique et vidéos",
         Page::Shop | Page::Ad(_) => "leboncoin",
         Page::Seen { .. } => "Téléphone",
@@ -1830,6 +2247,8 @@ pub fn glance(glance: &Glance, size: [f32; 2], now: Local, unix: i64) -> Vec<Wid
         speaking: None,
         heard: None,
         format: String::new(),
+        map: MapView::default(),
+        point_name: &Field::default(),
     })
 }
 
@@ -2874,8 +3293,8 @@ mod tests {
             lookup: None,
             dialed,
             draft,
-            message: &Field::filled(draft),
-            search: &Field::filled(draft),
+            message: &Field::holding(draft),
+            search: &Field::holding(draft),
             caption: &Field::default(),
             blink: true,
             shot: None,
@@ -2898,6 +3317,8 @@ mod tests {
             speaking: None,
             heard: None,
             format: "16:9".into(),
+            map: MapView::default(),
+            point_name: &Field::default(),
         })
     }
 
@@ -2955,6 +3376,8 @@ mod tests {
             speaking: None,
             heard: None,
             format: "16:9".into(),
+            map: MapView::default(),
+            point_name: &Field::default(),
         })
     }
 
@@ -3395,7 +3818,7 @@ mod tests {
         assert!(texts(&b.0).is_empty());
         assert!(b.0.iter().any(|w| matches!(w.paint, Paint::Caret { .. })));
         // Clicked: framed in blue, the caret after what is typed.
-        let mut field = Field::filled("bonjour toi");
+        let mut field = Field::holding("bonjour toi");
         field.activate();
         field.key("key.keyboard.left");
         let mut b = Builder::default();
@@ -3596,6 +4019,8 @@ mod tests {
             speaking: None,
             heard: None,
             format: "16:9".into(),
+            map: MapView::default(),
+            point_name: &Field::default(),
         })
     }
 
