@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "cases:block/medium_case"
+    },
+    "facing=east": {
+      "model": "cases:block/medium_case",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "cases:block/medium_case",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "cases:block/medium_case",
+      "y": 270
+    }
+  }
+}

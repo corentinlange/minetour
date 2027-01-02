@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "LIL",
+    "WCW",
+    "LBL"
+  ],
+  "key": {
+    "L": "minecraft:leather",
+    "I": "minecraft:iron_ingot",
+    "W": "#minecraft:wool",
+    "C": "minecraft:chest",
+    "B": "minecraft:iron_block"
+  },
+  "result": {
+    "id": "cases:large_case",
+    "count": 1
+  }
+}

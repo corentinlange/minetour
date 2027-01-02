@@ -1,0 +1,10 @@
+{
+  "title": "itemGroup.cases.cases",
+  "icon": "cases:medium_case",
+  "items": [
+    "cases:small_case",
+    "cases:medium_case",
+    "cases:large_case",
+    "cases:huge_case"
+  ]
+}

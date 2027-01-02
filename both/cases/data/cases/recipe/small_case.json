@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "LSL",
+    "LWL"
+  ],
+  "key": {
+    "L": "minecraft:leather",
+    "S": "minecraft:string",
+    "W": "#minecraft:wool"
+  },
+  "result": {
+    "id": "cases:small_case",
+    "count": 1
+  }
+}
