@@ -61,10 +61,12 @@ pub const ACCURACY_BARS: i64 = 8;
 /// The factor of each drunkenness level, from sober: a beer or two help, from
 /// the fourth on they spoil it. Nobody gets past the last.
 pub const DRUNK: [f64; 9] = [1.0, 1.25, 1.4, 1.2, 0.9, 0.7, 0.5, 0.35, 0.25];
-/// One beer more is one level up. The first level lasts this many ticks (5
-/// minutes), each one above it `SOBERING_MORE` longer than the one below.
+/// One beer more is one level up, until sober: after this many ticks (5
+/// minutes) for one beer, `SOBERING_MORE` longer for each more, at most
+/// `SOBERING_MOST`.
 pub const SOBERING: i64 = 5 * 60 * 20;
 pub const SOBERING_MORE: i64 = 60 * 20;
+pub const SOBERING_MOST: i64 = 10 * 60 * 20;
 /// From the level after this one, a beer makes one dizzy, this many ticks more
 /// each time.
 pub const DIZZY_FROM: u32 = 3;
@@ -115,15 +117,13 @@ pub fn drunk_factor(level: u32) -> f64 {
     DRUNK[(level as usize).min(DRUNK.len() - 1)]
 }
 
-/// Ticks from drunkenness `level` to sober.
+/// How many ticks drunkenness `level` lasts.
 fn sobering(level: u32) -> i64 {
-    let n = i64::from(level);
-    n * SOBERING + n * (n - 1) / 2 * SOBERING_MORE
+    (SOBERING + (i64::from(level) - 1) * SOBERING_MORE).min(SOBERING_MOST)
 }
 
-/// What a beer that took them to `level` tells its drinker, sober in `left`
-/// ticks.
-pub fn beer_line(level: u32, left: i64) -> String {
+/// What a beer that took them to `level` tells its drinker.
+pub fn beer_line(level: u32) -> String {
     let said = match level {
         0 | 1 => "Ça met en jambes",
         2 => "Pile ce qu'il faut",
@@ -136,9 +136,9 @@ pub fn beer_line(level: u32, left: i64) -> String {
     };
     let percent = ((drunk_factor(level) - 1.0) * 100.0).round();
     let sign = if percent < 0.0 { "−" } else { "+" };
-    let minutes = (left + 60 * 20 - 1) / (60 * 20);
+    let minutes = sobering(level) / (60 * 20);
     format!(
-        "{said} : teuf {sign}{} %, sobre dans {minutes} min",
+        "{said} : teuf {sign}{} % pendant {minutes} min",
         percent.abs()
     )
 }
@@ -263,26 +263,25 @@ impl Lately {
     }
 }
 
-/// How drunk each player is, by UUID: up a level with each beer, down one
-/// level after the other. Kept in memory only.
+/// How drunk each player is, by UUID: up a level with each beer, then sober
+/// at once. Kept in memory only.
 #[derive(Default)]
 pub struct Drinks {
-    /// The tick they are sober at.
-    sober: HashMap<u128, i64>,
+    /// Their level, and the tick they are sober at.
+    levels: HashMap<u128, (u32, i64)>,
 }
 
 impl Drinks {
-    /// A beer: how drunk they are now, and the ticks until they are sober.
-    pub fn drank(&mut self, uuid: u128, now: i64) -> (u32, i64) {
+    /// A beer: how drunk they are now.
+    pub fn drank(&mut self, uuid: u128, now: i64) -> u32 {
         let level = (self.level(uuid, now) + 1).min(DRUNK.len() as u32 - 1);
-        self.sober.insert(uuid, now + sobering(level));
-        (level, sobering(level))
+        self.levels.insert(uuid, (level, now + sobering(level)));
+        level
     }
 
     pub fn level(&self, uuid: u128, now: i64) -> u32 {
-        let left = self.sober.get(&uuid).map_or(0, |at| at - now);
-        let most = DRUNK.len() as u32 - 1;
-        (0..most).find(|n| sobering(*n) >= left).unwrap_or(most)
+        let drunk = self.levels.get(&uuid).filter(|(_, sober)| now < *sober);
+        drunk.map_or(0, |(level, _)| *level)
     }
 }
 
@@ -393,24 +392,24 @@ mod tests {
         assert_eq!(drunk_wrong(2), 0.0);
         assert!((drunk_wrong(4) - 0.1).abs() < 1e-9);
         let mut drinks = Drinks::default();
-        assert_eq!(drinks.drank(7, 0), (1, SOBERING));
-        assert_eq!(drinks.drank(7, 100).0, 2);
+        assert_eq!(drinks.drank(7, 0), 1);
+        assert_eq!(drinks.drank(7, 100), 2);
         assert_eq!(drinks.level(7, 200), 2);
         let down = 100 + SOBERING + SOBERING_MORE;
         assert_eq!(drinks.level(7, down - 1), 2);
-        assert_eq!(drinks.level(7, down), 1);
-        assert_eq!(drinks.level(7, down + SOBERING), 0);
+        assert_eq!(drinks.level(7, down), 0);
         assert_eq!(drinks.level(8, 0), 0);
         // Each beer stays longer than the one before, up to a point.
-        let minutes: Vec<i64> = (0..10).map(|_| drinks.drank(9, 0).1 / 1200).collect();
-        assert_eq!(minutes, [5, 11, 18, 26, 35, 45, 56, 68, 68, 68]);
-        assert_eq!(drinks.level(9, 0), 8);
-        let line = beer_line(5, 35 * 1200 - 5);
-        assert_eq!(
-            line,
-            "Tu vois deux trombones : teuf −30 %, sobre dans 35 min"
-        );
-        assert!(beer_line(2, 11 * 1200).contains("teuf +40 %"));
+        let minutes: Vec<i64> = (1..9).map(|n| sobering(n) / 1200).collect();
+        assert_eq!(minutes, [5, 6, 7, 8, 9, 10, 10, 10]);
+        for _ in 0..10 {
+            drinks.drank(9, 0);
+        }
+        assert_eq!(drinks.level(9, SOBERING_MOST - 1), 8);
+        assert_eq!(drinks.level(9, SOBERING_MOST), 0);
+        let line = beer_line(5);
+        assert_eq!(line, "Tu vois deux trombones : teuf −30 % pendant 9 min");
+        assert!(beer_line(2).contains("teuf +40 %"));
     }
 
     #[test]

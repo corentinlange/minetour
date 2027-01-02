@@ -217,10 +217,9 @@ the level's name, from "calme" through "bonne ambiance" (30), "TEUF !" (100) and
   (until they played any, what their instrument gives). To the power 1.5, so precision pays.
 - `drunk`: each beer is a level of drunkenness (8 at most, kept in memory). One to three help: ×1.25,
   ×1.4, ×1.2. From the fourth on they spoil it: ×0.9, ×0.7, ×0.5, ×0.35, ×0.25. From level 3 each
-  level also adds 5 % of wrong notes, which the accuracy then feels. The first level lasts 5
-  minutes, each one above it a minute longer: 11 minutes to be sober after two beers, 35 after five,
-  68 after eight. The drinker is told above their hotbar, and from the fourth is dizzy for 10
-  seconds more each time.
+  level also adds 5 % of wrong notes, which the accuracy then feels. It lasts 5 minutes after one
+  beer, one more for each, 10 at most, then they are sober at once. The drinker is told above their
+  hotbar, and from the fourth is dizzy for 10 seconds more each time.
 - `musicians`: the band's size, no limit.
 - `dancers`: the players dancing by the band (standing still, hands free, within 16 blocks, once
   the teuf reaches 20), the audience's dancers and other mods' people dancing within 16 blocks
