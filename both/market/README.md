@@ -32,7 +32,7 @@ There is no tax and nothing expires. The screen closes 8 blocks away from where 
 
 - Nothing in creative mode: that game mode makes items on the client's side, so caps from nowhere
   would buy real things. Browsing works. To try the market, switch to survival.
-- Bottle caps, and a stack that weighs more than 24 kB once saved (a shulker box full of written
+- Bottle caps, even inside a shulker box or a bundle, and a stack that weighs more than 24 kB once saved (a shulker box full of written
   books). Shulker boxes and bundles are otherwise sold as they are, with what is in them.
 - Items of a mod that is gone: their listings stay in the file, out of the market, until it is back.
 

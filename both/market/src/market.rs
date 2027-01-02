@@ -83,7 +83,7 @@ impl Refusal {
             Refusal::TooMany => "Tu as déjà le maximum de ventes en cours.",
             Refusal::Price => "Ce prix n'est pas permis.",
             Refusal::Heavy => "Cet objet contient trop de choses pour être vendu d'un bloc.",
-            Refusal::Caps => "Les capsules ne se vendent pas.",
+            Refusal::Caps => "Les capsules ne se vendent pas, même rangées dans une boîte.",
             Refusal::Nothing => "Tu n'as pas de capsules à retirer.",
             Refusal::Busy => "Trop d'échanges à la suite : reviens dans quelques minutes.",
         }
@@ -112,6 +112,7 @@ pub fn count_of(item: &Compound) -> u32 {
     }
 }
 
+#[cfg(test)]
 pub fn id_of(item: &Compound) -> String {
     match item.get(&"id".into()) {
         Some(Tag::String(id)) => id.to_string_lossy(),
@@ -122,6 +123,13 @@ pub fn id_of(item: &Compound) -> String {
 pub fn weight(item: &Compound) -> usize {
     let bytes = Tag::Compound(item.clone()).to_network_bytes();
     bytes.map_or(usize::MAX, |b| b.len())
+}
+
+/// Whether `item` is caps, or has some in it (a shulker box, a bundle, a box
+/// in a box).
+pub fn has_caps(item: &Compound) -> bool {
+    let bytes = Tag::Compound(item.clone()).to_network_bytes();
+    bytes.is_ok_and(|b| b.windows(CAP.len()).any(|w| w == CAP.as_bytes()))
 }
 
 fn caps_stack(n: u32) -> Compound {
@@ -147,7 +155,7 @@ impl Market {
         if !(1..=config.max_price).contains(&price) {
             return Err(Refusal::Price);
         }
-        if id_of(&item) == CAP {
+        if has_caps(&item) {
             return Err(Refusal::Caps);
         }
         if weight(&item) > MAX_ITEM {
@@ -542,6 +550,9 @@ pub mod tests {
         assert_eq!(put(stack("iron", 1), 0), Err(Refusal::Price));
         assert_eq!(put(stack("iron", 1), 101), Err(Refusal::Price));
         assert_eq!(put(stack(CAP, 1), 1), Err(Refusal::Caps));
+        let mut full = stack("box", 1);
+        full.insert("components".into(), Tag::Compound(stack(CAP, 64)));
+        assert_eq!(put(full, 1), Err(Refusal::Caps));
         let mut heavy = stack("box", 1);
         heavy.insert("components".into(), Tag::ByteArray(vec![0; MAX_ITEM]));
         assert_eq!(put(heavy, 1), Err(Refusal::Heavy));

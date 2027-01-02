@@ -772,7 +772,7 @@ fn slot_row(host: &dyn ServerHost, slot: u32, stack: &ItemStack) -> Slot {
     };
     Slot {
         slot: slot as u8,
-        sells: light && market::id_of(&item) != CAP,
+        sells: light && !market::has_caps(&item),
         item: shown(&if light { item } else { bare(item) }),
     }
 }
