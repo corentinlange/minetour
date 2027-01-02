@@ -1,5 +1,5 @@
 //! The server's half: who knows which dance, and who dances with whom.
-use crate::gestures::GESTURES;
+use crate::gestures::{GESTURES, QUICK_DAB};
 use crate::known::Known;
 use crate::proto::{self, Ask, Group, NONE};
 use crate::stage::{self, Dance};
@@ -122,7 +122,7 @@ impl Server {
                     return;
                 };
                 self.leave(player);
-                stage::play(host, player, gesture.clip);
+                stage::play(host, player, gesture.clip, false);
                 if gesture.seconds.is_none() {
                     self.posing.push(Member { player, at });
                 }
@@ -160,6 +160,17 @@ impl Server {
             }
         }
         self.tell_groups(host);
+    }
+
+    /// `crate::dab`.
+    pub fn dab(&mut self, host: &mut dyn ServerHost, player: PlayerRef, right: bool) -> bool {
+        let mut dancers = self.choreographies.iter().flat_map(|c| &c.members);
+        let busy = dancers.any(|m| m.player == player)
+            || self.posing.iter().any(|m| m.player == player)
+            || player.is_spectator(&*host) == Some(true)
+            || player.entity().is_passenger(&*host) == Some(true);
+        // The clip puts the left arm out.
+        !busy && stage::play(host, player, QUICK_DAB, right)
     }
 
     /// Into the choreography of that dance close by, or a new one.

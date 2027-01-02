@@ -17,9 +17,10 @@ use client::client;
 use mod_api::{
     ClientDisconnectingEvent, ClientHost, ClientSetupEvent, ClientTickPreEvent, Command,
     CommandSource, Flow, Hooks, IPayloadContext, IPayloadHandler, KeyRegistration, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerLoggedInEvent, RegisterCommandsEvent, Registrar,
-    RegistrationContext, RenderGuiPostEvent, RunModCommandEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, ServerHost, ServerStartedEvent, ServerTickEvent, ServerTickPhase,
+    PayloadHandleError, PayloadId, PlayerLoggedInEvent, PlayerRef, RegisterCommandsEvent,
+    Registrar, RegistrationContext, RenderGuiPostEvent, RunModCommandEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
+    ServerTickEvent, ServerTickPhase,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -30,6 +31,15 @@ static CLICKS: Mutex<Vec<([f32; 2], [f32; 2])>> = Mutex::new(Vec::new());
 
 fn server() -> MutexGuard<'static, Server> {
     SERVER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Server: `player` dabs for a second and a half, seen by everyone around,
+/// the right arm out or else the left. They may walk meanwhile and their view
+/// stays as it is. False when nothing is seen: without the animations mod, or
+/// when they dance, hold a pose or ride. An arm that holds something is left
+/// where the game puts it. Since 0.1.1.
+pub fn dab(host: &mut dyn ServerHost, player: PlayerRef, right: bool) -> bool {
+    server().dab(host, player, right)
 }
 
 #[derive(Default)]
