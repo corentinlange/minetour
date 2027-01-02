@@ -367,12 +367,13 @@ impl Band {
     }
 
     /// Once a second: each session's teuf, a little closer to what its
-    /// players make of it (`musician`) and its dancers (`dancers`).
+    /// players make of it (`musician`), its dancers and the fireworks.
     pub fn warm_up(
         &mut self,
         now: i64,
         musician: impl Fn(&Session, &Member) -> teuf::Musician,
         dancers: impl Fn(&Session) -> usize,
+        fireworks: impl Fn(&Session) -> usize,
     ) {
         for session in &mut self.sessions {
             let playing: Vec<teuf::Musician> = session
@@ -381,7 +382,7 @@ impl Band {
                 .filter(|m| m.joined <= now)
                 .map(|m| musician(session, m))
                 .collect();
-            let target = teuf::target(&playing, dancers(session));
+            let target = teuf::target(&playing, dancers(session), fireworks(session));
             session.teuf = teuf::eased(session.teuf, target);
         }
     }
@@ -817,7 +818,7 @@ mod tests {
             tier: m.quality.tier,
         };
         for second in 1..60 {
-            band.warm_up(second * 20, perfect, |_| 0);
+            band.warm_up(second * 20, perfect, |_| 0, |_| 0);
         }
         // Four perfect musicians with the best trumpets: 10 × 4 × 1.4 × 1.05.
         let teuf = band.session_of(0).unwrap().teuf;

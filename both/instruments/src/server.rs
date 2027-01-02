@@ -129,6 +129,8 @@ pub struct Server {
     bursts: Bursts,
     /// How drunk each player is.
     drinks: Drinks,
+    /// The fireworks that burst lately: when, in which level, and where.
+    fireworks: Vec<(i64, String, [f64; 3])>,
     /// Each player entity's notes in a band lately: when, and whether right.
     notes: HashMap<u32, VecDeque<(i64, bool)>>,
     /// Where each player entity was a second ago, to tell who stands still.
@@ -716,6 +718,11 @@ impl Server {
         }
     }
 
+    /// A firework burst at `at`.
+    pub fn firework(&mut self, level: String, at: [f64; 3]) {
+        self.fireworks.push((self.now, level, at));
+    }
+
     /// Once a second: each band's teuf, from how right its musicians play,
     /// how drunk they are and who dances around it.
     fn warm_up(&mut self, host: &dyn ServerHost, by_entity: &HashMap<u32, PlayerRef>, now: i64) {
@@ -783,7 +790,24 @@ impl Server {
             };
             players + audience.dancing(host, near) + other_dancers(near)
         };
-        self.band.warm_up(now, musician, dancers);
+        self.fireworks
+            .retain(|(at, _, _)| (0..teuf::FIREWORK_TICKS).contains(&(now - at)));
+        let above: HashMap<u32, usize> = self
+            .band
+            .sessions
+            .iter()
+            .map(|s| {
+                let places: Vec<_> = (s.members.iter())
+                    .filter_map(|m| self.band.where_is(m.entity))
+                    .collect();
+                let seen = self.fireworks.iter().filter(|(_, level, at)| {
+                    (places.iter()).any(|(l, p)| l == level && teuf::lights(*at, *p))
+                });
+                (s.id, seen.count())
+            })
+            .collect();
+        let fireworks = |s: &Session| above.get(&s.id).copied().unwrap_or(0);
+        self.band.warm_up(now, musician, dancers, fireworks);
     }
 
     /// The records beaten by the bands that just finished, or whose teuf

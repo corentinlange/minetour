@@ -67,10 +67,10 @@ use mod_api::{
     ArmPoseTransformEvent, ClientDisconnectingEvent, ClientHost, ClientSetupEvent,
     ClientTickPreEvent, Command, CommandArgumentValue, CommandEvent, CommandSource,
     CriticalHitEvent, DamageItemEvent, DataLoadContext, EntityInteractEvent, EntityJoinLevelEvent,
-    EntityRenderLayer, EquipmentRenderPart, EquipmentRenderSlot, Flow, GetArmPoseEvent,
-    HighlightTipEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, Identifier,
-    InteractionResult, ItemPart, ItemStack, ItemTooltipEvent, KeyMappingPreEvent, KeyRegistration,
-    LayerTarget, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
+    EntityRenderLayer, EquipmentRenderPart, EquipmentRenderSlot, FireworkExplodeEvent, Flow,
+    GetArmPoseEvent, HighlightTipEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler,
+    Identifier, InteractionResult, ItemPart, ItemStack, ItemTooltipEvent, KeyMappingPreEvent,
+    KeyRegistration, LayerTarget, LevelRandomHost, LevelTickPostEvent, LivingDropsEvent,
     LivingEntityUseItemFinishEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent,
     LootTableLoadEvent, ModelBakingCompletedEvent, PayloadBytes, PayloadHandleError, PayloadId,
     PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerModel, PlayerRef, PlayerTurnEvent,
@@ -401,6 +401,17 @@ impl Hooks for Instruments {
     fn level_tick_post(&self, host: HostSide, event: &mut LevelTickPostEvent) {
         if let HostSide::Server(host) = host {
             server().level_ticked(host, event.level);
+        }
+    }
+
+    /// A firework above a band: more teuf. One with no star bursts nothing.
+    fn firework_explode(&self, host: &mut dyn ServerHost, event: &mut FireworkExplodeEvent) {
+        let level = host
+            .entity(event.entity)
+            .and_then(|e| e.level(&*host))
+            .and_then(|l| l.dimension().id(&*host));
+        if let Some(level) = level.filter(|_| event.bursts > 0) {
+            server().firework(level, event.pos);
         }
     }
 

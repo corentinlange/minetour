@@ -6,6 +6,7 @@
 //! ```text
 //! 10 × Σ musicians [ accuracy^1.5 × drunk ] × (1 + 0.1 × musicians)
 //!    × (1 + 0.05 × dancers) × (0.85 + 0.05 × mean tone tier)
+//!    × (1 + 0.1 × fireworks)
 //! ```
 //!
 //! - `accuracy`, 0 to 1: the share of a musician's notes that came out right
@@ -14,6 +15,8 @@
 //! - `drunk`: a little tipsy plays better, too drunk worse ([`DRUNK`]).
 //! - `musicians`: the bigger the band, the more each one counts.
 //! - `dancers`: players and listeners dancing within 16 blocks.
+//! - `fireworks`: those that burst above the band in the last 20 s, 5 at
+//!   most; a rocket with no star doesn't count.
 //! - tone tier: the instruments, 0 Normal to 4 Legendary.
 //!
 //! One perfect sober musician with a Rare instrument makes 11, four make 56,
@@ -31,6 +34,12 @@ pub const PER_DANCER: f64 = 0.05;
 pub const DANCE_FROM: u32 = 20;
 /// Dancers this close to a musician count.
 pub const DANCE_RANGE: f64 = 16.0;
+/// What each firework adds, as a share, how many count at once and for how
+/// many ticks; and how far from a musician, as the map sees it.
+pub const PER_FIREWORK: f64 = 0.1;
+pub const FIREWORKS: usize = 5;
+pub const FIREWORK_TICKS: i64 = 20 * 20;
+pub const FIREWORK_RANGE: f64 = 32.0;
 /// The instruments' factor: this, plus `PER_TIER` for each tone tier.
 pub const TONE: f64 = 0.85;
 pub const PER_TIER: f64 = 0.05;
@@ -58,7 +67,7 @@ pub struct Musician {
 }
 
 /// The teuf a band heads for.
-pub fn target(musicians: &[Musician], dancers: usize) -> f64 {
+pub fn target(musicians: &[Musician], dancers: usize, fireworks: usize) -> f64 {
     if musicians.is_empty() {
         return 0.0;
     }
@@ -70,7 +79,14 @@ pub fn target(musicians: &[Musician], dancers: usize) -> f64 {
     let tier = musicians.iter().map(|m| f64::from(m.tier)).sum::<f64>() / n;
     let band = 1.0 + PER_MUSICIAN * n;
     let crowd = 1.0 + PER_DANCER * dancers as f64;
-    BASE * played * band * crowd * (TONE + PER_TIER * tier)
+    let sky = 1.0 + PER_FIREWORK * fireworks.min(FIREWORKS) as f64;
+    BASE * played * band * crowd * sky * (TONE + PER_TIER * tier)
+}
+
+/// Whether a firework that burst at `at` is one a musician at `place` sees:
+/// however high it went.
+pub fn lights(at: [f64; 3], place: [f64; 3]) -> bool {
+    (at[0] - place[0]).hypot(at[2] - place[2]) <= FIREWORK_RANGE
 }
 
 /// How drunkenness `level` changes how a musician plays.
@@ -176,20 +192,24 @@ mod tests {
     #[test]
     fn the_sizes_corentin_asked_for() {
         // One perfect sober musician with a Rare instrument.
-        assert_eq!(whole(target(&band(1, 1.0, 0, 3), 0)), 11);
+        assert_eq!(whole(target(&band(1, 1.0, 0, 3), 0, 0)), 11);
         // Four of them.
-        assert_eq!(whole(target(&band(4, 1.0, 0, 3), 0)), 56);
+        assert_eq!(whole(target(&band(4, 1.0, 0, 3), 0, 0)), 56);
         // Eight a little tipsy, ten dancing.
-        let party = target(&band(8, 1.0, 2, 3), 10);
+        let party = target(&band(8, 1.0, 2, 3), 10, 0);
         assert!(party > 250.0, "{party}");
-        assert_eq!(target(&[], 5), 0.0);
+        assert_eq!(target(&[], 5, 0), 0.0);
+        let lit = |n| whole(target(&band(4, 1.0, 0, 3), 0, n));
+        assert_eq!((lit(1), lit(5), lit(50)), (62, 84, 84));
+        assert!(lights([30.0, 110.0, 0.0], [0.0, 64.0, 0.0]));
+        assert!(!lights([33.0, 64.0, 0.0], [0.0, 64.0, 0.0]));
     }
 
     #[test]
     fn no_top() {
         let mut last = 0.0;
         for n in [1, 4, 8, 16, 32] {
-            let teuf = target(&band(n, 1.0, 2, 4), 2 * n);
+            let teuf = target(&band(n, 1.0, 2, 4), 2 * n, 0);
             assert!(teuf > last);
             last = teuf;
         }
@@ -199,8 +219,8 @@ mod tests {
 
     #[test]
     fn wrong_notes_cost_more_than_their_share() {
-        let right = target(&band(4, 1.0, 0, 2), 0);
-        let half = target(&band(4, 0.5, 0, 2), 0);
+        let right = target(&band(4, 1.0, 0, 2), 0, 0);
+        let half = target(&band(4, 0.5, 0, 2), 0, 0);
         assert!((half / right - 0.5f64.powf(1.5)).abs() < 1e-9);
     }
 
