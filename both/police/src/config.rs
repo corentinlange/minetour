@@ -6,7 +6,8 @@ pub const FILE: &str = "config/police.toml";
 
 pub const DEFAULT: &str = "\
 # Police: officers who walk up to a player who called them, a delivery
-# courier, a brass band and the happening. Restart to apply.
+# courier, a brass band and the happening. `/police regler` changes a value at
+# once; it also takes up what was changed here.
 
 # The numbers to dial on the smartphone.
 police_number = \"17\"

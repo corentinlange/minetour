@@ -67,7 +67,7 @@ struct Visit {
 
 #[derive(Default)]
 pub struct Server {
-    config: Config,
+    pub config: Config,
     file: PathBuf,
     /// None when its file can't be read: nothing is traded then.
     market: Option<Market>,

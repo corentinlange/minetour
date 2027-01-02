@@ -6,7 +6,7 @@ pub const FILE: &str = "config/market.toml";
 
 pub const DEFAULT: &str = "\
 # Market: what players sell each other at the bandstand, for bottle caps.
-# Restart to apply.
+# `/marche regler` changes a value at once.
 
 # How many listings a player may have at once, 1 to 200.
 max_listings = 20

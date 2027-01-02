@@ -39,6 +39,7 @@ mod records;
 mod repertoire;
 mod server;
 mod session;
+mod settings;
 mod spatial;
 mod spot;
 mod stats;
@@ -606,6 +607,14 @@ impl Hooks for Instruments {
             2,
         ));
         event.commands.push(Command::op("instruments recharger", 2));
+        event.commands.push(Command::op("instruments regler", 2));
+        event
+            .commands
+            .push(Command::op("instruments regler <cle:word>", 2));
+        event.commands.push(Command::op(
+            "instruments regler <cle:word> <valeur:text>",
+            2,
+        ));
     }
 
     fn run_mod_command(
@@ -633,6 +642,8 @@ impl Hooks for Instruments {
                 }
                 _ => "Nomme le joueur.".to_owned(),
             }
+        } else if words.get(1) == Some(&"regler") {
+            regler(host, event)
         } else if words.get(1) == Some(&"recharger") {
             let config = config::Config::load(&std::env::current_dir().unwrap_or_default());
             if let Err(e) = &config {
@@ -914,6 +925,23 @@ fn stats_answer(
         }
         None => format!("{who} n'a encore ni joué ni bu."),
     }
+}
+
+/// `regler`: the settings, or one, or a new value, in use at once.
+fn regler(host: &mut dyn ServerHost, event: &RunModCommandEvent<'_>) -> String {
+    let word = |name| match event.command.argument(name) {
+        Some(CommandArgumentValue::String(s)) => Some(s.trim()),
+        _ => None,
+    };
+    let here = std::env::current_dir().unwrap_or_default();
+    let check = |text: &str| config::Config::parse(text).map(|_| ());
+    let (file, default) = (here.join(config::FILE), config::DEFAULT);
+    let said = settings::answer(&file, default, check, word("cle"), word("valeur"));
+    match config::Config::load(&here) {
+        Ok(config) => server().set_config(host, config),
+        Err(e) => return e,
+    }
+    said.unwrap_or_else(|e| e)
 }
 
 /// `/instruments classement [teuf|notes|temps] [instrument|morceau]`.

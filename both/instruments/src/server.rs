@@ -157,10 +157,22 @@ impl Server {
             .collect();
         self.stats = Stats::load(dir);
         self.repertoire = Repertoire::load(dir);
+        self.tunes = load_tunes(&dir.join("tunes")).0;
+        self.apply(config);
+    }
+
+    fn apply(&mut self, config: Config) {
         self.repertoire.everyone = config.known_tunes.clone();
         self.repertoire.reading_times = config.reading_times;
-        self.tunes = load_tunes(&dir.join("tunes")).0;
         self.audience.config = config;
+    }
+
+    /// Other settings, the server running.
+    pub fn set_config(&mut self, host: &mut dyn ServerHost, config: Config) {
+        self.apply(config);
+        for player in host.players().server_players() {
+            self.send_known(host, player);
+        }
     }
 
     fn starters_file(&self) -> PathBuf {

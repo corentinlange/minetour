@@ -15,19 +15,21 @@ mod config;
 mod market;
 mod proto;
 mod server;
+mod settings;
 mod slots;
 mod store;
 mod ui;
 
 use client::Client;
+use config::Config;
 use mod_api::{
-    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandSource, Flow, Hooks,
-    IPayloadContext, IPayloadHandler, PayloadBytes, PayloadHandleError, PayloadId,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerRef, PlayerSaveToFileEvent,
+    ClientDisconnectingEvent, ClientHost, ClientTickPreEvent, Command, CommandArgumentValue,
+    CommandSource, Flow, Hooks, IPayloadContext, IPayloadHandler, PayloadBytes, PayloadHandleError,
+    PayloadId, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerRef, PlayerSaveToFileEvent,
     RegisterCommandsEvent, Registrar, RegistrationContext, RunModCommandEvent,
     ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
     ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ServerHost, ServerStartedEvent,
-    ServerStoppedEvent, ServerTickEvent, ServerTickPhase, WorldSaveStartEvent,
+    ServerStoppedEvent, ServerTickEvent, ServerTickPhase, Text, WorldSaveStartEvent,
 };
 use server::Server;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -105,6 +107,13 @@ impl Hooks for MarketMod {
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         event.commands.push(Command::op("marche", 2));
+        event.commands.push(Command::op("marche regler", 2));
+        event
+            .commands
+            .push(Command::op("marche regler <cle:word>", 2));
+        event
+            .commands
+            .push(Command::op("marche regler <cle:word> <valeur:text>", 2));
     }
 
     fn run_mod_command(
@@ -114,6 +123,16 @@ impl Hooks for MarketMod {
     ) -> Flow {
         if event.command.literals.first().map(String::as_str) != Some("marche") {
             return Flow::Continue;
+        }
+        if event.command.literals.get(1).map(String::as_str) == Some("regler") {
+            let said = regler(event);
+            match event.source {
+                CommandSource::Player { player, .. } => {
+                    let _ = player.tell(host, Text::literal(said));
+                }
+                _ => log::info!("market: {said}"),
+            }
+            return Flow::Cancel;
         }
         match event.source {
             CommandSource::Player { player, .. } => {
@@ -217,4 +236,21 @@ impl IPayloadHandler for ToClient {
         }
         Ok(())
     }
+}
+
+/// `regler`: the settings, or one, or a new value, in use at once.
+fn regler(event: &RunModCommandEvent<'_>) -> String {
+    let word = |name| match event.command.argument(name) {
+        Some(CommandArgumentValue::String(s)) => Some(s.trim()),
+        _ => None,
+    };
+    let here = std::env::current_dir().unwrap_or_default();
+    let check = |text: &str| Config::parse(text).map(|_| ());
+    let (file, default) = (here.join(config::FILE), config::DEFAULT);
+    let said = settings::answer(&file, default, check, word("cle"), word("valeur"));
+    match Config::load(&here) {
+        Ok(config) => server().config = config,
+        Err(e) => return e,
+    }
+    said.unwrap_or_else(|e| e)
 }

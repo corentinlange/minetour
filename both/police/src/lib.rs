@@ -36,6 +36,7 @@ mod loot;
 mod noise;
 mod patrol;
 mod server;
+mod settings;
 mod spot;
 mod tune;
 mod vans;
@@ -369,6 +370,13 @@ impl Hooks for PoliceMod {
         event
             .commands
             .push(Command::op("police [player:player]", 2));
+        event.commands.push(Command::op("police regler", 2));
+        event
+            .commands
+            .push(Command::op("police regler <cle:word>", 2));
+        event
+            .commands
+            .push(Command::op("police regler <cle:word> <valeur:text>", 2));
     }
 
     fn run_mod_command(
@@ -378,6 +386,16 @@ impl Hooks for PoliceMod {
     ) -> Flow {
         if event.command.literals.first().map(String::as_str) != Some("police") {
             return Flow::Continue;
+        }
+        if event.command.literals.get(1).map(String::as_str) == Some("regler") {
+            let said = regler(event);
+            match event.source {
+                CommandSource::Player { player, .. } => {
+                    let _ = player.tell(host, Text::literal(said));
+                }
+                _ => log::info!("police: {said}"),
+            }
+            return Flow::Cancel;
         }
         let named = event.command.argument("player").and_then(|v| match v {
             CommandArgumentValue::Player(p) => Some(*p),
@@ -403,6 +421,23 @@ impl Hooks for PoliceMod {
         }
         Flow::Cancel
     }
+}
+
+/// `regler`: the settings, or one, or a new value, in use at once.
+fn regler(event: &RunModCommandEvent<'_>) -> String {
+    let word = |name| match event.command.argument(name) {
+        Some(CommandArgumentValue::String(s)) => Some(s.trim()),
+        _ => None,
+    };
+    let here = std::env::current_dir().unwrap_or_default();
+    let check = |text: &str| Config::parse(text).map(|_| ());
+    let (file, default) = (here.join(config::FILE), config::DEFAULT);
+    let said = settings::answer(&file, default, check, word("cle"), word("valeur"));
+    match Config::load(&here) {
+        Ok(config) => police().config = config,
+        Err(e) => return e,
+    }
+    said.unwrap_or_else(|e| e)
 }
 
 /// A right click with `stack`: a Fanfareball is thrown (by the server; the

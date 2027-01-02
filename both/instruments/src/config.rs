@@ -7,7 +7,7 @@ pub const FILE: &str = "config/instruments.toml";
 
 pub const DEFAULT: &str = "\
 # Instruments: the audience that comes to hear players play, and its tips
-# (bottle caps). Restart to apply.
+# (bottle caps). `/instruments regler` changes a value at once.
 
 # Whether people come to listen at all.
 audience = true
