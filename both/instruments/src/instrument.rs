@@ -1147,6 +1147,14 @@ mod tests {
     }
 
     #[test]
+    fn brewing_makes_no_caps() {
+        // A beer drunk leaves a cap: its recipe takes one for each.
+        let recipe = include_str!("../data/instruments/recipe/beer.json");
+        assert!(recipe.contains("\"count\": 3"));
+        assert_eq!(recipe.matches("\"instruments:bottle_cap\"").count(), 3);
+    }
+
+    #[test]
     fn ids_and_codes_go_both_ways() {
         for instrument in Instrument::ALL {
             assert_eq!(Instrument::from_id(instrument.id()), Some(instrument));

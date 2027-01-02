@@ -367,8 +367,8 @@ I        . N .    C C C    . I .        N .      P P P        N . N             
 I                 . N .    C C C                              . N .
 ```
 
-**Kro** (`instruments:beer`): 3 wheat, a sugar, a water bucket and 3 glass bottles make 3; found now and then
-in village houses' chests. Drunk like honey, it gives a few seconds of nausea and of regeneration,
+**Kro** (`instruments:beer`): 3 bottle caps, 3 glass bottles, wheat, a sugar and a water bucket make 3: each
+gives its cap back once drunk, so brewing makes no caps. Found now and then in village houses' chests. Drunk like honey, it gives a few seconds of nausea and of regeneration,
 and leaves its **Capsule de bière** (bottle cap, stacks to 64). Any drink of the item tag
 `c:beers` counts as one, the bar mod's pint among them.
 
