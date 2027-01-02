@@ -19,6 +19,9 @@
 //! spawn get a patrol too, after a neighbor's warning (`noise`). Whoever keeps
 //! hitting officers gets waves of reinforcements (`waves`).
 //!
+//! Officers who can't catch someone throw a smoke canister at them, and
+//! stones at who they can't get to (`throwing`, `missiles`).
+//!
 //! The Fanfareball, a brass ball to throw, catches one of these bands and lets
 //! it out again where it is thrown (`balls`).
 //!
@@ -37,12 +40,15 @@ mod config;
 mod fanfares;
 mod happening;
 mod loot;
+mod missile_look;
+mod missiles;
 mod noise;
 mod passing;
 mod patrol;
 mod server;
 mod settings;
 mod spot;
+mod throwing;
 mod tour;
 mod tune;
 mod vans;
@@ -53,14 +59,14 @@ mod waves;
 use config::Config;
 use mod_api::{
     ClientHost, ClientSetupEvent, Command, CommandArgumentValue, CommandSource,
-    EntityInteractEvent, EntityJoinLevelEvent, Flow, Hand, HearsProjectileImpactsEvent, Hooks,
-    HostSide, IPayloadContext, IPayloadHandler, Identifier, InteractionResult, ItemDrop, ItemStack,
-    ItemTooltipEvent, LevelRandomHost, LevelTickPostEvent, LivingDamagePostEvent, LivingDeathEvent,
-    LivingDropsEvent, LivingExperienceDropEvent, LivingIncomingDamageEvent, PayloadBytes,
-    PayloadHandleError, PayloadId, ProjectileImpactEvent, RegisterCommandsEvent,
-    RegisterEntityRenderersEvent, Registrar, RegistrationContext, RightClickItemEvent,
-    RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent, ServerTickEvent,
-    ServerTickPhase, Text,
+    ComputeFogColorEvent, EntityInteractEvent, EntityJoinLevelEvent, Flow, Hand,
+    HearsProjectileImpactsEvent, Hooks, HostSide, IPayloadContext, IPayloadHandler, Identifier,
+    InteractionResult, ItemDrop, ItemStack, ItemTooltipEvent, LevelRandomHost, LevelTickPostEvent,
+    LivingDamagePostEvent, LivingDeathEvent, LivingDropsEvent, LivingExperienceDropEvent,
+    LivingIncomingDamageEvent, PayloadBytes, PayloadHandleError, PayloadId, ProjectileImpactEvent,
+    RegisterCommandsEvent, RegisterEntityRenderersEvent, Registrar, RegistrationContext,
+    RightClickItemEvent, RunModCommandEvent, ServerHost, ServerStartedEvent, ServerStoppingEvent,
+    ServerTickEvent, ServerTickPhase, Text,
 };
 use server::Police;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -115,9 +121,17 @@ impl Hooks for PoliceMod {
             end_rod: r.particle_key("minecraft:end_rod"),
             note: r.particle_key("minecraft:note"),
         });
+        missiles::set_keys(missiles::Keys {
+            puff: r.particle_key("police:fumes"),
+            trail: r.particle_key("minecraft:campfire_cosy_smoke"),
+            blindness: r.effect_key("minecraft:blindness"),
+            slowness: r.effect_key("minecraft:slowness"),
+        });
         let mut events = r.payload_handlers();
         let mut channels = events.registrar("1");
         channels.play_to_client(PayloadId(server::SWING.into()), Some(Arc::new(Swing)));
+        channels.play_to_client(PayloadId(server::THROW.into()), Some(Arc::new(Throw)));
+        channels.play_to_client(PayloadId(missiles::SMOKED.into()), Some(Arc::new(Smoked)));
         channels.play_to_client(PayloadId(server::CLOTHES.into()), Some(Arc::new(Clothes)));
     }
 
@@ -172,6 +186,16 @@ impl Hooks for PoliceMod {
         event
             .renderers
             .register(balls::LANDED.into(), Arc::new(ball_look::Landed));
+        use missile_look::{Look, Missile};
+        for (kind, look) in [
+            (missiles::SMOKE, Look::Canister),
+            (missiles::SMOKE_LANDED, Look::Lying),
+            (missiles::STONE, Look::Stone),
+        ] {
+            event
+                .renderers
+                .register(kind.into(), Arc::new(Missile(look)));
+        }
     }
 
     fn client_setup(&self, host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
@@ -221,7 +245,7 @@ impl Hooks for PoliceMod {
         _: &mut dyn ServerHost,
         event: &mut EntityJoinLevelEvent<'_>,
     ) -> Flow {
-        if event.loaded_from_disk && is_ours(event.kind) {
+        if event.loaded_from_disk && (is_ours(event.kind) || missiles::is_kind(event.kind)) {
             Flow::Cancel
         } else {
             Flow::Continue
@@ -339,7 +363,8 @@ impl Hooks for PoliceMod {
         })
     }
 
-    /// The Fanfareballs are the only projectiles this mod looks at.
+    /// The Fanfareballs and what officers throw are the only projectiles
+    /// this mod looks at.
     fn hears_projectile_impacts(
         &self,
         _: &dyn mod_api::Host,
@@ -353,7 +378,15 @@ impl Hooks for PoliceMod {
         host: &mut dyn ServerHost,
         event: &mut ProjectileImpactEvent<'_>,
     ) -> Flow {
+        if missiles::is_kind(event.kind) {
+            return missiles::impact(host, event);
+        }
         balls::impact(host, event)
+    }
+
+    /// In the smoke, the fog is the smoke's.
+    fn compute_fog_color(&self, host: &dyn ClientHost, event: &mut ComputeFogColorEvent<'_>) {
+        missile_look::fog(host, event.rgb);
     }
 
     /// A right click with a Fanfareball throws it.
@@ -515,15 +548,49 @@ impl IPayloadHandler for Swing {
         payload: PayloadBytes,
         _: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
-        let bytes = &payload.0;
-        let (ids, rest) = bytes.as_chunks::<4>();
-        if ids.is_empty() || !rest.is_empty() {
-            let error = format!("{}: {} bytes", server::SWING, bytes.len());
-            return Err(PayloadHandleError::Failed(error));
+        for id in ids(server::SWING, &payload.0)? {
+            client::swung(id);
         }
-        for id in ids {
-            client::swung(u32::from_le_bytes(*id));
+        Ok(())
+    }
+}
+
+/// The client hears who raises an arm to throw something: entity ids.
+struct Throw;
+
+impl IPayloadHandler for Throw {
+    fn handle(
+        &self,
+        payload: PayloadBytes,
+        _: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        for id in ids(server::THROW, &payload.0)? {
+            client::throws(id);
         }
+        Ok(())
+    }
+}
+
+/// The entity ids `payload` is made of.
+fn ids(payload: &str, bytes: &[u8]) -> Result<Vec<u32>, PayloadHandleError> {
+    let (ids, rest) = bytes.as_chunks::<4>();
+    if ids.is_empty() || !rest.is_empty() {
+        let error = format!("{payload}: {} bytes", bytes.len());
+        return Err(PayloadHandleError::Failed(error));
+    }
+    Ok(ids.iter().map(|id| u32::from_le_bytes(*id)).collect())
+}
+
+/// The client hears that its player is in the smoke.
+struct Smoked;
+
+impl IPayloadHandler for Smoked {
+    fn handle(
+        &self,
+        _: PayloadBytes,
+        _: &mut dyn IPayloadContext,
+    ) -> Result<(), PayloadHandleError> {
+        missile_look::smoked();
         Ok(())
     }
 }

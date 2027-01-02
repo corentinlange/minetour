@@ -48,6 +48,47 @@ fn last_swing(id: u32) -> Option<(Instant, u32)> {
     swings.as_ref()?.get(&id).copied()
 }
 
+/// How long a throw takes, the arm up then down, and when what is thrown
+/// leaves the hand: as the server times it (`throwing::WIND_UP`).
+const THROW_TIME: f32 = 0.75;
+const LETS_GO: f32 = 0.5 / THROW_TIME;
+
+/// When each officer (by entity id) last raised an arm to throw.
+static THROWS: Mutex<Vec<(u32, Instant)>> = Mutex::new(Vec::new());
+
+/// The server says officer `id` raises an arm to throw something now.
+pub fn throws(id: u32) {
+    let mut throws = THROWS.lock().unwrap_or_else(|e| e.into_inner());
+    throws.retain(|(other, at)| *other != id && at.elapsed().as_secs_f32() < THROW_TIME);
+    throws.push((id, Instant::now()));
+}
+
+/// How high the arm officer `id` throws with is, as an angle from hanging
+/// down; None when they don't throw.
+fn throw_of(id: u32) -> Option<f32> {
+    let throws = THROWS.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, at) = throws.iter().find(|(other, _)| *other == id)?;
+    let done = at.elapsed().as_secs_f32() / THROW_TIME;
+    (done < 1.0).then(|| throw_arm(done))
+}
+
+/// The arm `done` (0 to 1) of the way through a throw: up and back, held
+/// there, then down in front.
+fn throw_arm(done: f32) -> f32 {
+    const UP: f32 = -3.3;
+    const FRONT: f32 = -0.7;
+    let raised = LETS_GO * 0.5;
+    let held = LETS_GO * 0.85;
+    if done < raised {
+        UP * (done / raised)
+    } else if done < held {
+        UP
+    } else {
+        let down = ((done - held) / (1.0 - held)).min(1.0);
+        UP + (FRONT - UP) * down
+    }
+}
+
 /// Whether the instruments mod draws the band's instruments.
 static INSTRUMENTS: AtomicBool = AtomicBool::new(false);
 
@@ -519,6 +560,16 @@ impl Person {
         }
     }
 
+    /// The arm officers throw with: the free one, or the baton's when the
+    /// other holds a shield.
+    fn throwing_arm<'a>(&self, pose: &'a mut Pose) -> &'a mut [f32; 3] {
+        if self.hold == Hold::Riot {
+            &mut pose.right_arm
+        } else {
+            &mut pose.left_arm
+        }
+    }
+
     /// Draws entity `id`'s body, in the outfit the server gave it, else one
     /// by its id, in the light `tint`. Err: the type then draws as its
     /// template does, until resources reload.
@@ -762,6 +813,9 @@ impl EntityRenderer for Person {
             pose.right_arm = right;
             pose.left_arm = left;
         }
+        if let Some(arm) = throw_of(entity.id) {
+            *self.throwing_arm(&mut pose) = [arm, 0.0, 0.0];
+        }
         apply(&mut model, &pose);
         apply(&mut gear, &pose);
         // `LivingEntityRenderer.submit`: turned with the body, tipped over
@@ -836,6 +890,10 @@ impl Person {
         };
         if let Some([r, l]) = played.as_ref().and_then(Played::arms) {
             (own.right_arm, own.left_arm) = (r, l);
+            (right, left) = (true, true);
+        }
+        if let Some(arm) = throw_of(entity.id) {
+            *self.throwing_arm(&mut own) = [arm, 0.0, 0.0];
             (right, left) = (true, true);
         }
         let [x, y, z] = own.right_arm;
@@ -977,6 +1035,16 @@ mod tests {
         swung(42);
         assert!(swing_of(42).is_some_and(|f| f < 0.5));
         assert_eq!(swing_of(43), None);
+    }
+
+    #[test]
+    fn a_throw_raises_the_arm_until_it_lets_go() {
+        assert_eq!(throw_arm(0.0), 0.0);
+        assert!(throw_arm(LETS_GO * 0.7) < -3.0);
+        assert!(throw_arm(1.0) > -1.0);
+        throws(44);
+        assert!(throw_of(44).is_some());
+        assert_eq!(throw_of(45), None);
     }
 
     #[test]

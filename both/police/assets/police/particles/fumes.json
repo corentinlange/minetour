@@ -1,0 +1,12 @@
+{
+  "textures": ["police:fumes_0", "police:fumes_1", "police:fumes_2"],
+  "horizon:behaviour": {
+    "animation": "random",
+    "velocity": [0.0, 0.01, 0.0],
+    "velocity_jitter": [0.02, 0.005, 0.02],
+    "friction": 0.95,
+    "lifetime": 60,
+    "size": [0.7, 1.9],
+    "alpha": [0.9, 0.0]
+  }
+}
