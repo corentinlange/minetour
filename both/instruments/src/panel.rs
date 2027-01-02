@@ -581,7 +581,13 @@ pub fn hud(c: &Client, host: &dyn ClientHost, draw: &mut dyn DrawContext, corner
         let value = format!("Teuf {teuf}");
         let width = 3.0 + draw.text_width(&value) + 50.0 + draw.text_width(label) + 4.0;
         let height = if reading { 24.0 } else { 14.0 };
-        let (x, y) = corners.place(Corner::BottomRight, width, height);
+        // A long name doesn't fit beside the hotbar: above it, and the food.
+        let lift = if width > draw.size()[0] / 2.0 - 95.0 {
+            40.0
+        } else {
+            0.0
+        };
+        let (x, y) = corners.place(Corner::BottomRight, width, height + lift);
         draw.fill([x, y, width, height], 0x7800_0000);
         draw.text(&value, [x + 3.0, y + 3.0], TITLE, true);
         // No top: the bar fills up to the next level, then starts again.

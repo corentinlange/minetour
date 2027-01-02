@@ -94,22 +94,24 @@ pub fn whole(teuf: f64) -> u32 {
 }
 
 /// The levels of teuf: from how much, and what the bar says.
-pub const LEVELS: [(u32, &str); 16] = [
+pub const LEVELS: [(u32, &str); 18] = [
     (0, "calme"),
     (10, "on s'échauffe"),
-    (20, "petite ambiance"),
+    (20, "apéro syndical"),
     (30, "bonne ambiance"),
     (40, "ça groove"),
-    (50, "ça chauffe"),
+    (50, "préavis de teuf"),
     (65, "ça envoie"),
     (80, "grosse ambiance"),
+    (90, "la teuf a commencé ?"),
     (100, "TEUF !"),
-    (130, "GROSSE TEUF !"),
+    (130, "RETAILLEAU ARRIVE !"),
     (160, "TEUF DE QUARTIER !"),
     (200, "TEUF DE OUF !"),
-    (300, "TEUF MONUMENTALE !"),
+    (300, "49.3 SUR LA TEUF !"),
+    (400, "PASCAL PRAUD PARLE DE VOUS !"),
     (500, "TEUF LÉGENDAIRE !"),
-    (750, "TEUF INTERDITE !"),
+    (750, "EN BOUCLE SUR CNEWS !"),
     (1000, "TEUF DU SIÈCLE !"),
 ];
 
@@ -235,7 +237,8 @@ mod tests {
         assert!(LEVELS.is_sorted_by(|a, b| a.0 < b.0));
         assert_eq!(label(0), "calme");
         assert_eq!(label(32), "bonne ambiance");
-        assert_eq!(label(99), "grosse ambiance");
+        assert_eq!(label(89), "grosse ambiance");
+        assert_eq!(label(450), "PASCAL PRAUD PARLE DE VOUS !");
         assert_eq!(label(100), "TEUF !");
         assert_eq!(label(5000), "TEUF DU SIÈCLE !");
         assert_eq!(progress(0), 0.0);

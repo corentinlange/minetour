@@ -203,8 +203,8 @@ someone learns, the reading's progress once a minute).
 ### The teuf
 
 While a band plays, the server works out its **teuf** once a second, with no top, and sends it with
-the band: its players see it with a little bar that fills up to the next of its sixteen levels, and
-the level's name, from "calme" through "bonne ambiance" (30), "ça chauffe" (50), "TEUF !" (100) and
+the band: its players see it with a little bar that fills up to the next of its eighteen levels, and
+the level's name, from "calme" through "bonne ambiance" (30), "TEUF !" (100) and
 "TEUF DE OUF !" (200) to "TEUF DU SIÈCLE !" (1000). It heads for
 
 ```text
