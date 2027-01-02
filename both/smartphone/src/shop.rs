@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 
 /// The instruments mod's rarities, in its order (0 is Normal).
 pub const RARITIES: [&str; 5] = ["Normal", "Peu commun", "Rare", "Épique", "Légendaire"];
-/// Their colours, vanilla's: white, yellow, aqua, light purple, gold.
+/// Their colours: white, green, aqua, light purple, gold.
 pub const RARITY_COLOURS: [u32; 5] = [
     0xffff_ffff,
-    0xffff_ff55,
+    0xff55_ff55,
     0xff55_ffff,
     0xffff_55ff,
     0xffff_aa00,

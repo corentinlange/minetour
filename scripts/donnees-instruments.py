@@ -46,7 +46,7 @@ STATS = {
 # smithing table adds to the quality below to make it.
 RARITIES = [
     ("", "common", "white", 250, None),
-    ("_uncommon", "uncommon", "yellow", 400, "minecraft:gold_block"),
+    ("_uncommon", "uncommon", "green", 400, "minecraft:gold_block"),
     ("_rare", "rare", "aqua", 700, "minecraft:diamond"),
     ("_epic", "epic", "light_purple", 1100, "minecraft:netherite_ingot"),
     ("_legendary", "epic", "gold", 1700, "minecraft:nether_star"),

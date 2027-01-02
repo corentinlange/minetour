@@ -804,11 +804,12 @@ impl Rarity {
         }
     }
 
-    /// The colour of its name, as vanilla's rarities have it, gold for the last.
+    /// The colour of its name: vanilla's rarities', but green for Uncommon
+    /// (its yellow reads as gold) and gold for the last.
     pub fn color(self) -> &'static str {
         match self {
             Rarity::Normal => "white",
-            Rarity::Uncommon => "yellow",
+            Rarity::Uncommon => "green",
             Rarity::Rare => "aqua",
             Rarity::Epic => "light_purple",
             Rarity::Legendary => "gold",

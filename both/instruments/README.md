@@ -281,7 +281,7 @@ the marimba's stroke keeps the side it started on while it rings.
 | Quality | Name colour | Wrong notes | Sound |
 | --- | --- | --- | --- |
 | Normal | white | 12 % | thin, a bit noisy, out of tune by up to 25 cents |
-| Peu commun | yellow | 7 % | up to 12 cents |
+| Peu commun | green | 7 % | up to 12 cents |
 | Rare | aqua | 3 % | up to 6 cents |
 | Épique | light purple | 1 % | up to 2 cents |
 | Légendaire | gold | none | clean, with a touch of reverb, in tune |

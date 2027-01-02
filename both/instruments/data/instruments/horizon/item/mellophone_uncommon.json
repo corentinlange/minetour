@@ -5,7 +5,7 @@
   "components": {
     "minecraft:item_name": {
       "translate": "item.instruments.mellophone",
-      "color": "yellow"
+      "color": "green"
     },
     "minecraft:max_damage": 400,
     "minecraft:attribute_modifiers": [
